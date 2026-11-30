@@ -1,14 +1,17 @@
 package console
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"github.com/zeromicro/go-zero/rest/router"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestConsoleTenantSession(t *testing.T) {
@@ -84,4 +87,34 @@ func TestConsoleTenantSession(t *testing.T) {
 	call("POST", "tenants/factory/devices/d/commands", "{}", true, 403)
 	cookie.Value += "x"
 	call("GET", "session", "", false, 401)
+}
+
+func TestAlertReplyOutlivesDefaultWriteDeadline(t *testing.T) {
+	const response = `{"answer":"checked"}`
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(200 * time.Millisecond)
+		io.WriteString(w, response)
+	}))
+	defer agent.Close()
+	h, err := Wrap(router.NewRouter(), "", agent.URL, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator := person{account: account{Access: Access{PlatformAlerts: true}}}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.(*gateway).mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), personKey{}, operator)))
+	}))
+	server.Config.WriteTimeout = 50 * time.Millisecond
+	server.Start()
+	defer server.Close()
+
+	res, err := server.Client().Post(server.URL+"/console/api/alerts/"+strings.Repeat("a", 64)+"/messages", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != http.StatusOK || string(body) != response {
+		t.Fatalf("unexpected response: %d %s (%v)", res.StatusCode, body, err)
+	}
 }

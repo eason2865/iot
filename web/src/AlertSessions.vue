@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import RecordButton from "./RecordButton.vue";
-import { MessageSquare } from "@lucide/vue";
+import { ArrowUp, Bot, ChevronRight, FileText, MessageSquare, X } from "@lucide/vue";
 import { computed, nextTick, ref } from "vue";
 
 export type AlertRecord = {
@@ -33,41 +33,80 @@ const selected = ref<AlertRecord>();
 const turns = ref<Message[]>([]);
 const question = ref("");
 const error = ref("");
-const sending = ref(false);
+const pending = ref("");
 const transcript = ref<HTMLElement>();
 let generation = 0;
-async function open(item: AlertRecord) {
+
+// The alert API returns the stored report as text, including older free-form reports.
+const report = computed(() => {
+  const text = (selected.value?.report ?? "").replace(/\r\n/g, "\n").trim();
+  const marker = "\n模型建议（待核实）：";
+  const split = text.indexOf(marker);
+  const evidence = (split < 0 ? text : text.slice(0, split)).trim();
+  const advice = split < 0 ? "" : text.slice(split + marker.length).trim();
+  const lines = evidence.split("\n").map(line => line.trim()).filter(Boolean);
+  const window = lines.find(line => line.startsWith("窗口："))?.slice(3).trim();
+  const observation = lines.find(line => line.startsWith("演练记录："));
+  const measures = lines.filter(line => /^(Prometheus\s*·|Tempo：)/.test(line));
+  const summary = observation?.split("。")[0] || measures.join("；") || lines[0];
+  return { evidence, advice, window, summary };
+});
+const prompts = computed(() => [
+  selected.value?.title.includes("死信") ? "怎么定位这条原始消息？" : "哪些证据可以解释这条告警？",
+  "下一步应该核查什么？",
+]);
+
+function reset() {
   generation++;
-  selected.value = item;
   turns.value = [];
   question.value = "";
   error.value = "";
-  sending.value = false;
+  pending.value = "";
+}
+async function open(item: AlertRecord) {
+  reset();
+  selected.value = item;
   await nextTick();
   dialog.value?.showModal();
 }
-async function ask() {
-  if (!selected.value || sending.value || !question.value.trim()) return;
+function closeSession() {
+  reset();
+  selected.value = undefined;
+}
+async function scrollToLatest() {
+  await nextTick();
+  if (transcript.value) transcript.value.scrollTop = transcript.value.scrollHeight;
+}
+async function ask(text = question.value) {
+  const item = selected.value;
+  const content = text.trim();
+  if (!item?.report || pending.value || !content) return;
   const version = generation;
-  const message: Message = { role: "user", content: question.value.trim() };
-  sending.value = true;
+  const message: Message = { role: "user", content };
+  const messages = [...turns.value.slice(-8), message];
+  pending.value = content;
+  question.value = "";
   error.value = "";
+  void scrollToLatest();
   try {
-    const result = await props.answer(selected.value.id, [
-      ...turns.value.slice(-8),
-      message,
-    ]);
+    const result = await props.answer(item.id, messages);
     if (generation !== version) return;
     turns.value.push(message, { role: "assistant", content: result.answer });
-    question.value = "";
-    await nextTick();
-    transcript.value?.lastElementChild?.scrollIntoView({ block: "nearest" });
   } catch (e) {
-    if (version === generation)
-      error.value = e instanceof Error ? e.message : "追问失败";
+    if (version !== generation) return;
+    error.value = e instanceof Error ? e.message : "追问失败，请重试";
+    question.value = content;
   } finally {
-    if (version === generation) sending.value = false;
+    if (version === generation) {
+      pending.value = "";
+      await scrollToLatest();
+    }
   }
+}
+function onEnter(event: KeyboardEvent) {
+  if (event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  void ask();
 }
 </script>
 
@@ -116,101 +155,108 @@ async function ask() {
       {{ alerts.length ? "没有匹配的告警" : "暂无平台告警" }}
     </p>
   </section>
-  <dialog
-    ref="dialog"
-    aria-labelledby="alert-title"
-    @close="
-      generation++;
-      selected = undefined;
-    "
-  >
+  <dialog ref="dialog" class="chat-drawer" aria-labelledby="alert-title" @close="closeSession">
     <template v-if="selected">
-      <div class="heading">
-        <h2 id="alert-title">{{ selected.title }}</h2>
-        <button @click="dialog?.close()">关闭</button>
-      </div>
-      <p>
-        {{ selected.service
-        }}<span v-if="selected.stage"> / {{ selected.stage }}</span>
-      </p>
-      <pre>{{
-        selected.report.split("\n模型建议（待核实）：")[0] ||
-        "正在取证，请稍后刷新告警列表。"
-      }}</pre>
-      <details v-if="selected.report.includes('\n模型建议（待核实）：')">
-        <summary>模型初步建议（待核实）</summary>
-        <p>{{ selected.report.split("\n模型建议（待核实）：")[1] }}</p>
-      </details>
-      <section ref="transcript" aria-live="polite">
-        <div v-for="(turn, index) in turns" :key="index">
-          <strong>{{ turn.role === "user" ? "你" : "运维助手" }}</strong>
-          <p>{{ turn.content }}</p>
+      <div class="chat-context">
+        <div class="context-heading">
+          <span class="event-state" :class="{ resolved: selected.status === 'resolved' }">
+            {{ selected.status === "resolved" ? "恢复" : "触发" }}
+          </span>
+          <h2 id="alert-title">{{ selected.title }}</h2>
+          <button type="button" class="icon-button" autofocus aria-label="关闭会话" @click="dialog?.close()"><X /></button>
         </div>
-      </section>
-      <form @submit.prevent="ask">
-        <label for="alert-question">就这条告警追问</label>
-        <textarea
-          id="alert-question"
-          v-model="question"
-          rows="2"
-          maxlength="600"
-          :disabled="sending || !selected.report"
-          required
-        ></textarea>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
-        <button
-          class="primary"
-          :disabled="sending || !question.trim() || !selected.report"
-        >
-          {{ sending ? "正在分析…" : "发送" }}
-        </button>
+        <div class="scope">{{ selected.service }}<span v-if="selected.stage"> / {{ selected.stage }}</span></div>
+        <div class="context-time">
+          {{ report.window ? "取证窗口" : "事件时间" }} · {{ report.window || new Date(selected.at).toLocaleString("zh-CN", { hour12: false }) }}
+        </div>
+      </div>
+
+      <div ref="transcript" class="chat-history">
+        <article class="initial-report">
+          <h3><FileText aria-hidden="true" />告警摘要</h3>
+          <p>{{ report.summary || "正在取证，稍后刷新告警列表可查看报告。" }}</p>
+          <details v-if="report.evidence">
+            <summary>查看证据</summary><pre>{{ report.evidence }}</pre>
+          </details>
+          <details v-if="report.advice">
+            <summary>模型建议（待核实）</summary><p>{{ report.advice }}</p>
+          </details>
+        </article>
+        <div class="conversation" role="log" aria-label="告警问答">
+          <div v-for="(turn, index) in turns" :key="index" class="turn" :class="turn.role">
+            <div class="speaker"><Bot v-if="turn.role === 'assistant'" aria-hidden="true" />{{ turn.role === "user" ? "你" : "运维助手 · 待核实" }}</div>
+            <p>{{ turn.content }}</p>
+          </div>
+          <template v-if="pending">
+            <div class="turn user"><div class="speaker">你</div><p>{{ pending }}</p></div>
+            <div class="speaker"><Bot aria-hidden="true" />运维助手正在分析…</div>
+          </template>
+        </div>
+      </div>
+
+      <form class="chat-compose" @submit.prevent="ask()">
+        <div v-if="report.evidence && !turns.length && !pending && !question" class="suggestions">
+          <button v-for="prompt in prompts" :key="prompt" type="button" @click="ask(prompt)">
+            {{ prompt }}<ChevronRight aria-hidden="true" />
+          </button>
+        </div>
+        <p v-if="error" role="alert" class="error">{{ error }}</p>
+        <div class="composer">
+          <textarea v-model="question" aria-label="就这条告警追问" placeholder="就这条告警追问…"
+            rows="2" maxlength="600" :readonly="!!pending" :disabled="!report.evidence"
+            @keydown.enter="onEnter"></textarea>
+          <button class="primary" aria-label="发送" :disabled="!!pending || !question.trim() || !report.evidence"><ArrowUp aria-hidden="true" /></button>
+        </div>
       </form>
     </template>
   </dialog>
 </template>
 
 <style scoped>
-dialog {
-  width: min(680px, 94vw);
-  max-height: 86dvh;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 24px;
-  color: inherit;
-  background: var(--panel);
+.chat-drawer {
+  position: fixed; inset: 0 0 0 auto; margin: 0; padding: 0;
+  width: min(600px, 92vw); max-width: 100%; height: 100dvh; max-height: 100dvh;
+  border: 0; border-left: 1px solid var(--line); border-radius: 14px 0 0 14px;
+  color: var(--ink); background: var(--canvas); box-shadow: -16px 0 60px #02081066;
+  overflow: hidden;
 }
-dialog::backdrop {
-  background: var(--veil);
-}
-dialog .heading {
-  margin: 0;
-}
-dialog h2 {
-  margin: 0;
-}
-dialog pre,
-dialog p {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-dialog pre {
-  font: inherit;
-  padding: 14px;
-  background: var(--raised);
-  border-radius: 6px;
-}
-dialog form,
-dialog section:not(:empty) {
-  margin-top: 18px;
-  border-top: 1px solid var(--border);
-  padding-top: 14px;
-}
-dialog textarea {
-  display: block;
-  width: 100%;
-  margin: 6px 0 10px;
-}
-dialog summary {
-  cursor: pointer;
+.chat-drawer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.chat-drawer::backdrop { background: #03081075; }
+.chat-context, .chat-compose { background: var(--panel); padding: 16px 20px; }
+.chat-context { border-bottom: 1px solid var(--border); }
+.context-heading, .speaker, .initial-report h3, .suggestions { display: flex; align-items: center; gap: 8px; }
+.context-heading h2 { font-size: 18px; min-width: 0; }
+.context-heading button { flex: none; margin-left: auto; }
+.event-state { flex: none; font-size: 12px; padding: 2px 8px; border-radius: 5px; color: var(--amber); background: #483622; }
+.event-state.resolved { color: var(--success); background: var(--accent-wash); }
+.scope { margin-top: 7px; font-family: ui-monospace, monospace; color: var(--soft); overflow-wrap: anywhere; }
+.context-time, .speaker { font-size: 12px; color: var(--muted); }
+.chat-history { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 20px; }
+.initial-report { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+.initial-report h3 { margin: 0; font-size: 14px; }
+.initial-report h3 svg, .speaker svg { width: 16px; height: 16px; color: var(--accent); }
+.chat-history p, .chat-history pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.initial-report p { margin: 8px 0; }
+.initial-report details { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px; }
+.initial-report summary { cursor: pointer; color: var(--soft); font-size: 13px; }
+.initial-report pre { margin-bottom: 0; font-size: 12px; }
+.conversation { display: grid; gap: 16px; }
+.conversation:not(:empty) { margin-top: 18px; }
+.turn { max-width: 94%; min-width: 0; justify-self: start; }
+.turn p { margin: 4px 0 0; padding: 9px 13px; border-radius: 3px 12px 12px; background: var(--raised); }
+.turn.user { justify-self: end; }
+.user .speaker { justify-content: end; }
+.user p { background: var(--accent-wash); border-radius: 12px 3px 12px 12px; }
+.chat-compose { border-top: 1px solid var(--border); padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+.suggestions { flex-wrap: wrap; margin-bottom: 9px; }
+.suggestions button { display: inline-flex; align-items: center; gap: 2px; padding: 4px 8px; color: var(--soft); font-size: 12px; }
+.suggestions svg { width: 12px; height: 12px; }
+.composer { display: flex; gap: 8px; align-items: flex-end; background: var(--canvas); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+.composer:focus-within { border-color: var(--accent); }
+.composer textarea { flex: 1; min-width: 0; resize: none; background: transparent; border: 0; outline: 0; padding: 3px; }
+.composer button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; }
+@media (max-width: 600px) {
+  .chat-drawer { width: 100%; border: 0; border-radius: 0; }
+  .chat-context, .chat-compose, .chat-history { padding-inline: 14px; }
 }
 </style>

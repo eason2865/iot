@@ -135,7 +135,17 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 	if db != nil {
 		alertHandler = g.audited("alert.question", alertHandler)
 	}
-	g.mux.HandleFunc("POST /console/api/alerts/{id}/messages", alertHandler)
+	g.mux.HandleFunc("POST /console/api/alerts/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
+		if current(r).PlatformAlerts {
+			// Set the socket deadline before the audit handler buffers the reply.
+			deadline := time.Now().Add(g.client.Timeout + 5*time.Second)
+			if err := http.NewResponseController(w).SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				http.Error(w, "无法建立告警会话", http.StatusInternalServerError)
+				return
+			}
+		}
+		alertHandler(w, r)
+	})
 	for _, route := range []string{"GET /overview", "POST /devices", "GET /devices", "GET /devices/{device}", "GET /devices/{device}/status", "GET /devices/{device}/telemetry", "GET /devices/{device}/commands", "POST /devices/{device}/commands", "GET /commands", "GET /commands/{command}", "POST /commands/{command}/diagnoses"} {
 		method, suffix, _ := strings.Cut(route, " ")
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.resource(w, r, suffix) })

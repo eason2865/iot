@@ -65,7 +65,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.12 .
+docker build -t iot-app:3.13 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 
@@ -75,7 +75,7 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 
 ## 平台告警会话
 
-获授权的人员登录后可从左侧「告警会话」查看最近 50 条平台告警事件。点击告警标题打开会话，查看事件时间、服务、取证报告并继续追问。多轮追问使用当前弹窗中最近四轮上下文，关闭后清空。模型不可用时仍可查看已有报告。
+获授权的人员登录后可从左侧「告警会话」查看最近 50 条平台告警事件。点击告警标题打开该事件的会话面板。顶部保留事件上下文，首条摘要可展开原始证据与待核实的模型建议。追问携带本次会话最近四轮问答，关闭后清空。模型不可用时仍可查看已有报告。
 
 告警来自 Grafana 的服务级规则，覆盖整个平台。静态账号模式下，在 `CONSOLE_CONFIG.users.<账号>` 设置 `"platformAlerts": true`。启用持久化人员目录后，由人员管理员在「人员与角色」授予「平台值班员」。租户的 `diagnose` 权限仅用于命令诊断。
 

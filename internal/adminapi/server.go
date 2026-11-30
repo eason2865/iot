@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/zeromicro/go-zero/rest/httpx"
+	"iot/internal/console"
 	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
@@ -57,11 +60,6 @@ func Run() error {
 	platform.StartTracing("management-api")
 	defer platform.StopTracing()
 	metrics := platform.NewMetrics()
-	httpServer := newManagementHTTPServer()
-	httpServer.Use(rest.ToMiddleware(limitRequestBodyMiddleware))
-	httpServer.Use(rest.ToMiddleware(platform.RequestIDHTTPMiddleware))
-	httpServer.Use(rest.ToMiddleware(platform.SafeHTTPLoggingMiddleware))
-	httpServer.Use(rest.ToMiddleware(metrics.HTTPMiddleware()))
 	// MANAGEMENT_API_TOKEN is the global service token. MANAGEMENT_API_TOKENS
 	// optionally adds tenant-bound tokens as a JSON map {"token":"tenantId"};
 	// such a token may only touch requests naming its own tenant.
@@ -79,6 +77,18 @@ func Run() error {
 			return fmt.Errorf("command-read credentials must be distinct from management tokens")
 		}
 	}
+	if os.Getenv("CONSOLE_CONFIG") != "" && tenantTokens[globalToken] != "" {
+		return fmt.Errorf("console tenant tokens must be distinct from the global management token")
+	}
+	routes, err := console.Wrap(router.NewRouter(), os.Getenv("CONSOLE_CONFIG"), runtimeconfig.EnvOrDefault("CONSOLE_AGENT_URL", "http://ops-agent:8084"), tenantTokens)
+	if err != nil {
+		return err
+	}
+	httpServer := managementServer(routes)
+	httpServer.Use(rest.ToMiddleware(limitRequestBodyMiddleware))
+	httpServer.Use(rest.ToMiddleware(platform.RequestIDHTTPMiddleware))
+	httpServer.Use(rest.ToMiddleware(platform.SafeHTTPLoggingMiddleware))
+	httpServer.Use(rest.ToMiddleware(metrics.HTTPMiddleware()))
 	httpServer.Use(rest.ToMiddleware(platform.BearerTokenMiddlewareWithTenants(globalToken, tenantTokens, commandReads)))
 	defer httpServer.Stop()
 
@@ -94,10 +104,13 @@ func Run() error {
 }
 
 func newManagementHTTPServer() *rest.Server {
+	return managementServer(router.NewRouter())
+}
+
+func managementServer(routes httpx.Router) *rest.Server {
 	// The framework installs its raw-URL trace handler on 404 independently of
 	// Middlewares.Trace. Supply a router with a safe fallback as well as the
 	// normal middleware, so unknown paths cannot leak through that second path.
-	routes := router.NewRouter()
 	routes.SetNotFoundHandler(platform.SafeHTTPTracingMiddleware("management-api")(http.NotFoundHandler()))
 	server := rest.MustNewServer(managementHTTPConf(), rest.WithRouter(routes))
 	server.Use(rest.ToMiddleware(platform.SafeHTTPTracingMiddleware("management-api")))

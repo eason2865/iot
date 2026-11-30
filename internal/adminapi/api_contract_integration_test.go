@@ -23,6 +23,10 @@ import (
 
 // Exercise the production router/middleware -> real gRPC -> isolated PostgreSQL.
 func contractIntegrationServer(t *testing.T) (http.Handler, *sql.DB, string) {
+	return contractServerWithGateway(t, newManagementHTTPServer())
+}
+
+func contractServerWithGateway(t *testing.T, server *rest.Server) (http.Handler, *sql.DB, string) {
 	t.Helper()
 	dsn := os.Getenv("IOT_POSTGRES_TEST_DSN")
 	if dsn == "" {
@@ -63,7 +67,6 @@ func contractIntegrationServer(t *testing.T) (http.Handler, *sql.DB, string) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	api := &Server{rpc: corev1.NewCoreServiceClient(conn)}
-	server := newManagementHTTPServer()
 	server.Use(rest.ToMiddleware(limitRequestBodyMiddleware))
 	server.Use(rest.ToMiddleware(platform.BearerTokenMiddlewareWithTenants("admin", map[string]string{"tenant-t": "t"}, nil)))
 	server.AddRoutes(api.routes())

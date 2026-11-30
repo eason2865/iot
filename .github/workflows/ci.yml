@@ -86,6 +86,12 @@ jobs:
           helm template iot charts/iot > /dev/null
           helm template iot charts/iot -f charts/iot/values-production.yaml > /dev/null
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install frontend build tool
+        run: npm install --global pnpm@11.25.0
+
       - name: Build binaries
         run: make build
 

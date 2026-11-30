@@ -1,4 +1,4 @@
-.PHONY: all test fmt fmt-check build clean helm-local proto
+.PHONY: web-build all test fmt fmt-check build clean helm-local proto
 
 BINS := ops-agent management-api iot-core demo telemetry-ingestor device-worker dlq-replay migrate
 GOOS ?= linux
@@ -16,12 +16,15 @@ test:
 	go test ./...
 
 fmt:
-	gofmt -w $$(find . -path ./.git -prune -o -path ./outputs -prune -o -name '*.go' -print)
+	gofmt -w $$(find . -path ./.git -prune -o -path ./outputs -prune -o -name node_modules -prune -o -name '*.go' -print)
 
 fmt-check:
-	@test -z "$$(gofmt -l $$(find . -path ./.git -prune -o -path ./outputs -prune -o -name '*.go' -print))"
+	@test -z "$$(gofmt -l $$(find . -path ./.git -prune -o -path ./outputs -prune -o -name node_modules -prune -o -name '*.go' -print))"
 
-build:
+web-build:
+	cd web && pnpm install --frozen-lockfile && pnpm run build
+
+build: web-build
 	@mkdir -p bin
 	@set -e; for bin in $(BINS); do \
 		echo "building $$bin"; \

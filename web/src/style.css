@@ -1013,7 +1013,3 @@ nav a {
 .tenant-grant .checks {
   margin-left: 22px;
 }
-.grid details summary {
-  color: var(--accent);
-  cursor: pointer;
-}

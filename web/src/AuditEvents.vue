@@ -2,11 +2,10 @@
 import { onMounted, ref } from "vue";
 import {
   actions,
-  roles,
-  permissions,
   type Access,
   type Request,
 } from "./access";
+import AccessChangePopover from "./AccessChangePopover.vue";
 const props = defineProps<{ api: Request }>();
 type Event = {
   id: number;
@@ -116,26 +115,7 @@ onMounted(() => load());
           <td>{{ e.actor }}</td>
           <td>
             {{ actions[e.action] || e.action }}
-            <details v-if="e.changes">
-              <summary>授权变化</summary>
-              <div
-                v-for="(a, label) in {
-                  变更前: e.changes.before,
-                  变更后: e.changes.after,
-                }"
-                :key="label"
-              >
-                <strong>{{ label }}</strong
-                ><template v-if="a"
-                  ><p>{{ a.disabled ? "停用" : "启用" }} · {{ roles(a) }}</p>
-                  <p v-for="(g, t) in a.tenants" :key="t">
-                    {{ t }} · {{ permissions(g) }}
-                  </p></template
-                >
-                <p v-else>账号尚未开通</p>
-              </div>
-              <p v-if="e.changes.keyChanged">已设置新的个人访问密钥</p>
-            </details>
+            <AccessChangePopover v-if="e.changes" :changes="e.changes" />
           </td>
           <td>{{ e.tenant || "—" }}</td>
           <td>

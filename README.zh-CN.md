@@ -1,11 +1,11 @@
-# IoT Platform 3.8
+# IoT Platform 3.9
 
 [English](README.md) | 简体中文
 
 设备运维控制台由 management-api 在 `/console/` 提供，提供租户数据看板、设备注册与遥测查询、命令筛选、回执及 AI 诊断。平台监控展示四项服务的 Prometheus 抓取状态。平台值班人员可从侧栏「告警会话」查看取证报告并追问。启用人员目录后可在页面开通账号、调整授权并查询操作审计。构建需要 Node 24 和 pnpm 11.25。[人员账号与部署](docs/console.md)
 
 <p align="center">
-  <img src="docs/images/architecture.zh-CN.svg" alt="IoT 3.8 系统架构与独立运维服务" />
+  <img src="docs/images/architecture.zh-CN.svg" alt="IoT 3.9 系统架构与独立运维服务" />
 </p>
 
 <p align="center">
@@ -401,7 +401,7 @@ scripts/helm-deploy-local.sh
 
 该脚本会强制 apps-only 部署，默认安装 `management-api`、`iot-core`、`telemetry-ingestor`、`device-worker` 以及它们共享的配置，不会安装 PostgreSQL、Kafka、EMQX、TDengine、Prometheus、Grafana 或 demo。运行前需要按上一步先创建本地 EMQX。
 其中 `iot-core` 是 `management-api` 的 gRPC 核心依赖，脚本会等待四个服务全部就绪。
-在 Docker Desktop Kubernetes 环境中，脚本会用镜像 ID 生成临时不可变 `iot-app:local-<image-id>` 标签，导入 `desktop-control-plane` 的 containerd 后再传给 Helm，避免固定 tag 重建后被 k8s `IfNotPresent` 复用旧镜像；导入完成即删除本机临时标签。本地镜像只需保留 `iot-app:3.8`。
+在 Docker Desktop Kubernetes 环境中，脚本会用镜像 ID 生成临时不可变 `iot-app:local-<image-id>` 标签，导入 `desktop-control-plane` 的 containerd 后再传给 Helm，避免固定 tag 重建后被 k8s `IfNotPresent` 复用旧镜像；导入完成即删除本机临时标签。本地镜像只需保留 `iot-app:3.9`。
 
 Helm Chart 定义四个业务服务和可选的 ops-agent。PostgreSQL、Kafka 与 TDengine 通过 Docker Desktop 网关 IP 连接，EMQX 则通过 Kubernetes Service DNS 连接。Docker 容器内访问宿主机端口时仍使用 `host.docker.internal`，例如 Prometheus 通过 `https://host.docker.internal:6443` 访问 Kubernetes apiserver 进行逐 Pod 指标抓取。
 

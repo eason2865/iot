@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TenantSwitcher from "./TenantSwitcher.vue";
 import RecordButton from "./RecordButton.vue";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 
@@ -500,14 +501,11 @@ async function send() {
         </button>
       </div>
       <div class="aside-body">
-        <label class="tenant"
-          >当前租户<select
-            :value="tenant"
-            @change="go(($event.target as HTMLSelectElement).value, 'overview')"
-          >
-            <option v-for="(_, t) in session.tenants" :key="t">{{ t }}</option>
-          </select></label
-        >
+        <TenantSwitcher
+          :current="tenant"
+          :tenants="Object.keys(session.tenants)"
+          @select="go($event, 'overview')"
+        />
         <nav aria-label="主导航">
           <template
             v-for="group in ['工作空间', '平台运维', '访问管理']"

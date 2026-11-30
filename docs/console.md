@@ -15,6 +15,8 @@
 | 人员与角色 | 开通、停用、轮换访问密钥、分配平台角色和租户权限 | 人员管理员 `manageUsers` |
 | 租户与权限 | 查看本人获授权的租户和操作权限，切换工作台 | 当前账号 |
 
+侧栏「当前租户」支持按租户 ID 的任意连续片段搜索，忽略大小写。可点选匹配项，或用方向键选中后按 Enter 进入对应工作台。搜索范围为当前账号已获授权的租户。
+
 首页遥测支持 6、12、24 小时视图。租户汇总采用同一个数据库快照。服务监控读取 Prometheus 的即时查询，未发现目标显示「暂无样本」。已有数据库升级时运行项目迁移，以安装租户遥测接收时间索引。
 
 ## 初始账号与服务凭据
@@ -59,7 +61,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.8 .
+docker build -t iot-app:3.9 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 

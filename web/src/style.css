@@ -179,16 +179,6 @@ aside {
   color: #566681;
   font-size: 12px;
 }
-.tenant select {
-  display: block;
-  width: 100%;
-  margin-top: 6px;
-  background: #ffffff;
-  color: #243853;
-  border-color: #cdd7e6;
-  color-scheme: light;
-  font-weight: 550;
-}
 nav {
   display: grid;
   gap: 20px;

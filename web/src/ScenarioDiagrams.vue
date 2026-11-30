@@ -2,9 +2,9 @@
 import {
   Activity, ArrowRight, BellRing, Cable, ChartNoAxesCombined, CheckCheck,
   Cpu, Database, Expand, FileChartColumn, GitBranch, Layers3, Network,
-  PanelsTopLeft, Pause, Play, Radio, Router, Send, Server, Workflow, X,
+  PanelsTopLeft, Radio, Router, Send, Server, Workflow, X,
 } from "@lucide/vue";
-import { computed, onMounted, onUnmounted, ref, useId } from "vue";
+import { computed, ref, useId } from "vue";
 
 type Lane = { title: string; steps: [name: keyof typeof nodes, detail: string][] };
 const diagrams = {
@@ -65,13 +65,10 @@ const lanes = computed(() => diagrams[active.value]);
 const dialog = ref<HTMLDialogElement>();
 const titleId = useId();
 const opened = ref(false);
-const playing = ref(false);
 const cursor = ref({ lane: 0, step: 0 });
-const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 function openDiagram() {
   cursor.value = { lane: 0, step: 0 };
-  playing.value = !motion.matches;
   opened.value = true;
   dialog.value?.showModal();
 }
@@ -83,15 +80,10 @@ function selectScenario(name: Scenario) {
 function nextHop() {
   if (!opened.value) return;
   const { lane, step } = cursor.value;
-  cursor.value = step + 1 < lanes.value[lane].steps.length
+  cursor.value = step + 1 < lanes.value[lane].steps.length - 1
     ? { lane, step: step + 1 }
     : { lane: (lane + 1) % lanes.value.length, step: 0 };
 }
-function syncMotion(event: MediaQueryListEvent) {
-  if (event.matches) playing.value = false;
-}
-onMounted(() => motion.addEventListener("change", syncMotion));
-onUnmounted(() => motion.removeEventListener("change", syncMotion));
 </script>
 
 <template>
@@ -104,9 +96,6 @@ onUnmounted(() => motion.removeEventListener("change", syncMotion));
     <div class="scenario-heading">
       <span class="diagram-symbol" aria-hidden="true"><Workflow /></span>
       <h2 :id="titleId">场景链路图</h2>
-      <button type="button" class="playback" :aria-label="playing ? '暂停流转演示' : '播放流转演示'" @click="playing = !playing">
-        <component :is="playing ? Pause : Play" aria-hidden="true" />{{ playing ? "暂停演示" : "播放演示" }}
-      </button>
       <button type="button" class="icon-button" aria-label="关闭链路图" @click="dialog?.close()"><X /></button>
     </div>
     <div class="diagram-body">
@@ -116,19 +105,20 @@ onUnmounted(() => motion.removeEventListener("change", syncMotion));
           <component :is="scenarioIcons[name]" aria-hidden="true" />{{ name }}
         </button>
       </div>
-      <figure :key="active" :class="{ paused: !playing }" :aria-label="active + '架构示意'">
+      <figure :key="active" :aria-label="active + '架构示意'">
         <div v-for="(lane, laneIndex) in lanes" :key="lane.title" class="flow-lane">
           <h3><component :is="laneIcons[lane.title]" aria-hidden="true" />{{ lane.title }}</h3>
           <ol>
-            <li v-for="([name, detail], index) in lane.steps" :key="name"
-              :class="{ current: opened && cursor.lane === laneIndex && cursor.step === index }">
+            <li v-for="([name, detail], index) in lane.steps" :key="name">
               <div class="flow-node" :data-kind="nodes[name][1]">
                 <span class="node-symbol"><component :is="nodes[name][0]" aria-hidden="true" /></span>
                 <strong>{{ name }}</strong><small>{{ detail }}</small>
-                <span v-if="opened && cursor.lane === laneIndex && cursor.step === index" class="hop-progress"
-                  aria-hidden="true" @animationend.self="nextHop" />
               </div>
-              <span v-if="index < lane.steps.length - 1" class="wire" aria-hidden="true"><ArrowRight /></span>
+              <span v-if="index < lane.steps.length - 1" class="wire" aria-hidden="true">
+                <ArrowRight />
+                <span v-if="opened && cursor.lane === laneIndex && cursor.step === index"
+                  class="packet" @animationend.self="nextHop" />
+              </span>
             </li>
           </ol>
         </div>
@@ -164,12 +154,7 @@ onUnmounted(() => motion.removeEventListener("change", syncMotion));
   border-radius: 11px; background: #183b40; color: var(--accent);
 }
 .diagram-symbol svg { width: 22px; }
-.scenario-heading .playback {
-  margin-left: auto; display: inline-flex; align-items: center; gap: 5px;
-  font-size: 12px; border-color: var(--line); background: var(--panel); color: var(--soft);
-}
-.playback svg:first-child { width: 13px; height: 13px; margin: 0; }
-.scenario-heading .icon-button { width: 32px; height: 32px; color: var(--soft); }
+.scenario-heading .icon-button { margin-left: auto; width: 32px; height: 32px; color: var(--soft); }
 .diagram-body { display: grid; grid-template-columns: 142px minmax(0, 1fr); }
 .scenario-switch { padding: 20px 9px; background: var(--nav); border-right: 1px solid var(--border); }
 .scenario-switch button {
@@ -214,26 +199,21 @@ onUnmounted(() => motion.removeEventListener("change", syncMotion));
 .flow-node small { margin-top: 3px; }
 .wire { position: absolute; top: 50%; left: 100%; width: 22px; height: 2px; color: #70b4b8; background: currentColor; }
 .wire svg { position: absolute; width: 12px; height: 12px; top: -5px; right: -1px; }
-.flow-lane .current .flow-node {
-  border-color: var(--tone);
-  box-shadow: inset 0 0 18px color-mix(in srgb, var(--tone) 9%, transparent), 0 0 12px color-mix(in srgb, var(--tone) 16%, transparent);
+.wire .packet {
+  position: absolute;
+  top: -1px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #c3fff8;
+  animation: route-packet 1.15s linear both;
 }
-.hop-progress {
-  position: absolute; left: 7px; right: 7px; bottom: 0; height: 2px;
-  background: var(--tone); transform-origin: left; animation: node-step 1.15s linear both;
+@media (prefers-reduced-motion: reduce) {
+  .wire .packet { display: none; animation: none; }
 }
-.current .wire::after {
-  content: ""; position: absolute; top: -2px; width: 6px; height: 6px; border-radius: 50%;
-  background: #c3fff8; box-shadow: 0 0 7px #76fce9;
-  animation: route-packet 1.15s ease-in-out both;
-}
-.paused .hop-progress, .paused .current .wire::after { animation-play-state: paused; }
-@keyframes node-step { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes route-packet {
-  0%, 20% { left: -3px; opacity: 0; }
-  27% { opacity: 1; }
-  95% { opacity: 1; }
-  100% { left: calc(100% - 3px); opacity: 0; }
+  from { left: 0; }
+  to { left: calc(100% - 4px); }
 }
 figcaption { margin-top: 15px; }
 @media (max-width: 800px) {
@@ -244,7 +224,6 @@ figcaption { margin-top: 15px; }
 @media (max-width: 600px) {
   .scenario-heading { padding: 12px 14px; gap: 8px; }
   .diagram-symbol { width: 30px; height: 30px; }
-  .scenario-heading .playback { padding-inline: 7px; }
   .scenario-switch button { flex: 1; padding: 8px 3px; gap: 4px; font-size: 12px; }
   .flow-lane ol { flex-direction: column; }
   .flow-lane li:not(:last-child) { margin: 0 0 15px; }

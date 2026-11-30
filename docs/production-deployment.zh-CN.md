@@ -105,7 +105,7 @@ worker 对合法 ACK 仅在 PostgreSQL 或 DLQ 保存成功后确认，双失败
 
 ## 运维 Agent 3.0
 
-构建当前版本（`make build && docker build -t iot-app:3.1 .`），生产环境将镜像推送到集群可用的仓库并设置 `images.app`。Agent 使用独立 ClusterIP 服务，端口 8084。四个业务服务可独立部署。
+构建当前版本（`make build && docker build -t iot-app:3.2 .`），生产环境将镜像推送到集群可用的仓库并设置 `images.app`。Agent 使用独立 ClusterIP 服务，端口 8084。四个业务服务可独立部署。
 
 1. 为每个租户分别生成运维令牌和命令只读令牌。在 management-api 使用的现有 Secret 中添加 `MANAGEMENT_COMMAND_READ_TOKENS`，值为 `{"<只读令牌>":"factory"}`，并滚动更新 management-api。本地脚本接受 `IOT_MANAGEMENT_COMMAND_READ_TOKENS`。只读凭据仅能 GET 该租户的一条命令。
 2. 在同一命名空间创建专用 Secret `iot-ops-agent`。键 `OPS_TENANTS` 的值为 `{"factory":{"operatorToken":"<运维令牌>","managementToken":"<只读令牌>"}}`。模型要求鉴权时增加键 `OPS_MODEL_KEY`。轮换 Secret 后滚动更新使用它的 Deployment。
@@ -135,7 +135,7 @@ tracing:
 
 1. 给告警队列准备独立 PostgreSQL 数据库。库所有者运行 `psql "$QUEUE_OWNER_DSN" -v ON_ERROR_STOP=1 -f deploy/ops-agent/alert-queue.sql`。给运行账号授予连接数据库、使用对应 schema 以及对 `ops_alert_jobs` 的 SELECT、INSERT、UPDATE、DELETE 权限。运行账号仅访问队列，不需要业务表权限。
 2. 在 Agent 专用 Secret（默认 `iot-ops-agent`）中增加 `OPS_ALERT_DSN`（运行账号 DSN）、`OPS_GRAFANA_TOKEN`（独立随机 Bearer 凭据）、`OPS_DINGTALK_URL`（包含机器人 access_token 的完整 URL）。加签机器人另外设置 `OPS_DINGTALK_SECRET`。若启用关键词校验，放行「IoT 告警补充分析」。通过 Secret 管理工具写入这些值；轮换后滚动更新 Agent。
-3. 设置 `opsAgent.enabled=true`、`opsAgent.alerts.enabled=true` 和 Pod 可访问的 `opsAgent.prometheusURL`。沿用可选的 `opsAgent.tempoURL`、`modelURL`、`model` 和模型凭据。仅启用告警时可省略 `OPS_TENANTS`。使用原有 Helm 环境参数升级到 3.1。
+3. 设置 `opsAgent.enabled=true`、`opsAgent.alerts.enabled=true` 和 Pod 可访问的 `opsAgent.prometheusURL`。沿用可选的 `opsAgent.tempoURL`、`modelURL`、`model` 和模型凭据。仅启用告警时可省略 `OPS_TENANTS`。使用原有 Helm 环境参数升级到 3.2。
 4. 在 Grafana 的「告警 → 联系人 → 钉钉」中**添加** Webhook 集成，保留原来的机器人集成。使用默认 Grafana JSON、POST、Bearer，凭据填 `OPS_GRAFANA_TOKEN`，启用恢复通知。集群内地址为 `http://ops-agent.iot.svc:8084/api/v1/webhooks/grafana`。本地 Compose 的 Grafana 可先启动 `docker compose -f monitoring/docker-compose.yml --profile ops-alerts up -d k8s-forward-ops-agent`，地址见[联系人样例](../monitoring/grafana/notifications/ops-agent-contact.json)。样例省略凭据；API 配置时在内存中补入 `settings.authorization_credentials`。跨信任边界使用 HTTPS 或服务网格。保留 Max Alerts 为 0，按告警规则分组，每组最多 128 个实例。
 5. 用仓库的 healthz QPS 规则做联调。提高测试请求速率后，先检查原始通知，再检查包含服务、UTC 时间窗和证据的补充通知。Grafana 的通用 TestAlert 不属于这四条规则，会返回 204。恢复通知按恢复时刻重新取证。
 

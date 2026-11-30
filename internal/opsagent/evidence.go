@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"iot/internal/contracts"
 )
 
 type metricsEvidence struct {
@@ -84,12 +87,50 @@ func (s *Server) trace(ctx context.Context, cmd command) traceEvidence {
 	out.State = "unavailable"
 	end := cmd.Updated.Add(time.Minute)
 	start := cmd.Created.Add(-time.Minute)
-	truncated := false
+	partial := false
 	if earliest := end.Add(-24 * time.Hour); start.Before(earliest) {
 		start = earliest
-		truncated = true
+		partial = true
 	}
-	q := url.Values{"q": {`{ span.iot.command.id = ` + strconv.Quote(cmd.ID) + ` } | select(name, status)`}, "start": {strconv.FormatInt(start.Unix(), 10)}, "end": {strconv.FormatInt(end.Unix(), 10)}, "limit": {"8"}, "spss": {"64"}}
+	// Both searches share the evidence deadline so the fallback cannot double latency.
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	window := url.Values{"start": {strconv.FormatInt(start.Unix(), 10)}, "end": {strconv.FormatInt(end.Unix(), 10)}, "limit": {"8"}, "spss": {"64"}}
+	stages, capped, err := s.searchCommandStages(ctx, window, cmd.ID, "")
+	if err != nil {
+		return out
+	}
+	partial = partial || capped
+	if cmd.Status == contracts.CommandStatusTimeout && !slices.ContainsFunc(stages, func(v stage) bool { return v.Name == "command.timeout" }) {
+		// A trace split across Tempo blocks can return earlier spans alone in a broad search.
+		terminal, incomplete, err := s.searchCommandStages(ctx, window, cmd.ID, "command.timeout")
+		if err != nil && len(stages) == 0 {
+			return out
+		}
+		// If only one search has evidence, the visible lifecycle is incomplete.
+		foundEarlier, foundTerminal := len(stages) > 0, len(terminal) > 0
+		partial = partial || incomplete || foundEarlier != foundTerminal
+		stages = append(stages, terminal...)
+	}
+	out.Stages = stages
+	sort.SliceStable(out.Stages, func(i, j int) bool { return out.Stages[i].Start.Before(out.Stages[j].Start) })
+	switch {
+	case partial:
+		out.State = "partial"
+	case len(out.Stages) > 0:
+		out.State = "ok"
+	default:
+		out.State = "no_data"
+	}
+	return out
+}
+
+func (s *Server) searchCommandStages(ctx context.Context, q url.Values, commandIDFilter, nameFilter string) ([]stage, bool, error) {
+	selector := "span.iot.command.id = " + strconv.Quote(commandIDFilter)
+	if nameFilter != "" {
+		selector += " && name = " + strconv.Quote(nameFilter)
+	}
+	q.Set("q", "{ "+selector+" } | select(name, status)")
 	var result struct {
 		Traces []struct {
 			SpanSets []struct {
@@ -100,8 +141,10 @@ func (s *Server) trace(ctx context.Context, cmd command) traceEvidence {
 	}
 	_, err := s.fetch(ctx, http.MethodGet, s.tempo, "/api/search?"+q.Encode(), "", nil, &result, 4*time.Second)
 	if err != nil {
-		return out
+		return nil, false, err
 	}
+	var stages []stage
+	truncated := false
 	if len(result.Traces) >= 8 {
 		truncated = true
 	}
@@ -125,7 +168,7 @@ func (s *Server) trace(ctx context.Context, cmd command) traceEvidence {
 						}
 					}
 				}
-				if !knownStages[name] || commandID != cmd.ID {
+				if !knownStages[name] || commandID != commandIDFilter || (nameFilter != "" && name != nameFilter) {
 					continue
 				}
 				ns, e1 := strconv.ParseInt(v.StartTimeUnixNano, 10, 64)
@@ -134,20 +177,11 @@ func (s *Server) trace(ctx context.Context, cmd command) traceEvidence {
 					truncated = true
 					continue
 				}
-				out.Stages = append(out.Stages, stage{name, time.Unix(0, ns).UTC(), float64(elapsed) / float64(time.Millisecond), status})
+				stages = append(stages, stage{name, time.Unix(0, ns).UTC(), float64(elapsed) / float64(time.Millisecond), status})
 			}
 		}
 	}
-	sort.SliceStable(out.Stages, func(i, j int) bool { return out.Stages[i].Start.Before(out.Stages[j].Start) })
-	switch {
-	case truncated:
-		out.State = "partial"
-	case len(out.Stages) > 0:
-		out.State = "ok"
-	default:
-		out.State = "no_data"
-	}
-	return out
+	return stages, truncated, nil
 }
 
 func (s *Server) advice(ctx context.Context, question string, r report) (string, string) {

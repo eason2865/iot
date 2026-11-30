@@ -163,3 +163,57 @@ func TestConfigurationRejectsCredentialReuse(t *testing.T) {
 		t.Fatal("accepted shared credentials")
 	}
 }
+
+func TestTimeoutDiagnosisCollectsTerminalSpan(t *testing.T) {
+	const dispatch = `{"name":"command.dispatch","startTimeUnixNano":"1000000000","durationNanos":"100","attributes":[{"key":"iot.command.id","value":{"stringValue":"test-command"}}]}`
+	const timeout = `{"name":"command.timeout","startTimeUnixNano":"2000000000","durationNanos":"100","attributes":[{"key":"iot.command.id","value":{"stringValue":"test-command"}}]}`
+	for _, tc := range []struct {
+		name, primary, terminal, wantState, wantStages string
+		unavailable                                    bool
+	}{
+		{"matching", dispatch, timeout, "ok", "command.dispatch command.timeout", false},
+		{"not sampled", dispatch, "", "partial", "command.dispatch", false},
+		{"another command", dispatch, strings.Replace(timeout, "test-command", "other-command", 1), "partial", "command.dispatch", false},
+		{"wrong stage", dispatch, dispatch, "partial", "command.dispatch", false},
+		{"lookup failure", dispatch, "", "partial", "command.dispatch", true},
+		{"only terminal", "", timeout, "partial", "command.timeout", false},
+		{"no evidence and lookup failure", "", "", "unavailable", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var searches atomic.Int32
+			s := testAgent(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/tenants/mine/commands/test-command" {
+					io.WriteString(w, statusJSON)
+					return
+				}
+				q := r.URL.Query()
+				if r.URL.Path != "/api/search" || !strings.Contains(q.Get("q"), `span.iot.command.id = "test-command"`) || q.Get("start") == "" || q.Get("end") == "" {
+					t.Errorf("unexpected Tempo search %v", q)
+				}
+				searches.Add(1)
+				spans := tc.primary
+				if strings.Contains(q.Get("q"), `name = "command.timeout"`) {
+					if tc.unavailable {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					spans = tc.terminal
+				}
+				io.WriteString(w, `{"traces":[{"spanSets":[{"spans":[`+spans+`]}]}]}`)
+			})
+			s.tempo = s.management
+			w := diagnosis(s, diagnosticPath, "operator-token", "")
+			var got report
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			var names []string
+			for _, stage := range got.Trace.Stages {
+				names = append(names, stage.Name)
+			}
+			if w.Code != 200 || searches.Load() != 2 || got.Trace.State != tc.wantState || strings.Join(names, " ") != tc.wantStages {
+				t.Fatalf("HTTP %d, %d searches, trace %+v", w.Code, searches.Load(), got.Trace)
+			}
+		})
+	}
+}

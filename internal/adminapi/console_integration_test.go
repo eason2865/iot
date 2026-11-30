@@ -17,7 +17,7 @@ const consoleTestKey = "console-integration-personal-key-123456789"
 func consoleTestServer(t *testing.T, agent string) http.Handler {
 	t.Helper()
 	cfg := fmt.Sprintf(`{"sessionKey":"local-test-signing-key-12345678901234","users":{"operator":{"keyHash":"%x","tenants":{"t":{"write":true,"diagnose":true}}}},"tenants":{"t":{"management":"tenant-t","operator":"diagnosis-only"}}}`, sha256.Sum256([]byte(consoleTestKey)))
-	routes, err := console.Wrap(router.NewRouter(), cfg, agent, map[string]string{"tenant-t": "t"})
+	routes, err := console.Wrap(router.NewRouter(), cfg, agent, map[string]string{"tenant-t": "t"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

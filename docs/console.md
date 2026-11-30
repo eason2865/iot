@@ -11,11 +11,13 @@
 | 命令中心 | 按设备与状态筛选、查询回执、追踪和诊断 | 当前租户，诊断需 `diagnose` |
 | 平台监控 | 四项服务的成功抓取目标数与已发现目标数，Grafana 深入分析入口 | `platformAlerts`；Grafana 独立鉴权 |
 | 告警会话 | 搜索告警、筛选触发或恢复事件、打开报告并追问 | `platformAlerts` |
+| 操作审计 | 按时间倒序查询操作人、租户、对象、结果和授权变化 | 跨租户审计员 `audit` |
+| 人员与角色 | 开通、停用、轮换访问密钥、分配平台角色和租户权限 | 人员管理员 `manageUsers` |
 | 租户与权限 | 查看本人获授权的租户和操作权限，切换工作台 | 当前账号 |
 
 首页遥测支持 6、12、24 小时视图。租户汇总采用同一个数据库快照。服务监控读取 Prometheus 的即时查询，未发现目标显示「暂无样本」。已有数据库升级时运行项目迁移，以安装租户遥测接收时间索引。
 
-## 配置人员访问
+## 初始账号与服务凭据
 
 此版本使用独立的人员账号和随机访问密钥。每人生成一个密钥，通过团队的凭据管理工具交给本人。在服务端只保存个人密钥的 SHA-256 十六进制摘要。所有网关副本使用同一份配置。以下命令生成一组材料，输出的个人密钥和签名密钥均需保密。
 
@@ -49,7 +51,7 @@ openssl rand -hex 32  # sessionKey
 - 在 management-api 的 `MANAGEMENT_API_TOKENS` 中登记 `{"<租户令牌>":"factory"}`。维护已有映射时合并新条目。控制台会在启动时检查令牌所属租户。
 - 用户被授予某租户即有查看权限。`write` 控制下发命令，`diagnose` 控制调用诊断。只读账号可将两项设为 false。仅启用设备查询时可省略 `operator`。`grafanaURL` 可省略；配置后侧栏提供链接，Grafana 自行鉴权。
 - 启用诊断时配置已有的 ops-agent 和 management-api 单命令读取凭据。网关默认访问 `http://ops-agent:8084`，也可通过 `CONSOLE_AGENT_URL` 指定。模型、Prometheus 或 Tempo 的可用性在诊断页分别显示。
-- 会话有效期八小时，通过 HttpOnly、SameSite=Strict Cookie 传递。对外发布时使用 HTTPS；本机环回地址可用 HTTP。修改 Secret 后滚动更新全部网关副本。移除账号、轮换个人密钥摘要或会话签名密钥，会使对应旧会话失效。下发操作在网关日志中记录人员、租户、设备、命令 ID 和 HTTP 状态。
+- 会话有效期八小时，通过 HttpOnly、SameSite=Strict Cookie 传递。对外发布时使用 HTTPS；本机环回地址可用 HTTP。修改 Secret 后滚动更新全部网关副本。移除账号、轮换个人密钥摘要或会话签名密钥，会使对应旧会话失效。静态模式的下发操作记录在网关日志中。启用持久化人员目录后，人员权限和密钥轮换由数据库管理。
 
 ## 构建和部署
 
@@ -57,7 +59,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.5 .
+docker build -t iot-app:3.6 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 
@@ -72,3 +74,13 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 告警来自 Grafana 的服务级规则，覆盖整个平台。仅给平台值班人员在 `CONSOLE_CONFIG.users.<账号>` 设置 `"platformAlerts": true`。租户的 `diagnose` 权限仅用于命令诊断。
 
 沿用 Grafana Webhook 和独立告警队列，启用 `opsAgent.alerts.enabled`。生成独立的至少 32 字节随机凭据，在 Agent Secret 的 `OPS_ALERT_CONSOLE_TOKEN` 和 `CONSOLE_CONFIG` 的顶层 `alertToken` 配置同一值。轮换后滚动更新两个服务。仅使用控制台接收报告时可以省略钉钉 URL 和签名密钥。追问使用 Agent 已配置的模型。
+
+## 启用持久化人员目录和操作审计
+
+1. 准备独立 PostgreSQL 库，使用库所有者执行 `psql "$OWNER_DSN" -v ON_ERROR_STOP=1 -f deploy/console/access.sql`。为网关创建运行账号，授予该库的 CONNECT、schema 的 USAGE、`console_accounts` 的 SELECT/INSERT/UPDATE、`console_audit` 的 SELECT/INSERT 和 UPDATE(finished_at,http_status,command_id,target,changes)，以及 `console_audit_id_seq` 的 USAGE 权限。
+2. 将运行账号 DSN 写入控制台 Secret 的 `CONSOLE_DB_DSN`。在 `CONSOLE_CONFIG.users` 中为指定的初始管理员显式设置 `"manageUsers":true`。查看审计需另授 `"audit":true`。启用 Helm 的 `console.managedAccess=true` 并沿用 `console.existingSecret`。单机部署设置同名环境变量。
+3. 首次启动时，网关在一个事务中导入配置账号并记录初始授权。多个副本共享该数据库。后续重启保留目录里的变更；已有目录允许从 Secret 移除初始 users。签名密钥和各租户服务凭据继续由 Secret 管理。
+4. 人员管理员在「人员与角色」开通账号、选择授权租户和操作权限。平台值班员、审计员和人员管理员是三个可组合的固定角色，授权范围跨租户。保存前通过组织的凭据管理渠道交付个人密钥，数据库只保存摘要。管理员修改本人授权需由另一名管理员操作。
+5. 权限、密钥或停用状态变更后，旧会话在任意副本的下一次请求都会失效。两个管理员同时编辑同一版本时，后保存者会收到冲突提示，需要刷新重新核对。
+
+审计覆盖通过控制台进行的注册设备、下发/诊断命令、告警追问，以及人员开通和权限、密钥、状态变更。直接调用业务 API、集群命令和旧版文本日志属于各自的记录范围。人员变更与成功审计在同一事务提交；跨服务操作先登记意图，完成后记录 HTTP 结果。网关意外中断时，「待确认」保留原始记录供核查。命令下发成功表示网关受理，设备执行结果见命令中心。审计保存操作标识、结果与授权差异，密钥、命令载荷与会话正文不入库。管理员应按组织留存策略管理审计库。

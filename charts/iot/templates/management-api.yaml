@@ -1,3 +1,6 @@
+{{- if and (.Values.console | default dict).managedAccess (not (.Values.console | default dict).existingSecret) }}
+{{- fail "console.managedAccess requires console.existingSecret" }}
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -85,6 +88,13 @@ spec:
                 secretKeyRef:
                   name: {{ (.Values.console | default dict).existingSecret | quote }}
                   key: CONSOLE_CONFIG
+            {{- if .Values.console.managedAccess }}
+            - name: CONSOLE_DB_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.console.existingSecret | quote }}
+                  key: CONSOLE_DB_DSN
+            {{- end }}
             {{- end }}
             {{- if .Values.grpcTLS.enabled }}
             - name: IOT_CORE_TLS_CERT

@@ -1,0 +1,244 @@
+<script setup lang="ts">
+import { ref, onMounted, nextTick } from "vue";
+import { Plus } from "@lucide/vue";
+import { roles, type Access, type Person, type Request } from "./access";
+const props = defineProps<{ api: Request; user: string }>();
+type Directory = {
+  items: Person[];
+  nextCursor: string;
+  tenants: string[];
+  diagnosable: Record<string, boolean>;
+  alertsAvailable: boolean;
+};
+const people = ref<Person[]>([]),
+  catalog = ref<Directory>(),
+  busy = ref(false),
+  error = ref(""),
+  cursor = ref("");
+const modal = ref<HTMLDialogElement>(),
+  editing = ref(false),
+  saving = ref(false),
+  formError = ref(""),
+  name = ref(""),
+  revision = ref(0),
+  key = ref(""),
+  showKey = ref(false),
+  access = ref<Access>({ tenants: {} });
+async function load(more = false) {
+  busy.value = true;
+  error.value = "";
+  try {
+    const page = await props.api<Directory>(
+      "/accounts" + (more ? "?cursor=" + encodeURIComponent(cursor.value) : ""),
+    );
+    catalog.value = page;
+    people.value = more ? [...people.value, ...page.items] : page.items;
+    cursor.value = page.nextCursor;
+  } catch (e) {
+    error.value = (e as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
+onMounted(() => load());
+async function open(p?: Person) {
+  name.value = p?.username || "";
+  revision.value = p?.revision || 0;
+  key.value = "";
+  showKey.value = false;
+  formError.value = "";
+  access.value = p
+    ? {
+        disabled: !!p.disabled,
+        manageUsers: !!p.manageUsers,
+        audit: !!p.audit,
+        platformAlerts: !!p.platformAlerts,
+        tenants: JSON.parse(JSON.stringify(p.tenants || {})),
+      }
+    : { tenants: {} };
+  editing.value = true;
+  await nextTick();
+  modal.value?.showModal();
+}
+function toggleTenant(t: string, enabled: boolean) {
+  if (enabled) access.value.tenants[t] = { write: false, diagnose: false };
+  else delete access.value.tenants[t];
+}
+function newKey() {
+  key.value = Array.from(crypto.getRandomValues(new Uint8Array(32)), (v) =>
+    v.toString(16).padStart(2, "0"),
+  ).join("");
+  showKey.value = true;
+}
+function close() {
+  editing.value = false;
+  key.value = "";
+  showKey.value = false;
+}
+async function save() {
+  if (saving.value) return;
+  if (!access.value.disabled && !Object.keys(access.value.tenants).length) {
+    formError.value = "请选择至少一个租户";
+    return;
+  }
+  formError.value = "";
+  saving.value = true;
+  try {
+    await props.api(
+      revision.value
+        ? "/accounts/" + encodeURIComponent(name.value)
+        : "/accounts",
+      revision.value ? "PUT" : "POST",
+      {
+        username: name.value,
+        revision: revision.value,
+        access: access.value,
+        key: key.value,
+      },
+    );
+    modal.value?.close();
+    await load();
+  } catch (e) {
+    formError.value = (e as Error).message;
+  } finally {
+    saving.value = false;
+  }
+}
+</script>
+<template>
+  <section class="grid">
+    <div class="panel-heading padded">
+      <h2>人员目录</h2>
+      <button class="primary" :disabled="!catalog || busy" @click="open()">
+        <Plus />开通人员
+      </button>
+    </div>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <table>
+      <thead>
+        <tr>
+          <th>账号</th>
+          <th>平台角色</th>
+          <th>授权租户</th>
+          <th>状态</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="p in people" :key="p.username">
+          <td>{{ p.username }}</td>
+          <td>{{ roles(p) }}</td>
+          <td>{{ Object.keys(p.tenants || {}).join("、") || "—" }}</td>
+          <td>{{ p.disabled ? "已停用" : "已启用" }}</td>
+          <td>
+            <span v-if="p.username === user">当前账号</span
+            ><button v-else class="link" @click="open(p)">编辑授权</button>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p v-if="busy" class="empty">正在读取人员…</p>
+    <button v-if="cursor" :disabled="busy" @click="load(true)">加载更多</button>
+  </section>
+  <dialog
+    v-if="editing && catalog"
+    ref="modal"
+    class="access-dialog"
+    aria-labelledby="person-name"
+    @cancel="saving && $event.preventDefault()"
+    @close="close"
+  >
+    <form @submit.prevent="save">
+      <h2 id="person-name">{{ revision ? "编辑授权" : "开通人员" }}</h2>
+      <label class="field"
+        >人员账号<input
+          v-model.trim="name"
+          :readonly="!!revision"
+          required
+          maxlength="128"
+          autofocus
+      /></label>
+      <label class="field"
+        >{{ revision ? "更换个人访问密钥（可选）" : "个人访问密钥"
+        }}<input
+          v-model="key"
+          :type="showKey ? 'text' : 'password'"
+          :required="!revision"
+          minlength="32"
+          maxlength="256"
+          autocomplete="new-password"
+      /></label>
+      <div class="key-actions">
+        <button type="button" @click="newKey">生成随机密钥</button
+        ><button type="button" @click="showKey = !showKey">
+          {{ showKey ? "隐藏密钥" : "显示密钥" }}
+        </button>
+      </div>
+      <small v-if="key">保存前请复制密钥，交给账号本人。</small>
+      <fieldset>
+        <legend>租户授权</legend>
+        <div v-for="t in catalog.tenants" :key="t" class="tenant-grant">
+          <label
+            ><input
+              type="checkbox"
+              :checked="!!access.tenants[t]"
+              @change="
+                toggleTenant(t, ($event.target as HTMLInputElement).checked)
+              "
+            />{{ t }}</label
+          >
+          <div v-if="access.tenants[t]" class="checks">
+            <span>可查看</span
+            ><label
+              ><input
+                type="checkbox"
+                v-model="access.tenants[t].registerDevices"
+              />设备注册</label
+            ><label
+              ><input
+                type="checkbox"
+                v-model="access.tenants[t].write"
+              />命令下发</label
+            ><label
+              ><input
+                type="checkbox"
+                :disabled="!catalog.diagnosable[t]"
+                v-model="access.tenants[t].diagnose"
+              />命令诊断</label
+            >
+          </div>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>平台角色 · 跨租户</legend>
+        <div class="checks">
+          <label
+            ><input
+              type="checkbox"
+              v-model="access.manageUsers"
+            />人员管理员</label
+          ><label><input type="checkbox" v-model="access.audit" />审计员</label
+          ><label
+            ><input
+              type="checkbox"
+              :disabled="!catalog.alertsAvailable"
+              v-model="access.platformAlerts"
+            />平台值班员</label
+          >
+        </div>
+      </fieldset>
+      <label v-if="revision"
+        ><input type="checkbox" v-model="access.disabled" />停用账号</label
+      >
+      <p v-if="revision" class="muted">保存变更后，该人员需要重新登录。</p>
+      <p v-if="formError" role="alert">{{ formError }}</p>
+      <div class="form-actions">
+        <button type="button" :disabled="saving" @click="modal?.close()">
+          取消</button
+        ><button class="primary" :disabled="saving">
+          {{ saving ? "正在保存…" : "保存" }}
+        </button>
+      </div>
+    </form>
+  </dialog>
+</template>

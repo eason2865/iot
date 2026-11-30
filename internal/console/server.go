@@ -2,8 +2,10 @@
 package console
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"embed"
 	"encoding/base64"
 	"encoding/hex"
@@ -14,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,10 +32,18 @@ type Grant struct {
 	Write           bool `json:"write"`
 	Diagnose        bool `json:"diagnose"`
 }
+type Access struct {
+	ManageUsers    bool `json:"manageUsers,omitempty"`
+	Audit          bool `json:"audit,omitempty"`
+	Disabled       bool `json:"disabled,omitempty"`
+	PlatformAlerts bool `json:"platformAlerts,omitempty"`
+
+	Tenants map[string]Grant `json:"tenants"`
+}
 type account struct {
-	PlatformAlerts bool             `json:"platformAlerts,omitempty"`
-	Digest         string           `json:"keyHash"`
-	Tenants        map[string]Grant `json:"tenants"`
+	Access
+	Digest   string `json:"keyHash"`
+	Revision int64  `json:"-"`
 }
 type credential struct {
 	Management string `json:"management"`
@@ -48,15 +59,19 @@ type config struct {
 type gateway struct {
 	httpx.Router
 	config
+	db     *sql.DB
 	mux    *http.ServeMux
 	agent  string
 	client *http.Client
 }
 
-func Wrap(router httpx.Router, raw, agent string, tokens map[string]string) (httpx.Router, error) {
-	g := &gateway{Router: router, mux: http.NewServeMux(), agent: strings.TrimRight(agent, "/"), client: &http.Client{Timeout: 55 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *sql.DB) (httpx.Router, error) {
+	g := &gateway{Router: router, db: db, mux: http.NewServeMux(), agent: strings.TrimRight(agent, "/"), client: &http.Client{Timeout: 55 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	if db != nil && raw == "" {
+		return nil, errors.New("managed access requires CONSOLE_CONFIG")
+	}
 	if raw != "" {
-		if err := contracts.DecodeRequestJSON(strings.NewReader(raw), &g.config); err != nil || len(g.SessionKey) < 32 || len(g.Users) == 0 {
+		if err := contracts.DecodeRequestJSON(strings.NewReader(raw), &g.config); err != nil || len(g.SessionKey) < 32 || (db == nil && len(g.Users) == 0) {
 			return nil, errors.New("invalid console configuration")
 		}
 		if g.GrafanaURL != "" {
@@ -71,6 +86,9 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string) (htt
 			}
 		}
 		for name, a := range g.Users {
+			if db == nil && (a.ManageUsers || a.Audit || a.Disabled) {
+				return nil, errors.New("managed console accounts require CONSOLE_DB_DSN")
+			}
 			digest, err := hex.DecodeString(a.Digest)
 			if name == "" || err != nil || len(digest) != sha256.Size || len(a.Tenants) == 0 {
 				return nil, errors.New("invalid console account")
@@ -86,6 +104,15 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string) (htt
 			}
 		}
 	}
+	if db != nil {
+		if err := g.bootstrapAccounts(); err != nil {
+			return nil, err
+		}
+		g.mux.HandleFunc("GET /console/api/accounts", g.listAccounts)
+		g.mux.HandleFunc("POST /console/api/accounts", g.audited("account.create", g.changeAccount))
+		g.mux.HandleFunc("PUT /console/api/accounts/{user}", g.audited("account.update", g.changeAccount))
+		g.mux.HandleFunc("GET /console/api/audit-events", g.listAudit)
+	}
 	g.mux.HandleFunc("GET /console/{$}", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, assets, "static/dist/index.html") })
 	g.mux.HandleFunc("GET /console/assets/{file}", func(w http.ResponseWriter, r *http.Request) {
 		f := r.PathValue("file")
@@ -98,20 +125,25 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string) (htt
 	g.mux.HandleFunc("POST /console/api/session", g.login)
 	g.mux.HandleFunc("DELETE /console/api/session", func(w http.ResponseWriter, r *http.Request) { g.cookie(w, r, "", -1); w.WriteHeader(204) })
 	g.mux.HandleFunc("GET /console/api/session", func(w http.ResponseWriter, r *http.Request) {
-		a := g.actor(r)
-		if a == "" {
-			http.Error(w, "请登录", 401)
-			return
-		}
+		a := current(r)
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"user": a, "tenants": g.Users[a].Tenants, "grafanaURL": g.GrafanaURL, "platformAlerts": g.Users[a].PlatformAlerts})
+		json.NewEncoder(w).Encode(map[string]any{"user": a.name, "tenants": a.Tenants, "grafanaURL": g.GrafanaURL, "platformAlerts": a.PlatformAlerts, "manageUsers": a.ManageUsers, "audit": a.Audit})
 	})
 	g.mux.HandleFunc("GET /console/api/monitoring", g.platformOps)
 	g.mux.HandleFunc("GET /console/api/alerts", g.platformOps)
-	g.mux.HandleFunc("POST /console/api/alerts/{id}/messages", g.platformOps)
+	alertHandler := http.HandlerFunc(g.platformOps)
+	if db != nil {
+		alertHandler = g.audited("alert.question", alertHandler)
+	}
+	g.mux.HandleFunc("POST /console/api/alerts/{id}/messages", alertHandler)
 	for _, route := range []string{"GET /overview", "POST /devices", "GET /devices", "GET /devices/{device}", "GET /devices/{device}/status", "GET /devices/{device}/telemetry", "GET /devices/{device}/commands", "POST /devices/{device}/commands", "GET /commands", "GET /commands/{command}", "POST /commands/{command}/diagnoses"} {
 		method, suffix, _ := strings.Cut(route, " ")
-		g.mux.HandleFunc(method+" /console/api/tenants/{tenant}"+suffix, func(w http.ResponseWriter, r *http.Request) { g.resource(w, r, suffix) })
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.resource(w, r, suffix) })
+		if method == "POST" && db != nil {
+			action := map[string]string{"/devices": "device.register", "/devices/{device}/commands": "command.create", "/commands/{command}/diagnoses": "command.diagnose"}[suffix]
+			handler = g.audited(action, handler)
+		}
+		g.mux.HandleFunc(method+" /console/api/tenants/{tenant}"+suffix, handler)
 	}
 	return g, nil
 }
@@ -128,9 +160,21 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "请求来源无效", 403)
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, "/console/api/") && len(g.Users) == 0 {
+	if strings.HasPrefix(r.URL.Path, "/console/api/") && len(g.Users) == 0 && g.db == nil {
 		http.Error(w, "控制台尚未配置人员账号", 503)
 		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/console/api/") && !(r.URL.Path == "/console/api/session" && (r.Method == "POST" || r.Method == "DELETE")) {
+		person, err := g.authenticate(r)
+		if err != nil {
+			http.Error(w, "人员服务暂不可用", 503)
+			return
+		}
+		if person.name == "" {
+			http.Error(w, "请登录", 401)
+			return
+		}
+		r = r.WithContext(context.WithValue(r.Context(), personKey{}, person))
 	}
 	g.mux.ServeHTTP(w, r)
 }
@@ -140,9 +184,12 @@ type session struct {
 	Expires int64
 }
 
-func (g *gateway) mac(data, user string) string {
+func (g *gateway) mac(data string, a account) string {
 	h := hmac.New(sha256.New, []byte(g.SessionKey))
-	io.WriteString(h, g.Users[user].Digest+"."+data)
+	if a.Revision > 1 {
+		io.WriteString(h, strconv.FormatInt(a.Revision, 10)+".")
+	}
+	io.WriteString(h, a.Digest+"."+data)
 	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
 }
 
@@ -156,51 +203,61 @@ func (g *gateway) cookie(w http.ResponseWriter, r *http.Request, value string, a
 	http.SetCookie(w, &http.Cookie{Name: "iot_console", Path: "/console/", Value: value, MaxAge: age, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || (host != "localhost" && host != "127.0.0.1" && host != "::1")})
 }
 
-func (g *gateway) actor(r *http.Request) string {
+type personKey struct{}
+type person struct {
+	name string
+	account
+}
+
+func current(r *http.Request) person { return r.Context().Value(personKey{}).(person) }
+func (g *gateway) authenticate(r *http.Request) (person, error) {
 	c, err := r.Cookie("iot_console")
 	if err != nil {
-		return ""
+		return person{}, nil
 	}
 	data, sig, ok := strings.Cut(c.Value, ".")
 	b, err := base64.RawURLEncoding.DecodeString(data)
-	var s session
-	if !ok || err != nil || json.Unmarshal(b, &s) != nil || s.Expires <= time.Now().Unix() || !hmac.Equal([]byte(sig), []byte(g.mac(data, s.User))) {
-		return ""
+	var claim session
+	if !ok || err != nil || json.Unmarshal(b, &claim) != nil || claim.Expires <= time.Now().Unix() {
+		return person{}, nil
 	}
-	if _, ok := g.Users[s.User]; !ok {
-		return ""
+	a, err := g.lookup(r.Context(), claim.User)
+	if err != nil {
+		return person{}, err
 	}
-	return s.User
+	if a.Digest == "" || a.Disabled || !hmac.Equal([]byte(sig), []byte(g.mac(data, a))) {
+		return person{}, nil
+	}
+	return person{claim.User, a}, nil
 }
-
 func (g *gateway) login(w http.ResponseWriter, r *http.Request) {
 	var in struct{ User, Key string }
 	if contracts.DecodeRequestJSON(http.MaxBytesReader(w, r.Body, 4096), &in) != nil {
 		http.Error(w, "登录请求无效", 400)
 		return
 	}
-	a := g.Users[in.User]
+	a, err := g.lookup(r.Context(), in.User)
+	if err != nil {
+		http.Error(w, "人员服务暂不可用", 503)
+		return
+	}
 	sum := sha256.Sum256([]byte(in.Key))
 	digest, _ := hex.DecodeString(a.Digest)
-	if len(in.Key) < 32 || !hmac.Equal(sum[:], digest) {
+	if a.Disabled || len(in.Key) < 32 || !hmac.Equal(sum[:], digest) {
 		http.Error(w, "账号或访问密钥有误", 401)
 		return
 	}
 	const age = 8 * 60 * 60
 	payload, _ := json.Marshal(session{in.User, time.Now().Unix() + age})
 	data := base64.RawURLEncoding.EncodeToString(payload)
-	g.cookie(w, r, data+"."+g.mac(data, in.User), age)
+	g.cookie(w, r, data+"."+g.mac(data, a), age)
 	w.WriteHeader(204)
 }
 
 func (g *gateway) resource(w http.ResponseWriter, r *http.Request, suffix string) {
-	actor := g.actor(r)
-	if actor == "" {
-		http.Error(w, "请重新登录", 401)
-		return
-	}
+	actor := current(r)
 	tenant := r.PathValue("tenant")
-	grant, ok := g.Users[actor].Tenants[tenant]
+	grant, ok := actor.Tenants[tenant]
 	diagnosis := strings.HasSuffix(suffix, "/diagnoses")
 	register := r.Method == "POST" && suffix == "/devices"
 	write := r.Method == "POST" && !diagnosis && !register
@@ -257,19 +314,15 @@ func (g *gateway) resource(w http.ResponseWriter, r *http.Request, suffix string
 	g.Router.ServeHTTP(result, request)
 	var cmd struct{ ID string }
 	json.Unmarshal(result.Body.Bytes(), &cmd)
-	log.Printf("console command user=%q tenant=%q device=%q command=%q status=%d", actor, tenant, r.PathValue("device"), cmd.ID, result.Code)
+	log.Printf("console command user=%q tenant=%q device=%q command=%q status=%d", actor.name, tenant, r.PathValue("device"), cmd.ID, result.Code)
 	w.Header().Set("Content-Type", result.Header().Get("Content-Type"))
 	w.WriteHeader(result.Code)
 	w.Write(result.Body.Bytes())
 }
 
 func (g *gateway) platformOps(w http.ResponseWriter, r *http.Request) {
-	actor := g.actor(r)
-	if actor == "" {
-		http.Error(w, "请重新登录", 401)
-		return
-	}
-	if !g.Users[actor].PlatformAlerts {
+	actor := current(r)
+	if !actor.PlatformAlerts {
 		http.Error(w, "需要平台告警权限", 403)
 		return
 	}

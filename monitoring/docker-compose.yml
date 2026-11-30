@@ -155,7 +155,7 @@ services:
       - "${TEMPO_BIND_IP:-127.0.0.1}:4317:4317"
 
   demo:
-    image: iot-app:3.5
+    image: iot-app:3.6
     container_name: iot-demo
     restart: unless-stopped
     command: ["/usr/local/bin/demo"]

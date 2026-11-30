@@ -910,3 +910,46 @@ nav a {
     display: none;
   }
 }
+
+.access-dialog {
+  width: min(590px, 94vw);
+  max-height: 90dvh;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: inherit;
+  padding: 24px;
+}
+.access-dialog::backdrop {
+  background: #18284455;
+}
+.access-dialog .field {
+  display: grid;
+  gap: 4px;
+  margin: 14px 0 6px;
+}
+.access-dialog fieldset {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin: 18px 0;
+  padding: 10px 14px;
+}
+.access-dialog legend {
+  font-weight: 600;
+}
+.checks,
+.key-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.tenant-grant {
+  padding: 4px 0;
+}
+.tenant-grant .checks {
+  margin-left: 22px;
+}
+.grid details summary {
+  color: var(--accent);
+  cursor: pointer;
+}

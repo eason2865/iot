@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"github.com/zeromicro/go-zero/rest/httpx"
@@ -80,7 +81,16 @@ func Run() error {
 	if os.Getenv("CONSOLE_CONFIG") != "" && tenantTokens[globalToken] != "" {
 		return fmt.Errorf("console tenant tokens must be distinct from the global management token")
 	}
-	routes, err := console.Wrap(router.NewRouter(), os.Getenv("CONSOLE_CONFIG"), runtimeconfig.EnvOrDefault("CONSOLE_AGENT_URL", "http://ops-agent:8084"), tenantTokens)
+	var consoleDB *sql.DB
+	if dsn := os.Getenv("CONSOLE_DB_DSN"); dsn != "" {
+		consoleDB, err = sql.Open("pgx", dsn)
+		if err != nil {
+			return fmt.Errorf("invalid console database configuration")
+		}
+		consoleDB.SetMaxOpenConns(12)
+		defer consoleDB.Close()
+	}
+	routes, err := console.Wrap(router.NewRouter(), os.Getenv("CONSOLE_CONFIG"), runtimeconfig.EnvOrDefault("CONSOLE_AGENT_URL", "http://ops-agent:8084"), tenantTokens, consoleDB)
 	if err != nil {
 		return err
 	}

@@ -13,8 +13,8 @@ import (
 
 func TestConsoleTenantSession(t *testing.T) {
 	key := strings.Repeat("x", 48)
-	cfg := config{SessionKey: strings.Repeat("s", 40), Users: map[string]account{"reader": {Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Tenants: map[string]Grant{"factory": {}}}}, Tenants: map[string]credential{"factory": {Management: "api-only"}}}
-	cfg.Users["registrar"] = account{Digest: cfg.Users["reader"].Digest, Tenants: map[string]Grant{"factory": {RegisterDevices: true}}}
+	cfg := config{SessionKey: strings.Repeat("s", 40), Users: map[string]account{"reader": {Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Access: Access{Tenants: map[string]Grant{"factory": {}}}}}, Tenants: map[string]credential{"factory": {Management: "api-only"}}}
+	cfg.Users["registrar"] = account{Digest: cfg.Users["reader"].Digest, Access: Access{Tenants: map[string]Grant{"factory": {RegisterDevices: true}}}}
 	raw, _ := json.Marshal(cfg)
 	upstream := router.NewRouter()
 	upstream.Handle("GET", "/api/v1/tenants/factory/devices", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -35,7 +35,7 @@ func TestConsoleTenantSession(t *testing.T) {
 		}
 		w.WriteHeader(200)
 	}))
-	gateway, err := Wrap(upstream, string(raw), "", map[string]string{"api-only": "factory"})
+	gateway, err := Wrap(upstream, string(raw), "", map[string]string{"api-only": "factory"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

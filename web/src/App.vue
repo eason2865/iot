@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 
+import PeopleManager from "./PeopleManager.vue";
+import AuditEvents from "./AuditEvents.vue";
 import AlertSessions, { type AlertRecord } from "./AlertSessions.vue";
 
 import {
   Activity,
   BellRing,
   Blocks,
+  Users,
+  ClipboardList,
   Clock3,
   ChevronRight,
   Command as CommandIcon,
@@ -32,6 +36,8 @@ import {
   type Monitoring,
 } from "./workspace";
 type Session = {
+  manageUsers: boolean;
+  audit: boolean;
   grafanaURL?: string;
   platformAlerts: boolean;
   user: string;
@@ -82,6 +88,7 @@ const next = ref(""),
   payload = ref("{}");
 let pending: { path: string; body: string; key: string } | undefined;
 let epoch = 0;
+const accessViewVersion = ref(0);
 const path = computed(() => {
   try {
     return locationKey.value
@@ -120,10 +127,31 @@ const nav = [
     group: "平台运维",
     platform: true,
   },
+  {
+    key: "audit",
+    label: "操作审计",
+    icon: ClipboardList,
+    group: "访问管理",
+    permission: "audit",
+  },
+  {
+    key: "people",
+    label: "人员与角色",
+    icon: Users,
+    group: "访问管理",
+    permission: "manageUsers",
+  },
   { key: "tenants", label: "租户与权限", icon: Layers3, group: "访问管理" },
 ];
 const visibleNav = computed(() =>
-  nav.filter((n) => !n.platform || session.value?.platformAlerts),
+  nav.filter(
+    (n) =>
+      (!n.platform || session.value?.platformAlerts) &&
+      (!n.permission ||
+        (n.permission === "audit"
+          ? session.value?.audit
+          : session.value?.manageUsers)),
+  ),
 );
 const section = computed(
   () => nav.find((n) => n.key === path.value[1])?.key || "overview",
@@ -212,6 +240,11 @@ async function authenticate() {
     });
     loginKey.value = "";
     session.value = await api<Session>("/session");
+    if (
+      !session.value.tenants[tenant.value] ||
+      !visibleNav.value.some((n) => n.key === section.value)
+    )
+      go(Object.keys(session.value.tenants)[0], "overview");
   } catch (e) {
     error.value = msg(e);
   } finally {
@@ -274,6 +307,12 @@ async function load(more = false) {
   try {
     if (!session.value) return;
     if (!grant.value) throw Error("当前账号无权访问此租户");
+    if (section.value === "audit" || section.value === "people") {
+      if (!visibleNav.value.some((n) => n.key === section.value))
+        throw Error("当前账号缺少访问权限");
+      accessViewVersion.value++;
+      return;
+    }
     if (section.value === "tenants") return;
     if (section.value === "monitoring") {
       if (!session.value.platformAlerts) throw Error("需要平台运维权限");
@@ -516,7 +555,7 @@ async function send() {
           <span>{{
             platformView
               ? "平台运维"
-              : section === "tenants"
+              : ["tenants", "people", "audit"].includes(section)
                 ? "访问管理"
                 : tenant
           }}</span
@@ -587,6 +626,17 @@ async function send() {
         v-if="section === 'monitoring' && monitor"
         :data="monitor"
         :grafanaURL="session.grafanaURL"
+      />
+      <PeopleManager
+        v-if="section === 'people' && session.manageUsers && grant"
+        :key="accessViewVersion"
+        :api="api"
+        :user="session.user"
+      />
+      <AuditEvents
+        v-if="section === 'audit' && session.audit && grant"
+        :key="accessViewVersion"
+        :api="api"
       />
       <section v-if="section === 'tenants' && grant" class="grid">
         <div class="panel-heading padded">

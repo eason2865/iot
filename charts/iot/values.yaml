@@ -1,5 +1,5 @@
 images:
-  app: iot-app:3.5
+  app: iot-app:3.6
 
 replicas:
   managementAPI: 2
@@ -137,4 +137,5 @@ opsAgent:
     limits: {cpu: 250m, memory: 128Mi}
 
 console:
+  managedAccess: false
   existingSecret: ""

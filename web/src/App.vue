@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 
+import AlertSessions, { type AlertRecord } from "./AlertSessions.vue";
+
 type Grant = { write: boolean; diagnose: boolean };
 type Session = {
   grafanaURL?: string;
+  platformAlerts: boolean;
   user: string;
   tenants: Record<string, Grant>;
 };
@@ -37,6 +40,7 @@ const session = ref<Session>(),
 const locationKey = ref(location.hash),
   lookup = ref(""),
   tab = ref<"telemetry" | "commands">("telemetry");
+const alerts = ref<AlertRecord[]>([]);
 const devices = ref<Device[]>([]),
   device = ref<Device>(),
   health = ref<{ online: boolean; lastSeenAt: string }>();
@@ -67,18 +71,24 @@ const tenant = computed(
 );
 const grant = computed(() => session.value?.tenants[tenant.value]);
 const section = computed(() =>
-  path.value[1] === "commands" ? "commands" : "devices",
+  path.value[1] === "alerts"
+    ? "alerts"
+    : path.value[1] === "commands"
+      ? "commands"
+      : "devices",
 );
 const id = computed(() => path.value[2] || "");
 const commandView = computed(() => section.value === "commands" && !!id.value);
 const title = computed(() =>
-  commandView.value
-    ? "命令详情"
-    : id.value
-      ? "设备详情"
-      : section.value === "commands"
-        ? "命令记录"
-        : "设备列表",
+  section.value === "alerts"
+    ? "告警会话"
+    : commandView.value
+      ? "命令详情"
+      : id.value
+        ? "设备详情"
+        : section.value === "commands"
+          ? "命令记录"
+          : "设备列表",
 );
 const sub = computed(() => "/tenants/" + encodeURIComponent(tenant.value));
 const labels: Record<string, string> = {
@@ -188,6 +198,7 @@ async function load(more = false) {
   sending.value = false;
   if (!more) {
     next.value = "";
+    alerts.value = [];
     devices.value = [];
     telemetry.value = [];
     commands.value = [];
@@ -199,6 +210,12 @@ async function load(more = false) {
   try {
     if (!session.value) return;
     if (!grant.value) throw Error("当前账号无权访问此租户");
+    if (section.value === "alerts") {
+      if (!session.value.platformAlerts) throw Error("需要平台告警权限");
+      const result = await api<Page<AlertRecord>>("/alerts");
+      if (version === epoch) alerts.value = result.items;
+      return;
+    }
     const base = sub.value,
       endpoint = base + "/devices/" + encodeURIComponent(id.value);
     const query =
@@ -341,6 +358,13 @@ async function send() {
         >
           ≡　命令记录
         </button>
+        <button
+          v-if="session.platformAlerts"
+          :class="{ active: section === 'alerts' }"
+          @click="go(tenant, 'alerts')"
+        >
+          告警会话
+        </button>
         <a
           v-if="session.grafanaURL"
           :href="session.grafanaURL"
@@ -356,7 +380,9 @@ async function send() {
     </aside>
     <main>
       <header>
-        <div class="crumb">{{ tenant }}　/　{{ title }}</div>
+        <div class="crumb">
+          {{ section === "alerts" ? "平台运维" : tenant }}　/　{{ title }}
+        </div>
         <button @click="load()" :disabled="busy || sending || diagnosing">
           刷新
         </button>
@@ -368,6 +394,16 @@ async function send() {
         </button>
       </div>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <AlertSessions
+        v-if="section === 'alerts' && session.platformAlerts && !busy && !error"
+        :alerts="alerts"
+        :answer="
+          (id, messages) =>
+            api('/alerts/' + encodeURIComponent(id) + '/messages', 'POST', {
+              messages,
+            })
+        "
+      />
       <form
         v-if="section === 'devices' && !id"
         class="lookup"
@@ -479,7 +515,10 @@ async function send() {
         <h3>模型建议</h3>
         <p>{{ diagnosis.modelAdvice || labels[diagnosis.modelStatus] }}</p>
       </section>
-      <section v-if="!commandView && (!id || device)" class="grid">
+      <section
+        v-if="section !== 'alerts' && !commandView && (!id || device)"
+        class="grid"
+      >
         <table v-if="section === 'devices' && !id">
           <thead>
             <tr>

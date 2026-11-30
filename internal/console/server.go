@@ -29,14 +29,16 @@ type Grant struct {
 	Diagnose bool `json:"diagnose"`
 }
 type account struct {
-	Digest  string           `json:"keyHash"`
-	Tenants map[string]Grant `json:"tenants"`
+	PlatformAlerts bool             `json:"platformAlerts,omitempty"`
+	Digest         string           `json:"keyHash"`
+	Tenants        map[string]Grant `json:"tenants"`
 }
 type credential struct {
 	Management string `json:"management"`
 	Operator   string `json:"operator"`
 }
 type config struct {
+	AlertToken string                `json:"alertToken,omitempty"`
 	GrafanaURL string                `json:"grafanaURL,omitempty"`
 	SessionKey string                `json:"sessionKey"`
 	Users      map[string]account    `json:"users"`
@@ -72,6 +74,9 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string) (htt
 			if name == "" || err != nil || len(digest) != sha256.Size || len(a.Tenants) == 0 {
 				return nil, errors.New("invalid console account")
 			}
+			if a.PlatformAlerts && (len(g.AlertToken) < 32 || g.agent == "") {
+				return nil, errors.New("platform alert access requires an agent credential")
+			}
 			for t, grant := range a.Tenants {
 				c, ok := g.Tenants[t]
 				if !ok || (grant.Diagnose && (c.Operator == "" || g.agent == "")) {
@@ -98,8 +103,10 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string) (htt
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"user": a, "tenants": g.Users[a].Tenants, "grafanaURL": g.GrafanaURL})
+		json.NewEncoder(w).Encode(map[string]any{"user": a, "tenants": g.Users[a].Tenants, "grafanaURL": g.GrafanaURL, "platformAlerts": g.Users[a].PlatformAlerts})
 	})
+	g.mux.HandleFunc("GET /console/api/alerts", g.platformAlerts)
+	g.mux.HandleFunc("POST /console/api/alerts/{id}/messages", g.platformAlerts)
 	for _, route := range []string{"GET /devices", "GET /devices/{device}", "GET /devices/{device}/status", "GET /devices/{device}/telemetry", "GET /devices/{device}/commands", "POST /devices/{device}/commands", "GET /commands/{command}", "POST /commands/{command}/diagnoses"} {
 		method, suffix, _ := strings.Cut(route, " ")
 		g.mux.HandleFunc(method+" /console/api/tenants/{tenant}"+suffix, func(w http.ResponseWriter, r *http.Request) { g.resource(w, r, suffix) })
@@ -235,19 +242,7 @@ func (g *gateway) resource(w http.ResponseWriter, r *http.Request, suffix string
 		request.Header.Set("Idempotency-Key", key)
 	}
 	if diagnosis {
-		resp, err := g.client.Do(request)
-		if err != nil {
-			http.Error(w, "诊断服务暂不可用", 502)
-			return
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode == 401 {
-			http.Error(w, "诊断服务凭据配置无效", 502)
-			return
-		}
-		w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
-		w.WriteHeader(resp.StatusCode)
-		io.Copy(w, io.LimitReader(resp.Body, 2<<20))
+		g.forwardAgent(w, request)
 		return
 	}
 	request.RequestURI = request.URL.RequestURI()
@@ -263,4 +258,49 @@ func (g *gateway) resource(w http.ResponseWriter, r *http.Request, suffix string
 	w.Header().Set("Content-Type", result.Header().Get("Content-Type"))
 	w.WriteHeader(result.Code)
 	w.Write(result.Body.Bytes())
+}
+
+func (g *gateway) platformAlerts(w http.ResponseWriter, r *http.Request) {
+	actor := g.actor(r)
+	if actor == "" {
+		http.Error(w, "请重新登录", 401)
+		return
+	}
+	if !g.Users[actor].PlatformAlerts {
+		http.Error(w, "需要平台告警权限", 403)
+		return
+	}
+	path := "/api/v1/alerts"
+	if r.Method == http.MethodPost {
+		id := r.PathValue("id")
+		if _, err := hex.DecodeString(id); err != nil || len(id) != 64 {
+			http.Error(w, "告警标识无效", 400)
+			return
+		}
+		path += "/" + id + "/messages"
+	}
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, g.agent+path, http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil {
+		http.Error(w, "请求无效", 400)
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+g.AlertToken)
+	req.Header.Set("Content-Type", "application/json")
+	g.forwardAgent(w, req)
+}
+
+func (g *gateway) forwardAgent(w http.ResponseWriter, request *http.Request) {
+	resp, err := g.client.Do(request)
+	if err != nil {
+		http.Error(w, "运维 Agent暂不可用", 502)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == 401 {
+		http.Error(w, "运维 Agent凭据配置无效", 502)
+		return
+	}
+	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	w.WriteHeader(resp.StatusCode)
+	io.Copy(w, io.LimitReader(resp.Body, 2<<20))
 }

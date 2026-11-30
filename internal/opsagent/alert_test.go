@@ -57,6 +57,14 @@ func queueTestDSN(t *testing.T) string {
 	return u.String()
 }
 
+func postGrafanaAlert(s *Server, token, body string) int {
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/api/v1/webhooks/grafana", strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+token)
+	s.Handler().ServeHTTP(w, r)
+	return w.Code
+}
+
 func TestGrafanaSupplement(t *testing.T) {
 	dsn := queueTestDSN(t)
 	var prom, tempo, model, notify atomic.Int32
@@ -129,24 +137,18 @@ func TestGrafanaSupplement(t *testing.T) {
 		return s
 	}
 	s := newServer()
-	post := func(s *Server, token, body string) int {
-		w := httptest.NewRecorder()
-		r := httptest.NewRequest("POST", "/api/v1/webhooks/grafana", strings.NewReader(body))
-		r.Header.Set("Authorization", "Bearer "+token)
-		s.Handler().ServeHTTP(w, r)
-		return w.Code
-	}
+
 	body := `{"alerts":[{"status":"firing","startsAt":"2026-11-27T08:00:00Z","fingerprint":"f1","labels":{"rule_uid":"iot-dlq-write-failures","job":"device-worker","stage":"command.ack","other":"private-label"},"annotations":{"summary":"private-label"}}]}`
-	if post(s, "wrong", body) != 401 || post(s, "grafana-test", strings.Replace(body, "firing", "bad", 1)) != 400 || post(s, "grafana-test", strings.Replace(body, "iot-dlq-write-failures", "unrelated", 1)) != 204 {
+	if postGrafanaAlert(s, "wrong", body) != 401 || postGrafanaAlert(s, "grafana-test", strings.Replace(body, "firing", "bad", 1)) != 400 || postGrafanaAlert(s, "grafana-test", strings.Replace(body, "iot-dlq-write-failures", "unrelated", 1)) != 204 {
 		t.Fatal("webhook validation failed")
 	}
 	for _, name := range []string{"DatasourceError", "DatasourceNoData"} {
 		synthetic := strings.Replace(body, `"rule_uid":`, `"alertname":"`+name+`","rule_uid":`, 1)
-		if post(s, "grafana-test", synthetic) != 204 {
+		if postGrafanaAlert(s, "grafana-test", synthetic) != 204 {
 			t.Fatal("classified datasource health as a business alert", name)
 		}
 	}
-	if post(s, "grafana-test", body) != 202 || model.Load() != 0 {
+	if postGrafanaAlert(s, "grafana-test", body) != 202 || model.Load() != 0 {
 		t.Fatal("webhook did not enqueue asynchronously")
 	}
 	// Another replica can pick up the committed event after an intake restart.
@@ -159,7 +161,7 @@ func TestGrafanaSupplement(t *testing.T) {
 		close(releaseModel)
 		t.Fatal("model did not start")
 	}
-	code := post(s, "grafana-test", body)
+	code := postGrafanaAlert(s, "grafana-test", body)
 	worked, err := s.processAlert(t.Context())
 	close(releaseModel)
 	if jobErr := <-done; jobErr != nil {
@@ -174,7 +176,7 @@ func TestGrafanaSupplement(t *testing.T) {
 	if _, err = s.processAlert(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if post(peer, "grafana-test", body) != 202 {
+	if postGrafanaAlert(peer, "grafana-test", body) != 202 {
 		t.Fatal("repeat failed")
 	}
 	var delivered bool
@@ -183,14 +185,14 @@ func TestGrafanaSupplement(t *testing.T) {
 		t.Fatal("delivery state or retry incorrect", err, delivered, attempts)
 	}
 	recovery := strings.Replace(strings.Replace(body, "firing", "resolved", 1), `"fingerprint"`, `"endsAt":"2026-11-27T08:30:00Z","fingerprint"`, 1)
-	if post(s, "grafana-test", recovery) != 202 {
+	if postGrafanaAlert(s, "grafana-test", recovery) != 202 {
 		t.Fatal("recovery rejected")
 	}
 	if worked, err := peer.processAlert(t.Context()); err != nil || !worked || notify.Load() != 3 {
 		t.Fatal("recovery delivery failed", err)
 	}
 	s.alerts.db.Close()
-	if post(s, "grafana-test", body) != 503 {
+	if postGrafanaAlert(s, "grafana-test", body) != 503 {
 		t.Fatal("acknowledged alert while queue unavailable")
 	}
 }
@@ -209,4 +211,65 @@ func TestShippedRulesMatchAlertTools(t *testing.T) {
 			t.Fatal(id, err)
 		}
 	}
+}
+
+func TestPlatformAlertConversation(t *testing.T) {
+	dsn := queueTestDSN(t)
+	token := strings.Repeat("c", 32)
+	t.Setenv("OPS_ALERT_CONSOLE_TOKEN", token)
+	t.Setenv("OPS_ALERT_DSN", dsn)
+	t.Setenv("OPS_GRAFANA_TOKEN", "grafana-only")
+	t.Setenv("OPS_DINGTALK_URL", "")
+	t.Setenv("OPS_DINGTALK_SECRET", "")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/query" {
+			io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
+			return
+		}
+		if r.URL.Path != "/chat/completions" {
+			t.Errorf("unexpected upstream path %s", r.URL.Path)
+		}
+		io.WriteString(w, `{"choices":[{"message":{"content":"check the worker"}}]}`)
+	}))
+	defer upstream.Close()
+	t.Setenv("OPS_PROMETHEUS_URL", upstream.URL)
+	t.Setenv("OPS_MODEL_URL", upstream.URL)
+	t.Setenv("OPS_MODEL", "test")
+	server, err := FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.alerts.db.Close()
+	payload := `{"alerts":[{"status":"firing","startsAt":"2026-11-27T08:00:00Z","fingerprint":"demo","labels":{"rule_uid":"iot-dlq-writes","job":"device-worker","stage":"telemetry.decode"}}]}`
+	if postGrafanaAlert(server, "grafana-only", payload) != 202 {
+		t.Fatal("ingest failed")
+	}
+	if ok, err := server.processAlert(t.Context()); err != nil || !ok {
+		t.Fatal("queue did not process event", err)
+	}
+	var finished, delivered bool
+	if err = server.alerts.db.QueryRow("SELECT finished_at IS NOT NULL,delivered FROM ops_alert_jobs").Scan(&finished, &delivered); err != nil || !finished || delivered {
+		t.Fatal("incorrect console-only completion", err)
+	}
+	call := func(method, path, cred, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, "/api/v1/alerts"+path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+cred)
+		w := httptest.NewRecorder()
+		server.Handler().ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d", method, path, w.Code)
+		}
+		return w
+	}
+	call("GET", "", "grafana-only", "", 401)
+	var resp struct{ Items []consoleAlert }
+	if err = json.Unmarshal(call("GET", "", token, "", 200).Body.Bytes(), &resp); err != nil || len(resp.Items) != 1 || resp.Items[0].Service != "device-worker" {
+		t.Fatal("missing scoped evidence", err)
+	}
+	path := "/" + resp.Items[0].ID + "/messages"
+	call("POST", path, token, `{"messages":[{"role":"system","content":"x"}]}`, 400)
+	valid := `{"messages":[{"role":"user","content":"why?"}]}`
+	call("POST", "/"+strings.Repeat("0", 64)+"/messages", token, valid, 404)
+	call("POST", path, token, valid, 200)
 }

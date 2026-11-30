@@ -128,7 +128,7 @@ alone does not supply broker persistence.
 
 ## Operations agent 3.0
 
-Build the current application image with `make build && docker build -t iot-app:3.3 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
+Build the current application image with `make build && docker build -t iot-app:3.4 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
 
 1. Generate separate operator and command-reader credentials for each tenant. Add `MANAGEMENT_COMMAND_READ_TOKENS` with value `{"<read-token>":"factory"}` to the management-api runtime Secret and roll management-api. The local deployment script accepts `IOT_MANAGEMENT_COMMAND_READ_TOKENS`. A reader can only GET an individual command in its tenant.
 2. Create a dedicated Secret named `iot-ops-agent` in the release namespace. Set `OPS_TENANTS` to `{"factory":{"operatorToken":"<operator-token>","managementToken":"<read-token>"}}`. Add `OPS_MODEL_KEY` if the model requires authentication. Roll the consuming Deployments after rotating credentials.
@@ -153,6 +153,8 @@ Deploy with the existing release values, or run `IOT_VALUES_FILE=/path/to/ops-va
 The model receives the operator’s question as written, the verified finding, stage evidence and scrape health. Keep credentials out of questions. Model output is advisory. The agent disables Kubernetes service account token mounting. Use internal TLS or a service mesh for credential-bearing traffic, and trusted internal endpoints or an authenticating internal proxy for Prometheus and Tempo.
 
 ## Automatic Grafana alert analysis
+
+Platform operators can open reports and ask follow-up questions from the console sidebar. Configure the dedicated console credential and account permission as described in [console setup](console.md). A console-only deployment can omit the robot URL and signing secret.
 
 3.1 adds an optional second webhook integration to the existing DingTalk contact point. Grafana delivers the direct notification independently. The agent posts a later evidence summary for firing and recovery.
 

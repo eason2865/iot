@@ -24,23 +24,36 @@ import (
 )
 
 type alertQueue struct {
-	db                          *sql.DB
-	token, robotURL, signingKey string
-	wake                        chan struct{}
+	db                                        *sql.DB
+	token, robotURL, signingKey, consoleToken string
+	wake                                      chan struct{}
 }
 
 func newAlertQueue(s *Server) (*alertQueue, error) {
 	dsn, token, robot, sign := os.Getenv("OPS_ALERT_DSN"), os.Getenv("OPS_GRAFANA_TOKEN"), os.Getenv("OPS_DINGTALK_URL"), os.Getenv("OPS_DINGTALK_SECRET")
-	if dsn == "" && token == "" && robot == "" && sign == "" {
+	consoleToken := os.Getenv("OPS_ALERT_CONSOLE_TOKEN")
+	if dsn == "" && token == "" && robot == "" && sign == "" && consoleToken == "" {
 		return nil, nil
 	}
-	u, err := url.Parse(robot)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Fragment != "" || dsn == "" || token == "" || strings.ContainsAny(token, " \t\r\n") || s.prometheus == "" {
-		return nil, errors.New("alert analysis requires a queue DSN, Grafana bearer token, robot URL and Prometheus URL")
+	if dsn == "" || token == "" || strings.ContainsAny(token, " \t\r\n") || s.prometheus == "" {
+		return nil, errors.New("alert analysis requires a queue DSN, Grafana bearer token and Prometheus URL")
+	}
+	if robot == "" {
+		if sign != "" || consoleToken == "" {
+			return nil, errors.New("configure a robot URL or platform alert access")
+		}
+	} else {
+		u, err := url.Parse(robot)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+			return nil, errors.New("invalid alert robot URL")
+		}
+	}
+	if consoleToken != "" && (len(consoleToken) < 32 || strings.ContainsAny(consoleToken, " \t\r\n") || consoleToken == token) {
+		return nil, errors.New("invalid platform alert credential")
 	}
 	for _, cred := range s.tenants {
-		if token == cred.OperatorToken || token == cred.ManagementToken {
-			return nil, errors.New("Grafana credential must be distinct from tenant credentials")
+		if token == cred.OperatorToken || token == cred.ManagementToken || (consoleToken != "" && (consoleToken == cred.OperatorToken || consoleToken == cred.ManagementToken)) {
+			return nil, errors.New("platform credentials must be distinct from tenant credentials")
 		}
 	}
 	db, err := sql.Open("pgx", dsn)
@@ -48,7 +61,7 @@ func newAlertQueue(s *Server) (*alertQueue, error) {
 		return nil, errors.New("invalid alert queue connection settings")
 	}
 	db.SetMaxOpenConns(5)
-	return &alertQueue{db: db, token: token, robotURL: robot, signingKey: sign, wake: make(chan struct{}, 1)}, nil
+	return &alertQueue{db: db, token: token, consoleToken: consoleToken, robotURL: robot, signingKey: sign, wake: make(chan struct{}, 1)}, nil
 }
 
 type grafanaAlert struct {
@@ -214,15 +227,15 @@ func (s *Server) processAlert(parent context.Context) (bool, error) {
 			return true, nil
 		}
 	}
-	delivered := q.notify(ctx, s, message) == nil
+	delivered := q.robotURL != "" && q.notify(ctx, s, message) == nil
 	if ctx.Err() != nil {
 		return true, ctx.Err()
 	}
 	// A remote acceptance followed by a lost response can result in a duplicate.
 	_, err = q.db.ExecContext(ctx, `UPDATE ops_alert_jobs SET delivered=$3,
- finished_at=CASE WHEN $3 OR attempts>=6 THEN now() END,
- available_at=now()+$4 * interval '1 second' WHERE event_id=$1 AND attempts=$2`, id, attempt, delivered, 10<<min(attempt-1, 5))
-	if !delivered {
+ finished_at=CASE WHEN $3 OR $5 OR attempts>=6 THEN now() END,
+ available_at=now()+$4 * interval '1 second' WHERE event_id=$1 AND attempts=$2`, id, attempt, delivered, 10<<min(attempt-1, 5), q.robotURL == "")
+	if q.robotURL != "" && !delivered {
 		log.Printf("alert supplement delivery failed: event=%s attempt=%d", id, attempt)
 	}
 	return true, err

@@ -42,6 +42,7 @@ func TestConsoleTenantSession(t *testing.T) {
 		}
 		return w
 	}
+	call("GET", "alerts", "", false, 401)
 	call("GET", "session", "", false, 401)
 	call("POST", "session", "{}", false, 403)
 	call("POST", "session", `{"user":"reader","key":"invalid"}`, true, 401)
@@ -58,6 +59,8 @@ func TestConsoleTenantSession(t *testing.T) {
 	call("GET", "tenants/other/devices", "", false, 403)
 	call("POST", "tenants/factory/devices/d/commands", "{}", true, 403)
 	call("POST", "tenants/factory/commands/c/diagnoses", "{}", true, 403)
+	call("GET", "alerts", "", false, 403)
+	call("POST", "alerts/"+strings.Repeat("a", 64)+"/messages", "{}", true, 403)
 	cookie.Value += "x"
 	call("GET", "session", "", false, 401)
 }

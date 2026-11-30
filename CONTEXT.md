@@ -1,8 +1,8 @@
 # IoT Platform Context
 
-## Release 3.3
+## Release 3.4
 
-The [architecture](docs/images/architecture.svg) and [command lifecycle](docs/images/command-cycle.svg) show the device and operations paths. The Vue console is served by management-api at `/console/`. Operator sessions authorize tenant-scoped reads, command creation and diagnostics. The optional `ops-agent` is an independent Helm Deployment and ClusterIP service. A command diagnosis combines tenant-authorized command state, worker scrape health and sampled command spans; model advice is optional. Grafana can also send service alerts to the agent. A dedicated PostgreSQL queue drives time-window evidence collection and a supplementary DingTalk notification. Grafana sends the original notification independently. Prometheus, Tempo and inference run outside the application release.
+The [architecture](docs/images/architecture.svg) and [command lifecycle](docs/images/command-cycle.svg) show the device and operations paths. The Vue console is served by management-api at `/console/`. Operator sessions authorize tenant-scoped reads, command creation and diagnostics. The optional `ops-agent` is an independent Helm Deployment and ClusterIP service. A command diagnosis combines tenant-authorized command state, worker scrape health and sampled command spans; model advice is optional. Grafana can also send service alerts to the agent. A dedicated PostgreSQL queue drives time-window evidence collection and a supplementary DingTalk notification. Platform operators can open queue reports from the console sidebar and ask the agent follow-up questions. This requires a global permission and a separate service credential. The queue can also publish reports to the console alone. Grafana sends the original notification independently. Prometheus, Tempo and inference run outside the application release.
 
 ## Domain Terms
 

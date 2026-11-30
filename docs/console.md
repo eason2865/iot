@@ -44,10 +44,18 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.3 .
+docker build -t iot-app:3.4 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 
 将镜像导入本地节点或推送到集群可访问的仓库，在当前部署 values 中增加 `console.existingSecret: iot-console`，保留原环境参数执行 Helm 升级。该 Secret 只挂到 management-api。单机运行可直接设置进程的 `CONSOLE_CONFIG` 环境变量。
 
 本地网关转发到 18080 后，在浏览器打开 `http://localhost:18080/console/`。使用配置中的人员账号和个人访问密钥登录。前端开发可在 `web/` 执行 `pnpm install --frozen-lockfile` 和 `pnpm dev`，打开 Vite 输出的地址加 `/console/`；开发服务器将控制台 API 请求转发至本机 18080。
+
+## 平台告警会话
+
+获授权的人员登录后可从左侧「告警会话」查看最近 50 条平台告警事件。点击告警标题打开会话，查看事件时间、服务、取证报告并继续追问。多轮追问使用当前弹窗中最近四轮上下文，关闭后清空。模型不可用时仍可查看已有报告。
+
+告警来自 Grafana 的服务级规则，覆盖整个平台。仅给平台值班人员在 `CONSOLE_CONFIG.users.<账号>` 设置 `"platformAlerts": true`。租户的 `diagnose` 权限仅用于命令诊断。
+
+沿用 Grafana Webhook 和独立告警队列，启用 `opsAgent.alerts.enabled`。生成独立的至少 32 字节随机凭据，在 Agent Secret 的 `OPS_ALERT_CONSOLE_TOKEN` 和 `CONSOLE_CONFIG` 的顶层 `alertToken` 配置同一值。轮换后滚动更新两个服务。仅使用控制台接收报告时可以省略钉钉 URL 和签名密钥。追问使用 Agent 已配置的模型。

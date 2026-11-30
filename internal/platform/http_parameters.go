@@ -40,6 +40,11 @@ func ManagementRequest(r *http.Request) (ManagementParameters, error) {
 		}
 		p.TenantID = parts[1]
 		switch parts[2] {
+		case "overview":
+			if len(parts) != 3 {
+				return p, ErrNotFound
+			}
+			p.Resource = "overview"
 		case "devices":
 			if len(parts) == 3 {
 				p.Resource = "devices"

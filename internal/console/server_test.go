@@ -14,11 +14,24 @@ import (
 func TestConsoleTenantSession(t *testing.T) {
 	key := strings.Repeat("x", 48)
 	cfg := config{SessionKey: strings.Repeat("s", 40), Users: map[string]account{"reader": {Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Tenants: map[string]Grant{"factory": {}}}}, Tenants: map[string]credential{"factory": {Management: "api-only"}}}
+	cfg.Users["registrar"] = account{Digest: cfg.Users["reader"].Digest, Tenants: map[string]Grant{"factory": {RegisterDevices: true}}}
 	raw, _ := json.Marshal(cfg)
 	upstream := router.NewRouter()
 	upstream.Handle("GET", "/api/v1/tenants/factory/devices", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer api-only" {
 			t.Error("wrong credential")
+		}
+		w.WriteHeader(200)
+	}))
+	upstream.Handle("POST", "/api/v1/tenants/factory/devices", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer api-only" {
+			t.Error("wrong registration credential")
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	upstream.Handle("GET", "/api/v1/tenants/factory/commands", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("status") != "failed" || r.Header.Get("Authorization") != "Bearer api-only" {
+			t.Error("command filter or tenant credential lost")
 		}
 		w.WriteHeader(200)
 	}))
@@ -56,11 +69,19 @@ func TestConsoleTenantSession(t *testing.T) {
 		t.Fatal("credential returned to browser")
 	}
 	call("GET", "tenants/factory/devices", "", false, 200)
+	call("GET", "tenants/factory/commands?status=failed", "", false, 200)
 	call("GET", "tenants/other/devices", "", false, 403)
 	call("POST", "tenants/factory/devices/d/commands", "{}", true, 403)
 	call("POST", "tenants/factory/commands/c/diagnoses", "{}", true, 403)
+	call("GET", "monitoring", "", false, 403)
+	call("POST", "tenants/factory/devices", "{}", true, 403)
 	call("GET", "alerts", "", false, 403)
 	call("POST", "alerts/"+strings.Repeat("a", 64)+"/messages", "{}", true, 403)
+	login = call("POST", "session", fmt.Sprintf(`{"user":"registrar","key":%q}`, key), true, 204)
+	cookie = login.Result().Cookies()[0]
+	call("POST", "tenants/factory/devices", `{"deviceId":"new-device","productId":"p","secret":"device-secret"}`, true, 201)
+	call("POST", "tenants/other/devices", "{}", true, 403)
+	call("POST", "tenants/factory/devices/d/commands", "{}", true, 403)
 	cookie.Value += "x"
 	call("GET", "session", "", false, 401)
 }

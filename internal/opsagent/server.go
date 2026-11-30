@@ -116,6 +116,7 @@ func (s *Server) Handler() http.Handler {
 	if s.alerts != nil {
 		mux.HandleFunc("POST /api/v1/webhooks/grafana", s.alerts.receive)
 		if s.alerts.consoleToken != "" {
+			mux.HandleFunc("GET /api/v1/monitoring", s.authorizeAlerts(s.monitoring))
 			mux.HandleFunc("GET /api/v1/alerts", s.authorizeAlerts(s.listAlerts))
 			mux.HandleFunc("POST /api/v1/alerts/{id}/messages", s.authorizeAlerts(s.answerAlert))
 		}

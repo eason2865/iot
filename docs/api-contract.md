@@ -13,6 +13,7 @@ in the path; creating a device takes its new `deviceId` in the body.
 | --- | --- | --- |
 | POST | `/api/v1/tenants` | `{ "id": "t", "name": "Factory" }`; global token |
 | GET | `/api/v1/tenants` | `pageSize`, `cursor`; global token |
+| GET | `/api/v1/tenants/{tenantId}/overview` | Device count, command count and failed/timeout count for commands created in the rolling 24-hour window, plus 24 hourly telemetry counts by receipt time. `windowStart` is inclusive. |
 | POST | `/api/v1/tenants/{tenantId}/devices` | `{ "deviceId": "d", "productId": "p", "secret": "..." }` |
 | GET | `/api/v1/tenants/{tenantId}/devices` | `pageSize`, `cursor`; tenant-scoped |
 | GET | `/api/v1/tenants/{tenantId}/devices/{deviceId}` | None |

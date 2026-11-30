@@ -356,8 +356,8 @@ func routeLabel(path string) string {
 	switch p.Resource {
 	case "tenants":
 		return "/api/v1/tenants"
-	case "devices":
-		return prefix + "/devices"
+	case "overview", "devices":
+		return prefix + "/" + p.Resource
 	case "device":
 		return prefix + "/devices/{deviceId}"
 	case "status", "telemetry":

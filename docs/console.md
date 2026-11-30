@@ -2,6 +2,19 @@
 
 控制台位于 management-api 的 `/console/`。前端在 `web/` 独立开发，Vite 构建的静态文件随 Go 网关发布。页面显示按租户隔离的设备、最近上报、遥测、命令和执行结果。用户可以下发命令，或在命令详情中按需调用 ops-agent。
 
+## 工作台与权限
+
+| 页面 | 数据与操作 | 授权范围 |
+| --- | --- | --- |
+| 工作台总览 | 注册设备总数、过去 24 小时创建的命令及失败或超时数、按接收时间统计的每小时遥测、最近五条命令 | 当前租户 |
+| 设备管理 | 设备 ID 定位、注册、在线状态、最近上报、遥测和下发命令 | 注册需该租户的 `registerDevices`，下发需 `write` |
+| 命令中心 | 按设备与状态筛选、查询回执、追踪和诊断 | 当前租户，诊断需 `diagnose` |
+| 平台监控 | 四项服务的成功抓取目标数与已发现目标数，Grafana 深入分析入口 | `platformAlerts`；Grafana 独立鉴权 |
+| 告警会话 | 搜索告警、筛选触发或恢复事件、打开报告并追问 | `platformAlerts` |
+| 租户与权限 | 查看本人获授权的租户和操作权限，切换工作台 | 当前账号 |
+
+首页遥测支持 6、12、24 小时视图。租户汇总采用同一个数据库快照。服务监控读取 Prometheus 的即时查询，未发现目标显示「暂无样本」。已有数据库升级时运行项目迁移，以安装租户遥测接收时间索引。
+
 ## 配置人员访问
 
 此版本使用独立的人员账号和随机访问密钥。每人生成一个密钥，通过团队的凭据管理工具交给本人。在服务端只保存个人密钥的 SHA-256 十六进制摘要。所有网关副本使用同一份配置。以下命令生成一组材料，输出的个人密钥和签名密钥均需保密。
@@ -20,7 +33,7 @@ openssl rand -hex 32  # sessionKey
   "users": {
     "operator": {
       "keyHash": "<个人密钥摘要>",
-      "tenants": {"factory": {"write": true, "diagnose": true}}
+      "tenants": {"factory": {"write": true, "diagnose": true, "registerDevices": true}}
     }
   },
   "tenants": {
@@ -44,7 +57,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.4 .
+docker build -t iot-app:3.5 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 
 export type AlertRecord = {
   id: string;
@@ -15,6 +15,17 @@ const props = defineProps<{
   alerts: AlertRecord[];
   answer: (id: string, messages: Message[]) => Promise<{ answer: string }>;
 }>();
+const query = ref(""),
+  state = ref("");
+const visible = computed(() =>
+  props.alerts.filter(
+    (a) =>
+      (!state.value || a.status === state.value) &&
+      [a.title, a.service, a.stage].some((x) =>
+        x?.toLowerCase().includes(query.value.trim().toLowerCase()),
+      ),
+  ),
+);
 const dialog = ref<HTMLDialogElement>();
 const selected = ref<AlertRecord>();
 const turns = ref<Message[]>([]);
@@ -59,8 +70,22 @@ async function ask() {
 </script>
 
 <template>
+  <div class="filterbar lookup">
+    <label
+      >搜索告警<input
+        type="search"
+        v-model="query"
+        placeholder="告警、服务或阶段" /></label
+    ><label
+      >事件状态<select v-model="state">
+        <option value="">全部状态</option>
+        <option value="firing">触发</option>
+        <option value="resolved">恢复</option>
+      </select></label
+    >
+  </div>
   <section class="grid">
-    <table v-if="alerts.length">
+    <table v-if="visible.length">
       <thead>
         <tr>
           <th>告警</th>
@@ -70,7 +95,7 @@ async function ask() {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="item in alerts" :key="item.id">
+        <tr v-for="item in visible" :key="item.id">
           <td>
             <button class="link" @click="open(item)">{{ item.title }}</button>
           </td>
@@ -82,7 +107,9 @@ async function ask() {
         </tr>
       </tbody>
     </table>
-    <p v-else class="empty">暂无平台告警</p>
+    <p v-else class="empty">
+      {{ alerts.length ? "没有匹配的告警" : "暂无平台告警" }}
+    </p>
   </section>
   <dialog
     ref="dialog"
@@ -141,14 +168,14 @@ async function ask() {
 dialog {
   width: min(680px, 94vw);
   max-height: 86dvh;
-  border: 1px solid #c8d2cc;
+  border: 1px solid var(--border);
   border-radius: 12px;
   padding: 24px;
   color: inherit;
   background: #fff;
 }
 dialog::backdrop {
-  background: #102f2866;
+  background: #18284455;
 }
 dialog .heading {
   margin: 0;
@@ -164,13 +191,13 @@ dialog p {
 dialog pre {
   font: inherit;
   padding: 14px;
-  background: #f3f5f1;
+  background: #f1f4fa;
   border-radius: 6px;
 }
 dialog form,
 dialog section:not(:empty) {
   margin-top: 18px;
-  border-top: 1px solid #d9e0da;
+  border-top: 1px solid var(--border);
   padding-top: 14px;
 }
 dialog textarea {

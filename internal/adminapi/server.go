@@ -176,6 +176,7 @@ func (s *Server) routes() []rest.Route {
 		{Method: http.MethodGet, Path: "/healthz", Handler: s.healthHandler},
 		{Method: http.MethodGet, Path: "/readyz", Handler: s.readyHandler},
 		{Method: http.MethodGet, Path: "/schemas/mqtt-envelope.json", Handler: s.mqttEnvelopeSchemaHandler},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/overview", Handler: s.tenantOverviewHandler},
 		{Method: http.MethodPost, Path: "/api/v1/tenants", Handler: s.metrics.ManagementWriteHandler(s.createTenantHandler)},
 		{Method: http.MethodGet, Path: "/api/v1/tenants", Handler: s.listTenantsHandler},
 		{Method: http.MethodPost, Path: "/api/v1/tenants/:tenantId/devices", Handler: s.metrics.ManagementWriteHandler(s.createDeviceHandler)},
@@ -219,6 +220,19 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) mqttEnvelopeSchemaHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, contracts.MQTTEnvelopeSchema())
+}
+
+func (s *Server) tenantOverviewHandler(w http.ResponseWriter, r *http.Request) {
+	p, ok := requestParameters(w, r)
+	if !ok {
+		return
+	}
+	o, err := s.rpc.GetTenantOverview(r.Context(), &corev1.TenantOverviewRequest{TenantId: p.TenantID})
+	if err != nil {
+		writeRPCError(w, err)
+		return
+	}
+	writeJSON(w, 200, platform.TenantOverview{DeviceCount: o.DeviceCount, CommandCount: o.CommandCount, UnsuccessfulCommands: o.UnsuccessfulCommands, HourlyTelemetry: o.HourlyTelemetry, WindowStart: o.WindowStart.AsTime()})
 }
 
 func (s *Server) createTenantHandler(w http.ResponseWriter, r *http.Request) {

@@ -25,8 +25,9 @@ import (
 var assets embed.FS
 
 type Grant struct {
-	Write    bool `json:"write"`
-	Diagnose bool `json:"diagnose"`
+	RegisterDevices bool `json:"registerDevices,omitempty"`
+	Write           bool `json:"write"`
+	Diagnose        bool `json:"diagnose"`
 }
 type account struct {
 	PlatformAlerts bool             `json:"platformAlerts,omitempty"`
@@ -105,9 +106,10 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string) (htt
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"user": a, "tenants": g.Users[a].Tenants, "grafanaURL": g.GrafanaURL, "platformAlerts": g.Users[a].PlatformAlerts})
 	})
-	g.mux.HandleFunc("GET /console/api/alerts", g.platformAlerts)
-	g.mux.HandleFunc("POST /console/api/alerts/{id}/messages", g.platformAlerts)
-	for _, route := range []string{"GET /devices", "GET /devices/{device}", "GET /devices/{device}/status", "GET /devices/{device}/telemetry", "GET /devices/{device}/commands", "POST /devices/{device}/commands", "GET /commands/{command}", "POST /commands/{command}/diagnoses"} {
+	g.mux.HandleFunc("GET /console/api/monitoring", g.platformOps)
+	g.mux.HandleFunc("GET /console/api/alerts", g.platformOps)
+	g.mux.HandleFunc("POST /console/api/alerts/{id}/messages", g.platformOps)
+	for _, route := range []string{"GET /overview", "POST /devices", "GET /devices", "GET /devices/{device}", "GET /devices/{device}/status", "GET /devices/{device}/telemetry", "GET /devices/{device}/commands", "POST /devices/{device}/commands", "GET /commands", "GET /commands/{command}", "POST /commands/{command}/diagnoses"} {
 		method, suffix, _ := strings.Cut(route, " ")
 		g.mux.HandleFunc(method+" /console/api/tenants/{tenant}"+suffix, func(w http.ResponseWriter, r *http.Request) { g.resource(w, r, suffix) })
 	}
@@ -200,8 +202,9 @@ func (g *gateway) resource(w http.ResponseWriter, r *http.Request, suffix string
 	tenant := r.PathValue("tenant")
 	grant, ok := g.Users[actor].Tenants[tenant]
 	diagnosis := strings.HasSuffix(suffix, "/diagnoses")
-	write := r.Method == "POST" && !diagnosis
-	if !ok || (write && !grant.Write) || (diagnosis && !grant.Diagnose) {
+	register := r.Method == "POST" && suffix == "/devices"
+	write := r.Method == "POST" && !diagnosis && !register
+	if !ok || (register && !grant.RegisterDevices) || (write && !grant.Write) || (diagnosis && !grant.Diagnose) {
 		http.Error(w, "没有此操作权限", 403)
 		return
 	}
@@ -260,7 +263,7 @@ func (g *gateway) resource(w http.ResponseWriter, r *http.Request, suffix string
 	w.Write(result.Body.Bytes())
 }
 
-func (g *gateway) platformAlerts(w http.ResponseWriter, r *http.Request) {
+func (g *gateway) platformOps(w http.ResponseWriter, r *http.Request) {
 	actor := g.actor(r)
 	if actor == "" {
 		http.Error(w, "请重新登录", 401)
@@ -271,6 +274,9 @@ func (g *gateway) platformAlerts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := "/api/v1/alerts"
+	if r.URL.Path == "/console/api/monitoring" {
+		path = "/api/v1/monitoring"
+	}
 	if r.Method == http.MethodPost {
 		id := r.PathValue("id")
 		if _, err := hex.DecodeString(id); err != nil || len(id) != 64 {

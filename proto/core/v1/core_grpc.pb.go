@@ -19,25 +19,27 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	CoreService_CreateTenant_FullMethodName    = "/core.v1.CoreService/CreateTenant"
-	CoreService_ListTenants_FullMethodName     = "/core.v1.CoreService/ListTenants"
-	CoreService_CreateDevice_FullMethodName    = "/core.v1.CoreService/CreateDevice"
-	CoreService_ListDevices_FullMethodName     = "/core.v1.CoreService/ListDevices"
-	CoreService_GetDevice_FullMethodName       = "/core.v1.CoreService/GetDevice"
-	CoreService_GetDeviceStatus_FullMethodName = "/core.v1.CoreService/GetDeviceStatus"
-	CoreService_ListTelemetry_FullMethodName   = "/core.v1.CoreService/ListTelemetry"
-	CoreService_IngestTelemetry_FullMethodName = "/core.v1.CoreService/IngestTelemetry"
-	CoreService_RecordTelemetry_FullMethodName = "/core.v1.CoreService/RecordTelemetry"
-	CoreService_CreateCommand_FullMethodName   = "/core.v1.CoreService/CreateCommand"
-	CoreService_ListCommands_FullMethodName    = "/core.v1.CoreService/ListCommands"
-	CoreService_GetCommand_FullMethodName      = "/core.v1.CoreService/GetCommand"
-	CoreService_AckCommand_FullMethodName      = "/core.v1.CoreService/AckCommand"
+	CoreService_GetTenantOverview_FullMethodName = "/core.v1.CoreService/GetTenantOverview"
+	CoreService_CreateTenant_FullMethodName      = "/core.v1.CoreService/CreateTenant"
+	CoreService_ListTenants_FullMethodName       = "/core.v1.CoreService/ListTenants"
+	CoreService_CreateDevice_FullMethodName      = "/core.v1.CoreService/CreateDevice"
+	CoreService_ListDevices_FullMethodName       = "/core.v1.CoreService/ListDevices"
+	CoreService_GetDevice_FullMethodName         = "/core.v1.CoreService/GetDevice"
+	CoreService_GetDeviceStatus_FullMethodName   = "/core.v1.CoreService/GetDeviceStatus"
+	CoreService_ListTelemetry_FullMethodName     = "/core.v1.CoreService/ListTelemetry"
+	CoreService_IngestTelemetry_FullMethodName   = "/core.v1.CoreService/IngestTelemetry"
+	CoreService_RecordTelemetry_FullMethodName   = "/core.v1.CoreService/RecordTelemetry"
+	CoreService_CreateCommand_FullMethodName     = "/core.v1.CoreService/CreateCommand"
+	CoreService_ListCommands_FullMethodName      = "/core.v1.CoreService/ListCommands"
+	CoreService_GetCommand_FullMethodName        = "/core.v1.CoreService/GetCommand"
+	CoreService_AckCommand_FullMethodName        = "/core.v1.CoreService/AckCommand"
 )
 
 // CoreServiceClient is the client API for CoreService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type CoreServiceClient interface {
+	GetTenantOverview(ctx context.Context, in *TenantOverviewRequest, opts ...grpc.CallOption) (*TenantOverview, error)
 	CreateTenant(ctx context.Context, in *CreateTenantRequest, opts ...grpc.CallOption) (*Tenant, error)
 	ListTenants(ctx context.Context, in *ListTenantsRequest, opts ...grpc.CallOption) (*ListTenantsResponse, error)
 	CreateDevice(ctx context.Context, in *CreateDeviceRequest, opts ...grpc.CallOption) (*Device, error)
@@ -59,6 +61,16 @@ type coreServiceClient struct {
 
 func NewCoreServiceClient(cc grpc.ClientConnInterface) CoreServiceClient {
 	return &coreServiceClient{cc}
+}
+
+func (c *coreServiceClient) GetTenantOverview(ctx context.Context, in *TenantOverviewRequest, opts ...grpc.CallOption) (*TenantOverview, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TenantOverview)
+	err := c.cc.Invoke(ctx, CoreService_GetTenantOverview_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *coreServiceClient) CreateTenant(ctx context.Context, in *CreateTenantRequest, opts ...grpc.CallOption) (*Tenant, error) {
@@ -195,6 +207,7 @@ func (c *coreServiceClient) AckCommand(ctx context.Context, in *AckCommandReques
 // All implementations must embed UnimplementedCoreServiceServer
 // for forward compatibility.
 type CoreServiceServer interface {
+	GetTenantOverview(context.Context, *TenantOverviewRequest) (*TenantOverview, error)
 	CreateTenant(context.Context, *CreateTenantRequest) (*Tenant, error)
 	ListTenants(context.Context, *ListTenantsRequest) (*ListTenantsResponse, error)
 	CreateDevice(context.Context, *CreateDeviceRequest) (*Device, error)
@@ -218,6 +231,9 @@ type CoreServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedCoreServiceServer struct{}
 
+func (UnimplementedCoreServiceServer) GetTenantOverview(context.Context, *TenantOverviewRequest) (*TenantOverview, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetTenantOverview not implemented")
+}
 func (UnimplementedCoreServiceServer) CreateTenant(context.Context, *CreateTenantRequest) (*Tenant, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateTenant not implemented")
 }
@@ -276,6 +292,24 @@ func RegisterCoreServiceServer(s grpc.ServiceRegistrar, srv CoreServiceServer) {
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&CoreService_ServiceDesc, srv)
+}
+
+func _CoreService_GetTenantOverview_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TenantOverviewRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoreServiceServer).GetTenantOverview(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoreService_GetTenantOverview_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoreServiceServer).GetTenantOverview(ctx, req.(*TenantOverviewRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _CoreService_CreateTenant_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -519,6 +553,10 @@ var CoreService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "core.v1.CoreService",
 	HandlerType: (*CoreServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "GetTenantOverview",
+			Handler:    _CoreService_GetTenantOverview_Handler,
+		},
 		{
 			MethodName: "CreateTenant",
 			Handler:    _CoreService_CreateTenant_Handler,

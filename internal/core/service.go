@@ -17,6 +17,7 @@ import (
 
 type Repository interface {
 	platform.Repository
+	TenantOverview(context.Context, string, time.Time) (platform.TenantOverview, error)
 	ListTenantsPageContext(context.Context, platform.PageRequest) ([]platform.Tenant, string, error)
 	ListDevicesPageContext(context.Context, platform.PageRequest) ([]platform.Device, string, error)
 	ListCommandsPageContext(context.Context, platform.PageRequest) ([]platform.Command, string, error)
@@ -31,6 +32,18 @@ type Service struct {
 
 func NewService(repo Repository, publisher platform.MessagePublisher) *Service {
 	return &Service{repo: repo, publisher: publisher}
+}
+
+func (s *Service) GetTenantOverview(ctx context.Context, req *corev1.TenantOverviewRequest) (*corev1.TenantOverview, error) {
+	if !contracts.IsValidTenantID(req.GetTenantId()) {
+		return nil, status.Error(codes.InvalidArgument, "invalid tenant")
+	}
+	start := time.Now().UTC().Truncate(time.Second).Add(-24 * time.Hour)
+	o, err := s.repo.TenantOverview(ctx, req.GetTenantId(), start)
+	if err != nil {
+		return nil, mapRepoError(err)
+	}
+	return &corev1.TenantOverview{DeviceCount: o.DeviceCount, CommandCount: o.CommandCount, UnsuccessfulCommands: o.UnsuccessfulCommands, HourlyTelemetry: o.HourlyTelemetry, WindowStart: timestamppb.New(start)}, nil
 }
 
 func (s *Service) CreateTenant(ctx context.Context, req *corev1.CreateTenantRequest) (*corev1.Tenant, error) {

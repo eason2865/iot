@@ -194,7 +194,20 @@ message AckCommandResponse {
   Command command = 1;
 }
 
+message TenantOverviewRequest {
+  string tenant_id = 1;
+}
+
+message TenantOverview {
+  int64 device_count = 1;
+  int64 command_count = 2;
+  int64 unsuccessful_commands = 3;
+  repeated int64 hourly_telemetry = 4;
+  google.protobuf.Timestamp window_start = 5;
+}
+
 service CoreService {
+  rpc GetTenantOverview(TenantOverviewRequest) returns (TenantOverview);
   rpc CreateTenant (CreateTenantRequest) returns (Tenant);
   rpc ListTenants (ListTenantsRequest) returns (ListTenantsResponse);
   rpc CreateDevice (CreateDeviceRequest) returns (Device);

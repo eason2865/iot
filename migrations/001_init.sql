@@ -87,3 +87,5 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_commands_idempotency
 
 CREATE INDEX IF NOT EXISTS idx_telemetry_event_page ON telemetry_records(tenant_id,device_id,ts DESC,msg_id DESC);
 CREATE INDEX IF NOT EXISTS idx_commands_filter_page ON commands(tenant_id,created_at DESC,id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_telemetry_tenant_received ON telemetry_records(tenant_id, received_at);

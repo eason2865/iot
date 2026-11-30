@@ -374,3 +374,32 @@ func TestPostgresStartupCanSkipDDL(t *testing.T) {
 		t.Fatal("read-only connection unexpectedly permitted DDL")
 	}
 }
+
+func TestTenantOverviewWindow(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	start := time.Date(2026, 11, 30, 1, 37, 0, 0, time.UTC)
+	for i, offset := range []time.Duration{-time.Microsecond, 0, time.Hour, 24*time.Hour - time.Microsecond, 24 * time.Hour} {
+		_, err := s.db.ExecContext(ctx, `INSERT INTO telemetry_records(msg_id,tenant_id,device_id,ts,type,version,received_at) VALUES ($1,'t','d',1,'t','1',$2)`, fmt.Sprint(i), start.Add(offset))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO commands (id,tenant_id,device_id,status,created_at) VALUES ('t-1','t','d','failed',$1),('t-2','t','d','acked',$1),('other','other','d','failed',$1)`, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := s.TenantOverview(ctx, "t", start)
+	if err != nil || o.DeviceCount != 1 || o.CommandCount != 2 || o.UnsuccessfulCommands != 1 || len(o.HourlyTelemetry) != 24 {
+		t.Fatalf("overview %+v, %v", o, err)
+	}
+	for i, v := range o.HourlyTelemetry {
+		want := int64(0)
+		if i == 0 || i == 1 || i == 23 {
+			want = 1
+		}
+		if v != want {
+			t.Fatalf("bucket %d: got %d, want %d", i, v, want)
+		}
+	}
+}

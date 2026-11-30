@@ -32,3 +32,8 @@ export const commandStates: Record<string, string> = {
   failed: "执行失败",
   timeout: "已超时",
 };
+
+export type CommandTrace = {
+  state: string;
+  stages?: { name: string; start: string; durationMs: number; status: string }[];
+};

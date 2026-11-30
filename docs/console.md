@@ -17,6 +17,10 @@
 
 侧栏「当前租户」支持按租户 ID 的任意连续片段搜索，忽略大小写。可点选匹配项，或用方向键选中后按 Enter 进入对应工作台。搜索范围为当前账号已获授权的租户。
 
+命令详情中点击「诊断命令」可查看命令时间线。阶段按开始时间排列，保留重复尝试，标记最后观测到的阶段和已采样阶段中耗时最长的一项或多项。若证据不完整，时间线会提示「观测不完整」；命令的执行结果以持久化状态与设备回执为准。
+
+平台监控下方的「查看场景链路图」可放大查看上行遥测、下行命令与告警分析三种架构示意，按 Esc 返回实时监控。
+
 首页遥测支持 6、12、24 小时视图。租户汇总采用同一个数据库快照。服务监控读取 Prometheus 的即时查询，未发现目标显示「暂无样本」。已有数据库升级时运行项目迁移，以安装租户遥测接收时间索引。
 
 ## 初始账号与服务凭据
@@ -61,7 +65,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.9 .
+docker build -t iot-app:3.10 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 
@@ -73,7 +77,7 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 
 获授权的人员登录后可从左侧「告警会话」查看最近 50 条平台告警事件。点击告警标题打开会话，查看事件时间、服务、取证报告并继续追问。多轮追问使用当前弹窗中最近四轮上下文，关闭后清空。模型不可用时仍可查看已有报告。
 
-告警来自 Grafana 的服务级规则，覆盖整个平台。仅给平台值班人员在 `CONSOLE_CONFIG.users.<账号>` 设置 `"platformAlerts": true`。租户的 `diagnose` 权限仅用于命令诊断。
+告警来自 Grafana 的服务级规则，覆盖整个平台。静态账号模式下，在 `CONSOLE_CONFIG.users.<账号>` 设置 `"platformAlerts": true`。启用持久化人员目录后，由人员管理员在「人员与角色」授予「平台值班员」。租户的 `diagnose` 权限仅用于命令诊断。
 
 沿用 Grafana Webhook 和独立告警队列，启用 `opsAgent.alerts.enabled`。生成独立的至少 32 字节随机凭据，在 Agent Secret 的 `OPS_ALERT_CONSOLE_TOKEN` 和 `CONSOLE_CONFIG` 的顶层 `alertToken` 配置同一值。轮换后滚动更新两个服务。仅使用控制台接收报告时可以省略钉钉 URL 和签名密钥。追问使用 Agent 已配置的模型。
 

@@ -30,10 +30,13 @@ import {
   X,
 } from "@lucide/vue";
 import OverviewPanel from "./OverviewPanel.vue";
+import CommandTimeline from "./CommandTimeline.vue";
+import ScenarioDiagrams from "./ScenarioDiagrams.vue";
 import ServiceMonitor from "./ServiceMonitor.vue";
 import RegisterDevice from "./RegisterDevice.vue";
 import {
   commandStates,
+  type CommandTrace,
   type Grant,
   type Overview,
   type Monitoring,
@@ -58,10 +61,7 @@ type Command = {
 type Sample = { msgId: string; type: string; ts: number; payload: unknown };
 type Diagnosis = {
   finding: string;
-  trace: {
-    state: string;
-    stages?: { name: string; start: string; durationMs: number }[];
-  };
+  trace: CommandTrace;
   metrics: { state: string; allWorkerTargetsUp?: boolean };
   modelAdvice?: string;
   modelStatus: string;
@@ -627,6 +627,7 @@ async function send() {
         :data="monitor"
         :grafanaURL="session.grafanaURL"
       />
+      <ScenarioDiagrams v-if="section === 'monitoring' && session.platformAlerts && grant" />
       <PeopleManager
         v-if="section === 'people' && session.manageUsers && grant"
         :key="accessViewVersion"
@@ -803,16 +804,7 @@ async function send() {
       <section v-if="diagnosis">
         <h2>命令诊断</h2>
         <p>{{ diagnosis.finding }}</p>
-        <h3>
-          链路阶段 ·
-          {{ labels[diagnosis.trace.state] || diagnosis.trace.state }}
-        </h3>
-        <ol>
-          <li v-for="(s, i) in diagnosis.trace.stages" :key="i">
-            <code>{{ s.name }}</code
-            >　{{ stamp(s.start) }}　{{ s.durationMs.toFixed(2) }} ms
-          </li>
-        </ol>
+        <CommandTimeline :trace="diagnosis.trace" />
         <p>
           Worker 指标 ·
           {{

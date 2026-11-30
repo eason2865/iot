@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RecordButton from "./RecordButton.vue";
+import { MessageSquare } from "@lucide/vue";
 import { computed, nextTick, ref } from "vue";
 
 export type AlertRecord = {
@@ -97,7 +99,10 @@ async function ask() {
       <tbody>
         <tr v-for="item in visible" :key="item.id">
           <td>
-            <button class="link" @click="open(item)">{{ item.title }}</button>
+            <RecordButton aria-haspopup="dialog" @click="open(item)"
+              ><template #icon><MessageSquare /></template
+              >{{ item.title }}</RecordButton
+            >
           </td>
           <td>{{ item.service }}</td>
           <td>

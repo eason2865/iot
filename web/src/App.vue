@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecordButton from "./RecordButton.vue";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 
 import PeopleManager from "./PeopleManager.vue";
@@ -9,6 +10,7 @@ import {
   Activity,
   BellRing,
   Blocks,
+  ArrowRight,
   Users,
   ClipboardList,
   Clock3,
@@ -667,8 +669,8 @@ async function send() {
                 </div>
               </td>
               <td>
-                <button class="link" @click="go(t, 'overview')">
-                  进入工作台
+                <button class="row-action" @click="go(t, 'overview')">
+                  进入工作台 <ArrowRight aria-hidden="true" />
                 </button>
               </td>
             </tr>
@@ -776,12 +778,9 @@ async function send() {
         <dl>
           <dt>设备</dt>
           <dd>
-            <button
-              class="link"
-              @click="go(tenant, 'devices', command.deviceId)"
-            >
+            <RecordButton @click="go(tenant, 'devices', command.deviceId)">
               {{ command.deviceId }}
-            </button>
+            </RecordButton>
           </dd>
           <dt>更新时间</dt>
           <dd>{{ stamp(command.updatedAt) }}</dd>
@@ -848,9 +847,9 @@ async function send() {
           <tbody>
             <tr v-for="d in devices" :key="d.deviceId">
               <td>
-                <button class="link" @click="go(tenant, 'devices', d.deviceId)">
+                <RecordButton @click="go(tenant, 'devices', d.deviceId)">
                   {{ d.deviceId }}
-                </button>
+                </RecordButton>
               </td>
               <td>{{ d.productId }}</td>
               <td>{{ stamp(d.createdAt) }}</td>
@@ -886,9 +885,9 @@ async function send() {
           <tbody>
             <tr v-for="c in commands" :key="c.id">
               <td>
-                <button class="link" @click="go(tenant, 'commands', c.id)">
+                <RecordButton @click="go(tenant, 'commands', c.id)">
                   {{ c.id }}
-                </button>
+                </RecordButton>
               </td>
               <td>
                 <span class="pill" :data-state="c.status">{{

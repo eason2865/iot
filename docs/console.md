@@ -59,7 +59,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.6 .
+docker build -t iot-app:3.7 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, nextTick } from "vue";
-import { Plus } from "@lucide/vue";
+import { Plus, Pencil } from "@lucide/vue";
 import { roles, type Access, type Person, type Request } from "./access";
 const props = defineProps<{ api: Request; user: string }>();
 type Directory = {
@@ -132,7 +132,9 @@ async function save() {
           <td>{{ p.disabled ? "已停用" : "已启用" }}</td>
           <td>
             <span v-if="p.username === user">当前账号</span
-            ><button v-else class="link" @click="open(p)">编辑授权</button>
+            ><button v-else class="row-action" @click="open(p)">
+              <Pencil aria-hidden="true" />编辑授权
+            </button>
           </td>
         </tr>
       </tbody>

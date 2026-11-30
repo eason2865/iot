@@ -670,14 +670,78 @@ tbody tr:last-child td {
 tbody tr:hover {
   background: #f4f7fe;
 }
-.link {
-  color: var(--accent);
-  font: inherit;
+.record-button,
+.row-action {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  gap: 7px;
+  line-height: 1.4;
+}
+.record-button {
+  min-height: 34px;
+  padding: 3px 5px;
+  margin-inline-start: -5px;
   border: 0;
   background: transparent;
-  padding: 0;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  color: #24344d;
+  text-align: start;
+  font-weight: 600;
+}
+.record-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.record-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #edf0fb;
+  color: #526598;
+}
+.record-chevron {
+  flex: none;
+  width: 14px;
+  color: #687992;
+}
+.record-button:hover,
+.record-button:focus-visible {
+  color: #2449af;
+  background: #eaf0fc;
+}
+.row-action {
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid #ccd5e4;
+  border-radius: 7px;
+  background: var(--panel);
+  color: #334461;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.row-action:hover,
+.row-action:focus-visible {
+  color: #2449af;
+  border-color: #9eaed1;
+  background: #edf2ff;
+}
+.row-action svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+@media (max-width: 600px) {
+  .record-icon {
+    display: none;
+  }
+  .record-button,
+  .row-action {
+    min-height: 40px;
+  }
 }
 .pill,
 .grant-list span {

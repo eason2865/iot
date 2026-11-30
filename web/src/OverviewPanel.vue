@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecordButton from "./RecordButton.vue";
 import { computed, ref } from "vue";
 import {
   Activity,
@@ -185,9 +186,9 @@ const fmt = (offset: number) =>
       <tbody>
         <tr v-for="c in commands" :key="c.id">
           <td>
-            <button class="link" @click="emit('navigate', 'commands', c.id)">
+            <RecordButton @click="emit('navigate', 'commands', c.id)">
               {{ c.id }}
-            </button>
+            </RecordButton>
           </td>
           <td>{{ c.deviceId }}</td>
           <td>

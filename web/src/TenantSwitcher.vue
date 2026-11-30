@@ -107,10 +107,10 @@ onUnmounted(() => document.removeEventListener("pointerdown", outside));
 .tenant-field input {
   width: 100%;
   padding-right: 32px;
-  border-color: #cdd7e6;
+  border-color: var(--line);
   font-size: 14px;
   font-weight: 550;
-  color: #243853;
+  color: var(--ink);
 }
 .tenant-field > svg {
   position: absolute;
@@ -126,15 +126,15 @@ onUnmounted(() => document.removeEventListener("pointerdown", outside));
   z-index: 3;
   top: calc(100% + 5px);
   width: 100%;
-  border: 1px solid #cdd7e6;
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 4px;
-  background: white;
-  box-shadow: 0 6px 18px #24344d20;
+  background: var(--raised);
+  box-shadow: 0 6px 18px #0006;
 }
 .tenant-menu ul { list-style: none; padding: 0; margin: 0; max-height: min(230px, 32dvh); overflow-y: auto; }
-.tenant-menu li { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px; border-radius: 5px; cursor: pointer; font-size: 13px; color: #243853; overflow-wrap: anywhere; }
-.tenant-menu li.highlighted, .tenant-menu li:hover { background: #edf2ff; }
+.tenant-menu li { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px; border-radius: 5px; cursor: pointer; font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
+.tenant-menu li.highlighted, .tenant-menu li:hover { background: var(--accent-wash); }
 .tenant-menu li svg { width: 15px; height: 15px; flex: none; color: var(--accent); }
 .tenant-menu p { margin: 0; padding: 8px; }
 </style>

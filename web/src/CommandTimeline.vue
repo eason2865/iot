@@ -57,24 +57,24 @@ const duration = new Intl.NumberFormat("zh-CN", { maximumSignificantDigits: 4 })
 </template>
 
 <style scoped>
-.command-timeline { margin: 20px 0; color: #253852; }
+.command-timeline { margin: 20px 0; color: var(--ink); }
 .trace-heading, .trace-stage, .trace-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 10px; }
 .trace-heading { align-items: center; margin-bottom: 12px; }
 .trace-heading h3 { margin: 0; }
 .trace-state, .trace-tag, .trace-error { font-size: 12px; border-radius: 5px; padding: 2px 7px; }
-.trace-state { background: #f0f3f8; color: #52637b; }
-.trace-state[data-state="partial"], .trace-state[data-state="unavailable"] { background: #fff3d9; color: #875511; }
-.trace-tag { color: #294da4; background: #edf2ff; }
-.trace-error { color: #993d39; background: #ffedeb; }
+.trace-state { background: var(--raised); color: var(--muted); }
+.trace-state[data-state="partial"], .trace-state[data-state="unavailable"] { background: #49361f; color: var(--amber); }
+.trace-tag { color: var(--accent); background: var(--accent-wash); }
+.trace-error { color: var(--rose); background: #432833; }
 .command-timeline ol { list-style: none; margin: 0; padding: 0; }
 .command-timeline li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; padding: 4px 0 16px 22px; }
-.command-timeline li::before { content: ""; position: absolute; left: 3px; top: 14px; bottom: -14px; width: 2px; background: #dce4f1; }
+.command-timeline li::before { content: ""; position: absolute; left: 3px; top: 14px; bottom: -14px; width: 2px; background: var(--border); }
 .command-timeline li:last-child::before { display: none; }
 .command-timeline li::after { content: ""; position: absolute; left: 0; top: 11px; width: 8px; height: 8px; border-radius: 50%; background: #99aac1; }
-.command-timeline li.latest::after { background: #345ce1; }
-.trace-meta { grid-column: 1; color: #52637b; font-size: 12px; overflow-wrap: anywhere; }
+.command-timeline li.latest::after { background: var(--accent); }
+.trace-meta { grid-column: 1; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .trace-meta code { color: inherit; }
 .trace-latency { grid-column: 2; grid-row: 1 / span 2; text-align: end; font-variant-numeric: tabular-nums; }
-.trace-latency small { display: block; color: #79541c; }
-.command-timeline p { color: #52637b; font-size: 13px; }
+.trace-latency small { display: block; color: var(--amber); }
+.command-timeline p { color: var(--muted); font-size: 13px; }
 </style>

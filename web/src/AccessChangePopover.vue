@@ -103,11 +103,11 @@ onBeforeUnmount(() => {
   padding: 4px 6px;
   border: 0;
   background: transparent;
-  color: #52658a;
+  color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
 }
-.change-trigger:hover, .change-trigger[aria-expanded="true"] { background: #eaf0fc; color: #2449af; }
+.change-trigger:hover, .change-trigger[aria-expanded="true"] { background: var(--accent-wash); color: var(--accent); }
 .change-trigger svg:first-child { width: 14px; height: 14px; margin: 0; }
 .change-card {
   box-sizing: border-box;
@@ -119,20 +119,20 @@ onBeforeUnmount(() => {
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
-  border: 1px solid #cfd9e9;
+  border: 1px solid var(--line);
   border-radius: 12px;
-  background: white;
-  color: #24344d;
-  box-shadow: 0 8px 28px #24344d24;
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: 0 8px 28px #0006;
   font-size: 13px;
   line-height: 1.55;
 }
 .change-state { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 14px; margin: 0 16px; padding: 12px 0; }
-.change-state + .change-state { border-top: 1px solid #e4e9f1; }
-.change-state strong { color: #56667e; font-size: 12px; }
+.change-state + .change-state { border-top: 1px solid var(--border); }
+.change-state strong { color: var(--soft); font-size: 12px; }
 .change-state p { margin: 0; }
 .change-state p + p { margin-top: 5px; }
-.change-card footer { display: flex; align-items: center; gap: 7px; background: #f4f7fb; padding: 9px 16px; color: #53647b; font-size: 12px; }
+.change-card footer { display: flex; align-items: center; gap: 7px; background: var(--raised); padding: 9px 16px; color: var(--soft); font-size: 12px; }
 .change-card footer svg { width: 14px; height: 14px; flex: none; }
 @media (pointer: coarse) { .change-trigger { min-height: 40px; } }
 </style>

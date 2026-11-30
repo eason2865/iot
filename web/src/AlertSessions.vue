@@ -177,10 +177,10 @@ dialog {
   border-radius: 12px;
   padding: 24px;
   color: inherit;
-  background: #fff;
+  background: var(--panel);
 }
 dialog::backdrop {
-  background: #18284455;
+  background: var(--veil);
 }
 dialog .heading {
   margin: 0;
@@ -196,7 +196,7 @@ dialog p {
 dialog pre {
   font: inherit;
   padding: 14px;
-  background: #f1f4fa;
+  background: var(--raised);
   border-radius: 6px;
 }
 dialog form,

@@ -77,10 +77,10 @@ const fmt = (offset: number) =>
 </script>
 <template>
   <div class="scores">
-    <article v-for="c in cards" :key="c.label" class="score">
+    <article v-for="c in cards" :key="c.label" class="score" :class="c.tone">
       <div class="score-label">
         <span>{{ c.label }}</span
-        ><span class="tile-icon" :class="c.tone"
+        ><span class="tile-icon"
           ><component :is="c.icon"
         /></span>
       </div>

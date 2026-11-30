@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1220 850" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, 'PingFang SC', sans-serif">
-<title id="title">IoT 3.10 architecture</title><desc id="desc">Device traffic runs independently of the optional operations agent.</desc>
+<title id="title">IoT 3.11 architecture</title><desc id="desc">Device traffic runs independently of the optional operations agent.</desc>
 <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#476379"/></marker></defs>
 <rect width="1220" height="850" rx="12" fill="#f7fafb"/>
-<text x="28" y="44" text-anchor="start" font-size="28" font-weight="700" fill="#183248">IoT 3.10  /  System architecture</text>
+<text x="28" y="44" text-anchor="start" font-size="28" font-weight="700" fill="#183248">IoT 3.11  /  System architecture</text>
 <text x="28" y="84" text-anchor="start" font-size="18" font-weight="650" fill="#183248">Telemetry ingestion</text>
 <rect x="28" y="99" width="166" height="60" rx="8" stroke="#a3bcc7" fill="#e4f0f6"/>
 <text x="111.0" y="123" text-anchor="middle" font-size="16" font-weight="650" fill="#183248">Device</text>

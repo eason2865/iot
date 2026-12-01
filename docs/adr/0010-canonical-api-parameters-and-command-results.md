@@ -2,9 +2,7 @@
 
 ## Status
 
-Accepted, 2026-10-26. Replaces the REST path/query identity choice in ADR 0005
-and extends ACK semantics in ADRs 0007 and 0008. Existing delivery, lease and
-storage durability boundaries remain in effect.
+Accepted, 2026-10-26. Extends the ACK semantics in ADRs 0007 and 0008.
 
 ## Context
 
@@ -20,6 +18,11 @@ Use tenant-nested REST resources with a shared path/query interpretation for
 both authorization and handlers. Remove the old routes as explicitly requested;
 there are no compatibility aliases. Business bodies do not duplicate path
 identity. See [API contract](../api-contract.md) for the exact routes and fields.
+
+Core scopes command reads and acknowledgements to the tenant. A command owned
+by another tenant and an unknown command both return 404. An acknowledgement for
+the wrong device also returns 404. Core maps repository errors to gRPC status
+codes, and the gateway uses those codes to select HTTP responses.
 
 Add tenant device enumeration, bounded RFC3339 time filters, type/device/status
 filters, explicit sorting and scope-bound keyset cursors. Apply validation at

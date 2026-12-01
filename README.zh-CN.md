@@ -322,6 +322,8 @@ iot/
 - [初始化迁移](migrations/001_init.sql)：PostgreSQL 初始化结构
 - [控制台使用指南](docs/console.md) · 人员权限、核心页面截图和场景链路图
 
+[查看完整版本标签](https://github.com/eason2865/iot/tags)
+
 ## 本地 Helm + Docker 部署
 
 当前推荐的本地形态是：
@@ -604,16 +606,6 @@ TDengine 数据库必须使用 `ms` 精度。启动时检查已有数据库，�
 结构化时间范围拒绝，同时在 PostgreSQL 保留原文和未完成标记供修复及后续扫描，
 避免保留范围外记录阻塞后面的健康数据。HTTP trace 对 401/404 同样仅记录方法、
 路由模板和状态，所有 exporter 都不采集原始查询、路径标识和请求头。
-
-## 变更记录
-
-| 版本系列 | 主要功能、模块与特点 |
-| --- | --- |
-| **1.x** | 建立设备接入与命令回执链路。由 `admin`、`ingress`、`worker` 和 `demo` 提供多租户 REST API、MQTT 遥测接入、Kafka 异步处理、PostgreSQL 状态存储、TDengine 时序写入和设备模拟。 |
-| **2.x** | 拆分管理网关 `management-api` 与 `iot-core`，通过 gRPC 和 Kubernetes Service DNS 通信。完善 Helm 部署、租户授权与设备 ACL，增加持久化收件、命令幂等与重试、死信告警和重放，以及命令链路追踪。 |
-| **3.x** | 新增独立的 `ops-agent`，结合命令状态、Prometheus 指标和 Tempo 链路做只读诊断。支持 Grafana 告警自动取证与可选 AI 分析、钉钉补充通知，以及带租户权限和操作审计的运维控制台。 |
-
-[查看完整版本标签](https://github.com/eason2865/iot/tags)
 
 ## 贡献
 

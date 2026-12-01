@@ -320,6 +320,8 @@ Docs are layered by purpose to avoid maintaining duplicate architecture descript
 - [Initial migration](migrations/001_init.sql): PostgreSQL initial schema
 - [Console guide](docs/console.md) for personnel permissions, screenshots, and scenario diagrams
 
+[View all version tags](https://github.com/eason2865/iot/tags)
+
 ## Local Helm + Docker Deployment
 
 The recommended local setup is:
@@ -631,16 +633,6 @@ timestamp-range rejections while retaining the PostgreSQL row pending for repair
 and later sweeps, so an out-of-retention record cannot starve healthy later rows.
 HTTP traces record only method, route template and status, including 401/404;
 raw queries, identifiers and headers are excluded for every exporter.
-
-## Change history
-
-| Series | Main capabilities and modules |
-| --- | --- |
-| **1.x** | Established device connectivity and command acknowledgements. The `admin`, `ingress`, `worker`, and `demo` modules provided a multi-tenant REST API, MQTT telemetry ingestion, Kafka processing, PostgreSQL state, TDengine time-series writes, and device simulation. |
-| **2.x** | Split `management-api` from `iot-core`, with gRPC and Kubernetes Service DNS. Expanded Helm deployment, tenant authorization, and device ACLs. Added a durable telemetry inbox, command idempotency and retries, dead-letter alerts and replay, and command tracing. |
-| **3.x** | Introduced the independent `ops-agent` for read-only diagnosis using command state, Prometheus metrics, and Tempo traces. Added automatic evidence collection for Grafana alerts, optional AI analysis and supplemental DingTalk notifications, and an operations console with tenant grants and auditing. |
-
-[View all version tags](https://github.com/eason2865/iot/tags)
 
 ## Contributing
 

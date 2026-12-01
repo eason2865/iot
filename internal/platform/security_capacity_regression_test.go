@@ -47,7 +47,7 @@ func TestTelemetryExpansionIsRejectedBeforePersistence(t *testing.T) {
 func TestPaginationHasByteBudgetAndNoSkippedCommands(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	for i := 0; i < 6; i++ {
-		if _, err := s.CreateCommand("t", "d", json.RawMessage(`{"x":"`+strings.Repeat("x", 900000)+`"}`)); err != nil {
+		if _, err := s.CreateCommandWithKey(t.Context(), "t", "d", "", json.RawMessage(`{"x":"`+strings.Repeat("x", 900000)+`"}`)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -132,14 +132,14 @@ func TestTimeoutScanContinuesDuringSlowPublish(t *testing.T) {
 
 func TestExpiryCommitsWhileRealPostgresPublisherIsBlocked(t *testing.T) {
 	s := isolatedPostgresStore(t)
-	exp, err := s.CreateCommand("t", "d", nil)
+	exp, err := s.CreateCommandWithKey(t.Context(), "t", "d", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = s.MarkCommandSentContext(t.Context(), exp.ID, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.CreateCommand("t", "d", nil); err != nil {
+	if _, err = s.CreateCommandWithKey(t.Context(), "t", "d", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	entered := make(chan struct{})

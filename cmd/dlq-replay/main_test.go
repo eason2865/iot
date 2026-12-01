@@ -123,19 +123,19 @@ func TestE2EAckReplayPostgres(t *testing.T) {
 	if dsn == "" {
 		dsn = "postgres://iot:iot123@localhost:5432/iot?sslmode=disable"
 	}
-	store, err := platform.NewPostgresStore(dsn, 5*time.Minute)
+	store, err := platform.OpenPostgresStore(dsn, 5*time.Minute, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
 	tenant := fmt.Sprintf("ack-replay-%d", time.Now().UnixNano())
-	if _, err := store.CreateTenant(platform.Tenant{ID: tenant, Name: tenant}); err != nil {
+	if _, err := store.CreateTenantContext(t.Context(), platform.Tenant{ID: tenant, Name: tenant}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateDevice(platform.Device{TenantID: tenant, DeviceID: "d", ProductID: "p", Secret: "s"}); err != nil {
+	if _, err := store.CreateDeviceContext(t.Context(), platform.Device{TenantID: tenant, DeviceID: "d", ProductID: "p", Secret: "s"}); err != nil {
 		t.Fatal(err)
 	}
-	cmd, err := store.CreateCommand(tenant, "d", json.RawMessage(`{}`))
+	cmd, err := store.CreateCommandWithKey(t.Context(), tenant, "d", "", json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,8 +149,8 @@ func TestE2EAckReplayPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, ok := store.GetCommand(cmd.ID)
-	if !ok || got.Status != contracts.CommandStatusFailed || got.Result == nil || got.Result.ErrorCode != "MOTOR_BLOCKED" {
+	got, err := store.GetCommandContext(t.Context(), cmd.ID)
+	if err != nil || got.Status != contracts.CommandStatusFailed || got.Result == nil || got.Result.ErrorCode != "MOTOR_BLOCKED" {
 		t.Fatalf("ACK replay did not persist failure: %+v", got)
 	}
 	var payload map[string]any

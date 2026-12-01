@@ -1,17 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { Activity, BellRing, Cpu, Download, Layers3 } from "@lucide/vue";
-import EnergyHistory, { type EnergyPoint } from "./EnergyHistory.vue";
-import type { Grant } from "./workspace";
-import type { Request } from "./access";
+import EnergyHistory from "./EnergyHistory.vue";
+import type { Alarm, Device, EnergyPoint, Metric, Model, Rule, Shadow, Site } from "./types";
+import EnergySites from "./EnergySites.vue";
+import type { Grant } from "../../workspace";
+import type { Request } from "../../access";
 
-type Metric = { key: string; label: string; unit: string; min: number; max: number };
-type Model = { id: string; label: string; version: number; metrics: Metric[] };
-type Device = { deviceId: string; productId: string; siteId: string; lifecycle: string; revoked: boolean; lastSeenAt?: string };
-type Site = { siteId: string; productId: string; devices: number; freshSamples: number; activePowerKw: number|null; availableEnergyKwh: number|null; availableUpKw: number|null; availableDownKw: number|null };
-type Shadow = { version: number; desired: { reportIntervalSeconds?: number }; reportedVersion: number; reported: { reportIntervalSeconds?: number }; inSync: boolean };
-type Rule = { id?: number; productId: string; metric: string; threshold: number; direction: string; durationSeconds: number };
-type Alarm = { id: number; deviceId: string; rule: Rule; openedAt: string; value?: number; confirmedAt?: string; confirmedBy?: string; note?: string; recoveredAt?: string };
 const props = defineProps<{ tenant: string; grant: Grant; api: Request; refreshKey: number }>();
 const root = computed(() => "/tenants/" + encodeURIComponent(props.tenant) + "/energy");
 const tab = ref<"sites"|"devices"|"alarms">("sites");
@@ -91,14 +86,16 @@ async function importDevices() {
   message.value="设备已导入";
   await loadDevices();
 }
-async function selectDevice(device: Device) {
+async function selectDevice(device: Device, alarm?: Alarm) {
   selected.value=device;
   siteEdit.value=device.siteId;
   nextSecret.value="";
   shadow.value=undefined;
   history.value=undefined;
-  metric.value=deviceModel.value?.metrics[0]?.key ?? "";
-  alarmFocus.value=undefined;
+  metric.value = alarm && alarm.rule.metric !== "offline"
+    ? alarm.rule.metric
+    : deviceModel.value?.metrics[0]?.key ?? "";
+  alarmFocus.value = alarm ? Date.parse(alarm.openedAt) : undefined;
   shadow.value=await request<Shadow>(devicePath(device.deviceId,"/shadow"));
   desiredSeconds.value=shadow.value.desired.reportIntervalSeconds ?? 60;
   await readHistory();
@@ -140,10 +137,7 @@ async function openAlarmHistory(alarm: Alarm) {
   const device=devices.value.find(d=>d.deviceId===alarm.deviceId) ?? {
     deviceId:alarm.deviceId,productId:alarm.rule.productId,siteId:"",lifecycle:"",revoked:false,
   };
-  await selectDevice(device);
-  if(alarm.rule.metric!=="offline")metric.value=alarm.rule.metric;
-  alarmFocus.value=Date.parse(alarm.openedAt);
-  await readHistory();
+  await selectDevice(device, alarm);
 }
 async function createRule() {
   await request("/rules","POST",rule.value);
@@ -194,27 +188,7 @@ async function analyze() {
   <p v-if="failure" role="alert" class="error">{{ failure }}</p>
   <p v-if="message" role="status">{{ message }}</p>
 
-  <template v-if="tab==='sites'">
-    <section class="grid">
-      <div class="padded"><h2>站点指标</h2><p class="muted">按站点和产品汇总近 15 分钟内各设备的最新样本。</p></div>
-      <table v-if="sites.length">
-        <thead><tr><th>站点</th><th>产品</th><th>有样本 / 设备</th><th>有功 kW</th><th>可用 kWh</th><th>可上调 kW</th><th>可下调 kW</th></tr></thead>
-        <tbody><tr v-for="item in sites" :key="item.siteId+item.productId">
-          <td>{{ item.siteId }}</td><td>{{ modelLabel(item.productId) }}</td><td>{{ item.freshSamples }} / {{ item.devices }}</td>
-          <td>{{ item.activePowerKw ?? '—' }}</td><td>{{ item.availableEnergyKwh ?? '—' }}</td>
-          <td>{{ item.availableUpKw ?? '—' }}</td><td>{{ item.availableDownKw ?? '—' }}</td>
-        </tr></tbody>
-      </table>
-      <p v-else class="empty">暂无站点设备</p>
-    </section>
-    <section v-for="model in models" :key="model.id">
-      <h2>{{ model.label }} · v{{ model.version }}</h2>
-      <table>
-        <thead><tr><th>测点</th><th>字段</th><th>单位</th><th>范围</th></tr></thead>
-        <tbody><tr v-for="field in model.metrics" :key="field.key"><td>{{ field.label }}</td><td><code>{{ field.key }}</code></td><td>{{ field.unit }}</td><td>{{ field.min }} ～ {{ field.max }}</td></tr></tbody>
-      </table>
-    </section>
-  </template>
+  <EnergySites v-if="tab==='sites'" :models="models" :sites="sites" />
 
   <template v-if="tab==='devices'">
     <form class="filterbar lookup" @submit.prevent="run(()=>loadDevices())">

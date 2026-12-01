@@ -79,7 +79,7 @@ func TestNearLimitAcceptedCommandPublishesToRealKafka(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := s.ClaimCommandsForDispatch(1, time.Minute)
+	claimed, err := s.ClaimCommandsForDispatchContext(t.Context(), 1, time.Minute)
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claim: %v %v", claimed, err)
 	}

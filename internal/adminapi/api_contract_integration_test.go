@@ -48,7 +48,7 @@ func contractServerWithGateway(t *testing.T, server *rest.Server) (http.Handler,
 	query := parsed.Query()
 	query.Set("search_path", schema)
 	parsed.RawQuery = query.Encode()
-	store, err := platform.NewPostgresStore(parsed.String(), time.Minute)
+	store, err := platform.OpenPostgresStore(parsed.String(), time.Minute, true)
 	if err != nil {
 		t.Fatal(err)
 	}

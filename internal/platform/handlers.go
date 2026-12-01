@@ -34,10 +34,8 @@ func (a *App) readyHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if pinger, ok := a.store.(interface {
-		PingContext(context.Context) error
-	}); ok {
-		if err := pinger.PingContext(ctx); err != nil {
+	if a.pingStore != nil {
+		if err := a.pingStore(ctx); err != nil {
 			writeError(w, http.StatusServiceUnavailable, "store unreachable: "+err.Error())
 			return
 		}

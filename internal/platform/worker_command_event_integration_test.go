@@ -35,7 +35,7 @@ func TestCommandEventAttemptsCannotCrashOrControlBackoff(t *testing.T) {
 			s := isolatedPostgresStore(t)
 			brokers, topic := regressionKafkaTopic(t)
 			_, dlq := regressionKafkaTopic(t)
-			cmd, err := s.CreateCommand("t", "d", json.RawMessage(`{"switch":"on"}`))
+			cmd, err := s.CreateCommandWithKey(t.Context(), "t", "d", "", json.RawMessage(`{"switch":"on"}`))
 			if err != nil {
 				t.Fatal(err)
 			}

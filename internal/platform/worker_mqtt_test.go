@@ -16,13 +16,13 @@ import (
 )
 
 type blockedAckStore struct {
-	Repository
+	WorkerStore
 	entered chan struct{}
 	release chan struct{}
 	once    sync.Once
 }
 
-type failingAckStore struct{ Repository }
+type failingAckStore struct{ WorkerStore }
 
 func (*failingAckStore) AckCommandResultContext(context.Context, string, string, string, contracts.CommandResult) (Command, error) {
 	return Command{}, errors.New("database unavailable")

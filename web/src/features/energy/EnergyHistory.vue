@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
-export type EnergyPoint = { at: string; value: number; samples: number };
+import type { EnergyPoint } from "./types";
 const props = defineProps<{ points: EnergyPoint[]; from: string; to: string; unit: string }>();
 const domain = computed(() => {
   const values = props.points.map(point => point.value);

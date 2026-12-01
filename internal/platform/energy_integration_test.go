@@ -130,7 +130,7 @@ func TestEnergyWorkspaceLifecycle(t *testing.T) {
 		t.Fatalf("expected four events and a retry, got %d requests", requests.Load())
 	}
 
-	cmd, err := store.CreateCommand("t", "battery", nil)
+	cmd, err := store.CreateCommandWithKey(t.Context(), "t", "battery", "", nil)
 	must(err)
 	must(store.UpdateEnergyDevice(ctx, "t", "battery", EnergyDeviceUpdate{Revoke: true}))
 	cmd, err = store.GetCommandContext(ctx, cmd.ID)

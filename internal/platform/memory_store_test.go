@@ -14,26 +14,17 @@ import (
 type memoryStore struct {
 	mu sync.RWMutex
 
-	ttl time.Duration
-
-	tenants     map[string]Tenant
-	devices     map[string]Device
-	statuses    map[string]DeviceStatus
-	telemetry   map[string][]TelemetryRecord
-	commandKeys map[string]string
-	commands    map[string]Command
-	commandSeq  int64
+	tenants    map[string]Tenant
+	devices    map[string]Device
+	commands   map[string]Command
+	commandSeq int64
 }
 
-func newMemoryStore(ttl time.Duration) *memoryStore {
+func newMemoryStore() *memoryStore {
 	return &memoryStore{
-		ttl:         ttl,
-		tenants:     map[string]Tenant{},
-		devices:     map[string]Device{},
-		statuses:    map[string]DeviceStatus{},
-		telemetry:   map[string][]TelemetryRecord{},
-		commands:    map[string]Command{},
-		commandKeys: map[string]string{},
+		tenants:  map[string]Tenant{},
+		devices:  map[string]Device{},
+		commands: map[string]Command{},
 	}
 }
 
@@ -78,22 +69,7 @@ func (s *memoryStore) CreateDevice(d Device) (Device, error) {
 	}
 	d.CreatedAt = time.Now().UTC()
 	s.devices[key] = d
-	s.statuses[key] = DeviceStatus{TenantID: d.TenantID, DeviceID: d.DeviceID, Online: false}
 	return d, nil
-}
-
-func (s *memoryStore) GetDevice(tenantID, deviceID string) (Device, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	device, ok := s.devices[deviceKey(tenantID, deviceID)]
-	return device, ok
-}
-
-func (s *memoryStore) RecordTelemetry(env contracts.Envelope) (TelemetryRecord, error) {
-	return s.RestoreTelemetryContext(context.Background(), TelemetryRecord{
-		MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts,
-		Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: time.Now().UTC(),
-	})
 }
 
 func (s *memoryStore) RestoreTelemetryContext(ctx context.Context, rec TelemetryRecord) (TelemetryRecord, error) {
@@ -112,18 +88,18 @@ func (s *memoryStore) RestoreTelemetryContext(ctx context.Context, rec Telemetry
 	if _, exists := s.devices[key]; !exists {
 		return TelemetryRecord{}, fmt.Errorf("device %w", ErrNotFound)
 	}
-	s.telemetry[key] = append(s.telemetry[key], rec)
-	if previous := s.statuses[key]; previous.LastSeenAt.IsZero() || previous.LastSeenAt.Before(rec.ReceivedAt) {
-		s.statuses[key] = DeviceStatus{TenantID: rec.TenantID, DeviceID: rec.DeviceID, Online: true, LastSeenAt: rec.ReceivedAt}
-	}
 	return rec, nil
 }
 
 func (s *memoryStore) CreateCommand(tenantID, deviceID string, payload json.RawMessage) (Command, error) {
-	return s.CreateCommandWithKey(context.Background(), tenantID, deviceID, "", payload)
-}
-
-func (s *memoryStore) createCommand(tenantID, deviceID string, payload json.RawMessage) (Command, error) {
+	if err := ValidateCommandInput(tenantID, deviceID, payload); err != nil {
+		return Command{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(payload) == 0 {
+		payload = json.RawMessage(`{}`)
+	}
 	key := deviceKey(tenantID, deviceID)
 	if _, exists := s.devices[key]; !exists {
 		return Command{}, fmt.Errorf("device %w", ErrNotFound)
@@ -170,7 +146,7 @@ func (s *memoryStore) AckCommandResultContext(ctx context.Context, id, tenantID,
 	if !ok || cmd.TenantID != tenantID || cmd.DeviceID != deviceID {
 		return Command{}, ErrNotFound
 	}
-	if commandAlreadyDelivered(cmd.Status) && cmd.Status != contracts.CommandStatusSent {
+	if cmd.Status == contracts.CommandStatusAcked || cmd.Status == contracts.CommandStatusTimeout || cmd.Status == contracts.CommandStatusFailed {
 		if cmd.Result != nil {
 			a, _ := json.Marshal(cmd.Result)
 			b, _ := json.Marshal(result)
@@ -194,65 +170,22 @@ func (s *memoryStore) AckCommandResultContext(ctx context.Context, id, tenantID,
 	return cmd, nil
 }
 
+func (s *memoryStore) GetCommandForDelivery(ctx context.Context, id string) (Command, error) {
+	if err := ctx.Err(); err != nil {
+		return Command{}, err
+	}
+	cmd, ok := s.GetCommand(id)
+	if !ok {
+		return Command{}, ErrNotFound
+	}
+	return cmd, nil
+}
+
 func (s *memoryStore) GetCommand(id string) (Command, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	cmd, ok := s.commands[id]
 	return cmd, ok
-}
-
-func (s *memoryStore) GetDeviceStatus(tenantID, deviceID string) (DeviceStatus, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	key := deviceKey(tenantID, deviceID)
-	status, ok := s.statuses[key]
-	if !ok {
-		return DeviceStatus{}, false
-	}
-	if !status.LastSeenAt.IsZero() && time.Since(status.LastSeenAt) > s.ttl {
-		status.Online = false
-	}
-	return status, true
-}
-
-// The memory implementation is only a test harness; PostgreSQL owns production
-// atomicity. Reuse the same lock for key lookup and command allocation.
-func (s *memoryStore) CreateCommandWithKey(ctx context.Context, tenantID, deviceID, key string, payload json.RawMessage) (Command, error) {
-	if err := ValidateCommandInput(tenantID, deviceID, payload); err != nil {
-		return Command{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return Command{}, err
-	}
-	if err := contracts.ValidateIdempotencyKey(key); err != nil {
-		return Command{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(payload) == 0 {
-		payload = json.RawMessage(`{}`)
-	}
-	var value any
-	if err := json.Unmarshal(payload, &value); err != nil {
-		return Command{}, err
-	}
-	if key != "" {
-		for _, cmd := range s.commands {
-			if cmd.TenantID == tenantID && s.commandKeys[cmd.ID] == key {
-				var old any
-				_ = json.Unmarshal(cmd.Payload, &old)
-				if cmd.DeviceID != deviceID || !reflect.DeepEqual(old, value) {
-					return Command{}, ErrIdempotencyConflict
-				}
-				return cmd, nil
-			}
-		}
-	}
-	cmd, err := s.createCommand(tenantID, deviceID, payload)
-	if err == nil && key != "" {
-		s.commandKeys[cmd.ID] = key
-	}
-	return cmd, err
 }
 
 type noopPublisher struct{}

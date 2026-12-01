@@ -15,7 +15,7 @@ func TestLockedExpiryDoesNotBlockDispatcher(t *testing.T) {
 func lockedCommandDoesNotBlockDispatcher(t *testing.T, status string) {
 	t.Helper()
 	s := isolatedPostgresStore(t)
-	stale, err := s.CreateCommand("t", "d", nil)
+	stale, err := s.CreateCommandWithKey(t.Context(), "t", "d", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func lockedCommandDoesNotBlockDispatcher(t *testing.T, status string) {
  next_dispatch_at=NOW()-INTERVAL '1 second' WHERE id=$1`, stale.ID, status, attempts); err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.CreateCommand("t", "d", nil)
+	_, err = s.CreateCommandWithKey(t.Context(), "t", "d", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

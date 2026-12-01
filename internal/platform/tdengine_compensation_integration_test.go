@@ -41,7 +41,7 @@ func TestTimestampRangeRejectionDoesNotBlockCompensation(t *testing.T) {
 		if err := contracts.ValidateEnvelope(env); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.RecordTelemetry(env); err != nil {
+		if _, err := s.RecordTelemetryContext(t.Context(), env); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -116,7 +116,7 @@ func TestHistoricalOversizedRowDoesNotBlockRealTDengine(t *testing.T) {
 		_ = td.Close()
 	})
 	for _, msg := range []string{"historical", "healthy"} {
-		_, err = s.RecordTelemetry(contracts.Envelope{MsgID: msg, TenantID: "t", DeviceID: "d", Ts: time.Now().UnixMilli(), Type: "temp", Version: "v1", Payload: []byte(`{"v":1}`)})
+		_, err = s.RecordTelemetryContext(t.Context(), contracts.Envelope{MsgID: msg, TenantID: "t", DeviceID: "d", Ts: time.Now().UnixMilli(), Type: "temp", Version: "v1", Payload: []byte(`{"v":1}`)})
 		if err != nil {
 			t.Fatal(err)
 		}

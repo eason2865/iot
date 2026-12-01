@@ -39,18 +39,6 @@ func TestOperationalRouterExcludesBusinessAPI(t *testing.T) {
 	}
 }
 
-// failingPingStore wraps a Repository with a PingContext that always fails,
-// emulating a PostgreSQL connection that is down while the process is alive.
-type failingPingStore struct {
-	platform.Repository
-}
-
-func (failingPingStore) PingContext(context.Context) error {
-	return errPingFailed
-}
-
-var errPingFailed = errors.New("connection refused")
-
 // TestReadyzFailsClosedOnStoreOutage pins the deep readiness probe: /healthz
 // reports process liveness only, so /readyz must turn 503 when the backing
 // store is unreachable — otherwise a pod with a dead PostgreSQL link keeps
@@ -68,7 +56,7 @@ func TestReadyzFailsClosedOnStoreOutage(t *testing.T) {
 		t.Fatalf("healthy: GET /readyz status = %d, want %d", resp.StatusCode, http.StatusOK)
 	}
 
-	degraded := platform.New(platform.Config{ServiceName: "device-worker", Store: failingPingStore{}})
+	degraded := platform.New(platform.Config{ServiceName: "device-worker", PingStore: func(context.Context) error { return errors.New("connection refused") }})
 	tsDegraded := httptest.NewServer(degraded.Router())
 	defer tsDegraded.Close()
 	resp, err = http.Get(tsDegraded.URL + "/readyz")

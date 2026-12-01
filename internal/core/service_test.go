@@ -168,22 +168,9 @@ func TestRepoErrorsMapToStatusCodes(t *testing.T) {
 
 type fakeRepo struct{ Repository }
 
-func (fakeRepo) CreateTenant(platform.Tenant) (platform.Tenant, error) { return platform.Tenant{}, nil }
-func (fakeRepo) CreateDevice(platform.Device) (platform.Device, error) { return platform.Device{}, nil }
-func (fakeRepo) GetDevice(string, string) (platform.Device, bool)      { return platform.Device{}, false }
-func (fakeRepo) RecordTelemetry(contracts.Envelope) (platform.TelemetryRecord, error) {
-	return platform.TelemetryRecord{}, nil
+func (fakeRepo) GetDeviceContext(context.Context, string, string) (platform.Device, error) {
+	return platform.Device{}, platform.ErrNotFound
 }
-func (fakeRepo) GetDeviceStatus(string, string) (platform.DeviceStatus, bool) {
-	return platform.DeviceStatus{}, false
-}
-func (fakeRepo) CreateCommand(string, string, json.RawMessage) (platform.Command, error) {
-	return platform.Command{}, nil
-}
-func (fakeRepo) AckCommandResultContext(context.Context, string, string, string, contracts.CommandResult) (platform.Command, error) {
-	return platform.Command{}, nil
-}
-func (fakeRepo) GetCommand(string) (platform.Command, bool) { return platform.Command{}, false }
 
 type pagedFakeRepo struct{ fakeRepo }
 
@@ -198,7 +185,7 @@ func (pagedFakeRepo) ListCommandsPageContext(_ context.Context, page platform.Pa
 // a previous attempt wrote PostgreSQL but failed to publish to Kafka.
 type dupRepo struct{ fakeRepo }
 
-func (dupRepo) RecordTelemetry(env contracts.Envelope) (platform.TelemetryRecord, error) {
+func (dupRepo) RecordTelemetryContext(_ context.Context, env contracts.Envelope) (platform.TelemetryRecord, error) {
 	return platform.TelemetryRecord{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID}, platform.ErrDuplicateTelemetry
 }
 
@@ -209,7 +196,6 @@ func (p *countingPublisher) PublishTelemetry(context.Context, platform.Telemetry
 	p.telemetry++
 	return nil
 }
-func (p *countingPublisher) PublishCommand(context.Context, platform.Command) error { return nil }
 
 // TestIngestTelemetryRepublishesOnDuplicate pins the fix for the Kafka-loss
 // race: when the first IngestTelemetry wrote PostgreSQL but failed to publish,
@@ -235,17 +221,17 @@ func TestIngestTelemetryRepublishesOnDuplicate(t *testing.T) {
 // commandRepo serves a single command owned by tenant-a.
 type commandRepo struct{ fakeRepo }
 
-func (commandRepo) GetCommand(id string) (platform.Command, bool) {
+func (commandRepo) GetCommandContext(_ context.Context, id string) (platform.Command, error) {
 	if id != "cmd-a" {
-		return platform.Command{}, false
+		return platform.Command{}, platform.ErrNotFound
 	}
-	return platform.Command{ID: "cmd-a", TenantID: "tenant-a", DeviceID: "device-a"}, true
+	return platform.Command{ID: "cmd-a", TenantID: "tenant-a", DeviceID: "device-a"}, nil
 }
 
 // conflictRepo always reports a uniqueness conflict.
 type conflictRepo struct{ fakeRepo }
 
-func (conflictRepo) CreateTenant(platform.Tenant) (platform.Tenant, error) {
+func (conflictRepo) CreateTenantContext(context.Context, platform.Tenant) (platform.Tenant, error) {
 	return platform.Tenant{}, fmt.Errorf("tenant %w", platform.ErrAlreadyExists)
 }
 

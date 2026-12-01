@@ -91,23 +91,28 @@ func TestIsTelemetryDuplicate(t *testing.T) {
 	}
 }
 
-func TestCommandAlreadyDelivered(t *testing.T) {
-	for _, status := range []contracts.CommandStatus{
-		contracts.CommandStatusSent,
-		contracts.CommandStatusAcked,
-		contracts.CommandStatusTimeout,
-		contracts.CommandStatusFailed,
+func TestCommandDeliveryUsesStoredStatus(t *testing.T) {
+	store := newMemoryStore()
+	event := Command{ID: "c", TenantID: "t", DeviceID: "d"}
+	worker := &Worker{store: store}
+	for _, tc := range []struct {
+		status  contracts.CommandStatus
+		deliver bool
+	}{
+		{contracts.CommandStatusCreated, true},
+		{contracts.CommandStatusPublished, true},
+		{contracts.CommandStatusSent, false},
+		{contracts.CommandStatusAcked, false},
+		{contracts.CommandStatusTimeout, false},
+		{contracts.CommandStatusFailed, false},
+		{"unknown", false},
 	} {
-		if !commandAlreadyDelivered(status) {
-			t.Fatalf("commandAlreadyDelivered(%q) = false, want true", status)
-		}
-	}
-	for _, status := range []contracts.CommandStatus{
-		contracts.CommandStatusCreated,
-		contracts.CommandStatusPublished,
-	} {
-		if commandAlreadyDelivered(status) {
-			t.Fatalf("commandAlreadyDelivered(%q) = true, want false: a %q command still needs the downlink", status, status)
+		stored := event
+		stored.Status = tc.status
+		store.commands[event.ID] = stored
+		_, deliver, err := worker.commandForDelivery(t.Context(), event)
+		if err != nil || deliver != tc.deliver {
+			t.Errorf("commandForDelivery for %q = (%v, %v), want (%v, nil)", tc.status, deliver, err, tc.deliver)
 		}
 	}
 }
@@ -160,7 +165,7 @@ func mustSeedCommand(t *testing.T, store *memoryStore, tenantID, deviceID string
 }
 
 func TestHandleAckMessageRetriesTransientStoreError(t *testing.T) {
-	base := newMemoryStore(0)
+	base := newMemoryStore()
 	cmd := mustSeedCommand(t, base, "tenant-a", "device-1")
 	store := &flakyAckStore{memoryStore: base, failures: 1}
 	worker := NewWorker(WorkerConfig{}, store, nil, nil)
@@ -182,7 +187,7 @@ func TestHandleAckMessageRetriesTransientStoreError(t *testing.T) {
 }
 
 func TestHandleAckMessageDoesNotRetryUnknownCommand(t *testing.T) {
-	base := newMemoryStore(0)
+	base := newMemoryStore()
 	store := &flakyAckStore{memoryStore: base}
 	worker := NewWorker(WorkerConfig{}, store, nil, nil)
 
@@ -199,7 +204,7 @@ func TestHandleAckMessageDoesNotRetryUnknownCommand(t *testing.T) {
 }
 
 func TestHandleAckMessageDeadLettersAfterRetriesExhausted(t *testing.T) {
-	base := newMemoryStore(0)
+	base := newMemoryStore()
 	cmd := mustSeedCommand(t, base, "tenant-a", "device-1")
 	store := &flakyAckStore{memoryStore: base, failures: ackStoreAttempts}
 	// No DLQ writer configured: publishDeadLetter reports the misconfiguration,
@@ -228,7 +233,7 @@ func (s unavailableDeliveryStore) GetCommandForDelivery(context.Context, string)
 	return Command{}, errors.New("database unavailable")
 }
 func TestCommandDeliveryFailsClosed(t *testing.T) {
-	base := newMemoryStore(0)
+	base := newMemoryStore()
 	cmd := mustSeedCommand(t, base, "tenant-a", "device-1")
 	worker := NewWorker(WorkerConfig{}, unavailableDeliveryStore{base}, nil, nil)
 	if _, deliver, err := worker.commandForDelivery(context.Background(), cmd); deliver || err == nil {

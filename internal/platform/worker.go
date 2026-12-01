@@ -71,9 +71,17 @@ const (
 	tdengineCompensateBatch    = 500
 )
 
+// WorkerStore persists received telemetry and command results and reads the
+// current delivery state before a Kafka event is sent to the device.
+type WorkerStore interface {
+	RestoreTelemetryContext(context.Context, TelemetryRecord) (TelemetryRecord, error)
+	CommandResultStore
+	GetCommandForDelivery(context.Context, string) (Command, error)
+}
+
 type Worker struct {
 	startupErr      error
-	store           Repository
+	store           WorkerStore
 	tdengine        *TDengineWriter
 	mqtt            mqtt.Client
 	telemetryReader *kafka.Reader
@@ -86,7 +94,7 @@ type Worker struct {
 	readiness       mqttReadiness
 }
 
-func NewWorker(cfg WorkerConfig, store Repository, tdengine *TDengineWriter, metrics *Metrics) *Worker {
+func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine *TDengineWriter, metrics *Metrics) *Worker {
 	ackTimeout := cfg.AckTimeout
 	if ackTimeout <= 0 {
 		ackTimeout = 5 * time.Minute
@@ -327,7 +335,6 @@ func (w *Worker) consumeTelemetry(ctx context.Context) error {
 		}
 		log.Printf("telemetry consumed: tenant=%s device=%s msg=%s", rec.TenantID, rec.DeviceID, rec.MsgID)
 		storedRec := rec
-		needTDengine := true
 		if w.store != nil {
 			stored, err := w.store.RestoreTelemetryContext(ctx, rec)
 			if err != nil {
@@ -344,7 +351,6 @@ func (w *Worker) consumeTelemetry(ctx context.Context) error {
 					}
 					log.Printf("telemetry replay compensating tdengine: tenant=%s device=%s msg=%s", rec.TenantID, rec.DeviceID, rec.MsgID)
 					storedRec = stored
-					needTDengine = true
 				} else {
 					log.Printf("telemetry store error: %v", err)
 					if w.metrics != nil {
@@ -359,7 +365,7 @@ func (w *Worker) consumeTelemetry(ctx context.Context) error {
 				storedRec = stored
 			}
 		}
-		if w.tdengine != nil && needTDengine {
+		if w.tdengine != nil {
 			if err := w.tdengine.WriteTelemetryContext(ctx, storedRec); err != nil {
 				log.Printf("tdengine write error: %v", err)
 				if w.metrics != nil {
@@ -643,17 +649,6 @@ func (w *Worker) compensateTelemetryRows(ctx context.Context, rows []TelemetryRe
 	return true
 }
 
-// commandAlreadyDelivered reports whether the stored command status proves the
-// downlink already reached (or conclusively failed to reach) the device, so a
-// replayed Kafka event must not trigger another MQTT publish.
-func commandAlreadyDelivered(status contracts.CommandStatus) bool {
-	switch status {
-	case contracts.CommandStatusSent, contracts.CommandStatusAcked, contracts.CommandStatusTimeout, contracts.CommandStatusFailed:
-		return true
-	}
-	return false
-}
-
 // tenantSetHash returns a stable short fingerprint of the tenant allowlist,
 // used to derive a per-subset consumer group suffix. Order and duplicates do
 // not change the hash: the same logical allowlist must map to the same group
@@ -717,21 +712,9 @@ func (w *Worker) commandForDelivery(ctx context.Context, event Command) (Command
 	if w.store == nil {
 		return Command{}, false, errors.New("command store is not configured")
 	}
-	var cmd Command
-	var err error
-	if store, ok := w.store.(interface {
-		GetCommandForDelivery(context.Context, string) (Command, error)
-	}); ok {
-		lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		defer cancel()
-		cmd, err = store.GetCommandForDelivery(lookupCtx, event.ID)
-	} else {
-		var found bool
-		cmd, found = w.store.GetCommand(event.ID)
-		if !found {
-			err = ErrNotFound
-		}
-	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	cmd, err := w.store.GetCommandForDelivery(lookupCtx, event.ID)
 	if IsNotFound(err) {
 		return Command{}, false, nil
 	}

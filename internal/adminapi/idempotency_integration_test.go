@@ -46,15 +46,15 @@ func TestCommandIdempotencyThroughRESTAndGRPC(t *testing.T) {
 	query := scoped.Query()
 	query.Set("search_path", schema)
 	scoped.RawQuery = query.Encode()
-	store, err := platform.NewPostgresStore(scoped.String(), time.Minute)
+	store, err := platform.OpenPostgresStore(scoped.String(), time.Minute, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if _, err = store.CreateTenant(platform.Tenant{ID: "t", Name: "test"}); err != nil {
+	if _, err = store.CreateTenantContext(t.Context(), platform.Tenant{ID: "t", Name: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.CreateDevice(platform.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "secret"}); err != nil {
+	if _, err = store.CreateDeviceContext(t.Context(), platform.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "secret"}); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -220,16 +220,16 @@ func TestCommandIdempotencyThroughRESTAndGRPC(t *testing.T) {
 func testByteBoundedRPCPages(t *testing.T, store *platform.PostgresStore, server *Server, admin *sql.DB, schema string) {
 	large := strings.Repeat("x", 900000)
 	for i := 0; i < 6; i++ {
-		if _, err := store.CreateCommand("t", "d", json.RawMessage(`{"x":"`+large+`"}`)); err != nil {
+		if _, err := store.CreateCommandWithKey(t.Context(), "t", "d", "", json.RawMessage(`{"x":"`+large+`"}`)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.RecordTelemetry(contracts.Envelope{MsgID: fmt.Sprintf("large-%d", i), TenantID: "t", DeviceID: "d", Ts: time.Now().UnixMilli(), Type: "temp", Version: "v1", Payload: json.RawMessage(`{"x":"` + large + `"}`)}); err != nil {
+		if _, err := store.RecordTelemetryContext(t.Context(), contracts.Envelope{MsgID: fmt.Sprintf("large-%d", i), TenantID: "t", DeviceID: "d", Ts: time.Now().UnixMilli(), Type: "temp", Version: "v1", Payload: json.RawMessage(`{"x":"` + large + `"}`)}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.CreateTenant(platform.Tenant{ID: fmt.Sprintf("page-%d", i), Name: "historical tenant"}); err != nil {
+		if _, err := store.CreateTenantContext(t.Context(), platform.Tenant{ID: fmt.Sprintf("page-%d", i), Name: "historical tenant"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.CreateDevice(platform.Device{TenantID: "t", DeviceID: fmt.Sprintf("large-%d", i), ProductID: "historical-product", Secret: "secret"}); err != nil {
+		if _, err := store.CreateDeviceContext(t.Context(), platform.Device{TenantID: "t", DeviceID: fmt.Sprintf("large-%d", i), ProductID: "historical-product", Secret: "secret"}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := admin.Exec("UPDATE "+schema+".tenants SET name=$1 WHERE id=$2", large, fmt.Sprintf("page-%d", i)); err != nil {

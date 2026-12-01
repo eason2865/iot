@@ -1,0 +1,210 @@
+package platform
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"iot/internal/contracts"
+)
+
+func (s *PostgresStore) RecordTelemetryContext(ctx context.Context, env contracts.Envelope) (TelemetryRecord, error) {
+	return s.RestoreTelemetryContext(ctx, TelemetryRecord{
+		MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts,
+		Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: time.Now().UTC(),
+	})
+}
+
+// RestoreTelemetryContext preserves the server receive time from a trusted
+// Kafka record. Public ingress stamps its own time via RecordTelemetryContext.
+func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec TelemetryRecord) (TelemetryRecord, error) {
+	if err := contracts.ValidateTelemetryPayload(rec.Payload); err != nil {
+		return TelemetryRecord{}, err
+	}
+	if rec.ReceivedAt.IsZero() {
+		return TelemetryRecord{}, fmt.Errorf("%w: original receive time is required", contracts.ErrInvalidEnvelope)
+	}
+	rec.TDengineWritten = false
+	ctx, cancel := postgresOperationContext(ctx)
+	defer cancel()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return TelemetryRecord{}, err
+	}
+	defer tx.Rollback()
+	product, err := requireDevice(ctx, tx, rec.TenantID, rec.DeviceID)
+	if err != nil {
+		return TelemetryRecord{}, err
+	}
+	measurements, err := energyMeasurements(product, rec.Payload)
+	if err != nil {
+		return TelemetryRecord{}, fmt.Errorf("%w: %v", contracts.ErrInvalidEnvelope, err)
+	}
+	// Recheck the actual normalized bytes as a defense against differences in
+	// PostgreSQL representation; the preflight estimate already bounds DB work.
+	var normalized []byte
+	if err := tx.QueryRowContext(ctx, `SELECT $1::jsonb`, []byte(rec.Payload)).Scan(&normalized); err != nil {
+		return TelemetryRecord{}, err
+	}
+	if err := contracts.ValidateTelemetryPayload(normalized); err != nil {
+		return TelemetryRecord{}, err
+	}
+	payloadBytes, err := json.Marshal(rec.Payload)
+	if err != nil {
+		return TelemetryRecord{}, err
+	}
+	now := time.Now().UTC()
+	res, err := tx.ExecContext(ctx, `INSERT INTO telemetry_records (msg_id, tenant_id, device_id, ts, type, version, payload, received_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		ON CONFLICT (msg_id, tenant_id, device_id) DO NOTHING`,
+		rec.MsgID, rec.TenantID, rec.DeviceID, rec.Ts, rec.Type, rec.Version, payloadBytes, rec.ReceivedAt)
+	if err != nil {
+		return TelemetryRecord{}, err
+	}
+	inserted, _ := res.RowsAffected()
+	if inserted == 0 {
+		// Duplicate (e.g. DLQ replay). Do NOT touch device_state here: a
+		// replayed message must not mark the device online or refresh
+		// last_seen_at, otherwise a DLQ replay lies about liveness. Return the
+		// stored row so the caller can compensate the TDengine write if it
+		// never landed.
+		var stored TelemetryRecord
+		var payload []byte
+		if err := tx.QueryRowContext(ctx, `SELECT msg_id, tenant_id, device_id, ts, type, version, payload, received_at, tdengine_written
+			FROM telemetry_records WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
+			rec.MsgID, rec.TenantID, rec.DeviceID).
+			Scan(&stored.MsgID, &stored.TenantID, &stored.DeviceID, &stored.Ts, &stored.Type, &stored.Version, &payload, &stored.ReceivedAt, &stored.TDengineWritten); err != nil {
+			return TelemetryRecord{}, err
+		}
+		stored.Payload = json.RawMessage(payload)
+		return stored, ErrDuplicateTelemetry
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO device_state (tenant_id, device_id, connected, last_seen_at, last_msg_id, updated_at)
+		VALUES ($1,$2,true,$3,$4,$5)
+		ON CONFLICT (tenant_id, device_id) DO UPDATE SET connected = true,
+		last_seen_at = EXCLUDED.last_seen_at, last_msg_id = EXCLUDED.last_msg_id,
+		updated_at = GREATEST(device_state.updated_at, EXCLUDED.updated_at)
+		WHERE device_state.last_seen_at IS NULL OR device_state.last_seen_at < EXCLUDED.last_seen_at`,
+		rec.TenantID, rec.DeviceID, rec.ReceivedAt, rec.MsgID, now)
+	if err != nil {
+		return TelemetryRecord{}, err
+	}
+	if measurements != nil {
+		if err := evaluateEnergySample(ctx, tx, rec, product, measurements); err != nil {
+			return TelemetryRecord{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return TelemetryRecord{}, err
+	}
+	return rec, nil
+}
+
+// MarkTelemetryTDengineWrittenContext records that the telemetry row was persisted to
+// TDengine, so a later DLQ replay does not write it twice.
+func (s *PostgresStore) MarkTelemetryTDengineWrittenContext(ctx context.Context, msgID, tenantID, deviceID string) error {
+	ctx, cancel := postgresOperationContext(ctx)
+	defer cancel()
+	_, err := s.db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_written = TRUE WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
+		msgID, tenantID, deviceID)
+	return err
+}
+
+// ListUnwrittenTelemetry returns rows whose TDengine write never completed
+// (tdengine_written = FALSE), oldest first, for the device-worker's background
+// compensation scan. olderThan excludes freshly ingested rows so the scan does
+// not race the consumer that is about to write them.
+func (s *PostgresStore) ListUnwrittenTelemetry(ctx context.Context, olderThan time.Time, afterID int64, tenantIDs []string, limit int) ([]TelemetryRecord, int64, error) {
+	ctx, cancel := postgresOperationContext(ctx)
+	defer cancel()
+	if limit < 1 {
+		return nil, afterID, nil
+	}
+	query := `SELECT id,msg_id,tenant_id,device_id,ts,type,version,payload,received_at FROM telemetry_records WHERE tdengine_written=FALSE AND received_at <= $1 AND id>$2`
+	args := []any{olderThan, afterID, limit}
+	if len(tenantIDs) > 0 {
+		query += ` AND tenant_id = ANY($4)`
+		args = append(args, tenantIDs)
+	}
+	query += ` ORDER BY id LIMIT $3`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, afterID, err
+	}
+	defer rows.Close()
+	var out []TelemetryRecord
+	cursor := afterID
+	for rows.Next() {
+		var rec TelemetryRecord
+		var payload []byte
+		if err := rows.Scan(&cursor, &rec.MsgID, &rec.TenantID, &rec.DeviceID, &rec.Ts, &rec.Type, &rec.Version, &payload, &rec.ReceivedAt); err != nil {
+			return nil, afterID, err
+		}
+		rec.Payload = json.RawMessage(payload)
+		out = append(out, rec)
+	}
+	return out, cursor, rows.Err()
+}
+
+func (s *PostgresStore) ListTelemetryPageContext(ctx context.Context, page PageRequest) ([]TelemetryRecord, string, error) {
+	ctx, cancel := postgresOperationContext(ctx)
+	defer cancel()
+	page, err := NormalizeListRequest(page, "telemetry")
+	if err != nil {
+		return nil, "", err
+	}
+	afterAt, afterID, err := decodePageCursor(page, "telemetry")
+	if err != nil {
+		return nil, "", err
+	}
+	direction, operator := "DESC", "<"
+	if page.Sort == "asc" {
+		direction, operator = "ASC", ">"
+	}
+	var afterMillis any
+	if page.Cursor != "" {
+		afterMillis = afterAt.UnixMilli()
+	}
+	var startMillis, endMillis any
+	if page.HasStartTime {
+		startMillis = page.StartTime.UnixMilli()
+	}
+	if page.HasEndTime {
+		endMillis = page.EndTime.UnixMilli()
+	}
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT msg_id,tenant_id,device_id,ts,type,version,payload,received_at
+ FROM telemetry_records WHERE tenant_id=$1 AND device_id=$2
+ AND ($3::bigint IS NULL OR ts >= $3) AND ($4::bigint IS NULL OR ts < $4)
+ AND ($5='' OR type=$5) AND ($6::bigint IS NULL OR (ts,msg_id) %s ($6,$7))
+ ORDER BY ts %s,msg_id %s LIMIT $8`, operator, direction, direction), page.TenantID, page.DeviceID, startMillis, endMillis, page.Type, afterMillis, afterID, page.Size+1)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	next := ""
+	var budget responsePageBudget
+	var out []TelemetryRecord
+	for rows.Next() {
+		var rec TelemetryRecord
+		var payload []byte
+		if err := rows.Scan(&rec.MsgID, &rec.TenantID, &rec.DeviceID, &rec.Ts, &rec.Type, &rec.Version, &payload, &rec.ReceivedAt); err != nil {
+			return nil, "", err
+		}
+		rec.Payload = json.RawMessage(payload)
+		accepted, err := budget.accept(telemetryListBytes(rec), len(out), page.Size)
+		if err != nil {
+			return nil, "", err
+		}
+		if !accepted {
+			last := out[len(out)-1]
+			next = encodePageCursor(page, "telemetry", time.UnixMilli(last.Ts), last.MsgID)
+			break
+		}
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	return out, next, nil
+}

@@ -10,7 +10,7 @@ import (
 
 func TestMQTTFailedResultIsDurableAndIdempotent(t *testing.T) {
 	s := isolatedPostgresStore(t)
-	cmd, err := s.CreateCommand("t", "d", nil)
+	cmd, err := s.CreateCommandWithKey(t.Context(), "t", "d", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestMQTTFailedResultIsDurableAndIdempotent(t *testing.T) {
 
 func TestDeviceResultAndAuditRollbackTogether(t *testing.T) {
 	s := isolatedPostgresStore(t)
-	cmd, err := s.CreateCommand("t", "d", nil)
+	cmd, err := s.CreateCommandWithKey(t.Context(), "t", "d", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

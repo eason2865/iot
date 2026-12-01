@@ -7,14 +7,14 @@ import (
 
 type Config struct {
 	ServiceName    string
-	Store          Repository
+	PingStore      func(context.Context) error
 	Metrics        *Metrics
 	ReadinessCheck func(context.Context) error
 }
 
 type App struct {
 	serviceName    string
-	store          Repository
+	pingStore      func(context.Context) error
 	metrics        *Metrics
 	router         http.Handler
 	readinessCheck func(context.Context) error
@@ -23,7 +23,7 @@ type App struct {
 func New(cfg Config) *App {
 	app := &App{
 		serviceName:    cfg.ServiceName,
-		store:          cfg.Store,
+		pingStore:      cfg.PingStore,
 		readinessCheck: cfg.ReadinessCheck,
 	}
 	if cfg.Metrics == nil {

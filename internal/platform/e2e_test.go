@@ -367,7 +367,7 @@ func TestE2ETelemetryCompensation(t *testing.T) {
 		t.Skip("set IOT_E2E=1")
 	}
 	dsn := envOr("POSTGRES_DSN", "postgres://iot:iot123@localhost:5432/iot?sslmode=disable")
-	store, err := platform.NewPostgresStore(dsn, 5*time.Minute)
+	store, err := platform.OpenPostgresStore(dsn, 5*time.Minute, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,14 +380,14 @@ func TestE2ETelemetryCompensation(t *testing.T) {
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	tenant := "comp-" + suffix
 	device := "d"
-	if _, err := store.CreateTenant(platform.Tenant{ID: tenant, Name: tenant}); err != nil {
+	if _, err := store.CreateTenantContext(t.Context(), platform.Tenant{ID: tenant, Name: tenant}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateDevice(platform.Device{TenantID: tenant, DeviceID: device, ProductID: "p", Secret: "s"}); err != nil {
+	if _, err := store.CreateDeviceContext(t.Context(), platform.Device{TenantID: tenant, DeviceID: device, ProductID: "p", Secret: "s"}); err != nil {
 		t.Fatal(err)
 	}
 	env := contracts.Envelope{MsgID: "comp-" + suffix, TenantID: tenant, DeviceID: device, Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{"x":1}`)}
-	if _, err := store.RecordTelemetry(env); err != nil {
+	if _, err := store.RecordTelemetryContext(t.Context(), env); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`UPDATE telemetry_records SET received_at=NOW()-interval '3 minutes' WHERE msg_id=$1 AND tenant_id=$2`, env.MsgID, tenant); err != nil {

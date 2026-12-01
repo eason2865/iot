@@ -16,7 +16,14 @@ import (
 )
 
 type Repository interface {
-	platform.Repository
+	platform.TelemetryInbox
+	platform.CommandResultStore
+	CreateTenantContext(context.Context, platform.Tenant) (platform.Tenant, error)
+	CreateDeviceContext(context.Context, platform.Device) (platform.Device, error)
+	GetDeviceContext(context.Context, string, string) (platform.Device, error)
+	GetDeviceStatusContext(context.Context, string, string) (platform.DeviceStatus, error)
+	CreateCommandWithKey(context.Context, string, string, string, json.RawMessage) (platform.Command, error)
+	GetCommandContext(context.Context, string) (platform.Command, error)
 	TenantOverview(context.Context, string, time.Time) (platform.TenantOverview, error)
 	ListTenantsPageContext(context.Context, platform.PageRequest) ([]platform.Tenant, string, error)
 	ListDevicesPageContext(context.Context, platform.PageRequest) ([]platform.Device, string, error)
@@ -24,13 +31,17 @@ type Repository interface {
 	ListTelemetryPageContext(context.Context, platform.PageRequest) ([]platform.TelemetryRecord, string, error)
 }
 
+type telemetryPublisher interface {
+	PublishTelemetry(context.Context, platform.TelemetryRecord) error
+}
+
 type Service struct {
 	corev1.UnimplementedCoreServiceServer
 	repo      Repository
-	publisher platform.MessagePublisher
+	publisher telemetryPublisher
 }
 
-func NewService(repo Repository, publisher platform.MessagePublisher) *Service {
+func NewService(repo Repository, publisher telemetryPublisher) *Service {
 	return &Service{repo: repo, publisher: publisher}
 }
 
@@ -56,15 +67,7 @@ func (s *Service) CreateTenant(ctx context.Context, req *corev1.CreateTenantRequ
 	if err := contracts.ValidateTenantName(req.GetName()); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	var tenant platform.Tenant
-	var err error
-	if repo, ok := s.repo.(interface {
-		CreateTenantContext(context.Context, platform.Tenant) (platform.Tenant, error)
-	}); ok {
-		tenant, err = repo.CreateTenantContext(ctx, platform.Tenant{ID: req.GetId(), Name: req.GetName()})
-	} else {
-		tenant, err = s.repo.CreateTenant(platform.Tenant{ID: req.GetId(), Name: req.GetName()})
-	}
+	tenant, err := s.repo.CreateTenantContext(ctx, platform.Tenant{ID: req.GetId(), Name: req.GetName()})
 	if err != nil {
 		return nil, mapRepoError(err)
 	}
@@ -100,25 +103,12 @@ func (s *Service) CreateDevice(ctx context.Context, req *corev1.CreateDeviceRequ
 	if err := contracts.ValidateProductID(req.GetProductId()); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	var device platform.Device
-	var err error
-	if repo, ok := s.repo.(interface {
-		CreateDeviceContext(context.Context, platform.Device) (platform.Device, error)
-	}); ok {
-		device, err = repo.CreateDeviceContext(ctx, platform.Device{
-			TenantID:  req.GetTenantId(),
-			DeviceID:  req.GetDeviceId(),
-			ProductID: req.GetProductId(),
-			Secret:    req.GetSecret(),
-		})
-	} else {
-		device, err = s.repo.CreateDevice(platform.Device{
-			TenantID:  req.GetTenantId(),
-			DeviceID:  req.GetDeviceId(),
-			ProductID: req.GetProductId(),
-			Secret:    req.GetSecret(),
-		})
-	}
+	device, err := s.repo.CreateDeviceContext(ctx, platform.Device{
+		TenantID:  req.GetTenantId(),
+		DeviceID:  req.GetDeviceId(),
+		ProductID: req.GetProductId(),
+		Secret:    req.GetSecret(),
+	})
 	if err != nil {
 		return nil, mapRepoError(err)
 	}
@@ -145,21 +135,9 @@ func (s *Service) GetDevice(ctx context.Context, req *corev1.GetDeviceRequest) (
 	if err := contracts.ValidateDeviceIdentity(req.GetTenantId(), req.GetDeviceId()); err != nil {
 		return nil, mapRepoError(err)
 	}
-	var device platform.Device
-	if repo, ok := s.repo.(interface {
-		GetDeviceContext(context.Context, string, string) (platform.Device, error)
-	}); ok {
-		var err error
-		device, err = repo.GetDeviceContext(ctx, req.GetTenantId(), req.GetDeviceId())
-		if err != nil {
-			return nil, mapRepoError(err)
-		}
-	} else {
-		var found bool
-		device, found = s.repo.GetDevice(req.GetTenantId(), req.GetDeviceId())
-		if !found {
-			return nil, status.Error(codes.NotFound, "device not found")
-		}
+	device, err := s.repo.GetDeviceContext(ctx, req.GetTenantId(), req.GetDeviceId())
+	if err != nil {
+		return nil, mapRepoError(err)
 	}
 	return &corev1.GetDeviceResponse{Device: deviceToPB(device)}, nil
 }
@@ -168,21 +146,9 @@ func (s *Service) GetDeviceStatus(ctx context.Context, req *corev1.GetDeviceStat
 	if err := contracts.ValidateDeviceIdentity(req.GetTenantId(), req.GetDeviceId()); err != nil {
 		return nil, mapRepoError(err)
 	}
-	var deviceStatus platform.DeviceStatus
-	if repo, ok := s.repo.(interface {
-		GetDeviceStatusContext(context.Context, string, string) (platform.DeviceStatus, error)
-	}); ok {
-		var err error
-		deviceStatus, err = repo.GetDeviceStatusContext(ctx, req.GetTenantId(), req.GetDeviceId())
-		if err != nil {
-			return nil, mapRepoError(err)
-		}
-	} else {
-		var found bool
-		deviceStatus, found = s.repo.GetDeviceStatus(req.GetTenantId(), req.GetDeviceId())
-		if !found {
-			return nil, status.Error(codes.NotFound, "device not found")
-		}
+	deviceStatus, err := s.repo.GetDeviceStatusContext(ctx, req.GetTenantId(), req.GetDeviceId())
+	if err != nil {
+		return nil, mapRepoError(err)
 	}
 	return &corev1.GetDeviceStatusResponse{Status: deviceStatusToPB(deviceStatus)}, nil
 }
@@ -210,7 +176,7 @@ func (s *Service) IngestTelemetry(ctx context.Context, req *corev1.IngestTelemet
 	if err := contracts.ValidateEnvelope(envelope); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid telemetry envelope: %v", err)
 	}
-	record, err := s.recordTelemetry(ctx, envelope)
+	record, err := s.repo.RecordTelemetryContext(ctx, envelope)
 	if err != nil && !platform.IsTelemetryDuplicate(err) {
 		return nil, mapRepoError(err)
 	}
@@ -237,7 +203,7 @@ func (s *Service) RecordTelemetry(ctx context.Context, req *corev1.RecordTelemet
 	if err := contracts.ValidateEnvelope(envelope); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid telemetry envelope: %v", err)
 	}
-	record, err := s.recordTelemetry(ctx, envelope)
+	record, err := s.repo.RecordTelemetryContext(ctx, envelope)
 	if err != nil {
 		if platform.IsTelemetryDuplicate(err) {
 			return &corev1.RecordTelemetryResponse{Record: telemetryToPB(record)}, nil
@@ -260,25 +226,10 @@ func (s *Service) CreateCommand(ctx context.Context, req *corev1.CreateCommandRe
 	if err := contracts.ValidateIdempotencyKey(req.GetIdempotencyKey()); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	var command platform.Command
-	var err error
-	if repo, ok := s.repo.(platform.CommandCreator); ok {
-		command, err = repo.CreateCommandWithKey(ctx, req.GetTenantId(), req.GetDeviceId(), req.GetIdempotencyKey(), req.GetPayload())
-	} else if req.GetIdempotencyKey() != "" {
-		return nil, status.Error(codes.FailedPrecondition, "repository does not support command idempotency")
-	} else {
-		command, err = s.repo.CreateCommand(req.GetTenantId(), req.GetDeviceId(), req.GetPayload())
-	}
+	// CommandDispatcher claims and publishes the stored command asynchronously.
+	command, err := s.repo.CreateCommandWithKey(ctx, req.GetTenantId(), req.GetDeviceId(), req.GetIdempotencyKey(), req.GetPayload())
 	if err != nil {
 		return nil, mapRepoError(err)
-	}
-	// When the repository supports async dispatch (CommandDispatchStore), the
-	// background CommandDispatcher claims and publishes 'created' commands.
-	// Publishing synchronously here too would deliver the command twice.
-	if _, dispatchesAsync := s.repo.(platform.CommandDispatchStore); s.publisher != nil && !dispatchesAsync {
-		if err := s.publisher.PublishCommand(ctx, command); err != nil {
-			return nil, status.Errorf(codes.Unavailable, "command created but not published: %v", err)
-		}
 	}
 	return &corev1.CreateCommandResponse{Command: commandToPB(command)}, nil
 }
@@ -312,29 +263,13 @@ func (s *Service) GetCommand(ctx context.Context, req *corev1.GetCommandRequest)
 	if err := contracts.ValidateCommandID(req.GetId()); err != nil {
 		return nil, mapRepoError(err)
 	}
-	// Command reads are tenant-scoped, like ListCommands and AckCommand. This was
-	// the only lookup that accepted a bare ID, which made the three command
-	// endpoints disagree about their contract.
-	if req.GetId() == "" || req.GetTenantId() == "" {
-		return nil, status.Error(codes.InvalidArgument, "id and tenantId are required")
-	}
-	var command platform.Command
-	var ok bool
-	if repo, contextual := s.repo.(interface {
-		GetCommandContext(context.Context, string) (platform.Command, error)
-	}); contextual {
-		var err error
-		command, err = repo.GetCommandContext(ctx, req.GetId())
-		if err != nil {
-			return nil, mapRepoError(err)
-		}
-		ok = true
-	} else {
-		command, ok = s.repo.GetCommand(req.GetId())
+	command, err := s.repo.GetCommandContext(ctx, req.GetId())
+	if err != nil {
+		return nil, mapRepoError(err)
 	}
 	// A command that exists in another tenant is reported as not found, so the
 	// response cannot confirm that another tenant's data exists.
-	if !ok || command.TenantID != req.GetTenantId() {
+	if command.TenantID != req.GetTenantId() {
 		return nil, status.Error(codes.NotFound, "command not found")
 	}
 	return &corev1.GetCommandResponse{Command: commandToPB(command)}, nil
@@ -494,11 +429,4 @@ func mapRepoError(err error) error {
 	default:
 		return status.Error(codes.Internal, err.Error())
 	}
-}
-
-func (s *Service) recordTelemetry(ctx context.Context, env contracts.Envelope) (platform.TelemetryRecord, error) {
-	if repo, ok := s.repo.(platform.TelemetryInbox); ok {
-		return repo.RecordTelemetryContext(ctx, env)
-	}
-	return s.repo.RecordTelemetry(env)
 }

@@ -56,8 +56,8 @@ func Run() error {
 			_ = publisherCloser()
 		}
 	}()
-	if dispatchStore, ok := store.(platform.CommandDispatchStore); ok && publisher != nil {
-		go platform.NewCommandDispatcher(dispatchStore, publisher, runtimeconfig.Duration("COMMAND_ACK_TIMEOUT", 5*time.Minute)).Run(ctx)
+	if publisher != nil {
+		go platform.NewCommandDispatcher(store, publisher, runtimeconfig.Duration("COMMAND_ACK_TIMEOUT", 5*time.Minute)).Run(ctx)
 	}
 
 	server := zrpc.MustNewServer(rpcServerConf(), func(grpcServer *grpc.Server) {
@@ -79,21 +79,19 @@ func Run() error {
 	// callback: it is fail-closed, so an unreachable one rejects every device
 	// while the pod still reports Ready.
 	auxServers := make([]*auxHTTPServer, 0, 2)
-	if authenticator, ok := store.(platform.DeviceAuthenticator); ok {
-		mqttAuth, err := newAuxHTTPServer(
-			"mqtt-auth",
-			runtimeconfig.EnvOrDefault("IOT_CORE_MQTT_AUTH_LISTEN", ":9090"),
-			mqttAuthMux(
-				authenticator,
-				runtimeconfig.EnvOrDefault("EMQX_INTERNAL_PASSWORD", ""),
-				runtimeconfig.EnvOrDefault("IOT_CORE_MQTT_AUTH_TOKEN", ""),
-			),
-		)
-		if err != nil {
-			return err
-		}
-		auxServers = append(auxServers, mqttAuth)
+	mqttAuth, err := newAuxHTTPServer(
+		"mqtt-auth",
+		runtimeconfig.EnvOrDefault("IOT_CORE_MQTT_AUTH_LISTEN", ":9090"),
+		mqttAuthMux(
+			store,
+			runtimeconfig.EnvOrDefault("EMQX_INTERNAL_PASSWORD", ""),
+			runtimeconfig.EnvOrDefault("IOT_CORE_MQTT_AUTH_TOKEN", ""),
+		),
+	)
+	if err != nil {
+		return err
 	}
+	auxServers = append(auxServers, mqttAuth)
 	metricsServer, err := newAuxHTTPServer(
 		"metrics",
 		fmt.Sprintf("%s:%d", iotCorePrometheusHost(), iotCorePrometheusPort()),
@@ -222,7 +220,7 @@ func rpcServerConf() zrpc.RpcServerConf {
 	}
 }
 
-func buildStore(ttl time.Duration) (Repository, func() error, error) {
+func buildStore(ttl time.Duration) (*platform.PostgresStore, func() error, error) {
 	dsn := runtimeconfig.EnvOrDefault("POSTGRES_DSN", "postgres://iot:iot123@localhost:5432/iot?sslmode=disable")
 	autoMigrate, err := strconv.ParseBool(runtimeconfig.EnvOrDefault("POSTGRES_AUTO_MIGRATE", "true"))
 	if err != nil {

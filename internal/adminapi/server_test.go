@@ -191,11 +191,11 @@ func TestRealCoreStatusCodesThroughGateway(t *testing.T) {
 // commandLookupRepo serves one command owned by tenant-a.
 type commandLookupRepo struct{ core.Repository }
 
-func (commandLookupRepo) GetCommand(id string) (platform.Command, bool) {
+func (commandLookupRepo) GetCommandContext(_ context.Context, id string) (platform.Command, error) {
 	if id != "cmd-a" {
-		return platform.Command{}, false
+		return platform.Command{}, platform.ErrNotFound
 	}
-	return platform.Command{ID: "cmd-a", TenantID: "tenant-a", DeviceID: "device-a"}, true
+	return platform.Command{ID: "cmd-a", TenantID: "tenant-a", DeviceID: "device-a"}, nil
 }
 
 type captureCommandClient struct {

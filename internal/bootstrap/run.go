@@ -21,7 +21,7 @@ import (
 )
 
 type runtimeResources struct {
-	store         platform.Repository
+	store         *platform.PostgresStore
 	worker        *platform.Worker
 	bridge        *platform.MQTTBridge
 	metrics       *platform.Metrics
@@ -63,13 +63,11 @@ func Run(serviceName string) error {
 		}()
 	}
 	if resources.worker != nil {
-		if store, ok := resources.store.(*platform.PostgresStore); ok {
-			background.Add(1)
-			go func() {
-				defer background.Done()
-				store.RunEnergyMaintenance(ctx, resources.energyWebhook)
-			}()
-		}
+		background.Add(1)
+		go func() {
+			defer background.Done()
+			resources.store.RunEnergyMaintenance(ctx, resources.energyWebhook)
+		}()
 		background.Add(1)
 		go func() {
 			defer background.Done()
@@ -112,9 +110,13 @@ func Run(serviceName string) error {
 }
 
 func newRuntimeApp(serviceName string, resources *runtimeResources) *platform.App {
+	var pingStore func(context.Context) error
+	if resources.store != nil {
+		pingStore = resources.store.PingContext
+	}
 	return platform.New(platform.Config{
 		ServiceName: serviceName,
-		Store:       resources.store,
+		PingStore:   pingStore,
 		Metrics:     resources.metrics,
 		ReadinessCheck: func(ctx context.Context) error {
 			if serviceName == "telemetry-ingestor" && resources.bridge == nil {
@@ -169,12 +171,8 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 			res.closers = append(res.closers, closer)
 		}
 
-		inbox, ok := store.(platform.TelemetryInbox)
-		if !ok {
-			return nil, fmt.Errorf("telemetry-ingestor requires a durable telemetry inbox")
-		}
 		bridge := platform.NewMQTTBridge(platform.MQTTBridgeConfig{
-			Inbox:        inbox,
+			Inbox:        store,
 			BrokerURL:    runtimeconfig.EnvOrDefault("EMQX_URL", "tcp://127.0.0.1:1883"),
 			ClientID:     mqttClientID("EMQX_TELEMETRY_INGESTOR_CLIENT_ID", "iot-telemetry-ingestor"),
 			Username:     os.Getenv("EMQX_USERNAME"),
@@ -262,7 +260,7 @@ func mqttClientID(key, fallback string) string {
 	return clientID
 }
 
-func buildStore(ttl time.Duration) (platform.Repository, func() error, error) {
+func buildStore(ttl time.Duration) (*platform.PostgresStore, func() error, error) {
 	dsn := runtimeconfig.EnvOrDefault("POSTGRES_DSN", "postgres://iot:iot123@localhost:5432/iot?sslmode=disable")
 	autoMigrate, err := strconv.ParseBool(runtimeconfig.EnvOrDefault("POSTGRES_AUTO_MIGRATE", "true"))
 	if err != nil {

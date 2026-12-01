@@ -2,7 +2,6 @@ package platform
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"iot/internal/contracts"
@@ -43,29 +42,12 @@ func IsTelemetryDuplicate(err error) bool {
 	return errors.Is(err, ErrDuplicateTelemetry)
 }
 
-type Repository interface {
-	RestoreTelemetryContext(context.Context, TelemetryRecord) (TelemetryRecord, error)
-	CreateTenant(Tenant) (Tenant, error)
-	CreateDevice(Device) (Device, error)
-	GetDevice(tenantID, deviceID string) (Device, bool)
-	RecordTelemetry(env contracts.Envelope) (TelemetryRecord, error)
-	GetDeviceStatus(tenantID, deviceID string) (DeviceStatus, bool)
-	CreateCommand(tenantID, deviceID string, payload json.RawMessage) (Command, error)
-	CommandResultStore
-	GetCommand(id string) (Command, bool)
-}
-
 type MessagePublisher interface {
 	PublishTelemetry(context.Context, TelemetryRecord) error
 	PublishCommand(context.Context, Command) error
 }
 
 var ErrIdempotencyConflict = errors.New("idempotency key already used for a different device or payload")
-
-// CommandCreator is implemented by durable and test stores. Keys are scoped by tenant.
-type CommandCreator interface {
-	CreateCommandWithKey(context.Context, string, string, string, json.RawMessage) (Command, error)
-}
 
 // TelemetryInbox persists MQTT messages before their broker acknowledgement.
 type TelemetryInbox interface {

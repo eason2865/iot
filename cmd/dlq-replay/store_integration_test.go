@@ -47,13 +47,13 @@ func TestAckReplayWithDMLOnlyRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer owner.Close()
-	if _, err = owner.CreateTenant(platform.Tenant{ID: "t", Name: "test"}); err != nil {
+	if _, err = owner.CreateTenantContext(t.Context(), platform.Tenant{ID: "t", Name: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = owner.CreateDevice(platform.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "s"}); err != nil {
+	if _, err = owner.CreateDeviceContext(t.Context(), platform.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "s"}); err != nil {
 		t.Fatal(err)
 	}
-	command, err := owner.CreateCommand("t", "d", nil)
+	command, err := owner.CreateCommandWithKey(t.Context(), "t", "d", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestAckReplayWithDMLOnlyRole(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	failedCommand, err := owner.CreateCommand("t", "d", nil)
+	failedCommand, err := owner.CreateCommandWithKey(t.Context(), "t", "d", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,12 +92,12 @@ func TestAckReplayWithDMLOnlyRole(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	recovered, ok := owner.GetCommand(failedCommand.ID)
-	if !ok || recovered.Status != contracts.CommandStatusFailed || recovered.Result == nil || recovered.Result.ErrorCode != "BLOCKED" {
+	recovered, err := owner.GetCommandContext(t.Context(), failedCommand.ID)
+	if err != nil || recovered.Status != contracts.CommandStatusFailed || recovered.Result == nil || recovered.Result.ErrorCode != "BLOCKED" {
 		t.Fatalf("failed ACK replay lost result: %+v", recovered)
 	}
-	got, ok := owner.GetCommand(command.ID)
-	if !ok || got.Status != contracts.CommandStatusAcked {
+	got, err := owner.GetCommandContext(t.Context(), command.ID)
+	if err != nil || got.Status != contracts.CommandStatusAcked {
 		t.Fatalf("ACK not recovered: %+v", got)
 	}
 	businessCfg, err := pgx.ParseConfig(businessDSN)

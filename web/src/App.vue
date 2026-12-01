@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import EnergyWorkspace from "./EnergyWorkspace.vue";
+import EnergyWorkspace from "./features/energy/EnergyWorkspace.vue";
 import TenantSwitcher from "./TenantSwitcher.vue";
 import RecordButton from "./RecordButton.vue";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";

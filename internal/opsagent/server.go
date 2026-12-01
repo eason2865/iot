@@ -119,6 +119,7 @@ func (s *Server) Handler() http.Handler {
 			mux.HandleFunc("GET /api/v1/monitoring", s.authorizeAlerts(s.monitoring))
 			mux.HandleFunc("POST /api/v1/fleet/analyses", s.authorizeAlerts(s.analyzeDeviceAlarm))
 			mux.HandleFunc("GET /api/v1/alerts", s.authorizeAlerts(s.listAlerts))
+			mux.HandleFunc("GET /api/v1/alerts/{id}/scope", s.authorizeAlerts(s.alertScope))
 			mux.HandleFunc("POST /api/v1/alerts/{id}/messages", s.authorizeAlerts(s.answerAlert))
 		}
 	}

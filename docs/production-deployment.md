@@ -130,7 +130,7 @@ alone does not supply broker persistence.
 
 ## Operations agent 3.0
 
-Build the current application image with `make build && docker build -t iot-app:3.34 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
+Build the current application image with `make build && docker build -t iot-app:3.35 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
 
 1. Generate separate operator and command-reader credentials for each tenant. Add `MANAGEMENT_COMMAND_READ_TOKENS` with value `{"<read-token>":"factory"}` to the management-api runtime Secret and roll management-api. The local deployment script accepts `IOT_MANAGEMENT_COMMAND_READ_TOKENS`. A reader can only GET an individual command in its tenant.
 2. Create a dedicated Secret named `iot-ops-agent` in the release namespace. Set `OPS_TENANTS` to `{"factory":{"operatorToken":"<operator-token>","managementToken":"<read-token>"}}`. Add `OPS_MODEL_KEY` if the model requires authentication. Roll the consuming Deployments after rotating credentials.
@@ -158,7 +158,7 @@ The model receives the operator’s question as written, the verified finding, s
 
 Platform operators can open reports and ask follow-up questions from the console sidebar. Configure the dedicated console credential and account permission as described in [console setup](console.md). A console-only deployment can omit both external destinations.
 
-Alert chat uses Chat Completions JSON object output to select from a fixed set of tools. The gateway authorizes lookups against the signed-in user’s tenant grants. Changing an MQTT sampling interval also requires the tenant write grant and a separate confirmation. The gateway sends the versioned update to Core. The Agent retains its read-only credentials. [Console workflow](console.md#ai-告警助手)
+Alert chat uses Chat Completions JSON object output to select from a fixed set of tools. The gateway authorizes lookups against the signed-in user’s tenant grants. Changing an MQTT sampling interval also requires the tenant write grant and a separate confirmation. The gateway sends the versioned update to Core. The Agent retains its read-only credentials. For scoped pod logs enable `console.podLogs=true`. The namespaced gateway role can list pods and read pod logs. For single-record replay, apply `deploy/console/access.sql`, grant the gateway SELECT/INSERT and UPDATE(completed_at) on `console_dlq_replays`, and allow it to read the DLQ and produce to the configured business topics. Model-defined device commands and replay both require explicit tenant write confirmation. [Console workflow](console.md#ai-告警助手)
 
 Grafana delivers the original alert to the integrations in the selected contact point. A contact point can combine DingTalk, WeCom, email, Slack, Microsoft Teams and webhooks. Configure SMTP for email on self-hosted Grafana. Add a webhook to the same contact point to send supported alerts to the Agent. The resulting report is available in the console or through DingTalk and/or an HTTPS notification gateway. [Grafana contact points](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/)
 

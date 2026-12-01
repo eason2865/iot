@@ -20,10 +20,11 @@ type Metric struct {
 }
 
 type Model struct {
-	ID      string   `json:"id"`
-	Label   string   `json:"label"`
-	Version int      `json:"version"`
-	Metrics []Metric `json:"metrics"`
+	ID       string              `json:"id"`
+	Label    string              `json:"label"`
+	Version  int                 `json:"version"`
+	Metrics  []Metric            `json:"metrics"`
+	Commands []CommandDefinition `json:"commands,omitempty"`
 }
 
 func (model Model) FindMetric(key string) (Metric, bool) {
@@ -69,7 +70,7 @@ func (model Model) Validate() error {
 	if contracts.ValidateProductID(model.ID) != nil ||
 		contracts.ValidateStorageField("label", model.Label, 96) != nil ||
 		strings.TrimSpace(model.Label) != model.Label || model.Version < 1 || model.Version > math.MaxInt32 ||
-		len(model.Metrics) == 0 || len(model.Metrics) > 32 {
+		!validCommands(model.Commands) || len(model.Metrics) == 0 || len(model.Metrics) > 32 {
 		return ErrInvalidInput
 	}
 	seen := make(map[string]bool, len(model.Metrics))

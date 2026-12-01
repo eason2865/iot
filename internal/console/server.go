@@ -68,11 +68,21 @@ type gateway struct {
 	core      corev1.CoreServiceClient
 	access    corev1.DeviceAccessServiceClient
 	fleet     corev1.FleetServiceClient
+	logs      *podLogs
+	letters   *letterBroker
 	deviceMux *http.ServeMux
 }
 
 func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *sql.DB, conn grpc.ClientConnInterface) (httpx.Router, error) {
 	g := &gateway{Router: router, db: db, mux: http.NewServeMux(), agent: strings.TrimRight(agent, "/"), client: &http.Client{Timeout: 55 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	if raw != "" {
+		var err error
+		g.logs, err = newPodLogs()
+		if err != nil {
+			return nil, err
+		}
+		g.letters = newLetterBroker()
+	}
 	if db != nil && raw == "" {
 		return nil, errors.New("managed access requires CONSOLE_CONFIG")
 	}
@@ -148,6 +158,14 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 		alertHandler(w, r)
 	})
 	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/alerts/{id}/confirmations", g.confirmAlertAction)
+	for suffix, tool := range map[string]string{"logs": contracts.ReadAlertLogs, "dead-letters": contracts.ReadDeadLetters} {
+		g.mux.HandleFunc("GET /console/api/tenants/{tenant}/alerts/{id}/"+suffix, func(w http.ResponseWriter, r *http.Request) {
+			if alertAccess(w, r) {
+				g.inspectAlert(w, r, tool)
+			}
+		})
+	}
+	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/alerts/{id}/replay-previews", g.previewReplay)
 	for _, route := range []string{"GET /overview", "POST /devices", "GET /devices", "GET /devices/{device}", "GET /devices/{device}/status", "GET /devices/{device}/telemetry", "GET /devices/{device}/commands", "POST /devices/{device}/commands", "GET /commands", "GET /commands/{command}", "POST /commands/{command}/diagnoses"} {
 		method, suffix, _ := strings.Cut(route, " ")
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.resource(w, r, suffix) })

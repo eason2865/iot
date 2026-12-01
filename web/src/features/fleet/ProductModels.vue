@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import type { Metric, Model } from "./types";
+import type { Metric, Model, ModelCommand } from "./types";
 
 const props = defineProps<{ models: Model[]; editable: boolean; busy: boolean }>();
 const emit = defineEmits<{ publish: [model: Model] }>();
 
+const commands = ref<ModelCommand[]>([]);
 const productId = ref("");
 const label = ref("");
 const measurements = ref<Metric[]>([newMeasurement()]);
@@ -17,6 +18,11 @@ function newMeasurement(): Metric {
 }
 
 function loadDraft(model: Model) {
+  commands.value = (model.commands ?? []).map(cmd => ({
+    name: cmd.name, parameters: cmd.parameters?.map(p => ({
+      ...p, min: p.min ?? 0, max: p.max ?? 0, choices: p.choices?.slice(),
+    })),
+  }));
   productId.value = model.id;
   label.value = model.label;
   measurements.value = model.metrics.map((metric) => ({ ...metric }));
@@ -28,6 +34,7 @@ function publish() {
     label: label.value.trim(),
     version: (latest.value?.version ?? 0) + 1,
     metrics: measurements.value,
+    commands: commands.value,
   });
 }
 </script>
@@ -36,12 +43,13 @@ function publish() {
   <section class="grid">
     <h2 class="padded">已发布物模型</h2>
     <table>
-      <thead><tr><th>产品</th><th>版本</th><th>测点</th><th v-if="editable">操作</th></tr></thead>
+      <thead><tr><th>产品</th><th>版本</th><th>测点</th><th>指令</th><th v-if="editable">操作</th></tr></thead>
       <tbody>
         <tr v-for="model in models" :key="model.id + '@' + model.version">
           <td>{{ model.label }} · {{ model.id }}</td>
           <td>{{ model.version }}</td>
           <td>{{ model.metrics.map((metric) => metric.label).join("、") }}</td>
+          <td>{{ model.commands?.map(c => c.name).join("、") || "—" }}</td>
           <td v-if="editable"><button type="button" :disabled="busy" @click="loadDraft(model)">载入定义</button></td>
         </tr>
       </tbody>
@@ -63,7 +71,21 @@ function publish() {
       <label>最大值<input v-model.number="metric.max" type="number" required step="any" :min="metric.min"></label>
       <button type="button" :disabled="busy || measurements.length === 1" @click="measurements.splice(index, 1)">移除测点</button>
     </fieldset>
+    <fieldset v-for="(cmd, ci) in commands" :key="ci">
+      <legend>设备指令 {{ ci + 1 }}</legend>
+      <label>指令名称<input v-model.trim="cmd.name" pattern="[a-zA-Z][a-zA-Z0-9_\-]{0,47}" required></label>
+      <div v-for="(param, pi) in cmd.parameters" :key="pi" class="model-fields">
+        <label>参数名<input v-model.trim="param.key" required maxlength="48"></label>
+        <label>类型<select :value="param.choices ? 'enum' : 'int'" @change="Object.assign(param, {choices: ($event.target as HTMLSelectElement).value === 'enum' ? [''] : undefined, min: 0, max: 0})"><option value="int">整数</option><option value="enum">枚举</option></select></label>
+        <label v-if="param.choices">选项（逗号分隔）<input required :value="param.choices.join(',')" @input="param.choices = ($event.target as HTMLInputElement).value.split(',').map(s => s.trim())"></label>
+        <template v-else><label>最小值<input v-model.number="param.min" type="number" required></label><label>最大值<input v-model.number="param.max" type="number" required :min="param.min"></label></template>
+        <button type="button" @click="cmd.parameters?.splice(pi, 1)">移除参数</button>
+      </div>
+      <div class="model-actions"><button type="button" :disabled="(cmd.parameters?.length ?? 0) >= 16" @click="(cmd.parameters ??= []).push({key: '', min: 0, max: 100})">添加参数</button>
+      <button type="button" @click="commands.splice(ci, 1)">移除指令</button></div>
+    </fieldset>
     <div class="model-actions">
+      <button type="button" :disabled="busy || commands.length >= 32" @click="commands.push({name: '', parameters: []})">添加设备指令</button>
       <button type="button" :disabled="busy || measurements.length >= 32" @click="measurements.push(newMeasurement())">添加测点</button>
       <button class="primary" :disabled="busy">发布版本 {{ (latest?.version ?? 0) + 1 }}</button>
     </div>

@@ -1,14 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"iot/internal/contracts"
 	"log"
 	"os"
 	"strconv"
@@ -188,51 +186,13 @@ func splitCSV(value string) []string {
 }
 
 func replayAck(ctx context.Context, item platform.DeadLetter, value []byte, store platform.CommandResultStore) error {
-	var ack platform.CommandAckMessage
-	if err := contracts.DecodeRequestJSON(bytes.NewReader(value), &ack); err != nil {
-		return err
-	}
-	tenant, device, suffix, ok := contracts.ParseDeviceTopic(item.SourceTopic)
-	if !ok || suffix != contracts.TopicSuffixAck || tenant != ack.TenantID || device != ack.DeviceID || ack.CommandID == "" {
-		return fmt.Errorf("ACK identity does not match source topic")
-	}
-	result, err := contracts.NormalizeCommandResult(contracts.CommandResult{Status: contracts.CommandStatus(ack.Status), ErrorCode: ack.ErrorCode, Payload: ack.Payload})
+	ack, result, err := platform.DecodeReplayAck(item, value)
 	if err != nil {
 		return err
 	}
 	_, err = store.AckCommandResultContext(ctx, ack.CommandID, ack.TenantID, ack.DeviceID, result)
 	return err
 }
-
 func replayKafkaPayload(item platform.DeadLetter, value []byte) (string, []byte, error) {
-	if item.Stage == platform.StageMQTTDecode || item.Stage == platform.StageMQTTIdentity {
-		return "", nil, fmt.Errorf("invalid MQTT messages must be corrected at their source")
-	}
-	if item.Stage != platform.StageMQTTKafka {
-		switch item.Stage {
-		case platform.StageTelemetryDecode, platform.StageTelemetryPostgres, platform.StageTelemetryTDengine:
-			if _, err := platform.DecodeTelemetryRecord(value); err != nil {
-				return "", nil, err
-			}
-		}
-		return item.SourceTopic, value, nil
-	}
-	var env contracts.Envelope
-	if err := json.Unmarshal(value, &env); err != nil {
-		return "", nil, err
-	}
-	tenant, device, suffix, ok := contracts.ParseDeviceTopic(item.SourceTopic)
-	if !ok || suffix != contracts.TopicSuffixTelemetry || tenant != env.TenantID || device != env.DeviceID {
-		return "", nil, fmt.Errorf("telemetry identity does not match source topic")
-	}
-	topic := os.Getenv("KAFKA_TELEMETRY_TOPIC")
-	if topic == "" {
-		topic = "iot.telemetry"
-	}
-	received, err := time.Parse(time.RFC3339Nano, item.OccurredAt)
-	if err != nil || received.IsZero() {
-		return "", nil, fmt.Errorf("mqtt.kafka replay requires valid occurredAt")
-	}
-	payload, err := json.Marshal(platform.TelemetryRecord{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts, Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: received})
-	return topic, payload, err
+	return platform.ReplayKafkaPayload(item, value, runtimeconfig.EnvOrDefault("KAFKA_TELEMETRY_TOPIC", "iot.telemetry"))
 }

@@ -44,11 +44,24 @@ message FleetMetric {
   double max = 5;
 }
 
+message FleetCommandParameter {
+  string key = 1;
+  int32 min = 2;
+  int32 max = 3;
+  repeated string choices = 4;
+}
+
+message FleetCommandDefinition {
+  string name = 1;
+  repeated FleetCommandParameter parameters = 2;
+}
+
 message FleetModel {
   string id = 1;
   string label = 2;
   int32 version = 3;
   repeated FleetMetric metrics = 4;
+  repeated FleetCommandDefinition commands = 5;
 }
 
 message PublishFleetModelRequest {

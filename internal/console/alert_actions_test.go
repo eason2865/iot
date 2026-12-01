@@ -106,6 +106,6 @@ func TestAlertConfirmationBoundary(t *testing.T) {
 	fleet.interval = 60
 	g.access = actionAccess{protocol: "modbus-tcp"}
 	call(g.alertConversation, "{}", "t", id, 409)
-	a := intervalAction{ID: "expired", Actor: actor.name, Tenant: "t", Alert: id, Expires: time.Now().Add(-time.Minute).Unix()}
-	call(g.confirmAlertAction, `{"token":"`+g.signIntervalAction(a, actor)+`"}`, "t", id, 410)
+	a := alertAction{ID: "expired", Actor: actor.name, Tenant: "t", Alert: id, Expires: time.Now().Add(-time.Minute).Unix()}
+	call(g.confirmAlertAction, `{"token":"`+g.signAlertAction(a, actor)+`"}`, "t", id, 410)
 }

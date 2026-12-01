@@ -9,6 +9,7 @@ export type Access = {
 export type Person = Access & { username: string; revision: number };
 export const actions: Record<string, string> = {
   "account.bootstrap": "初始化人员",
+  "alert.dlq.replay": "确认单条死信重放",
   "alert.shadow.confirm": "确认助手采样周期修改",
   "alert.question": "告警追问",
   "device.register": "注册设备",

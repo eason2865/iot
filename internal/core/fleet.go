@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"iot/internal/contracts"
+	"iot/internal/fleetwire"
 	"iot/internal/platform"
 	"iot/internal/productmodel"
 	corev1 "iot/proto/core/v1"
@@ -70,11 +71,7 @@ func (s *FleetService) ListFleetModels(ctx context.Context, req *corev1.FleetTen
 	}
 	out := make([]*corev1.FleetModel, 0, len(models))
 	for _, model := range models {
-		metrics := make([]*corev1.FleetMetric, 0, len(model.Metrics))
-		for _, m := range model.Metrics {
-			metrics = append(metrics, fleetMetricToPB(m))
-		}
-		out = append(out, &corev1.FleetModel{Id: model.ID, Label: model.Label, Version: int32(model.Version), Metrics: metrics})
+		out = append(out, fleetwire.Encode(model))
 	}
 	return &corev1.ListFleetModelsResponse{Models: out}, nil
 }
@@ -83,13 +80,7 @@ func (s *FleetService) PublishFleetModel(ctx context.Context, req *corev1.Publis
 	if !contracts.IsValidTenantID(req.GetTenantId()) || req.GetModel() == nil {
 		return nil, fleetRPCError(productmodel.ErrInvalidInput)
 	}
-	in := req.GetModel()
-	model := productmodel.Model{ID: in.GetId(), Label: in.GetLabel(), Version: int(in.GetVersion())}
-	for _, metric := range in.GetMetrics() {
-		model.Metrics = append(model.Metrics, productmodel.Metric{
-			Key: metric.GetKey(), Label: metric.GetLabel(), Unit: metric.GetUnit(), Min: metric.GetMin(), Max: metric.GetMax(),
-		})
-	}
+	model := fleetwire.Decode(req.GetModel())
 	return &emptypb.Empty{}, fleetRPCError(s.repo.PublishProductModel(ctx, req.GetTenantId(), model))
 }
 

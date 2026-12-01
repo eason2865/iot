@@ -133,7 +133,7 @@ A console session can list its tenant's model versions at
 `registerDevices` grant can publish a model to the same resource with POST.
 
 ```json
-{"id":"water-meter","label":"Water meter","version":1,"metrics":[{"key":"flowLpm","label":"Flow","unit":"L/min","min":0,"max":120}]}
+{"id":"water-meter","label":"Water meter","version":1,"metrics":[{"key":"flowLpm","label":"Flow","unit":"L/min","min":0,"max":120}],"commands":[{"name":"capture","parameters":[{"key":"samples","min":1,"max":8}]}]}
 ```
 
 Published definitions are immutable. Versions start at 1 and increment per
@@ -193,9 +193,11 @@ HTTP 202 confirms durable acceptance of the supported instances, including alrea
 
 ## Alert conversation actions
 
-The console accepts `POST /console/api/tenants/{tenant}/alerts/{id}/messages` with alternating user and assistant messages and the latest user question last. An authenticated platform operator with access to that tenant receives an answer, an observed tool result, or a sampling interval preview. The gateway resolves the tenant independently of the model. A preview includes the target device, seconds, operation ID, expiry and a signed token.
+The console accepts `POST /console/api/tenants/{tenant}/alerts/{id}/messages` with alternating user and assistant messages and the latest user question last. An authenticated platform operator with access to that tenant receives an answer, an observed tool result, or a preview for a shadow update or a device command. The gateway resolves the tenant independently of the model. Each preview includes the target, operation ID, expiry and a signed token. The device command contract is selected by tenant, product and the version bound at registration. Every declared parameter is required. Integer limits are inclusive. Enumerations use a nonempty array of string `choices`.
 
-After user confirmation, `POST /console/api/tenants/{tenant}/alerts/{id}/confirmations` takes `{"token":"<preview token>"}`. A successful response includes the operation ID and desired shadow version. A stale version returns 409, an expired preview returns 410, and missing permissions or a mismatched signature or scope returns 403. Read the device shadow to check its reported version and synchronization status.
+After user confirmation, `POST /console/api/tenants/{tenant}/alerts/{id}/confirmations` takes `{"token":"<preview token>"}`. A shadow update returns the operation ID and desired shadow version. A device command returns its `id` and `status`; GET the tenant command resource for subsequent device results. A stale version returns 409, an expired preview returns 410, and missing permissions or a mismatched signature or scope returns 403. Read the device shadow to check its reported version and synchronization status.
+
+Under the same tenant and alert path, GET `logs` returns bounded, sanitized pod log events and GET `dead-letters` returns a stage summary and expandable record metadata. The gateway retrieves the stored alert window from the Agent. POST a returned `ref` object to `replay-previews`, then POST the signed token to `confirmations`. Kafka offsets are decimal strings. A completed replay returns `completed: true` after Kafka or Core acknowledges it. With `completed: false` the reservation exists and the result needs reconciliation. No subsequent confirmation sends that row again.
 
 ## Outbound webhooks
 

@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"iot/internal/contracts"
+	"iot/internal/fleetwire"
 	"iot/internal/platform"
 	"iot/internal/productmodel"
 	corev1 "iot/proto/core/v1"
@@ -59,7 +60,7 @@ func fleetDeviceRequest(r *http.Request) *corev1.FleetDeviceRequest {
 
 func (g *gateway) fleetModels(w http.ResponseWriter, r *http.Request) {
 	response, err := g.fleet.ListFleetModels(r.Context(), fleetTenant(r))
-	tenantResult(w, mapItems(response.GetModels(), fleetModel), err)
+	tenantResult(w, mapItems(response.GetModels(), fleetwire.Decode), err)
 }
 
 func (g *gateway) publishFleetModel(w http.ResponseWriter, r *http.Request) {
@@ -71,12 +72,7 @@ func (g *gateway) publishFleetModel(w http.ResponseWriter, r *http.Request) {
 		invalidTenantRequest(w)
 		return
 	}
-	model := &corev1.FleetModel{Id: input.ID, Label: input.Label, Version: int32(input.Version)}
-	for _, metric := range input.Metrics {
-		model.Metrics = append(model.Metrics, &corev1.FleetMetric{
-			Key: metric.Key, Label: metric.Label, Unit: metric.Unit, Min: metric.Min, Max: metric.Max,
-		})
-	}
+	model := fleetwire.Encode(input)
 	_, err := g.fleet.PublishFleetModel(r.Context(), &corev1.PublishFleetModelRequest{TenantId: r.PathValue("tenant"), Model: model})
 	tenantResult(w, nil, err)
 }

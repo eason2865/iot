@@ -2,7 +2,6 @@ package console
 
 import (
 	"crypto/hmac"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -51,6 +50,17 @@ func (g *gateway) alertConversation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenant := r.PathValue("tenant")
+	switch tool.Name {
+	case contracts.ReadAlertLogs, contracts.ReadDeadLetters:
+		g.inspectAlert(w, r, tool.Name)
+		return
+	case contracts.ReadDeviceCommands:
+		g.listDeviceCommands(w, r, tool.Target)
+		return
+	case contracts.ProposeDeviceCommand:
+		g.previewDeviceCommand(w, r, tool)
+		return
+	}
 	if tool.Name == contracts.ReadCommandStatus {
 		if g.core == nil {
 			http.Error(w, "命令服务暂不可用", 503)
@@ -107,15 +117,31 @@ func (g *gateway) alertConversation(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "仅启用且凭据有效的 MQTT 设备支持采样周期下发", 409)
 		return
 	}
-	action := intervalAction{ID: rand.Text(), Actor: current(r).name, Tenant: tenant, Alert: r.PathValue("id"), Device: tool.Target, Version: state.Version, Seconds: tool.Seconds, Expires: time.Now().Add(5 * time.Minute).Unix()}
-	token := g.signIntervalAction(action, current(r))
-	reply(w, map[string]any{"answer": "修改前：" + text, "preview": map[string]any{"token": token, "tenant": tenant, "device": tool.Target, "seconds": tool.Seconds, "expires": action.Expires, "operationId": action.ID}})
+	action := newAlertAction(r, contracts.ProposeInterval)
+	action.Device = tool.Target
+	action.Version = state.Version
+	action.Seconds = tool.Seconds
+	g.replyPreview(w, r, action, "interval", "修改前："+text, "")
 }
 
-func (g *gateway) signIntervalAction(action intervalAction, actor person) string {
+func (g *gateway) replyPreview(w http.ResponseWriter, r *http.Request, a alertAction, kind, answer, detail string) {
+	preview := map[string]any{
+		"kind": kind, "operationId": a.ID, "tenant": a.Tenant, "device": a.Device,
+		"expires": a.Expires, "token": g.signAlertAction(a, current(r)),
+	}
+	if detail != "" {
+		preview["detail"] = detail
+	}
+	if kind == "interval" {
+		preview["seconds"] = a.Seconds
+	}
+	reply(w, map[string]any{"answer": answer, "preview": preview})
+}
+
+func (g *gateway) signAlertAction(action alertAction, actor person) string {
 	data, _ := json.Marshal(action)
 	claim := base64.RawURLEncoding.EncodeToString(data)
-	return claim + "." + g.mac("sampling-confirmation:"+claim, actor.account)
+	return claim + "." + g.mac("alert-confirmation:"+claim, actor.account)
 }
 
 func intervalText(settings contracts.ShadowSettings) string {
@@ -134,9 +160,13 @@ func syncText(s contracts.DeviceShadow) string {
 	return "等待设备同步。"
 }
 
-// The signed snapshot binds the confirmation to one user, event and shadow version.
-// The Core's atomic version check fences duplicate clicks across gateway replicas.
-type intervalAction struct {
+// A signed preview binds the operator, tenant, event and exact operation inputs.
+type alertAction struct {
+	Kind                             string
+	Product                          string
+	Command                          string
+	Parameters                       map[string]json.RawMessage
+	Record                           *letterRef
 	ID, Actor, Tenant, Alert, Device string
 	Version, Seconds, Expires        int64
 }
@@ -158,18 +188,38 @@ func (g *gateway) confirmAlertAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claim, sig, ok := strings.Cut(input.Token, ".")
-	if !ok || !hmac.Equal([]byte(sig), []byte(g.mac("sampling-confirmation:"+claim, actor.account))) {
+	if !ok || !hmac.Equal([]byte(sig), []byte(g.mac("alert-confirmation:"+claim, actor.account))) {
 		http.Error(w, "操作确认无效", 403)
 		return
 	}
 	data, err := base64.RawURLEncoding.DecodeString(claim)
-	var a intervalAction
+	var a alertAction
 	if err != nil || json.Unmarshal(data, &a) != nil || a.Actor != actor.name || a.Tenant != tenant || a.Alert != r.PathValue("id") {
 		http.Error(w, "操作确认与当前会话不符", 403)
 		return
 	}
 	if time.Now().Unix() >= a.Expires {
 		http.Error(w, "确认已过期，请重新提出修改", 410)
+		return
+	}
+	if a.Kind == contracts.ProposeDeviceCommand {
+		g.confirmDeviceCommand(w, r, a)
+		return
+	}
+	if a.Kind == "replay" {
+		if !g.extendAgentDeadline(w) {
+			return
+		}
+		r.SetPathValue("device", a.Device)
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.confirmReplay(w, r, a) })
+		if g.db != nil {
+			handler = g.audited("alert.dlq.replay", handler)
+		}
+		handler(w, r)
+		return
+	}
+	if a.Kind != contracts.ProposeInterval {
+		invalidTenantRequest(w)
 		return
 	}
 	if g.fleet == nil {

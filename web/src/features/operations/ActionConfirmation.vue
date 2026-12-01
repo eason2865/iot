@@ -1,21 +1,25 @@
 <script setup lang="ts">
 import { onUnmounted, ref, watch } from "vue";
+import { commandStates, type CommandRecord } from "../../workspace";
 import type { Request } from "../../request";
 
-export type IntervalPreview = {
+export type ActionPreview = {
   operationId: string;
   tenant: string;
   device: string;
-  seconds: number;
+  seconds?: number;
+  kind: "interval" | "command" | "replay";
+  detail?: string;
   token: string;
   expires: number;
 };
-const props = defineProps<{ preview: IntervalPreview; alertId: string; api: Request }>();
+const props = defineProps<{ preview: ActionPreview; alertId: string; api: Request }>();
 const emit = defineEmits<{ outcome: [value: string] }>();
 const state = ref<"preview" | "cancelled" | "accepted">("preview");
 const busy = ref(false);
 const message = ref("");
 watch(message, value => emit("outcome", value));
+let commandId = "";
 let version: number | undefined;
 let timer: ReturnType<typeof setTimeout>;
 let active = true;
@@ -25,6 +29,14 @@ async function refresh(polls = 0) {
   clearTimeout(timer);
   const p = props.preview;
   try {
+    if (p.kind === "command") {
+      const cmd = await props.api<CommandRecord>(`/tenants/${encodeURIComponent(p.tenant)}/commands/${encodeURIComponent(commandId)}`);
+      if (!active) return;
+      message.value = `命令 ${cmd.id} · ${commandStates[cmd.status] ?? cmd.status}${cmd.result?.errorCode ? " · " + cmd.result.errorCode : ""}`;
+      if (polls > 0 && !["acked","failed","timeout"].includes(cmd.status))
+        timer = setTimeout(() => void refresh(polls - 1), 5000);
+      return;
+    }
     const shadow = await props.api<{
       version: number; inSync: boolean; desired: { reportIntervalSeconds?: number };
     }>(`/tenants/${encodeURIComponent(p.tenant)}/fleet/devices/${encodeURIComponent(p.device)}/shadow`);
@@ -51,31 +63,34 @@ async function confirm() {
   }
   busy.value = true;
   try {
-    const result = await props.api<{ version: number }>(
+    const result = await props.api<{ version?: number; id?: string; message?: string }>(
       `/tenants/${encodeURIComponent(p.tenant)}/alerts/${encodeURIComponent(props.alertId)}/confirmations`,
       "POST", { token: p.token },
     );
     if (!active) return;
+    commandId = result.id ?? "";
     version = result.version;
     state.value = "accepted";
-    message.value = "平台已保存，正在核对设备上报。";
+    if (p.kind === "replay") { message.value = result.message ?? "请核对重放记录"; return; }
+    message.value = "平台已受理，正在核对设备状态。";
     await refresh(12);
   } catch (e) {
-    message.value = e instanceof Error ? e.message : "确认失败，请查询当前采样周期";
+    message.value = e instanceof Error ? e.message : "确认失败，请核对操作状态";
   } finally { busy.value = false; }
 }
 </script>
 
 <template>
-  <section class="interval-action" :aria-label="'采样周期修改 ' + preview.device">
-    <strong>修改采样周期 · {{ preview.seconds }} 秒</strong>
+  <section class="interval-action" aria-label="操作确认">
+    <strong>{{ preview.kind === "command" ? "下发设备指令" : preview.kind === "replay" ? "重放所选死信" : "修改采样周期 · " + preview.seconds + " 秒" }}</strong>
+    <code v-if="preview.detail">{{ preview.detail }}</code>
     <div>{{ preview.tenant }} / {{ preview.device }}</div>
     <div v-if="state === 'preview'" class="actions">
       <button type="button" class="primary" :disabled="busy" @click="confirm">确认执行</button>
       <button type="button" :disabled="busy" @click="state = 'cancelled'; message = '已取消'">取消</button>
     </div>
     <div v-if="message" role="status">{{ message }}</div>
-    <button v-if="state === 'accepted'" type="button" @click="refresh()">刷新同步状态</button>
+    <button v-if="state === 'accepted' && preview.kind !== 'replay'" type="button" @click="refresh()">刷新执行状态</button>
   </section>
 </template>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import IntervalConfirmation, { type IntervalPreview } from "./IntervalConfirmation.vue";
+import ActionConfirmation, { type ActionPreview } from "./ActionConfirmation.vue";
 import type { Request } from "../../request";
 import RecordButton from "../../RecordButton.vue";
 import { ArrowUp, Bot, ChevronRight, FileText, MessageSquare, X } from "@lucide/vue";
@@ -14,7 +14,9 @@ export type AlertRecord = {
   status: string;
   report: string;
 };
-type Message = { role: "user" | "assistant"; content: string; observed?: boolean; preview?: IntervalPreview; outcome?: string };
+type Letter = { ref: { cluster: string; topic: string; partition: number; offset: string; digest: string }; stage: string; at: string; source: string; device?: string; sourcePartition: number; sourceOffset: string; replayable: boolean; impact: string; reason?: string };
+type ToolResponse = { answer: string; observed?: boolean; preview?: ActionPreview; records?: Letter[] };
+type Message = { role: "user" | "assistant"; content: string; observed?: boolean; preview?: ActionPreview; outcome?: string; records?: Letter[] };
 const props = defineProps<{
   alerts: AlertRecord[];
   tenant: string;
@@ -80,28 +82,28 @@ async function scrollToLatest() {
   await nextTick();
   if (transcript.value) transcript.value.scrollTop = transcript.value.scrollHeight;
 }
-async function ask(text = question.value) {
+async function ask(text = question.value, endpoint = "messages", record?: Letter) {
   const item = selected.value;
   const content = text.trim();
-  if (!item?.report || pending.value || !content) return;
+  if (!item || (!item.report && endpoint === "messages") || pending.value || !content) return;
   const version = generation;
   const message: Message = { role: "user", content };
-  const messages = [...turns.value.slice(-8), message].map(({role, content, outcome}) => ({role, content: outcome ? content + "\n" + outcome : content}));
+  const messages = [...turns.value.slice(-8), message].map(({role, content, outcome}) => ({role, content: Array.from(outcome ? content + "\n" + outcome : content).slice(0, 4096).join("")}));
   pending.value = content;
   question.value = "";
   error.value = "";
   void scrollToLatest();
   try {
-    const result = await props.api<{ answer: string; observed?: boolean; preview?: IntervalPreview }>(
-      `/tenants/${encodeURIComponent(props.tenant)}/alerts/${encodeURIComponent(item.id)}/messages`,
-      "POST", { messages },
+    const result = await props.api<ToolResponse>(
+      `/tenants/${encodeURIComponent(props.tenant)}/alerts/${encodeURIComponent(item.id)}/${endpoint}`,
+      endpoint === "messages" || record ? "POST" : "GET", endpoint === "messages" ? { messages } : record?.ref,
     );
     if (generation !== version) return;
-    turns.value.push(message, { role: "assistant", content: result.answer, observed: result.observed, preview: result.preview });
+    turns.value.push(message, { role: "assistant", content: result.answer, observed: result.observed, preview: result.preview, records: result.records });
   } catch (e) {
     if (version !== generation) return;
     error.value = e instanceof Error ? e.message : "追问失败，请重试";
-    question.value = content;
+    if (endpoint === "messages") question.value = content;
   } finally {
     if (version === generation) {
       pending.value = "";
@@ -181,6 +183,10 @@ function onEnter(event: KeyboardEvent) {
         <article class="initial-report">
           <h3><FileText aria-hidden="true" />告警摘要</h3>
           <p>{{ report.summary || "正在取证，稍后刷新告警列表可查看报告。" }}</p>
+          <div class="suggestions tools">
+            <button type="button" :disabled="!!pending" @click="ask('查看相关日志', 'logs')">查看相关日志</button>
+            <button v-if="['iot-pipeline','device-worker','telemetry-ingestor'].includes(selected.service)" type="button" :disabled="!!pending" @click="ask('检查死信', 'dead-letters')">检查死信</button>
+          </div>
           <details v-if="report.evidence">
             <summary>查看证据</summary><pre>{{ report.evidence }}</pre>
           </details>
@@ -190,9 +196,16 @@ function onEnter(event: KeyboardEvent) {
         </article>
         <div class="conversation" role="log" aria-label="告警问答">
           <div v-for="(turn, index) in turns" :key="index" class="turn" :class="turn.role">
-            <div class="speaker"><Bot v-if="turn.role === 'assistant'" aria-hidden="true" />{{ turn.role === "user" ? "你" : turn.preview ? "采样周期操作" : turn.observed ? "工具查询结果" : "运维助手 · 待核实" }}</div>
+            <div class="speaker"><Bot v-if="turn.role === 'assistant'" aria-hidden="true" />{{ turn.role === "user" ? "你" : turn.preview ? "操作预览" : turn.observed ? "工具查询结果" : "运维助手 · 待核实" }}</div>
             <p>{{ turn.content }}</p>
-            <IntervalConfirmation v-if="turn.preview" :preview="turn.preview" :alert-id="selected.id" :api="api" @outcome="turn.outcome = $event" />
+            <details v-for="row in turn.records" :key="row.ref.digest + ':' + row.ref.partition + ':' + row.ref.offset" class="letter">
+              <summary>{{ row.stage }} · 分区 {{ row.ref.partition }} / 偏移 {{ row.ref.offset }}</summary>
+              <div>{{ new Date(row.at).toLocaleString() }} · {{ row.device || '租户未识别' }}</div>
+              <div>来源 {{ row.source }}<span v-if="!row.source.includes('/')"> · {{ row.sourcePartition }} / {{ row.sourceOffset }}</span></div>
+              <div v-if="row.reason">{{ row.reason }}</div><p>{{ row.impact }}</p>
+              <button v-if="row.replayable" :disabled="!!pending" type="button" @click="ask('预览重放 · 分区 ' + row.ref.partition + ' / 偏移 ' + row.ref.offset, 'replay-previews', row)">预览单条重放</button>
+            </details>
+            <ActionConfirmation v-if="turn.preview" :preview="turn.preview" :alert-id="selected.id" :api="api" @outcome="turn.outcome = $event" />
           </div>
           <template v-if="pending">
             <div class="turn user"><div class="speaker">你</div><p>{{ pending }}</p></div>
@@ -209,7 +222,7 @@ function onEnter(event: KeyboardEvent) {
         </div>
         <p v-if="error" role="alert" class="error">{{ error }}</p>
         <div class="composer">
-          <textarea v-model="question" aria-label="就这条告警追问" placeholder="追问告警，或输入设备 ID 查询、修改采样周期…"
+          <textarea v-model="question" aria-label="就这条告警追问" placeholder="追问告警，或输入设备 ID、指令名称和参数…"
             rows="2" maxlength="600" :readonly="!!pending" :disabled="!report.evidence"
             @keydown.enter="onEnter"></textarea>
           <button class="primary" aria-label="发送" :disabled="!!pending || !question.trim() || !report.evidence"><ArrowUp aria-hidden="true" /></button>
@@ -247,6 +260,9 @@ function onEnter(event: KeyboardEvent) {
 .initial-report details { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px; }
 .initial-report summary { cursor: pointer; color: var(--soft); font-size: 13px; }
 .initial-report pre { margin-bottom: 0; font-size: 12px; }
+.tools { margin-top: 10px; }
+.letter { margin: 8px 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+.letter summary { cursor: pointer; }
 .conversation { display: grid; gap: 16px; }
 .conversation:not(:empty) { margin-top: 18px; }
 .turn { max-width: 94%; min-width: 0; justify-self: start; }

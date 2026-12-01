@@ -17,7 +17,8 @@ import (
 	"github.com/zeromicro/go-zero/rest/router"
 )
 
-func TestManagedConsole(t *testing.T) {
+func isolatedConsoleDB(t *testing.T) (*sql.DB, string) {
+	t.Helper()
 	dsn := os.Getenv("IOT_POSTGRES_TEST_DSN")
 	if dsn == "" {
 		t.Skip("set IOT_POSTGRES_TEST_DSN to test shared console storage")
@@ -26,12 +27,12 @@ func TestManagedConsole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer owner.Close()
+	t.Cleanup(func() { owner.Close() })
 	schema := fmt.Sprintf("console_test_%d", time.Now().UnixNano())
 	if _, err = owner.Exec("CREATE SCHEMA " + schema); err != nil {
 		t.Fatal(err)
 	}
-	defer owner.Exec("DROP SCHEMA " + schema + " CASCADE")
+	t.Cleanup(func() { owner.Exec("DROP SCHEMA " + schema + " CASCADE") })
 	u, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -43,14 +44,19 @@ func TestManagedConsole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
 	ddl, err := os.ReadFile("../../deploy/console/access.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(string(ddl)); err != nil {
+	if _, err := db.Exec(string(ddl)); err != nil {
 		t.Fatal(err)
 	}
+	return db, u.String()
+}
+
+func TestManagedConsole(t *testing.T) {
+	db, _ := isolatedConsoleDB(t)
 	key := strings.Repeat("k", 48)
 	otherKey := strings.Repeat("z", 48)
 	cfg := config{SessionKey: strings.Repeat("s", 40), Users: map[string]account{"owner": {Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Access: Access{ManageUsers: true, Audit: true, Tenants: map[string]Grant{"t": {}}}}}, Tenants: map[string]credential{"t": {Management: "tenant-credential"}}}
@@ -125,7 +131,7 @@ func TestManagedConsole(t *testing.T) {
 	call(makeGateway(), member, "GET", "session", "", 401)
 	call(b, nil, "POST", "session", fmt.Sprintf(`{"user":"member","key":%q}`, otherKey), 401)
 	// A failed audit commit rolls back the account mutation in the same transaction.
-	if _, err = db.Exec("ALTER TABLE console_audit ADD CHECK (target <> 'blocked' OR http_status IS DISTINCT FROM 201)"); err != nil {
+	if _, err := db.Exec("ALTER TABLE console_audit ADD CHECK (target <> 'blocked' OR http_status IS DISTINCT FROM 201)"); err != nil {
 		t.Fatal(err)
 	}
 	call(a, root, "POST", "accounts", body("blocked", otherKey, 0, access), 503)
@@ -147,7 +153,7 @@ func TestManagedConsole(t *testing.T) {
 	if !strings.Contains(all, `"before"`) || !strings.Contains(all, `"after"`) {
 		t.Fatal("missing grant history")
 	}
-	if _, err = db.Exec(`INSERT INTO console_audit(actor,action,target) SELECT 'pagination','command.create',n::text FROM generate_series(1,53) n`); err != nil {
+	if _, err := db.Exec(`INSERT INTO console_audit(actor,action,target) SELECT 'pagination','command.create',n::text FROM generate_series(1,53) n`); err != nil {
 		t.Fatal(err)
 	}
 	type page struct {

@@ -6,13 +6,13 @@ const StorageProduct = "energy-storage"
 const VPPProduct = "virtual-power-plant"
 
 var catalog = []Model{
-	{StorageProduct, "储能系统", 1, []Metric{
+	{ID: StorageProduct, Label: "储能系统", Version: 1, Metrics: []Metric{
 		{"soc", "荷电状态", "%", 0, 100}, {"soh", "健康状态", "%", 0, 100},
 		{"activePowerKw", "有功功率", "kW", -1e7, 1e7},
 		{"batteryTemperatureC", "电池温度", "°C", -60, 180},
 		{"availableEnergyKwh", "可用能量", "kWh", 0, 1e8},
 	}},
-	{VPPProduct, "虚拟电厂聚合资源", 1, []Metric{
+	{ID: VPPProduct, Label: "虚拟电厂聚合资源", Version: 1, Metrics: []Metric{
 		{"activePowerKw", "有功功率", "kW", -1e7, 1e7},
 		{"availableUpKw", "可上调容量", "kW", 0, 1e7},
 		{"availableDownKw", "可下调容量", "kW", 0, 1e7},

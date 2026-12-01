@@ -1,0 +1,137 @@
+package console
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"time"
+)
+
+const serviceAccountDir = "/var/run/secrets/kubernetes.io/serviceaccount/"
+
+type podLogs struct {
+	client          *http.Client
+	base, namespace string
+	token           func() ([]byte, error)
+}
+
+func newPodLogs() (*podLogs, error) {
+	if os.Getenv("CONSOLE_POD_LOGS") != "true" {
+		return nil, nil
+	}
+	ca, err := os.ReadFile(serviceAccountDir + "ca.crt")
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(ca) {
+		return nil, errors.New("invalid Kubernetes CA")
+	}
+	ns, err := os.ReadFile(serviceAccountDir + "namespace")
+	if err != nil {
+		return nil, err
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	return &podLogs{client: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, base: "https://kubernetes.default.svc", namespace: strings.TrimSpace(string(ns)), token: func() ([]byte, error) { return os.ReadFile(serviceAccountDir + "token") }}, nil
+}
+func (p *podLogs) get(ctx context.Context, path string, q url.Values, limit int64) ([]byte, error) {
+	token, err := p.token()
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", p.base+"/api/v1/namespaces/"+url.PathEscape(p.namespace)+"/pods"+path+"?"+q.Encode(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	res, err := p.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, fmt.Errorf("pods API returned %d", res.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(res.Body, limit))
+}
+
+// Keep timestamps and platform-generated event names. Dynamic log suffixes can
+// contain device payloads, other tenants' identifiers and connection strings.
+func logEvent(line string) string {
+	for _, marker := range []string{"telemetry decode error", "telemetry store error", "tdengine write error", "command unmarshal error", "command ack store error after retries", "mqtt publish error", "mqtt bridge error", "telemetry fetch error", "command fetch error", "mqtt bridge inbox write error", "mqtt bridge dead-letter error", "command consumed", "telemetry consumed", "command ack rejected", "tdengine completion mark error"} {
+		if strings.Contains(line, marker+":") {
+			if reason := diagnosticReason(line); reason != "" {
+				return marker + " · " + reason
+			}
+			return marker
+		}
+	}
+	var structured struct {
+		Level string `json:"level"`
+		Code  int    `json:"status"`
+	}
+	if json.Unmarshal([]byte(line), &structured) == nil {
+		if structured.Code >= 100 && structured.Code <= 599 {
+			return fmt.Sprintf("HTTP %d", structured.Code)
+		}
+		if slices.Contains([]string{"error", "fatal", "warn", "info"}, structured.Level) {
+			return "应用日志 · " + structured.Level
+		}
+	}
+	return ""
+}
+func (p *podLogs) read(ctx context.Context, s alertScope) (string, error) {
+	lines := []string{}
+	for _, svc := range s.services() {
+		raw, err := p.get(ctx, "", url.Values{"labelSelector": {"app=" + svc}, "limit": {"4"}}, 1<<20)
+		if err != nil {
+			return "", err
+		}
+		var pods struct {
+			Items []struct{ Metadata struct{ Name string } }
+		}
+		if err := json.Unmarshal(raw, &pods); err != nil {
+			return "", err
+		}
+		for _, pod := range pods.Items[:min(4, len(pods.Items))] {
+			name := pod.Metadata.Name
+			raw, err := p.get(ctx, "/"+url.PathEscape(name)+"/log", url.Values{"container": {svc}, "timestamps": {"true"}, "sinceTime": {s.start().UTC().Format(time.RFC3339Nano)}, "limitBytes": {"65536"}}, 65536)
+			if err != nil {
+				return "", err
+			}
+			for _, line := range strings.Split(string(raw), "\n") {
+				stamp, msg, _ := strings.Cut(line, " ")
+				at, err := time.Parse(time.RFC3339Nano, stamp)
+				if err != nil || at.Before(s.start()) || at.After(s.At) {
+					continue
+				}
+				if event := logEvent(msg); event != "" {
+					lines = append(lines, stamp+"  "+name+"  "+event)
+				}
+				if len(lines) == 40 {
+					break
+				}
+			}
+			if len(lines) == 40 {
+				break
+			}
+		}
+		if len(lines) == 40 {
+			break
+		}
+	}
+	if len(lines) == 0 {
+		return "当前 Pod 在告警窗口内未读到可展示的日志事件。", nil
+	}
+	return "告警窗口日志（每服务最多 4 个当前 Pod，每 Pod 64 KiB，最多 40 行）\n" + strings.Join(lines, "\n"), nil
+}

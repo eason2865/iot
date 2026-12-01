@@ -6,7 +6,10 @@ export type Metric = {
   max: number;
 };
 
+export type CommandParameter = { key: string; min?: number; max?: number; choices?: string[] };
+export type ModelCommand = { name: string; parameters?: CommandParameter[] };
 export type Model = {
+  commands?: ModelCommand[];
   id: string;
   label: string;
   version: number;

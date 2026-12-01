@@ -1,0 +1,57 @@
+package console
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"github.com/segmentio/kafka-go"
+	"iot/internal/platform"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDeadLetterVisibilityAndScope(t *testing.T) {
+	b := letterBroker{topic: "dlq", telemetry: "telemetry", commands: "commands"}
+	at := time.Now().UTC()
+	item := platform.DeadLetter{SourceTopic: b.telemetry, Key: "sensitive-key", Stage: platform.StageTelemetryDecode, OccurredAt: at.Format(time.RFC3339Nano), Error: "unexpected end of JSON input: private-source", ValueBase64: base64.StdEncoding.EncodeToString([]byte("private-data"))}
+	scope := alertScope{Service: "device-worker", Stage: item.Stage, At: at}
+	describe := func() (recoveryRecord, bool) {
+		raw, _ := json.Marshal(item)
+		return b.describe("cluster", kafka.Message{Value: raw}, scope, "alpha")
+	}
+	rec, ok := describe()
+	if !ok || rec.Replayable || rec.Device != "" {
+		t.Fatal("unattributable message should have metadata only")
+	}
+	public, _ := json.Marshal(rec.letterView)
+	if strings.Contains(string(public), "private") || strings.Contains(string(public), "sensitive") {
+		t.Fatal("sensitive metadata")
+	}
+	scope.At = at.Add(6 * time.Minute)
+	if _, ok = describe(); ok {
+		t.Fatal("outside alert window")
+	}
+	scope.At = at
+	scope.Service = "telemetry-ingestor"
+	if _, ok = describe(); ok {
+		t.Fatal("wrong service")
+	}
+	scope.Service = "device-worker"
+	scope.Stage = platform.StageCommandMQTT
+	if _, ok = describe(); ok {
+		t.Fatal("wrong stage")
+	}
+	scope.Stage = item.Stage
+	item.ValueBase64 = base64.StdEncoding.EncodeToString([]byte(`{"tenantId":"other","deviceId":"meter"}`))
+	if _, ok = describe(); ok {
+		t.Fatal("other tenant")
+	}
+	item.Stage = platform.StageCommandAck
+	scope.Stage = item.Stage
+	item.SourceTopic = "tenant/alpha/device/meter/ack"
+	item.ValueBase64 = base64.StdEncoding.EncodeToString([]byte(`{"tenantId":"other","deviceId":"meter","commandId":"c","status":"acked"}`))
+	rec, ok = describe()
+	if !ok || rec.Replayable {
+		t.Fatal("mismatched ACK identity")
+	}
+}

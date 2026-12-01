@@ -36,6 +36,9 @@ spec:
       labels:
         app: management-api
     spec:
+      {{- if (.Values.console | default dict).podLogs }}
+      serviceAccountName: management-api-logs
+      {{- end }}
       {{- include "iot.topologySpread" (dict "root" . "app" "management-api") | nindent 6 }}
       securityContext:
         runAsNonRoot: true
@@ -79,6 +82,10 @@ spec:
             - configMapRef:
                 name: iot-common-config
           env:
+            {{- if (.Values.console | default dict).podLogs }}
+            - name: CONSOLE_POD_LOGS
+              value: "true"
+            {{- end }}
             {{- $secret := .Values.security.existingSecret }}
             {{- range $key := list "MANAGEMENT_API_TOKEN" "MANAGEMENT_API_TOKENS" "MANAGEMENT_COMMAND_READ_TOKENS" }}
             - name: {{ $key }}

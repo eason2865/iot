@@ -1,0 +1,31 @@
+{{- if (.Values.console | default dict).podLogs }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: management-api-logs
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: management-api-logs
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: management-api-logs
+subjects:
+  - kind: ServiceAccount
+    name: management-api-logs
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: management-api-logs
+{{- end }}

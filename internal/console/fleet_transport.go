@@ -23,10 +23,6 @@ func fleetMetric(m *corev1.FleetMetric) productmodel.Metric {
 	return productmodel.Metric{Key: m.GetKey(), Label: m.GetLabel(), Unit: m.GetUnit(), Min: m.GetMin(), Max: m.GetMax()}
 }
 
-func fleetModel(m *corev1.FleetModel) productmodel.Model {
-	return productmodel.Model{ID: m.GetId(), Label: m.GetLabel(), Version: int(m.GetVersion()), Metrics: mapItems(m.GetMetrics(), fleetMetric)}
-}
-
 func fleetDevice(d *corev1.FleetDevice) platform.FleetDevice {
 	return platform.FleetDevice{
 		DeviceID: d.GetDeviceId(), ProductID: d.GetProductId(), SiteID: d.GetSiteId(), ModelVersion: int(d.GetModelVersion()),

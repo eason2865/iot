@@ -20,3 +20,18 @@ CREATE TABLE IF NOT EXISTS console_audit (
 );
 CREATE INDEX IF NOT EXISTS console_audit_tenant_id ON console_audit(tenant,id DESC);
 CREATE INDEX IF NOT EXISTS console_audit_actor_id ON console_audit(actor,id DESC);
+
+-- Claim the exact Kafka position before issuing an external side effect.
+CREATE TABLE IF NOT EXISTS console_dlq_replays (
+    cluster_id text NOT NULL,
+    topic text NOT NULL,
+    partition_id integer NOT NULL,
+    record_offset bigint NOT NULL,
+    digest text NOT NULL,
+    actor text NOT NULL,
+    tenant text NOT NULL,
+    event_id text NOT NULL,
+    claimed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    completed_at timestamptz,
+    PRIMARY KEY (cluster_id, topic, partition_id, record_offset)
+);

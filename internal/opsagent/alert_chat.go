@@ -77,6 +77,10 @@ func (s *Server) selectAlertTool(ctx context.Context, question string) (contract
 		{"user", "请查设备 sensor-9 的周期"}, {"assistant", `{"name":"read_device_shadow","target":"sensor-9"}`},
 		{"user", "将设备 pump-2 采样周期改为 15 秒"}, {"assistant", `{"name":"propose_report_interval","target":"pump-2","seconds":15}`},
 		{"user", "查询这条告警时间窗的指标和错误链路"}, {"assistant", `{"name":"read_alert_evidence"}`},
+		{"user", "查看这条告警的相关日志"}, {"assistant", `{"name":"read_alert_logs"}`},
+		{"user", "检查这条告警的死信记录"}, {"assistant", `{"name":"read_dead_letters"}`},
+		{"user", "设备 meter-07 支持哪些指令？"}, {"assistant", `{"name":"read_device_commands","target":"meter-07"}`},
+		{"user", "给设备 meter-07 下发 capture 指令，参数 samples 为 4"}, {"assistant", `{"name":"propose_device_command","target":"meter-07","command":"capture","parameters":{"samples":4}}`},
 		{"user", question},
 	}
 	ctx, cancel := context.WithTimeout(ctx, 13*time.Second)
@@ -93,7 +97,7 @@ func (s *Server) selectAlertTool(ctx context.Context, question string) (contract
 		if tool.Name == "answer" && tool.Target == "" && tool.Seconds == 0 {
 			return contracts.AlertTool{}, nil
 		}
-		if tool.Valid() && (tool.Target == "" || strings.Contains(question, tool.Target)) {
+		if tool.Valid() && (tool.Target == "" || strings.Contains(question, tool.Target)) && strings.Contains(question, tool.Command) {
 			return tool, nil
 		}
 	}
@@ -178,4 +182,20 @@ func (s *Server) answerAlert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	json.NewEncoder(w).Encode(map[string]string{"answer": answer})
+}
+
+func (s *Server) alertScope(w http.ResponseWriter, r *http.Request) {
+	var raw []byte
+	err := s.alerts.db.QueryRowContext(r.Context(), "SELECT event FROM ops_alert_jobs WHERE event_id=$1", r.PathValue("id")).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.NotFound(w, r)
+		return
+	}
+	var event alertEvent
+	if err != nil || json.Unmarshal(raw, &event) != nil {
+		http.Error(w, "告警窗口暂不可用", 503)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"service": event.Service, "stage": event.Stage, "at": event.At})
 }

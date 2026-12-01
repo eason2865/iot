@@ -195,19 +195,140 @@ func (x *FleetMetric) GetMax() float64 {
 	return 0
 }
 
-type FleetModel struct {
+type FleetCommandParameter struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	Version       int32                  `protobuf:"varint,3,opt,name=version,proto3" json:"version,omitempty"`
-	Metrics       []*FleetMetric         `protobuf:"bytes,4,rep,name=metrics,proto3" json:"metrics,omitempty"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Min           int32                  `protobuf:"varint,2,opt,name=min,proto3" json:"min,omitempty"`
+	Max           int32                  `protobuf:"varint,3,opt,name=max,proto3" json:"max,omitempty"`
+	Choices       []string               `protobuf:"bytes,4,rep,name=choices,proto3" json:"choices,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FleetCommandParameter) Reset() {
+	*x = FleetCommandParameter{}
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FleetCommandParameter) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FleetCommandParameter) ProtoMessage() {}
+
+func (x *FleetCommandParameter) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FleetCommandParameter.ProtoReflect.Descriptor instead.
+func (*FleetCommandParameter) Descriptor() ([]byte, []int) {
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *FleetCommandParameter) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *FleetCommandParameter) GetMin() int32 {
+	if x != nil {
+		return x.Min
+	}
+	return 0
+}
+
+func (x *FleetCommandParameter) GetMax() int32 {
+	if x != nil {
+		return x.Max
+	}
+	return 0
+}
+
+func (x *FleetCommandParameter) GetChoices() []string {
+	if x != nil {
+		return x.Choices
+	}
+	return nil
+}
+
+type FleetCommandDefinition struct {
+	state         protoimpl.MessageState   `protogen:"open.v1"`
+	Name          string                   `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Parameters    []*FleetCommandParameter `protobuf:"bytes,2,rep,name=parameters,proto3" json:"parameters,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FleetCommandDefinition) Reset() {
+	*x = FleetCommandDefinition{}
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FleetCommandDefinition) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FleetCommandDefinition) ProtoMessage() {}
+
+func (x *FleetCommandDefinition) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FleetCommandDefinition.ProtoReflect.Descriptor instead.
+func (*FleetCommandDefinition) Descriptor() ([]byte, []int) {
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *FleetCommandDefinition) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *FleetCommandDefinition) GetParameters() []*FleetCommandParameter {
+	if x != nil {
+		return x.Parameters
+	}
+	return nil
+}
+
+type FleetModel struct {
+	state         protoimpl.MessageState    `protogen:"open.v1"`
+	Id            string                    `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Label         string                    `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Version       int32                     `protobuf:"varint,3,opt,name=version,proto3" json:"version,omitempty"`
+	Metrics       []*FleetMetric            `protobuf:"bytes,4,rep,name=metrics,proto3" json:"metrics,omitempty"`
+	Commands      []*FleetCommandDefinition `protobuf:"bytes,5,rep,name=commands,proto3" json:"commands,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FleetModel) Reset() {
 	*x = FleetModel{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[3]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -219,7 +340,7 @@ func (x *FleetModel) String() string {
 func (*FleetModel) ProtoMessage() {}
 
 func (x *FleetModel) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[3]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -232,7 +353,7 @@ func (x *FleetModel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetModel.ProtoReflect.Descriptor instead.
 func (*FleetModel) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{3}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *FleetModel) GetId() string {
@@ -263,6 +384,13 @@ func (x *FleetModel) GetMetrics() []*FleetMetric {
 	return nil
 }
 
+func (x *FleetModel) GetCommands() []*FleetCommandDefinition {
+	if x != nil {
+		return x.Commands
+	}
+	return nil
+}
+
 type PublishFleetModelRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
@@ -273,7 +401,7 @@ type PublishFleetModelRequest struct {
 
 func (x *PublishFleetModelRequest) Reset() {
 	*x = PublishFleetModelRequest{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[4]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -285,7 +413,7 @@ func (x *PublishFleetModelRequest) String() string {
 func (*PublishFleetModelRequest) ProtoMessage() {}
 
 func (x *PublishFleetModelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[4]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -298,7 +426,7 @@ func (x *PublishFleetModelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublishFleetModelRequest.ProtoReflect.Descriptor instead.
 func (*PublishFleetModelRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{4}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *PublishFleetModelRequest) GetTenantId() string {
@@ -324,7 +452,7 @@ type ListFleetModelsResponse struct {
 
 func (x *ListFleetModelsResponse) Reset() {
 	*x = ListFleetModelsResponse{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[5]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -336,7 +464,7 @@ func (x *ListFleetModelsResponse) String() string {
 func (*ListFleetModelsResponse) ProtoMessage() {}
 
 func (x *ListFleetModelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[5]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -349,7 +477,7 @@ func (x *ListFleetModelsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFleetModelsResponse.ProtoReflect.Descriptor instead.
 func (*ListFleetModelsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{5}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ListFleetModelsResponse) GetModels() []*FleetModel {
@@ -374,7 +502,7 @@ type FleetDevice struct {
 
 func (x *FleetDevice) Reset() {
 	*x = FleetDevice{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[6]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -386,7 +514,7 @@ func (x *FleetDevice) String() string {
 func (*FleetDevice) ProtoMessage() {}
 
 func (x *FleetDevice) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[6]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -399,7 +527,7 @@ func (x *FleetDevice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetDevice.ProtoReflect.Descriptor instead.
 func (*FleetDevice) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{6}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *FleetDevice) GetDeviceId() string {
@@ -463,7 +591,7 @@ type ListFleetDevicesRequest struct {
 
 func (x *ListFleetDevicesRequest) Reset() {
 	*x = ListFleetDevicesRequest{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[7]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -475,7 +603,7 @@ func (x *ListFleetDevicesRequest) String() string {
 func (*ListFleetDevicesRequest) ProtoMessage() {}
 
 func (x *ListFleetDevicesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[7]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -488,7 +616,7 @@ func (x *ListFleetDevicesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFleetDevicesRequest.ProtoReflect.Descriptor instead.
 func (*ListFleetDevicesRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{7}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListFleetDevicesRequest) GetTenantId() string {
@@ -529,7 +657,7 @@ type ListFleetDevicesResponse struct {
 
 func (x *ListFleetDevicesResponse) Reset() {
 	*x = ListFleetDevicesResponse{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[8]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -541,7 +669,7 @@ func (x *ListFleetDevicesResponse) String() string {
 func (*ListFleetDevicesResponse) ProtoMessage() {}
 
 func (x *ListFleetDevicesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[8]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -554,7 +682,7 @@ func (x *ListFleetDevicesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFleetDevicesResponse.ProtoReflect.Descriptor instead.
 func (*ListFleetDevicesResponse) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{8}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ListFleetDevicesResponse) GetDevices() []*FleetDevice {
@@ -583,7 +711,7 @@ type FleetRegistration struct {
 
 func (x *FleetRegistration) Reset() {
 	*x = FleetRegistration{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[9]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -595,7 +723,7 @@ func (x *FleetRegistration) String() string {
 func (*FleetRegistration) ProtoMessage() {}
 
 func (x *FleetRegistration) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[9]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -608,7 +736,7 @@ func (x *FleetRegistration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetRegistration.ProtoReflect.Descriptor instead.
 func (*FleetRegistration) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{9}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *FleetRegistration) GetDeviceId() string {
@@ -649,7 +777,7 @@ type ImportFleetDevicesRequest struct {
 
 func (x *ImportFleetDevicesRequest) Reset() {
 	*x = ImportFleetDevicesRequest{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[10]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -661,7 +789,7 @@ func (x *ImportFleetDevicesRequest) String() string {
 func (*ImportFleetDevicesRequest) ProtoMessage() {}
 
 func (x *ImportFleetDevicesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[10]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -674,7 +802,7 @@ func (x *ImportFleetDevicesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportFleetDevicesRequest.ProtoReflect.Descriptor instead.
 func (*ImportFleetDevicesRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{10}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ImportFleetDevicesRequest) GetTenantId() string {
@@ -705,7 +833,7 @@ type UpdateFleetDeviceRequest struct {
 
 func (x *UpdateFleetDeviceRequest) Reset() {
 	*x = UpdateFleetDeviceRequest{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[11]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -717,7 +845,7 @@ func (x *UpdateFleetDeviceRequest) String() string {
 func (*UpdateFleetDeviceRequest) ProtoMessage() {}
 
 func (x *UpdateFleetDeviceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[11]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -730,7 +858,7 @@ func (x *UpdateFleetDeviceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateFleetDeviceRequest.ProtoReflect.Descriptor instead.
 func (*UpdateFleetDeviceRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{11}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *UpdateFleetDeviceRequest) GetTenantId() string {
@@ -784,7 +912,7 @@ type FleetShadowSettings struct {
 
 func (x *FleetShadowSettings) Reset() {
 	*x = FleetShadowSettings{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[12]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -796,7 +924,7 @@ func (x *FleetShadowSettings) String() string {
 func (*FleetShadowSettings) ProtoMessage() {}
 
 func (x *FleetShadowSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[12]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -809,7 +937,7 @@ func (x *FleetShadowSettings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetShadowSettings.ProtoReflect.Descriptor instead.
 func (*FleetShadowSettings) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{12}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *FleetShadowSettings) GetReportIntervalSeconds() int64 {
@@ -832,7 +960,7 @@ type FleetShadow struct {
 
 func (x *FleetShadow) Reset() {
 	*x = FleetShadow{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[13]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -844,7 +972,7 @@ func (x *FleetShadow) String() string {
 func (*FleetShadow) ProtoMessage() {}
 
 func (x *FleetShadow) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[13]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -857,7 +985,7 @@ func (x *FleetShadow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetShadow.ProtoReflect.Descriptor instead.
 func (*FleetShadow) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{13}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *FleetShadow) GetVersion() int64 {
@@ -907,7 +1035,7 @@ type SetDesiredFleetShadowRequest struct {
 
 func (x *SetDesiredFleetShadowRequest) Reset() {
 	*x = SetDesiredFleetShadowRequest{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[14]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -919,7 +1047,7 @@ func (x *SetDesiredFleetShadowRequest) String() string {
 func (*SetDesiredFleetShadowRequest) ProtoMessage() {}
 
 func (x *SetDesiredFleetShadowRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[14]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -932,7 +1060,7 @@ func (x *SetDesiredFleetShadowRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetDesiredFleetShadowRequest.ProtoReflect.Descriptor instead.
 func (*SetDesiredFleetShadowRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{14}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *SetDesiredFleetShadowRequest) GetTenantId() string {
@@ -977,7 +1105,7 @@ type GetFleetHistoryRequest struct {
 
 func (x *GetFleetHistoryRequest) Reset() {
 	*x = GetFleetHistoryRequest{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[15]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -989,7 +1117,7 @@ func (x *GetFleetHistoryRequest) String() string {
 func (*GetFleetHistoryRequest) ProtoMessage() {}
 
 func (x *GetFleetHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[15]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1002,7 +1130,7 @@ func (x *GetFleetHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFleetHistoryRequest.ProtoReflect.Descriptor instead.
 func (*GetFleetHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{15}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GetFleetHistoryRequest) GetTenantId() string {
@@ -1058,7 +1186,7 @@ type FleetPoint struct {
 
 func (x *FleetPoint) Reset() {
 	*x = FleetPoint{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[16]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1070,7 +1198,7 @@ func (x *FleetPoint) String() string {
 func (*FleetPoint) ProtoMessage() {}
 
 func (x *FleetPoint) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[16]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1083,7 +1211,7 @@ func (x *FleetPoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetPoint.ProtoReflect.Descriptor instead.
 func (*FleetPoint) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{16}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *FleetPoint) GetAt() *timestamppb.Timestamp {
@@ -1117,7 +1245,7 @@ type GetFleetHistoryResponse struct {
 
 func (x *GetFleetHistoryResponse) Reset() {
 	*x = GetFleetHistoryResponse{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[17]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1129,7 +1257,7 @@ func (x *GetFleetHistoryResponse) String() string {
 func (*GetFleetHistoryResponse) ProtoMessage() {}
 
 func (x *GetFleetHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[17]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1142,7 +1270,7 @@ func (x *GetFleetHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFleetHistoryResponse.ProtoReflect.Descriptor instead.
 func (*GetFleetHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{17}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GetFleetHistoryResponse) GetMetric() *FleetMetric {
@@ -1171,7 +1299,7 @@ type EnergySite struct {
 
 func (x *EnergySite) Reset() {
 	*x = EnergySite{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[18]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1183,7 +1311,7 @@ func (x *EnergySite) String() string {
 func (*EnergySite) ProtoMessage() {}
 
 func (x *EnergySite) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[18]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1196,7 +1324,7 @@ func (x *EnergySite) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnergySite.ProtoReflect.Descriptor instead.
 func (*EnergySite) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{18}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *EnergySite) GetSiteId() string {
@@ -1238,7 +1366,7 @@ type SiteMetric struct {
 
 func (x *SiteMetric) Reset() {
 	*x = SiteMetric{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[19]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1250,7 +1378,7 @@ func (x *SiteMetric) String() string {
 func (*SiteMetric) ProtoMessage() {}
 
 func (x *SiteMetric) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[19]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1263,7 +1391,7 @@ func (x *SiteMetric) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SiteMetric.ProtoReflect.Descriptor instead.
 func (*SiteMetric) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{19}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *SiteMetric) GetValue() float64 {
@@ -1296,7 +1424,7 @@ type ListEnergySitesResponse struct {
 
 func (x *ListEnergySitesResponse) Reset() {
 	*x = ListEnergySitesResponse{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[20]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1308,7 +1436,7 @@ func (x *ListEnergySitesResponse) String() string {
 func (*ListEnergySitesResponse) ProtoMessage() {}
 
 func (x *ListEnergySitesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[20]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1321,7 +1449,7 @@ func (x *ListEnergySitesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEnergySitesResponse.ProtoReflect.Descriptor instead.
 func (*ListEnergySitesResponse) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{20}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ListEnergySitesResponse) GetSites() []*EnergySite {
@@ -1346,7 +1474,7 @@ type FleetRule struct {
 
 func (x *FleetRule) Reset() {
 	*x = FleetRule{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[21]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1358,7 +1486,7 @@ func (x *FleetRule) String() string {
 func (*FleetRule) ProtoMessage() {}
 
 func (x *FleetRule) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[21]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1371,7 +1499,7 @@ func (x *FleetRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetRule.ProtoReflect.Descriptor instead.
 func (*FleetRule) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{21}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *FleetRule) GetId() int64 {
@@ -1432,7 +1560,7 @@ type ListFleetRulesResponse struct {
 
 func (x *ListFleetRulesResponse) Reset() {
 	*x = ListFleetRulesResponse{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[22]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1444,7 +1572,7 @@ func (x *ListFleetRulesResponse) String() string {
 func (*ListFleetRulesResponse) ProtoMessage() {}
 
 func (x *ListFleetRulesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[22]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1457,7 +1585,7 @@ func (x *ListFleetRulesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFleetRulesResponse.ProtoReflect.Descriptor instead.
 func (*ListFleetRulesResponse) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{22}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ListFleetRulesResponse) GetRules() []*FleetRule {
@@ -1477,7 +1605,7 @@ type CreateFleetRuleRequest struct {
 
 func (x *CreateFleetRuleRequest) Reset() {
 	*x = CreateFleetRuleRequest{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[23]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1489,7 +1617,7 @@ func (x *CreateFleetRuleRequest) String() string {
 func (*CreateFleetRuleRequest) ProtoMessage() {}
 
 func (x *CreateFleetRuleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[23]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1502,7 +1630,7 @@ func (x *CreateFleetRuleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateFleetRuleRequest.ProtoReflect.Descriptor instead.
 func (*CreateFleetRuleRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{23}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *CreateFleetRuleRequest) GetTenantId() string {
@@ -1536,7 +1664,7 @@ type FleetAlarm struct {
 
 func (x *FleetAlarm) Reset() {
 	*x = FleetAlarm{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[24]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1548,7 +1676,7 @@ func (x *FleetAlarm) String() string {
 func (*FleetAlarm) ProtoMessage() {}
 
 func (x *FleetAlarm) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[24]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1561,7 +1689,7 @@ func (x *FleetAlarm) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetAlarm.ProtoReflect.Descriptor instead.
 func (*FleetAlarm) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{24}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *FleetAlarm) GetId() int64 {
@@ -1637,7 +1765,7 @@ type ListFleetAlarmsRequest struct {
 
 func (x *ListFleetAlarmsRequest) Reset() {
 	*x = ListFleetAlarmsRequest{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[25]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1649,7 +1777,7 @@ func (x *ListFleetAlarmsRequest) String() string {
 func (*ListFleetAlarmsRequest) ProtoMessage() {}
 
 func (x *ListFleetAlarmsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[25]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1662,7 +1790,7 @@ func (x *ListFleetAlarmsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFleetAlarmsRequest.ProtoReflect.Descriptor instead.
 func (*ListFleetAlarmsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{25}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ListFleetAlarmsRequest) GetTenantId() string {
@@ -1689,7 +1817,7 @@ type ListFleetAlarmsResponse struct {
 
 func (x *ListFleetAlarmsResponse) Reset() {
 	*x = ListFleetAlarmsResponse{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[26]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1701,7 +1829,7 @@ func (x *ListFleetAlarmsResponse) String() string {
 func (*ListFleetAlarmsResponse) ProtoMessage() {}
 
 func (x *ListFleetAlarmsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[26]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1714,7 +1842,7 @@ func (x *ListFleetAlarmsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFleetAlarmsResponse.ProtoReflect.Descriptor instead.
 func (*ListFleetAlarmsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{26}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ListFleetAlarmsResponse) GetAlarms() []*FleetAlarm {
@@ -1741,7 +1869,7 @@ type FleetAlarmRequest struct {
 
 func (x *FleetAlarmRequest) Reset() {
 	*x = FleetAlarmRequest{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[27]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1753,7 +1881,7 @@ func (x *FleetAlarmRequest) String() string {
 func (*FleetAlarmRequest) ProtoMessage() {}
 
 func (x *FleetAlarmRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[27]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1766,7 +1894,7 @@ func (x *FleetAlarmRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetAlarmRequest.ProtoReflect.Descriptor instead.
 func (*FleetAlarmRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{27}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *FleetAlarmRequest) GetTenantId() string {
@@ -1795,7 +1923,7 @@ type ConfirmFleetAlarmRequest struct {
 
 func (x *ConfirmFleetAlarmRequest) Reset() {
 	*x = ConfirmFleetAlarmRequest{}
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[28]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1807,7 +1935,7 @@ func (x *ConfirmFleetAlarmRequest) String() string {
 func (*ConfirmFleetAlarmRequest) ProtoMessage() {}
 
 func (x *ConfirmFleetAlarmRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_fleet_proto_msgTypes[28]
+	mi := &file_proto_core_v1_fleet_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1820,7 +1948,7 @@ func (x *ConfirmFleetAlarmRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmFleetAlarmRequest.ProtoReflect.Descriptor instead.
 func (*ConfirmFleetAlarmRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{28}
+	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ConfirmFleetAlarmRequest) GetTenantId() string {
@@ -1866,13 +1994,24 @@ const file_proto_core_v1_fleet_proto_rawDesc = "" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x12\n" +
 	"\x04unit\x18\x03 \x01(\tR\x04unit\x12\x10\n" +
 	"\x03min\x18\x04 \x01(\x01R\x03min\x12\x10\n" +
-	"\x03max\x18\x05 \x01(\x01R\x03max\"|\n" +
+	"\x03max\x18\x05 \x01(\x01R\x03max\"g\n" +
+	"\x15FleetCommandParameter\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x10\n" +
+	"\x03min\x18\x02 \x01(\x05R\x03min\x12\x10\n" +
+	"\x03max\x18\x03 \x01(\x05R\x03max\x12\x18\n" +
+	"\achoices\x18\x04 \x03(\tR\achoices\"l\n" +
+	"\x16FleetCommandDefinition\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12>\n" +
+	"\n" +
+	"parameters\x18\x02 \x03(\v2\x1e.core.v1.FleetCommandParameterR\n" +
+	"parameters\"\xb9\x01\n" +
 	"\n" +
 	"FleetModel\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\x05R\aversion\x12.\n" +
-	"\ametrics\x18\x04 \x03(\v2\x14.core.v1.FleetMetricR\ametrics\"b\n" +
+	"\ametrics\x18\x04 \x03(\v2\x14.core.v1.FleetMetricR\ametrics\x12;\n" +
+	"\bcommands\x18\x05 \x03(\v2\x1f.core.v1.FleetCommandDefinitionR\bcommands\"b\n" +
 	"\x18PublishFleetModelRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12)\n" +
 	"\x05model\x18\x02 \x01(\v2\x13.core.v1.FleetModelR\x05model\"F\n" +
@@ -2033,101 +2172,105 @@ func file_proto_core_v1_fleet_proto_rawDescGZIP() []byte {
 	return file_proto_core_v1_fleet_proto_rawDescData
 }
 
-var file_proto_core_v1_fleet_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_proto_core_v1_fleet_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_proto_core_v1_fleet_proto_goTypes = []any{
 	(*FleetTenantRequest)(nil),           // 0: core.v1.FleetTenantRequest
 	(*FleetDeviceRequest)(nil),           // 1: core.v1.FleetDeviceRequest
 	(*FleetMetric)(nil),                  // 2: core.v1.FleetMetric
-	(*FleetModel)(nil),                   // 3: core.v1.FleetModel
-	(*PublishFleetModelRequest)(nil),     // 4: core.v1.PublishFleetModelRequest
-	(*ListFleetModelsResponse)(nil),      // 5: core.v1.ListFleetModelsResponse
-	(*FleetDevice)(nil),                  // 6: core.v1.FleetDevice
-	(*ListFleetDevicesRequest)(nil),      // 7: core.v1.ListFleetDevicesRequest
-	(*ListFleetDevicesResponse)(nil),     // 8: core.v1.ListFleetDevicesResponse
-	(*FleetRegistration)(nil),            // 9: core.v1.FleetRegistration
-	(*ImportFleetDevicesRequest)(nil),    // 10: core.v1.ImportFleetDevicesRequest
-	(*UpdateFleetDeviceRequest)(nil),     // 11: core.v1.UpdateFleetDeviceRequest
-	(*FleetShadowSettings)(nil),          // 12: core.v1.FleetShadowSettings
-	(*FleetShadow)(nil),                  // 13: core.v1.FleetShadow
-	(*SetDesiredFleetShadowRequest)(nil), // 14: core.v1.SetDesiredFleetShadowRequest
-	(*GetFleetHistoryRequest)(nil),       // 15: core.v1.GetFleetHistoryRequest
-	(*FleetPoint)(nil),                   // 16: core.v1.FleetPoint
-	(*GetFleetHistoryResponse)(nil),      // 17: core.v1.GetFleetHistoryResponse
-	(*EnergySite)(nil),                   // 18: core.v1.EnergySite
-	(*SiteMetric)(nil),                   // 19: core.v1.SiteMetric
-	(*ListEnergySitesResponse)(nil),      // 20: core.v1.ListEnergySitesResponse
-	(*FleetRule)(nil),                    // 21: core.v1.FleetRule
-	(*ListFleetRulesResponse)(nil),       // 22: core.v1.ListFleetRulesResponse
-	(*CreateFleetRuleRequest)(nil),       // 23: core.v1.CreateFleetRuleRequest
-	(*FleetAlarm)(nil),                   // 24: core.v1.FleetAlarm
-	(*ListFleetAlarmsRequest)(nil),       // 25: core.v1.ListFleetAlarmsRequest
-	(*ListFleetAlarmsResponse)(nil),      // 26: core.v1.ListFleetAlarmsResponse
-	(*FleetAlarmRequest)(nil),            // 27: core.v1.FleetAlarmRequest
-	(*ConfirmFleetAlarmRequest)(nil),     // 28: core.v1.ConfirmFleetAlarmRequest
-	nil,                                  // 29: core.v1.EnergySite.MetricsEntry
-	(*timestamppb.Timestamp)(nil),        // 30: google.protobuf.Timestamp
-	(*emptypb.Empty)(nil),                // 31: google.protobuf.Empty
+	(*FleetCommandParameter)(nil),        // 3: core.v1.FleetCommandParameter
+	(*FleetCommandDefinition)(nil),       // 4: core.v1.FleetCommandDefinition
+	(*FleetModel)(nil),                   // 5: core.v1.FleetModel
+	(*PublishFleetModelRequest)(nil),     // 6: core.v1.PublishFleetModelRequest
+	(*ListFleetModelsResponse)(nil),      // 7: core.v1.ListFleetModelsResponse
+	(*FleetDevice)(nil),                  // 8: core.v1.FleetDevice
+	(*ListFleetDevicesRequest)(nil),      // 9: core.v1.ListFleetDevicesRequest
+	(*ListFleetDevicesResponse)(nil),     // 10: core.v1.ListFleetDevicesResponse
+	(*FleetRegistration)(nil),            // 11: core.v1.FleetRegistration
+	(*ImportFleetDevicesRequest)(nil),    // 12: core.v1.ImportFleetDevicesRequest
+	(*UpdateFleetDeviceRequest)(nil),     // 13: core.v1.UpdateFleetDeviceRequest
+	(*FleetShadowSettings)(nil),          // 14: core.v1.FleetShadowSettings
+	(*FleetShadow)(nil),                  // 15: core.v1.FleetShadow
+	(*SetDesiredFleetShadowRequest)(nil), // 16: core.v1.SetDesiredFleetShadowRequest
+	(*GetFleetHistoryRequest)(nil),       // 17: core.v1.GetFleetHistoryRequest
+	(*FleetPoint)(nil),                   // 18: core.v1.FleetPoint
+	(*GetFleetHistoryResponse)(nil),      // 19: core.v1.GetFleetHistoryResponse
+	(*EnergySite)(nil),                   // 20: core.v1.EnergySite
+	(*SiteMetric)(nil),                   // 21: core.v1.SiteMetric
+	(*ListEnergySitesResponse)(nil),      // 22: core.v1.ListEnergySitesResponse
+	(*FleetRule)(nil),                    // 23: core.v1.FleetRule
+	(*ListFleetRulesResponse)(nil),       // 24: core.v1.ListFleetRulesResponse
+	(*CreateFleetRuleRequest)(nil),       // 25: core.v1.CreateFleetRuleRequest
+	(*FleetAlarm)(nil),                   // 26: core.v1.FleetAlarm
+	(*ListFleetAlarmsRequest)(nil),       // 27: core.v1.ListFleetAlarmsRequest
+	(*ListFleetAlarmsResponse)(nil),      // 28: core.v1.ListFleetAlarmsResponse
+	(*FleetAlarmRequest)(nil),            // 29: core.v1.FleetAlarmRequest
+	(*ConfirmFleetAlarmRequest)(nil),     // 30: core.v1.ConfirmFleetAlarmRequest
+	nil,                                  // 31: core.v1.EnergySite.MetricsEntry
+	(*timestamppb.Timestamp)(nil),        // 32: google.protobuf.Timestamp
+	(*emptypb.Empty)(nil),                // 33: google.protobuf.Empty
 }
 var file_proto_core_v1_fleet_proto_depIdxs = []int32{
-	2,  // 0: core.v1.FleetModel.metrics:type_name -> core.v1.FleetMetric
-	3,  // 1: core.v1.PublishFleetModelRequest.model:type_name -> core.v1.FleetModel
-	3,  // 2: core.v1.ListFleetModelsResponse.models:type_name -> core.v1.FleetModel
-	30, // 3: core.v1.FleetDevice.last_seen_at:type_name -> google.protobuf.Timestamp
-	6,  // 4: core.v1.ListFleetDevicesResponse.devices:type_name -> core.v1.FleetDevice
-	9,  // 5: core.v1.ImportFleetDevicesRequest.devices:type_name -> core.v1.FleetRegistration
-	12, // 6: core.v1.FleetShadow.desired:type_name -> core.v1.FleetShadowSettings
-	12, // 7: core.v1.FleetShadow.reported:type_name -> core.v1.FleetShadowSettings
-	12, // 8: core.v1.SetDesiredFleetShadowRequest.settings:type_name -> core.v1.FleetShadowSettings
-	30, // 9: core.v1.GetFleetHistoryRequest.from:type_name -> google.protobuf.Timestamp
-	30, // 10: core.v1.GetFleetHistoryRequest.to:type_name -> google.protobuf.Timestamp
-	30, // 11: core.v1.FleetPoint.at:type_name -> google.protobuf.Timestamp
-	2,  // 12: core.v1.GetFleetHistoryResponse.metric:type_name -> core.v1.FleetMetric
-	16, // 13: core.v1.GetFleetHistoryResponse.points:type_name -> core.v1.FleetPoint
-	29, // 14: core.v1.EnergySite.metrics:type_name -> core.v1.EnergySite.MetricsEntry
-	18, // 15: core.v1.ListEnergySitesResponse.sites:type_name -> core.v1.EnergySite
-	21, // 16: core.v1.ListFleetRulesResponse.rules:type_name -> core.v1.FleetRule
-	21, // 17: core.v1.CreateFleetRuleRequest.rule:type_name -> core.v1.FleetRule
-	21, // 18: core.v1.FleetAlarm.rule:type_name -> core.v1.FleetRule
-	30, // 19: core.v1.FleetAlarm.opened_at:type_name -> google.protobuf.Timestamp
-	30, // 20: core.v1.FleetAlarm.confirmed_at:type_name -> google.protobuf.Timestamp
-	30, // 21: core.v1.FleetAlarm.recovered_at:type_name -> google.protobuf.Timestamp
-	24, // 22: core.v1.ListFleetAlarmsResponse.alarms:type_name -> core.v1.FleetAlarm
-	19, // 23: core.v1.EnergySite.MetricsEntry.value:type_name -> core.v1.SiteMetric
-	0,  // 24: core.v1.FleetService.ListFleetModels:input_type -> core.v1.FleetTenantRequest
-	4,  // 25: core.v1.FleetService.PublishFleetModel:input_type -> core.v1.PublishFleetModelRequest
-	7,  // 26: core.v1.FleetService.ListFleetDevices:input_type -> core.v1.ListFleetDevicesRequest
-	1,  // 27: core.v1.FleetService.GetFleetDevice:input_type -> core.v1.FleetDeviceRequest
-	10, // 28: core.v1.FleetService.ImportFleetDevices:input_type -> core.v1.ImportFleetDevicesRequest
-	11, // 29: core.v1.FleetService.UpdateFleetDevice:input_type -> core.v1.UpdateFleetDeviceRequest
-	1,  // 30: core.v1.FleetService.GetFleetShadow:input_type -> core.v1.FleetDeviceRequest
-	14, // 31: core.v1.FleetService.SetDesiredFleetShadow:input_type -> core.v1.SetDesiredFleetShadowRequest
-	15, // 32: core.v1.FleetService.GetFleetHistory:input_type -> core.v1.GetFleetHistoryRequest
-	0,  // 33: core.v1.FleetService.ListEnergySites:input_type -> core.v1.FleetTenantRequest
-	0,  // 34: core.v1.FleetService.ListFleetRules:input_type -> core.v1.FleetTenantRequest
-	23, // 35: core.v1.FleetService.CreateFleetRule:input_type -> core.v1.CreateFleetRuleRequest
-	25, // 36: core.v1.FleetService.ListFleetAlarms:input_type -> core.v1.ListFleetAlarmsRequest
-	27, // 37: core.v1.FleetService.GetFleetAlarm:input_type -> core.v1.FleetAlarmRequest
-	28, // 38: core.v1.FleetService.ConfirmFleetAlarm:input_type -> core.v1.ConfirmFleetAlarmRequest
-	5,  // 39: core.v1.FleetService.ListFleetModels:output_type -> core.v1.ListFleetModelsResponse
-	31, // 40: core.v1.FleetService.PublishFleetModel:output_type -> google.protobuf.Empty
-	8,  // 41: core.v1.FleetService.ListFleetDevices:output_type -> core.v1.ListFleetDevicesResponse
-	6,  // 42: core.v1.FleetService.GetFleetDevice:output_type -> core.v1.FleetDevice
-	31, // 43: core.v1.FleetService.ImportFleetDevices:output_type -> google.protobuf.Empty
-	31, // 44: core.v1.FleetService.UpdateFleetDevice:output_type -> google.protobuf.Empty
-	13, // 45: core.v1.FleetService.GetFleetShadow:output_type -> core.v1.FleetShadow
-	31, // 46: core.v1.FleetService.SetDesiredFleetShadow:output_type -> google.protobuf.Empty
-	17, // 47: core.v1.FleetService.GetFleetHistory:output_type -> core.v1.GetFleetHistoryResponse
-	20, // 48: core.v1.FleetService.ListEnergySites:output_type -> core.v1.ListEnergySitesResponse
-	22, // 49: core.v1.FleetService.ListFleetRules:output_type -> core.v1.ListFleetRulesResponse
-	31, // 50: core.v1.FleetService.CreateFleetRule:output_type -> google.protobuf.Empty
-	26, // 51: core.v1.FleetService.ListFleetAlarms:output_type -> core.v1.ListFleetAlarmsResponse
-	24, // 52: core.v1.FleetService.GetFleetAlarm:output_type -> core.v1.FleetAlarm
-	31, // 53: core.v1.FleetService.ConfirmFleetAlarm:output_type -> google.protobuf.Empty
-	39, // [39:54] is the sub-list for method output_type
-	24, // [24:39] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	3,  // 0: core.v1.FleetCommandDefinition.parameters:type_name -> core.v1.FleetCommandParameter
+	2,  // 1: core.v1.FleetModel.metrics:type_name -> core.v1.FleetMetric
+	4,  // 2: core.v1.FleetModel.commands:type_name -> core.v1.FleetCommandDefinition
+	5,  // 3: core.v1.PublishFleetModelRequest.model:type_name -> core.v1.FleetModel
+	5,  // 4: core.v1.ListFleetModelsResponse.models:type_name -> core.v1.FleetModel
+	32, // 5: core.v1.FleetDevice.last_seen_at:type_name -> google.protobuf.Timestamp
+	8,  // 6: core.v1.ListFleetDevicesResponse.devices:type_name -> core.v1.FleetDevice
+	11, // 7: core.v1.ImportFleetDevicesRequest.devices:type_name -> core.v1.FleetRegistration
+	14, // 8: core.v1.FleetShadow.desired:type_name -> core.v1.FleetShadowSettings
+	14, // 9: core.v1.FleetShadow.reported:type_name -> core.v1.FleetShadowSettings
+	14, // 10: core.v1.SetDesiredFleetShadowRequest.settings:type_name -> core.v1.FleetShadowSettings
+	32, // 11: core.v1.GetFleetHistoryRequest.from:type_name -> google.protobuf.Timestamp
+	32, // 12: core.v1.GetFleetHistoryRequest.to:type_name -> google.protobuf.Timestamp
+	32, // 13: core.v1.FleetPoint.at:type_name -> google.protobuf.Timestamp
+	2,  // 14: core.v1.GetFleetHistoryResponse.metric:type_name -> core.v1.FleetMetric
+	18, // 15: core.v1.GetFleetHistoryResponse.points:type_name -> core.v1.FleetPoint
+	31, // 16: core.v1.EnergySite.metrics:type_name -> core.v1.EnergySite.MetricsEntry
+	20, // 17: core.v1.ListEnergySitesResponse.sites:type_name -> core.v1.EnergySite
+	23, // 18: core.v1.ListFleetRulesResponse.rules:type_name -> core.v1.FleetRule
+	23, // 19: core.v1.CreateFleetRuleRequest.rule:type_name -> core.v1.FleetRule
+	23, // 20: core.v1.FleetAlarm.rule:type_name -> core.v1.FleetRule
+	32, // 21: core.v1.FleetAlarm.opened_at:type_name -> google.protobuf.Timestamp
+	32, // 22: core.v1.FleetAlarm.confirmed_at:type_name -> google.protobuf.Timestamp
+	32, // 23: core.v1.FleetAlarm.recovered_at:type_name -> google.protobuf.Timestamp
+	26, // 24: core.v1.ListFleetAlarmsResponse.alarms:type_name -> core.v1.FleetAlarm
+	21, // 25: core.v1.EnergySite.MetricsEntry.value:type_name -> core.v1.SiteMetric
+	0,  // 26: core.v1.FleetService.ListFleetModels:input_type -> core.v1.FleetTenantRequest
+	6,  // 27: core.v1.FleetService.PublishFleetModel:input_type -> core.v1.PublishFleetModelRequest
+	9,  // 28: core.v1.FleetService.ListFleetDevices:input_type -> core.v1.ListFleetDevicesRequest
+	1,  // 29: core.v1.FleetService.GetFleetDevice:input_type -> core.v1.FleetDeviceRequest
+	12, // 30: core.v1.FleetService.ImportFleetDevices:input_type -> core.v1.ImportFleetDevicesRequest
+	13, // 31: core.v1.FleetService.UpdateFleetDevice:input_type -> core.v1.UpdateFleetDeviceRequest
+	1,  // 32: core.v1.FleetService.GetFleetShadow:input_type -> core.v1.FleetDeviceRequest
+	16, // 33: core.v1.FleetService.SetDesiredFleetShadow:input_type -> core.v1.SetDesiredFleetShadowRequest
+	17, // 34: core.v1.FleetService.GetFleetHistory:input_type -> core.v1.GetFleetHistoryRequest
+	0,  // 35: core.v1.FleetService.ListEnergySites:input_type -> core.v1.FleetTenantRequest
+	0,  // 36: core.v1.FleetService.ListFleetRules:input_type -> core.v1.FleetTenantRequest
+	25, // 37: core.v1.FleetService.CreateFleetRule:input_type -> core.v1.CreateFleetRuleRequest
+	27, // 38: core.v1.FleetService.ListFleetAlarms:input_type -> core.v1.ListFleetAlarmsRequest
+	29, // 39: core.v1.FleetService.GetFleetAlarm:input_type -> core.v1.FleetAlarmRequest
+	30, // 40: core.v1.FleetService.ConfirmFleetAlarm:input_type -> core.v1.ConfirmFleetAlarmRequest
+	7,  // 41: core.v1.FleetService.ListFleetModels:output_type -> core.v1.ListFleetModelsResponse
+	33, // 42: core.v1.FleetService.PublishFleetModel:output_type -> google.protobuf.Empty
+	10, // 43: core.v1.FleetService.ListFleetDevices:output_type -> core.v1.ListFleetDevicesResponse
+	8,  // 44: core.v1.FleetService.GetFleetDevice:output_type -> core.v1.FleetDevice
+	33, // 45: core.v1.FleetService.ImportFleetDevices:output_type -> google.protobuf.Empty
+	33, // 46: core.v1.FleetService.UpdateFleetDevice:output_type -> google.protobuf.Empty
+	15, // 47: core.v1.FleetService.GetFleetShadow:output_type -> core.v1.FleetShadow
+	33, // 48: core.v1.FleetService.SetDesiredFleetShadow:output_type -> google.protobuf.Empty
+	19, // 49: core.v1.FleetService.GetFleetHistory:output_type -> core.v1.GetFleetHistoryResponse
+	22, // 50: core.v1.FleetService.ListEnergySites:output_type -> core.v1.ListEnergySitesResponse
+	24, // 51: core.v1.FleetService.ListFleetRules:output_type -> core.v1.ListFleetRulesResponse
+	33, // 52: core.v1.FleetService.CreateFleetRule:output_type -> google.protobuf.Empty
+	28, // 53: core.v1.FleetService.ListFleetAlarms:output_type -> core.v1.ListFleetAlarmsResponse
+	26, // 54: core.v1.FleetService.GetFleetAlarm:output_type -> core.v1.FleetAlarm
+	33, // 55: core.v1.FleetService.ConfirmFleetAlarm:output_type -> google.protobuf.Empty
+	41, // [41:56] is the sub-list for method output_type
+	26, // [26:41] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_proto_core_v1_fleet_proto_init() }
@@ -2135,18 +2278,18 @@ func file_proto_core_v1_fleet_proto_init() {
 	if File_proto_core_v1_fleet_proto != nil {
 		return
 	}
-	file_proto_core_v1_fleet_proto_msgTypes[11].OneofWrappers = []any{}
-	file_proto_core_v1_fleet_proto_msgTypes[12].OneofWrappers = []any{}
+	file_proto_core_v1_fleet_proto_msgTypes[13].OneofWrappers = []any{}
 	file_proto_core_v1_fleet_proto_msgTypes[14].OneofWrappers = []any{}
-	file_proto_core_v1_fleet_proto_msgTypes[19].OneofWrappers = []any{}
-	file_proto_core_v1_fleet_proto_msgTypes[24].OneofWrappers = []any{}
+	file_proto_core_v1_fleet_proto_msgTypes[16].OneofWrappers = []any{}
+	file_proto_core_v1_fleet_proto_msgTypes[21].OneofWrappers = []any{}
+	file_proto_core_v1_fleet_proto_msgTypes[26].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_core_v1_fleet_proto_rawDesc), len(file_proto_core_v1_fleet_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   30,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

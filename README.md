@@ -438,7 +438,7 @@ Pre-provisioned dashboards:
 
 The top of `IoT Management API` shows related alerts with instance labels; the HTTP request panel highlights the 5xx series in red and marks the firing/resolution times of the linked rule. The marks correspond to alert evaluation state changes, not the exact time of any single request.
 
-The dashboard top provides a rule entrypoint with a fixed UID; the Alert list's built-in data source is named `-- Grafana --`, which differs from the rule-source identifier `grafana` used in the API.
+The dashboard’s 5xx and health-check links open the corresponding rules after you import their templates into Grafana. On a fresh instance the links show “rule not found” until that step is complete. The Alert list uses the built-in `-- Grafana --` data source. The API identifies it as `grafana`.
 
 The rule template is `monitoring/grafana/alerts/management-api-http-5xx.json`: it computes the 5-minute average HTTP 5xx QPS by `route/status` and fires when `> 0` for 1 minute. It falls back to 0 when no 5xx series exists; the rule does not detect service outages. The 5-minute window also means the alert does not resolve immediately after the last error.
 

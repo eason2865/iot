@@ -63,7 +63,6 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 | [管理 API 契约](docs/api-contract.md) | REST 资源、遥测、命令结果和设备接入配置 |
 | [MQTT 消息 Schema](docs/mqtt-envelope.schema.json) · [gRPC 契约](proto/core/v1/) | 设备消息信封及服务接口 |
 | [Modbus 边缘采集](docs/modbus-edge.md) · [EMQX 部署](deploy/emqx/README.zh-CN.md) | 现场采集、断网补传与 Broker 部署 |
-| [架构决策记录](docs/adr/) | 平台设计取舍和可靠性语义 |
 
 ## 仓库结构
 

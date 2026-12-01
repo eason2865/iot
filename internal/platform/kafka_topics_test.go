@@ -10,7 +10,7 @@ import (
 // applied when this service creates a missing topic. Getting this wrong makes
 // acks=all a no-op: with min.insync.replicas=1 the ISR can shrink to the leader
 // alone and writes still succeed there, which is exactly the silent-loss window
-// RequireAll is meant to close (see docs/adr/0004).
+// RequireAll is meant to close.
 func TestBuildTopicConfigs(t *testing.T) {
 	minISR := func(cfg []configEntryView) string {
 		for _, entry := range cfg {

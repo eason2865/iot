@@ -63,7 +63,6 @@ For a local environment, follow the [local deployment guide](docs/local-developm
 | [Management API contract](docs/api-contract.md) | REST resources, telemetry, command results, and device access configuration |
 | [MQTT message schema](docs/mqtt-envelope.schema.json) · [gRPC contracts](proto/core/v1/) | Device envelope and service interfaces |
 | [Modbus edge collector](docs/modbus-edge.md) · [EMQX deployment](deploy/emqx/README.md) | Field collection, offline replay, and broker provisioning |
-| [Architecture decisions](docs/adr/) | Design decisions and reliability semantics |
 
 ## Repository layout
 

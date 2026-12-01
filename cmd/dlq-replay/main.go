@@ -24,9 +24,7 @@ import (
 // dlq-replay republishes dead-letter records to their original topic, after the
 // operator has fixed the root cause and inspected what is there.
 //
-// It is deliberately a bounded, operator-driven batch rather than a background
-// consumer; see docs/adr/0006 for why. Two properties matter for that decision to
-// be safe:
+// Replay runs in bounded batches under operator control:
 //
 //   - A record is only republished once the operator asked for it, and only
 //     after the failing stage was actually fixed. A record replayed into a still

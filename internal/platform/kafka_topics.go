@@ -14,7 +14,7 @@ import (
 
 // KafkaTopicConfig describes how this service creates its topics when they are
 // missing. Local development runs a single broker, so the defaults stay at
-// replication 1; production must raise both values (see docs/adr/0004). With
+// replication 1; production must raise both values. With
 // min.insync.replicas=1 a producer using acks=all is no more durable than
 // acks=1, because the ISR can shrink to the leader alone and writes still
 // succeed there.

@@ -257,7 +257,7 @@ func buildPublisher() (platform.MessagePublisher, func() error, error) {
 // topicConfigFromEnv carries the topic durability settings every service shares.
 // They only apply when this service creates a missing topic; an existing topic
 // keeps its configuration, so raising these on a live cluster is an operational
-// change (see docs/adr/0004).
+// change.
 func topicConfigFromEnv() platform.KafkaTopicConfig {
 	return platform.KafkaTopicConfig{
 		ReplicationFactor: runtimeconfig.KafkaTopicReplicationFactor(),

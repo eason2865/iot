@@ -81,7 +81,7 @@ curl --fail-with-body -u "admin:${GRAFANA_ADMIN_PASSWORD}" \
    ```
 
 2. 先修复根因。重放可能触发仍在待发状态的命令，操作前核对设备。ACK 阶段的重放只补写回执。
-3. 使用相同的 `-stage`，指定 `-limit` 分批运行 `dlq-replay`，查看结果并再次用 dry run 核对是否仍有待处理消息。在 Kafka 死信保留期内完成恢复，沿用各阶段的重放消费组。[重放语义](adr/0006-dead-letter-alerting-and-manual-replay.md)
+3. 使用相同的 `-stage`，指定 `-limit` 分批运行 `dlq-replay`，查看结果并再次用 dry run 核对是否仍有待处理消息。在 Kafka 死信保留期内完成恢复，沿用各阶段的重放消费组。
 
 ## 从源码运行单个服务
 

@@ -81,7 +81,7 @@ Update an existing rule with `PUT /api/v1/provisioning/alert-rules/{uid}`. Apply
    ```
 
 2. Fix the underlying failure. Review pending commands before replay because a replay can trigger device action. An ACK-only replay applies the persisted result without sending the command again.
-3. Run `dlq-replay` with the same stage and a bounded `-limit`. Inspect its summary and use another dry run to check the remaining records. Use the stage-specific replay group and complete recovery within the configured Kafka DLQ retention window. [Replay semantics](adr/0006-dead-letter-alerting-and-manual-replay.md)
+3. Run `dlq-replay` with the same stage and a bounded `-limit`. Inspect its summary and use another dry run to check the remaining records. Use the stage-specific replay group and complete recovery within the configured Kafka DLQ retention window.
 
 ## Run individual services from source
 

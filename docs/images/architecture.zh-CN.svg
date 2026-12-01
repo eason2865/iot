@@ -34,12 +34,14 @@
   <rect x="346" y="493" width="300" height="70" rx="10" fill="#172f43" stroke="#436780"/>
   <text x="359" y="521" font-size="19" font-weight="660" fill="#eff6fc">device-worker</text>
   <text x="359" y="546" font-size="15" font-weight="450" fill="#bcd0df">消费事件并处理设备回执</text>
-  <rect x="808" y="157" width="282" height="70" rx="10" fill="#302b29" stroke="#81684e" stroke-dasharray="5 4"/>
-  <text x="821" y="185" font-size="19" font-weight="660" fill="#eff6fc">PostgreSQL</text>
-  <text x="821" y="210" font-size="15" font-weight="450" fill="#bcd0df">人员目录与操作审计库</text>
-  <rect x="808" y="269" width="282" height="70" rx="10" fill="#302b29" stroke="#81684e"/>
-  <text x="821" y="297" font-size="19" font-weight="660" fill="#eff6fc">PostgreSQL</text>
-  <text x="821" y="322" font-size="15" font-weight="450" fill="#bcd0df">业务状态与遥测收件库</text>
+  <rect x="792" y="142" width="309" height="210" rx="10" fill="#201f22" stroke="#81684e"/>
+  <text x="808" y="167" font-size="18" font-weight="650" fill="#eff6fc">PostgreSQL 实例</text>
+  <rect x="808" y="178" width="278" height="65" rx="10" fill="#302b29" stroke="#aa8661" stroke-dasharray="5 4"/>
+  <text x="821" y="203" font-size="18" font-weight="650" fill="#eff6fc">控制台库（可选）</text>
+  <text x="821" y="226" font-size="15" font-weight="450" fill="#bcd0df">人员目录与操作审计</text>
+  <rect x="808" y="264" width="278" height="76" rx="10" fill="#302b29" stroke="#aa8661"/>
+  <text x="821" y="293" font-size="18" font-weight="650" fill="#eff6fc">业务库</text>
+  <text x="821" y="318" font-size="15" font-weight="450" fill="#bcd0df">业务状态与遥测收件记录</text>
   <rect x="808" y="381" width="282" height="70" rx="10" fill="#302b29" stroke="#81684e"/>
   <text x="821" y="409" font-size="19" font-weight="660" fill="#eff6fc">Kafka</text>
   <text x="821" y="434" font-size="15" font-weight="450" fill="#bcd0df">命令、遥测与死信主题</text>
@@ -93,9 +95,11 @@
   <rect x="28" y="854" width="250" height="70" rx="10" fill="#28273d" stroke="#716585"/>
   <text x="41" y="882" font-size="19" font-weight="660" fill="#eff6fc">Grafana</text>
   <text x="41" y="907" font-size="15" font-weight="450" fill="#bcd0df">指标看板与告警规则</text>
-  <rect x="28" y="994" width="250" height="70" rx="10" fill="#28273d" stroke="#716585" stroke-dasharray="5 4"/>
-  <text x="41" y="1022" font-size="19" font-weight="660" fill="#eff6fc">钉钉</text>
-  <text x="41" y="1047" font-size="15" font-weight="450" fill="#bcd0df">原始告警与补充分析通知</text>
+  <rect x="28" y="994" width="250" height="52" rx="10" fill="#28273d" stroke="#716585"/>
+  <text x="41" y="1016" font-size="18" font-weight="650" fill="#eff6fc">Grafana 通知渠道</text>
+  <text x="41" y="1037" font-size="15" font-weight="450" fill="#bcd0df">钉钉、企业微信、邮件、Slack 等</text>
+  <rect x="28" y="1055" width="250" height="48" rx="10" fill="#28273d" stroke="#716585" stroke-dasharray="5 4"/>
+  <text x="41" y="1085" font-size="18" font-weight="650" fill="#eff6fc">钉钉机器人（补充报告）</text>
   <rect x="400" y="812" width="256" height="70" rx="10" fill="#172f43" stroke="#436780" stroke-dasharray="5 4"/>
   <text x="413" y="840" font-size="19" font-weight="660" fill="#eff6fc">ops-agent</text>
   <text x="413" y="865" font-size="15" font-weight="450" fill="#bcd0df">只读取证与告警分析</text>
@@ -123,8 +127,8 @@
   <path d="M94 925V992" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
   <path d="M94 925V992" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
   <text x="105" y="963" font-size="14" font-weight="450" fill="#bcd0df">原始告警</text>
-  <path d="M437 884V950H322V1016H280" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
-  <path d="M437 884V950H322V1016H280" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
+  <path d="M437 884V950H322V1079H280" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M437 884V950H322V1079H280" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
   <text x="333" y="940" font-size="13" font-weight="450" fill="#bcd0df">补充分析</text>
   <path d="M657 827H708V781H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
   <path d="M657 827H708V781H806" fill="none" stroke="#f2be86" stroke-width="2" stroke-linejoin="round" marker-end="url(#db)"/>

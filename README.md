@@ -16,7 +16,7 @@ Use it to collect readings from connected equipment, track device health, and se
 | **MQTT and industrial edge collection** | MQTT devices connect through EMQX. A read-only Modbus TCP collector maps registers to measurements, keeps sampling with cached configuration during outages, and replays its disk-backed queue after reconnection. |
 | **Reliable telemetry processing** | A durable inbox and Kafka decouple ingestion from processing. The worker retries unfinished time-series writes, and failed messages can be inspected and selectively replayed from a dead-letter topic. Backfilled samples retain their event time and stay out of live state and alert evaluation. |
 | **Commands with recorded results** | Create commands over REST or in the console. Track dispatch, device acknowledgement, failure or timeout, and review the result and audit trail. REST retries can reuse an idempotency key. |
-| **Observable services and AI-assisted diagnosis** | Prometheus metrics, Grafana dashboards and alerts, and sampled OpenTelemetry traces provide evidence for troubleshooting. The optional read-only Ops Agent diagnoses commands and analyzes supported Grafana alerts. Operators can ask follow-up questions in the console, with optional supplemental DingTalk notifications. |
+| **Observable services and AI-assisted diagnosis** | Prometheus metrics, Grafana dashboards and alerts, and sampled OpenTelemetry traces provide evidence for troubleshooting. The optional read-only Ops Agent diagnoses commands and analyzes supported Grafana alerts. Grafana sends original alerts to configured channels such as DingTalk, WeCom, email, Slack, Microsoft Teams or a webhook. Operators can discuss Agent reports in the console or receive a copy in DingTalk. |
 | **Versioned product models** | Tenants can publish numeric measurements, units, and valid ranges. Modeled devices share history, CSV exports, and threshold and offline alarms. Native MQTT devices also support a reporting-interval shadow. |
 | **Built-in energy examples** | Storage and virtual power plant templates include an energy site view that aggregates power, available energy, and dispatch capacity. |
 
@@ -39,6 +39,8 @@ The console at `/console/` combines a tenant overview, device details, command d
 - **Operations.** The optional `ops-agent` reads command state through the gateway and queries Prometheus and Tempo for evidence. It can use a self-hosted or cloud model through a Chat Completions-compatible endpoint.
 
 The [Helm chart](charts/iot) deploys the application services. EMQX, Kafka, PostgreSQL, TDengine, and the observability stack are managed separately. The Modbus collector runs at the device site.
+
+The business database and the optional console database can share one PostgreSQL instance, each with its own database name and credentials.
 
 ### Runtime flows
 

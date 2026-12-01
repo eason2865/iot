@@ -60,7 +60,7 @@ The simulator creates tenants and devices, sends MQTT telemetry and acknowledges
 
 Prometheus at `http://127.0.0.1:9090` discovers and scrapes individual Pods through the Kubernetes API with a read-only ServiceAccount. Grafana at `http://127.0.0.1:3000` starts with local credentials `admin` / `admin` and includes the IoT overview, management API, data pipeline and core dashboards. To collect command traces in Tempo, start the Compose `tracing` profile and point `tracing.endpoint` at an OTLP receiver reachable from the Pods. [Tracing and Ops Agent setup](production-deployment.md#operations-agent-30)
 
-Grafana dashboard links to alert rules start working after you import the [rule templates](../monitoring/grafana/alerts/). Create the DingTalk contact point named `钉钉` first or set the receiver name in the rule. With `GRAFANA_ADMIN_PASSWORD` set in the shell, import the HTTP 5xx rule as follows. Reuse the request with the other files to import the health-check rate and dead-letter rules.
+Grafana dashboard links to alert rules start working after you import the [rule templates](../monitoring/grafana/alerts/). The examples use a contact point named `钉钉`. Set `notification_settings.receiver` to your actual contact point before importing. It can deliver to DingTalk, WeCom, email, Slack, Microsoft Teams or a webhook. With `GRAFANA_ADMIN_PASSWORD` set in the shell, import the HTTP 5xx rule as follows. Reuse the request with the other files to import the health-check rate and dead-letter rules.
 
 ```sh
 curl --fail-with-body -u "admin:${GRAFANA_ADMIN_PASSWORD}" \
@@ -69,7 +69,7 @@ curl --fail-with-body -u "admin:${GRAFANA_ADMIN_PASSWORD}" \
   http://localhost:3000/api/v1/provisioning/alert-rules
 ```
 
-Update an existing rule with `PUT /api/v1/provisioning/alert-rules/{uid}`. Apply the [DingTalk message template](../monitoring/grafana/notifications/dingtalk.tmpl) to the `iot.dingtalk` template group before referencing it in a contact point. Keep the robot URL in Grafana. Validate the payload with `python3 scripts/test-grafana-notification-template.py -v`, which uses the template preview API. [Automatic alert analysis](production-deployment.md#automatic-grafana-alert-analysis)
+Update an existing rule with `PUT /api/v1/provisioning/alert-rules/{uid}`. For the DingTalk webhook example, apply the [DingTalk message template](../monitoring/grafana/notifications/dingtalk.tmpl) to the `iot.dingtalk` template group before referencing it in a contact point. Keep the robot URL in Grafana. Validate the payload with `python3 scripts/test-grafana-notification-template.py -v`, which uses the template preview API. [Automatic alert analysis](production-deployment.md#automatic-grafana-alert-analysis)
 
 ## Dead-letter replay
 

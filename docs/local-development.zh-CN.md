@@ -60,7 +60,7 @@ curl -fsS http://127.0.0.1:18084/healthz
 
 Prometheus 通过只读 ServiceAccount 逐 Pod 抓取指标，访问地址为 `http://127.0.0.1:9090`。Grafana 地址为 `http://127.0.0.1:3000`，本地初始账号和密码均为 `admin`，预置了总览、管理 API、数据链路和 Core 看板。使用 Compose 的 `tracing` profile 启动 Tempo 后，将 `tracing.endpoint` 指向 Pod 可达的 OTLP 入口。[链路追踪与运维 Agent 配置](production-deployment.zh-CN.md#运维-agent-30)
 
-导入[告警规则模板](../monitoring/grafana/alerts/)后，看板中的规则链接才可打开。先创建名为「钉钉」的联系人，或在模板中指定实际联系人。在终端中设置 `GRAFANA_ADMIN_PASSWORD`，以下命令导入 HTTP 5xx 规则。替换文件名可继续导入健康检查请求速率和死信告警规则。
+导入[告警规则模板](../monitoring/grafana/alerts/)后，看板中的规则链接才可打开。示例的联系人名为「钉钉」。导入前将 `notification_settings.receiver` 设为实际联系人名称，可选择钉钉、企业微信、邮件、Slack、Microsoft Teams 或 Webhook。在终端中设置 `GRAFANA_ADMIN_PASSWORD`，以下命令导入 HTTP 5xx 规则。替换文件名可继续导入健康检查请求速率和死信告警规则。
 
 ```sh
 curl --fail-with-body -u "admin:${GRAFANA_ADMIN_PASSWORD}" \
@@ -69,7 +69,7 @@ curl --fail-with-body -u "admin:${GRAFANA_ADMIN_PASSWORD}" \
   http://localhost:3000/api/v1/provisioning/alert-rules
 ```
 
-更新已有规则时调用 `PUT /api/v1/provisioning/alert-rules/{uid}`。先将[钉钉消息模板](../monitoring/grafana/notifications/dingtalk.tmpl)保存到 `iot.dingtalk` 模板组，再由联系人引用。机器人地址保存在 Grafana 内。运行 `python3 scripts/test-grafana-notification-template.py -v` 调用模板预览 API 验证消息体。[Grafana 自动告警分析](production-deployment.zh-CN.md#grafana-自动告警分析)
+更新已有规则时调用 `PUT /api/v1/provisioning/alert-rules/{uid}`。使用钉钉 Webhook 示例时，将[钉钉消息模板](../monitoring/grafana/notifications/dingtalk.tmpl)保存到 `iot.dingtalk` 模板组，再由联系人引用。机器人地址保存在 Grafana 内。运行 `python3 scripts/test-grafana-notification-template.py -v` 调用模板预览 API 验证消息体。[Grafana 自动告警分析](production-deployment.zh-CN.md#grafana-自动告警分析)
 
 ## 死信重放
 

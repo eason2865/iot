@@ -35,7 +35,7 @@ const diagrams = {
   ],
   告警分析: [
     { title: "原始通知", steps: [
-      ["Grafana", "规则触发或恢复"], ["钉钉", "按联系人配置直发"],
+      ["Grafana", "规则触发或恢复"], ["Grafana 通知渠道", "钉钉、企业微信、邮件、Slack 等"],
     ] },
     { title: "异步取证", steps: [
       ["Grafana", "发送 Webhook"], ["ops-agent", "接收受支持的告警"], ["PostgreSQL", "独立告警队列"],
@@ -61,7 +61,7 @@ const nodes = {
   PostgreSQL: [Database, "storage"], "PostgreSQL / TDengine": [Database, "storage"],
   Grafana: [ChartNoAxesCombined, "observe"], "ops-agent": [Workflow, "service"],
   指标与链路: [Activity, "observe"], 告警报告: [FileChartColumn, "observe"],
-  钉钉: [Send, "channel"], "控制台 / 钉钉": [PanelsTopLeft, "channel"],
+  "Grafana 通知渠道": [Send, "channel"], "控制台 / 钉钉": [PanelsTopLeft, "channel"],
 } as const;
 const active = ref<Scenario>("上行遥测");
 const lanes = computed(() => diagrams[active.value]);

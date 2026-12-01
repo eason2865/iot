@@ -120,8 +120,8 @@
   <path d="M613 978 L688 978" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
   <text x="313" y="966" font-size="12" font-weight="450" fill="#cedae7" text-anchor="middle">Webhook</text>
   <rect x="47" y="1051" width="221" height="70" rx="10" fill="#183338" stroke="#397a7d"/>
-  <text x="157.5" y="1077" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">DingTalk</text>
-  <text x="157.5" y="1097" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Original notification if configured</text>
+  <text x="157.5" y="1077" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">Original alert channels</text>
+  <text x="157.5" y="1097" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">DingTalk, WeCom, email, Slack…</text>
   <rect x="361" y="1051" width="246" height="70" rx="10" fill="#183338" stroke="#397a7d"/>
   <text x="484.0" y="1077" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">AI Alert Assistant</text>
   <text x="484.0" y="1097" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Reports and follow-ups via gateway</text>

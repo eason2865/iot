@@ -16,7 +16,7 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 | **MQTT 直连与工业边缘采集** | 原生 MQTT 设备接入 EMQX。只读 Modbus TCP 采集器可配置寄存器映射，断网时用缓存配置继续采样并落盘，恢复后按原采样时间补传。 |
 | **可恢复的遥测链路** | PostgreSQL 收件记录与 Kafka 解耦接收和处理，Worker 能补写未完成的时序数据。失败消息可从死信队列检查和按阶段重放。历史补传进入历史查询，跳过当前状态和实时告警更新。 |
 | **有回执的设备命令** | 从 REST API 或控制台下发命令，查看派发、设备回执、失败或超时及审计记录。客户端可复用幂等键安全重试创建请求。 |
-| **可观测性与 AI 运维** | Prometheus 提供指标，Grafana 提供看板和告警，OpenTelemetry 记录采样链路。可选的只读运维 Agent 可以诊断命令，在收到支持的 Grafana 告警后自动取证。值班人员可在控制台查看报告并追问，也可接收钉钉补充通知。 |
+| **可观测性与 AI 运维** | Prometheus 提供指标，Grafana 提供看板和告警，OpenTelemetry 记录采样链路。可选的只读运维 Agent 可以诊断命令，在收到支持的 Grafana 告警后自动取证。Grafana 可将原始告警发往钉钉、企业微信、邮件、Slack、Microsoft Teams 或 Webhook。Agent 分析报告可在控制台查看和追问，也可推送到钉钉。 |
 | **可发布的产品物模型** | 租户可定义数值测点、单位和有效范围并发布新版本。已绑定模型的设备共用测点曲线、CSV 导出、阈值及离线告警，MQTT 设备支持采样周期影子。 |
 | **能源行业示例** | 内置储能和虚拟电厂模型。能源站点视图按测点汇总功率、可用能量和调节容量。 |
 
@@ -37,6 +37,8 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 - **管理与控制。** `management-api` 提供 Vue 控制台和 REST API，通过 gRPC 调用 `iot-core`，处理租户、设备和命令创建等操作。
 - **设备数据。** `telemetry-ingestor` 从 EMQX 接收 MQTT 遥测。`device-worker` 消费 Kafka 事件，写入 TDengine，并处理 MQTT 命令及回执。PostgreSQL 保存业务状态、遥测收件记录和用于数值历史查询的原始载荷。
 - **运维诊断。** 可选的 `ops-agent` 经网关读取命令状态，从 Prometheus 和 Tempo 获取指标与链路证据。模型可自部署或使用云端服务，通过兼容 Chat Completions 的 API 接入。
+
+业务库和可选的控制台库可以共用一个 PostgreSQL 实例，各自使用独立数据库和账号。
 
 [Helm Chart](charts/iot) 部署应用服务。EMQX、Kafka、PostgreSQL、TDengine 和监控组件单独管理，Modbus 采集器运行在设备现场。
 

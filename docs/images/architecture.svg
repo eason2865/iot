@@ -34,12 +34,14 @@
   <rect x="346" y="493" width="300" height="70" rx="10" fill="#172f43" stroke="#436780"/>
   <text x="359" y="521" font-size="19" font-weight="660" fill="#eff6fc">device-worker</text>
   <text x="359" y="546" font-size="15" font-weight="450" fill="#bcd0df">Consumes events and handles ACKs</text>
-  <rect x="808" y="157" width="282" height="70" rx="10" fill="#302b29" stroke="#81684e" stroke-dasharray="5 4"/>
-  <text x="821" y="185" font-size="19" font-weight="660" fill="#eff6fc">PostgreSQL</text>
-  <text x="821" y="210" font-size="15" font-weight="450" fill="#bcd0df">Personnel and audit database</text>
-  <rect x="808" y="269" width="282" height="70" rx="10" fill="#302b29" stroke="#81684e"/>
-  <text x="821" y="297" font-size="19" font-weight="660" fill="#eff6fc">PostgreSQL</text>
-  <text x="821" y="322" font-size="15" font-weight="450" fill="#bcd0df">Business state and telemetry inbox</text>
+  <rect x="792" y="142" width="309" height="210" rx="10" fill="#201f22" stroke="#81684e"/>
+  <text x="808" y="167" font-size="18" font-weight="650" fill="#eff6fc">PostgreSQL instance</text>
+  <rect x="808" y="178" width="278" height="65" rx="10" fill="#302b29" stroke="#aa8661" stroke-dasharray="5 4"/>
+  <text x="821" y="203" font-size="18" font-weight="650" fill="#eff6fc">Console database (optional)</text>
+  <text x="821" y="226" font-size="15" font-weight="450" fill="#bcd0df">Personnel directory and audit</text>
+  <rect x="808" y="264" width="278" height="76" rx="10" fill="#302b29" stroke="#aa8661"/>
+  <text x="821" y="293" font-size="18" font-weight="650" fill="#eff6fc">Business database</text>
+  <text x="821" y="318" font-size="15" font-weight="450" fill="#bcd0df">Business state and telemetry inbox</text>
   <rect x="808" y="381" width="282" height="70" rx="10" fill="#302b29" stroke="#81684e"/>
   <text x="821" y="409" font-size="19" font-weight="660" fill="#eff6fc">Kafka</text>
   <text x="821" y="434" font-size="15" font-weight="450" fill="#bcd0df">Command, telemetry and DLQ topics</text>
@@ -93,9 +95,11 @@
   <rect x="28" y="854" width="250" height="70" rx="10" fill="#28273d" stroke="#716585"/>
   <text x="41" y="882" font-size="19" font-weight="660" fill="#eff6fc">Grafana</text>
   <text x="41" y="907" font-size="15" font-weight="450" fill="#bcd0df">Dashboards and alert rules</text>
-  <rect x="28" y="994" width="250" height="70" rx="10" fill="#28273d" stroke="#716585" stroke-dasharray="5 4"/>
-  <text x="41" y="1022" font-size="19" font-weight="660" fill="#eff6fc">DingTalk</text>
-  <text x="41" y="1047" font-size="15" font-weight="450" fill="#bcd0df">Original and follow-up notices</text>
+  <rect x="28" y="994" width="250" height="52" rx="10" fill="#28273d" stroke="#716585"/>
+  <text x="41" y="1016" font-size="18" font-weight="650" fill="#eff6fc">Grafana contact point</text>
+  <text x="41" y="1037" font-size="15" font-weight="450" fill="#bcd0df">DingTalk, WeCom, email, Slack…</text>
+  <rect x="28" y="1055" width="250" height="48" rx="10" fill="#28273d" stroke="#716585" stroke-dasharray="5 4"/>
+  <text x="41" y="1085" font-size="18" font-weight="650" fill="#eff6fc">DingTalk report (optional)</text>
   <rect x="400" y="812" width="256" height="70" rx="10" fill="#172f43" stroke="#436780" stroke-dasharray="5 4"/>
   <text x="413" y="840" font-size="19" font-weight="660" fill="#eff6fc">ops-agent</text>
   <text x="413" y="865" font-size="15" font-weight="450" fill="#bcd0df">Diagnostics and alert analysis</text>
@@ -123,8 +127,8 @@
   <path d="M94 925V992" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
   <path d="M94 925V992" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
   <text x="105" y="963" font-size="14" font-weight="450" fill="#bcd0df">Original alert</text>
-  <path d="M437 884V950H322V1016H280" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
-  <path d="M437 884V950H322V1016H280" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
+  <path d="M437 884V950H322V1079H280" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M437 884V950H322V1079H280" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
   <text x="333" y="940" font-size="13" font-weight="450" fill="#bcd0df">Analysis</text>
   <path d="M657 827H708V781H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
   <path d="M657 827H708V781H806" fill="none" stroke="#f2be86" stroke-width="2" stroke-linejoin="round" marker-end="url(#db)"/>

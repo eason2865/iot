@@ -70,7 +70,7 @@
 
 ### 告警分析
 
-Grafana 按配置直发原始通知，也可用 Webhook 将事件交给 Agent。Agent 从专用队列领取任务，按时间窗取证并保存报告，值班人员可在控制台查看。
+Grafana 按联系人配置将原始告警发到钉钉、企业微信、邮件、Slack、Microsoft Teams 或 Webhook，也可用 Webhook 将事件交给 Agent。Agent 从专用队列领取任务，按时间窗取证并保存报告，值班人员可在控制台查看。
 
 ![告警分析场景图，展示原始通知、异步取证与报告](images/console/flow-alert.webp)
 
@@ -185,7 +185,7 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 
 ## 启用持久化人员目录和操作审计
 
-1. 准备独立 PostgreSQL 库，使用库所有者执行 `psql "$OWNER_DSN" -v ON_ERROR_STOP=1 -f deploy/console/access.sql`。为网关创建运行账号，授予该库的 CONNECT、schema 的 USAGE、`console_accounts` 的 SELECT/INSERT/UPDATE、`console_audit` 的 SELECT/INSERT 和 UPDATE(finished_at,http_status,command_id,target,changes)，以及 `console_audit_id_seq` 的 USAGE 权限。
+1. 在业务库所在的 PostgreSQL 实例中新建控制台库，或使用单独的实例。两个连接串可以共用主机和端口，分别指定库名和运行账号。使用库所有者执行 `psql "$OWNER_DSN" -v ON_ERROR_STOP=1 -f deploy/console/access.sql`。为网关创建运行账号，授予该库的 CONNECT、schema 的 USAGE、`console_accounts` 的 SELECT/INSERT/UPDATE、`console_audit` 的 SELECT/INSERT 和 UPDATE(finished_at,http_status,command_id,target,changes)，以及 `console_audit_id_seq` 的 USAGE 权限。
 2. 将运行账号 DSN 写入控制台 Secret 的 `CONSOLE_DB_DSN`。在 `CONSOLE_CONFIG.users` 中为指定的初始管理员显式设置 `"manageUsers":true`。查看审计需另授 `"audit":true`。启用 Helm 的 `console.managedAccess=true` 并沿用 `console.existingSecret`。单机部署设置同名环境变量。
 3. 首次启动时，网关在一个事务中导入配置账号并记录初始授权。多个副本共享该数据库。后续重启保留目录里的变更；已有目录允许从 Secret 移除初始 users。签名密钥和各租户服务凭据继续由 Secret 管理。
 4. 人员管理员在「人员与角色」开通账号、选择授权租户和操作权限。平台值班员、审计员和人员管理员是三个可组合的固定角色，授权范围跨租户。保存前通过组织的凭据管理渠道交付个人密钥，数据库只保存摘要。管理员修改本人授权需由另一名管理员操作。

@@ -190,3 +190,10 @@ HTTP 401 covers an invalid operator credential or tenant mismatch. An authorized
 `POST /api/v1/webhooks/grafana` accepts Grafana's standard grouped notification with the dedicated `OPS_GRAFANA_TOKEN` in the Authorization Bearer header. Each supported alert needs `fingerprint`, `startsAt`, `status` and labels identifying a shipped rule. Resolved alerts also need `endsAt`. The endpoint accepts up to 128 instances and 1 MiB per untruncated group. A tenant credential cannot enqueue an alert. No command ID is required.
 
 HTTP 202 confirms durable acceptance of the supported instances, including already accepted duplicates. HTTP 204 indicates that the group has no supported instances. Grafana’s DatasourceNoData and DatasourceError notifications follow the original notification path even when they carry a supported rule label. Invalid notifications return 400, invalid credentials return 401, and a queue write failure returns 503. Optional evidence and model failures are reported in the asynchronous supplement. See the [deployment guide](production-deployment.md#automatic-grafana-alert-analysis).
+
+## Outbound webhooks
+
+| Sender | Request and credentials | Receiver acknowledgement and deduplication |
+| --- | --- | --- |
+| Ops Agent | HTTPS POST to `OPS_REPORT_WEBHOOK_URL` with optional Bearer authentication. JSON contains `eventId`, `alert`, `summary` and `analysis`. The alert includes the rule, service, status, UTC event time and optional stage. | Return 2xx after accepting the report. Use the body’s `eventId` to deduplicate retries. Firing and resolution have distinct IDs. [Report example](production-deployment.md#report-webhook) |
+| Device worker | HTTPS POST to `FLEET_WEBHOOK_URL` for `FLEET_WEBHOOK_TENANT`. JSON contains a numeric `id`, an `event` of `opened` or `recovered`, and device alarm `data`. Verify `X-IoT-Signature` against the exact request bytes using HMAC-SHA256. | Return 2xx after accepting the event. The `Idempotency-Key` header contains its decimal `id`. [Device alarm setup](console.md#业务告警和-webhook) |

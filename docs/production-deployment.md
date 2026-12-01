@@ -174,7 +174,7 @@ The Agent posts JSON to the configured URL. Any HTTP 2xx response acknowledges d
 
 ```json
 {
-  "eventId": "2ef6953021bd2a1d3a04f1a215cf49fdd6501e1a2a7eeb080f18e943e96191db",
+  "eventId": "524cbec543571c34bef7d7a93865fbb2cd79e18348319296fca60ef3f03d0ed5",
   "alert": {
     "rule": "iot-dlq-writes",
     "service": "device-worker",
@@ -186,3 +186,5 @@ The Agent posts JSON to the configured URL. Any HTTP 2xx response acknowledges d
   "analysis": "IoT 告警补充分析 · 触发\n…"
 }
 ```
+
+To verify delivery, fire a supported rule and let it resolve. The gateway should receive distinct `eventId` values for `firing` and `resolved`. If the gateway briefly returns 503, its retry should carry the same ID and report body. A DingTalk delivery that already succeeded is skipped.

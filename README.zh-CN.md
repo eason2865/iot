@@ -16,7 +16,7 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 | **MQTT 直连与工业边缘采集** | 原生 MQTT 设备接入 EMQX。只读 Modbus TCP 采集器可配置寄存器映射，断网时用缓存配置继续采样并落盘，恢复后按原采样时间补传。 |
 | **可恢复的遥测链路** | PostgreSQL 收件记录与 Kafka 解耦接收和处理，Worker 能补写未完成的时序数据。失败消息可从死信队列检查和按阶段重放。历史补传进入历史查询，跳过当前状态和实时告警更新。 |
 | **有回执的设备命令** | 从 REST API 或控制台下发命令，查看派发、设备回执、失败或超时及审计记录。客户端可复用幂等键安全重试创建请求。 |
-| **可观测性与 AI 运维** | Prometheus 提供指标，Grafana 提供看板和告警，OpenTelemetry 记录采样链路。可选的只读运维 Agent 可以诊断命令，在收到支持的 Grafana 告警后自动取证。Grafana 可将原始告警发往钉钉、企业微信、邮件、Slack、Microsoft Teams 或 Webhook。Agent 分析报告可在控制台查看和追问，可同时推送到钉钉和通用 HTTPS Webhook，由通知网关分发到其他渠道。 |
+| **可观测性与 AI 运维** | Prometheus 提供指标，Grafana 提供看板和告警，OpenTelemetry 记录采样链路。可选的只读运维 Agent 可以诊断命令，在收到支持的 Grafana 告警后自动取证。值班人员可以在控制台查看证据、追问原因，也可以通过通知渠道接收分析报告。 |
 | **可发布的产品物模型** | 租户可定义数值测点、单位和有效范围并发布新版本。已绑定模型的设备共用测点曲线、CSV 导出、阈值及离线告警，MQTT 设备支持采样周期影子。 |
 | **能源行业示例** | 内置储能和虚拟电厂模型。能源站点视图按测点汇总功率、可用能量和调节容量。 |
 
@@ -44,7 +44,13 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 
 ### 运行链路图
 
-![遥测接入、命令投递、控制台诊断与 Grafana 告警处理链路](docs/images/platform-flows.zh-CN.svg)
+![遥测接入、命令投递、控制台诊断、平台告警分析与设备业务告警的运行链路](docs/images/platform-flows.zh-CN.svg)
+
+| 要接收什么 | 谁发送 | 在哪里配置 |
+| --- | --- | --- |
+| 平台原始告警，例如管理 API 持续返回 5xx | Grafana 在规则触发或恢复时通知值班人员 | [Grafana 联系人](docs/production-deployment.zh-CN.md#grafana-自动告警分析)，可选钉钉、企业微信、邮件、Slack、Teams 或 Webhook |
+| AI 分析报告，例如上述 5xx 对应的服务指标和错误链路 | Agent 保存报告供控制台查看，可同时直发钉钉和投递 HTTPS 通知网关 | [Agent 报告投递](docs/production-deployment.zh-CN.md#报告-webhook)，飞书等目的地由接收网关配置 |
+| 设备业务告警，例如某块水表流量超限或设备离线 | device-worker 向指定租户的接收端推送触发与恢复事件 | [设备告警 Webhook](docs/console.md#业务告警和-webhook)，使用签名 HTTPS 请求 |
 
 ### 命令下发与回执时序图
 

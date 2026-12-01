@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 1120" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, PingFang SC, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 1204" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, PingFang SC, sans-serif">
   <title id="title">IoT platform service architecture</title>
   <desc id="desc">Arrows show MQTT delivery, API calls and writes across the application and its external databases, event broker, monitoring stack and optional integrations.</desc>
   <defs>
@@ -6,7 +6,7 @@
     <marker id="db" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#f2be86"/></marker>
     <marker id="ops" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#c1adff"/></marker>
   </defs>
-  <rect x="1" y="1" width="1118" height="1118" rx="16" fill="#0d1723" stroke="#293a4c"/>
+  <rect x="1" y="1" width="1118" height="1202" rx="16" fill="#0d1723" stroke="#293a4c"/>
   <text x="28" y="45" font-size="32" font-weight="700" fill="#f1f6fb">IoT platform service architecture</text>
   <text x="29" y="73" font-size="17" font-weight="450" fill="#bcd0df">Arrows follow calls, writes and message delivery. Dashed nodes are optional.</text>
   <rect x="321" y="96" width="350" height="495" rx="14" fill="#112337" stroke="#416780"/>
@@ -85,6 +85,10 @@
   <path d="M647 541H719V437H806" fill="none" stroke="#70dbcb" stroke-width="2" stroke-linejoin="round" marker-end="url(#msg)" marker-start="url(#msg)"/>
   <path d="M647 555H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
   <path d="M647 555H806" fill="none" stroke="#f2be86" stroke-width="2" stroke-linejoin="round" marker-end="url(#db)"/>
+  <rect x="28" y="549" width="214" height="70" rx="10" fill="#163032" stroke="#41766f" stroke-dasharray="5 4"/>
+  <text x="41" y="577" font-size="17" font-weight="650" fill="#eff6fc">Tenant alarm receiver</text>
+  <text x="41" y="602" font-size="14" font-weight="450" fill="#bcd0df">Signed device alarm webhook</text>
+  <path d="M345 551H288V582H244" fill="none" stroke="#70dbcb" stroke-width="2" stroke-linejoin="round" marker-end="url(#msg)"/>
   <text x="346" y="616" font-size="15" font-weight="450" fill="#bcd0df">modbus-edge caches its mapping and samples locally during outages.</text>
   <path d="M28 641H1090" stroke="#37495d"/>
   <text x="28" y="682" font-size="26" font-weight="680" fill="#e9e5ff">Observability and alert handling</text>
@@ -99,7 +103,11 @@
   <text x="41" y="1016" font-size="18" font-weight="650" fill="#eff6fc">Grafana contact point</text>
   <text x="41" y="1037" font-size="15" font-weight="450" fill="#bcd0df">DingTalk, WeCom, email, Slack…</text>
   <rect x="28" y="1055" width="250" height="48" rx="10" fill="#28273d" stroke="#716585" stroke-dasharray="5 4"/>
-  <text x="41" y="1085" font-size="18" font-weight="650" fill="#eff6fc">DingTalk / HTTPS webhook</text>
+  <text x="41" y="1085" font-size="18" font-weight="650" fill="#eff6fc">DingTalk robot · direct</text>
+  <rect x="28" y="1125" width="250" height="56" rx="10" fill="#28273d" stroke="#716585" stroke-dasharray="5 4"/>
+  <text x="41" y="1148" font-size="16" font-weight="650" fill="#eff6fc">HTTPS notification gateway</text>
+  <text x="41" y="1171" font-size="14" font-weight="450" fill="#bcd0df">Routes to team destinations</text>
+  <path d="M322 1079V1152H280" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
   <rect x="400" y="812" width="256" height="70" rx="10" fill="#172f43" stroke="#436780" stroke-dasharray="5 4"/>
   <text x="413" y="840" font-size="19" font-weight="660" fill="#eff6fc">ops-agent</text>
   <text x="413" y="865" font-size="15" font-weight="450" fill="#bcd0df">Diagnostics and alert analysis</text>

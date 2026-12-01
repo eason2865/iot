@@ -16,7 +16,7 @@ Use it to collect readings from connected equipment, track device health, and se
 | **MQTT and industrial edge collection** | MQTT devices connect through EMQX. A read-only Modbus TCP collector maps registers to measurements, keeps sampling with cached configuration during outages, and replays its disk-backed queue after reconnection. |
 | **Reliable telemetry processing** | A durable inbox and Kafka decouple ingestion from processing. The worker retries unfinished time-series writes, and failed messages can be inspected and selectively replayed from a dead-letter topic. Backfilled samples retain their event time and stay out of live state and alert evaluation. |
 | **Commands with recorded results** | Create commands over REST or in the console. Track dispatch, device acknowledgement, failure or timeout, and review the result and audit trail. REST retries can reuse an idempotency key. |
-| **Observable services and AI-assisted diagnosis** | Prometheus metrics, Grafana dashboards and alerts, and sampled OpenTelemetry traces provide evidence for troubleshooting. The optional read-only Ops Agent diagnoses commands and analyzes supported Grafana alerts. Grafana sends original alerts to configured channels such as DingTalk, WeCom, email, Slack, Microsoft Teams or a webhook. Operators can discuss Agent reports in the console and send copies to DingTalk, a notification gateway via HTTPS webhook, or both. |
+| **Observable services and AI-assisted diagnosis** | Prometheus metrics, Grafana dashboards and alerts, and sampled OpenTelemetry traces provide evidence for troubleshooting. The optional read-only Ops Agent diagnoses commands and analyzes supported Grafana alerts. Operators can review the evidence, ask follow-up questions in the console and receive the analysis through a notification channel. |
 | **Versioned product models** | Tenants can publish numeric measurements, units, and valid ranges. Modeled devices share history, CSV exports, and threshold and offline alarms. Native MQTT devices also support a reporting-interval shadow. |
 | **Built-in energy examples** | Storage and virtual power plant templates include an energy site view that aggregates power, available energy, and dispatch capacity. |
 
@@ -44,7 +44,13 @@ The business database and the optional console database can share one PostgreSQL
 
 ### Runtime flows
 
-![Telemetry ingestion, command delivery, console diagnostics and Grafana alert handling](docs/images/platform-flows.svg)
+![Telemetry, commands, console diagnostics, platform alerts, report delivery and tenant device alarms](docs/images/platform-flows.svg)
+
+| What you want to receive | Sender | Where to configure delivery |
+| --- | --- | --- |
+| A platform alert, such as sustained management API 5xx responses | Grafana sends firing and resolved notifications to operators | [Grafana contact point](docs/production-deployment.md#automatic-grafana-alert-analysis) for DingTalk, WeCom, email, Slack, Teams or a webhook |
+| An analysis report with metrics and sampled error traces for that alert | The Agent saves the report for the console and can deliver it to both DingTalk and an HTTPS gateway | [Agent report delivery](docs/production-deployment.md#report-webhook). Configure downstream destinations such as Feishu in the receiving gateway |
+| A device alarm, such as a meter exceeding its flow threshold or going offline | The device worker publishes opening and recovery events to the configured tenant’s receiver | [Device alarm webhook](docs/console.md#业务告警和-webhook) using signed HTTPS requests |
 
 ### Command delivery and acknowledgement
 

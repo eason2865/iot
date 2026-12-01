@@ -145,7 +145,7 @@ tracing:
 
 规则由 `rule_uid` 标签识别。已有同名规则可直接使用；自定义过标题的实例请添加对应的规则 UID 标签。支持管理 API 的 5xx、healthz QPS、成功写入死信及死信写入失败。Agent 取触发或恢复时刻之前五分钟的 Prometheus 平均速率，并查询同一服务与时间窗的 Tempo 错误链路，最多五条。死信有已识别的 job、stage 时缩小指标范围。原始注解、业务载荷和任意标签不会送入模型。
 
-HTTP 202 表示整组已入队。共享队列按「规则、指纹、本次开始时间、触发/恢复」去重，处理记录在结束后保留七天。入队时记录启用的渠道。钉钉响应 `errcode=0` 确认送达。失败最多尝试六次，重试复用已保存的报告并跳过已确认的渠道。进程退出后其他副本可在租约到期后接手。远端已收取消息但回包丢失时可能重复送达。检查队列中 `finished_at IS NOT NULL AND cardinality(pending_channels) > 0` 的记录及 Agent 日志可定位最终失败。
+HTTP 202 表示本组中受支持的告警已持久化。共享队列按「规则、指纹、本次开始时间、触发/恢复」去重，处理记录在结束后保留七天。入队时记录启用的渠道。钉钉响应 `errcode=0` 确认送达。失败最多尝试六次，重试复用已保存的报告并跳过已确认的渠道。进程退出后其他副本可在租约到期后接手。远端已收取消息但回包丢失时可能重复送达。检查队列中 `finished_at IS NOT NULL AND cardinality(pending_channels) > 0` 的记录及 Agent 日志可定位最终失败。
 
 ### 报告 Webhook
 
@@ -153,7 +153,7 @@ Agent 向接收端 POST JSON。任意 HTTP 2xx（含空响应 204）均视为成
 
 ```json
 {
-  "eventId": "2ef6953021bd2a1d3a04f1a215cf49fdd6501e1a2a7eeb080f18e943e96191db",
+  "eventId": "524cbec543571c34bef7d7a93865fbb2cd79e18348319296fca60ef3f03d0ed5",
   "alert": {
     "rule": "iot-dlq-writes",
     "service": "device-worker",
@@ -165,3 +165,5 @@ Agent 向接收端 POST JSON。任意 HTTP 2xx（含空响应 204）均视为成
   "analysis": "IoT 告警补充分析 · 触发\n…"
 }
 ```
+
+联调时，用受支持的规则触发一次告警并让它恢复。网关应收到两个不同的 `eventId`，各自对应 `firing` 和 `resolved`。若网关暂时返回 503，恢复后应收到相同 ID 和正文的重试。已确认成功的钉钉渠道会被跳过。

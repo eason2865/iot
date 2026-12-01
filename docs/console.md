@@ -70,7 +70,7 @@
 
 ### 告警分析
 
-Grafana 按联系人配置将原始告警发到钉钉、企业微信、邮件、Slack、Microsoft Teams 或 Webhook，也可用 Webhook 将事件交给 Agent。Agent 从专用队列领取任务，按时间窗取证并保存报告，值班人员可在控制台查看，也可配置钉钉和 HTTPS Webhook 接收报告。
+Grafana 按联系人配置将原始告警发到钉钉、企业微信、邮件、Slack、Microsoft Teams 或 Webhook，也可用 Webhook 将事件交给 Agent。Agent 从专用队列领取任务，按时间窗取证并保存报告，值班人员从「AI 告警助手」查看报告。Agent 可另行直发钉钉，或将报告交给团队的 HTTPS 通知网关分发，两种方式可以同时启用。[报告投递配置与报文](production-deployment.zh-CN.md#报告-webhook)
 
 ![告警分析场景图，展示原始通知、异步取证与报告](images/console/flow-alert.webp)
 

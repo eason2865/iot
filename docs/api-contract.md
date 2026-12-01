@@ -111,8 +111,7 @@ REST acknowledgement body:
 ## Deployment
 
 Initialize an empty PostgreSQL database with the migrate binary before starting
-services with `POSTGRES_AUTO_MIGRATE=false`. The embedded `001_init.sql` creates
-the current schema, including command results and pagination indexes.
+services with `POSTGRES_AUTO_MIGRATE=false`. The migrator applies both embedded SQL files. They initialize the core tables or update an existing database with the energy workspace schema.
 
 ## Ops Agent 3.0
 

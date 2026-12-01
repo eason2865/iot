@@ -9,6 +9,8 @@ IoT Platform is an open-source, multi-tenant platform for connecting devices, in
   <img alt="License" src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" />
 </p>
 
+The **energy workspace** includes energy-storage and virtual power plant models, bulk device onboarding, measurement history, device shadows and business alarms. [Energy workspace guide](docs/console.md#能源工作台)
+
 ## Architecture at a Glance
 
 ![IoT platform architecture showing device ingress, command acknowledgements, tenant management, and operations](docs/images/architecture.svg)
@@ -42,7 +44,7 @@ IoT Platform is an open-source, multi-tenant platform for connecting devices, in
 - 8 runtime entrypoints: `cmd/ops-agent`, `cmd/management-api`, `cmd/iot-core`, `cmd/demo`, `cmd/telemetry-ingestor`, `cmd/device-worker`, `cmd/dlq-replay`, `cmd/migrate`, plus 2 E2E test tools (`cmd/e2eclient`, `cmd/e2espoof`)
 - `management-api` uses go-zero REST; `iot-core` uses gRPC + protobuf
 - Local Docker orchestration no longer includes a business service-discovery component
-- PostgreSQL schema for new installations: `migrations/001_init.sql`
+- PostgreSQL schema and upgrades: `migrations/`
 - 1 MQTT message schema: `docs/mqtt-envelope.schema.json`
 - Basic tests included; `go test ./...` runs directly
 
@@ -377,7 +379,7 @@ scripts/helm-deploy-local.sh
 
 The script enforces an apps-only deployment: by default it installs `management-api`, `iot-core`, `telemetry-ingestor`, `device-worker`, and their shared configuration — not PostgreSQL, Kafka, EMQX, TDengine, Prometheus, Grafana, or demo. Create the local EMQX first as described above.
 `iot-core` is the gRPC core dependency of `management-api`; the script waits for all four services to become ready.
-On Docker Desktop Kubernetes, the script generates a temporary immutable `iot-app:local-<image-id>` tag from the image ID, imports it into the `desktop-control-plane` containerd, and passes it to Helm — preventing a rebuilt fixed tag from being shadowed by a stale image under k8s `IfNotPresent`. The temporary tag is removed after the import; locally you only need to keep `iot-app:3.15`.
+On Docker Desktop Kubernetes, the script generates a temporary immutable `iot-app:local-<image-id>` tag from the image ID, imports it into the `desktop-control-plane` containerd, and passes it to Helm — preventing a rebuilt fixed tag from being shadowed by a stale image under k8s `IfNotPresent`. The temporary tag is removed after the import; locally you only need to keep `iot-app:3.17`.
 
 The Helm chart defines the four business services and an optional ops-agent. PostgreSQL, Kafka, and TDengine are reached through the Docker Desktop gateway IP, while EMQX is reached via Kubernetes Service DNS. Containers accessing host ports still use `host.docker.internal`, e.g. Prometheus reaching the Kubernetes apiserver at `https://host.docker.internal:6443` for per-Pod metric scraping.
 
@@ -552,7 +554,7 @@ POST /api/v1/tenants/{tenantId}/devices/{deviceId}/commands accepts an optional 
 
 The telemetry ingestor disables automatic MQTT ACKs and persists a PostgreSQL inbox row before acknowledging. If Kafka publishing fails or the process is replaced, the worker compensates unfinished TDengine writes. When PostgreSQL is unavailable, a successful Kafka or DLQ write can also establish durability. If every sink fails, the delivery remains unacknowledged and the ingestor exits. Shutdown closes admission and drains pending tasks. This covers messages received by the application; offline devices and broker delivery still require an EMQX session policy.
 
-The migrator embeds `migrations/001_init.sql` and initializes an empty PostgreSQL database. All tables, constraints and indexes are created in one transaction under an advisory lock. Initialization can be repeated on the current schema. Run it with a migration role before deployment:
+The migrator embeds the core and energy SQL files under `migrations/` and applies them to PostgreSQL. All tables, constraints and indexes are created in one transaction under an advisory lock. Initialization can be repeated on the current schema. Run it with a migration role before deployment:
 
 ```bash
 # Inject POSTGRES_DSN through the deployment environment.

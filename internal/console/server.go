@@ -22,6 +22,7 @@ import (
 
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"iot/internal/contracts"
+	"iot/internal/platform"
 )
 
 //go:embed all:static
@@ -59,13 +60,15 @@ type config struct {
 type gateway struct {
 	httpx.Router
 	config
-	db     *sql.DB
-	mux    *http.ServeMux
-	agent  string
-	client *http.Client
+	db        *sql.DB
+	mux       *http.ServeMux
+	agent     string
+	client    *http.Client
+	energy    *platform.PostgresStore
+	deviceMux *http.ServeMux
 }
 
-func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *sql.DB) (httpx.Router, error) {
+func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *sql.DB, energy ...*platform.PostgresStore) (httpx.Router, error) {
 	g := &gateway{Router: router, db: db, mux: http.NewServeMux(), agent: strings.TrimRight(agent, "/"), client: &http.Client{Timeout: 55 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if db != nil && raw == "" {
 		return nil, errors.New("managed access requires CONSOLE_CONFIG")
@@ -127,7 +130,7 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 	g.mux.HandleFunc("GET /console/api/session", func(w http.ResponseWriter, r *http.Request) {
 		a := current(r)
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"user": a.name, "tenants": a.Tenants, "grafanaURL": g.GrafanaURL, "platformAlerts": a.PlatformAlerts, "manageUsers": a.ManageUsers, "audit": a.Audit})
+		json.NewEncoder(w).Encode(map[string]any{"user": a.name, "tenants": a.Tenants, "grafanaURL": g.GrafanaURL, "platformAlerts": a.PlatformAlerts, "manageUsers": a.ManageUsers, "audit": a.Audit, "energy": g.energy != nil})
 	})
 	g.mux.HandleFunc("GET /console/api/monitoring", g.platformOps)
 	g.mux.HandleFunc("GET /console/api/alerts", g.platformOps)
@@ -136,13 +139,8 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 		alertHandler = g.audited("alert.question", alertHandler)
 	}
 	g.mux.HandleFunc("POST /console/api/alerts/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
-		if current(r).PlatformAlerts {
-			// Set the socket deadline before the audit handler buffers the reply.
-			deadline := time.Now().Add(g.client.Timeout + 5*time.Second)
-			if err := http.NewResponseController(w).SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
-				http.Error(w, "无法建立告警会话", http.StatusInternalServerError)
-				return
-			}
+		if current(r).PlatformAlerts && !g.extendAgentDeadline(w) {
+			return
 		}
 		alertHandler(w, r)
 	})
@@ -155,10 +153,19 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 		}
 		g.mux.HandleFunc(method+" /console/api/tenants/{tenant}"+suffix, handler)
 	}
+	if len(energy) > 0 && energy[0] != nil {
+		g.energy = energy[0]
+		g.deviceMux = http.NewServeMux()
+		g.registerEnergy()
+	}
 	return g, nil
 }
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if g.deviceMux != nil && strings.HasPrefix(r.URL.Path, "/device-api/") {
+		g.deviceMux.ServeHTTP(w, r)
+		return
+	}
 	if r.URL.Path != "/console" && !strings.HasPrefix(r.URL.Path, "/console/") {
 		g.Router.ServeHTTP(w, r)
 		return
@@ -372,4 +379,14 @@ func (g *gateway) forwardAgent(w http.ResponseWriter, request *http.Request) {
 	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 	w.WriteHeader(resp.StatusCode)
 	io.Copy(w, io.LimitReader(resp.Body, 2<<20))
+}
+
+// Extend the socket deadline before the audit handler buffers the reply.
+func (g *gateway) extendAgentDeadline(w http.ResponseWriter) bool {
+	err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(g.client.Timeout + 5*time.Second))
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		http.Error(w, "无法建立告警会话", http.StatusInternalServerError)
+		return false
+	}
+	return true
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EnergyWorkspace from "./EnergyWorkspace.vue";
 import TenantSwitcher from "./TenantSwitcher.vue";
 import RecordButton from "./RecordButton.vue";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
@@ -46,6 +47,7 @@ type Session = {
   audit: boolean;
   grafanaURL?: string;
   platformAlerts: boolean;
+  energy?: boolean;
   user: string;
   tenants: Record<string, Grant>;
 };
@@ -92,6 +94,7 @@ const next = ref(""),
 let pending: { path: string; body: string; key: string } | undefined;
 let epoch = 0;
 const accessViewVersion = ref(0);
+const energyRefresh = ref(0);
 const path = computed(() => {
   try {
     return locationKey.value
@@ -115,6 +118,7 @@ const nav = [
     group: "工作空间",
   },
   { key: "devices", label: "设备管理", icon: Cpu, group: "工作空间" },
+  { key: "energy", label: "能源工作台", icon: Activity, group: "工作空间", energy: true },
   { key: "commands", label: "命令中心", icon: Terminal, group: "工作空间" },
   {
     key: "monitoring",
@@ -150,6 +154,7 @@ const visibleNav = computed(() =>
   nav.filter(
     (n) =>
       (!n.platform || session.value?.platformAlerts) &&
+      (!n.energy || session.value?.energy) &&
       (!n.permission ||
         (n.permission === "audit"
           ? session.value?.audit
@@ -316,7 +321,7 @@ async function load(more = false) {
       accessViewVersion.value++;
       return;
     }
-    if (section.value === "tenants") return;
+    if (section.value === "tenants" || section.value === "energy") return;
     if (section.value === "monitoring") {
       if (!session.value.platformAlerts) throw Error("需要平台运维权限");
       const result = await api<Monitoring>("/monitoring");
@@ -563,7 +568,7 @@ async function send() {
         </div>
         <button
           class="refresh"
-          @click="load()"
+          @click="section === 'energy' ? energyRefresh++ : load()"
           :disabled="busy || sending || diagnosing || registering"
         >
           <RefreshCw />刷新
@@ -612,6 +617,7 @@ async function send() {
         :save="registerDevice"
         @close="registering = false"
       />
+      <EnergyWorkspace v-if="section === 'energy' && session.energy && grant" :key="tenant" :tenant="tenant" :grant="grant" :api="api" :refresh-key="energyRefresh" />
       <OverviewPanel
         v-if="section === 'overview' && summary"
         :summary="summary"

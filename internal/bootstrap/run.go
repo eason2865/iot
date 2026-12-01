@@ -21,11 +21,12 @@ import (
 )
 
 type runtimeResources struct {
-	store   platform.Repository
-	worker  *platform.Worker
-	bridge  *platform.MQTTBridge
-	metrics *platform.Metrics
-	closers []func() error
+	store         platform.Repository
+	worker        *platform.Worker
+	bridge        *platform.MQTTBridge
+	metrics       *platform.Metrics
+	energyWebhook *platform.EnergyWebhook
+	closers       []func() error
 }
 
 func Run(serviceName string) error {
@@ -62,6 +63,13 @@ func Run(serviceName string) error {
 		}()
 	}
 	if resources.worker != nil {
+		if store, ok := resources.store.(*platform.PostgresStore); ok {
+			background.Add(1)
+			go func() {
+				defer background.Done()
+				store.RunEnergyMaintenance(ctx, resources.energyWebhook)
+			}()
+		}
 		background.Add(1)
 		go func() {
 			defer background.Done()
@@ -180,6 +188,11 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 		}, publisher, res.metrics)
 		res.bridge = bridge
 	case "device-worker":
+		webhook, err := platform.NewEnergyWebhook(os.Getenv("ENERGY_WEBHOOK_TENANT"), os.Getenv("ENERGY_WEBHOOK_URL"), os.Getenv("ENERGY_WEBHOOK_SECRET"))
+		if err != nil {
+			return nil, err
+		}
+		res.energyWebhook = webhook
 		tdWriter, closer, err := buildTDengineWriter(res.metrics)
 		if err != nil {
 			return nil, err

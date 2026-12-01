@@ -35,6 +35,9 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 		if action == "alert.question" {
 			target = r.PathValue("id")
 		}
+		if action == "energy.alarm.confirm" || action == "energy.alarm.analysis" {
+			target = r.PathValue("alarm")
+		}
 		if action == "account.update" {
 			target = r.PathValue("user")
 		}

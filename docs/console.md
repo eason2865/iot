@@ -7,6 +7,7 @@
 | 页面 | 数据与操作 | 授权范围 |
 | --- | --- | --- |
 | 工作台总览 | 注册设备总数、过去 24 小时创建的命令及失败或超时数、按接收时间统计的每小时遥测、最近五条命令 | 当前租户 |
+| 能源工作台 | 储能与虚拟电厂物模型、站点、批量导入、设备影子、曲线和业务告警 | 导入与设备变更需 `registerDevices`，期望配置与规则需 `write`，AI 分析需 `diagnose` |
 | 设备管理 | 设备 ID 定位、注册、在线状态、最近上报、遥测和下发命令 | 注册需该租户的 `registerDevices`，下发需 `write` |
 | 命令中心 | 按设备与状态筛选、查询回执、追踪和诊断 | 当前租户，诊断需 `diagnose` |
 | 平台监控 | 四项服务的成功抓取目标数与已发现目标数，Grafana 深入分析入口 | `platformAlerts`；Grafana 独立鉴权 |
@@ -73,6 +74,58 @@ Grafana 按配置直发原始通知，也可用 Webhook 将事件交给 Agent。
 
 ![告警分析场景图，展示原始通知、异步取证与报告](images/console/flow-alert.webp)
 
+## 能源工作台
+
+### 储能与虚拟电厂物模型
+
+| 产品 ID | 版本 | 测点 |
+| --- | --- | --- |
+| `energy-storage` | 1 | `soc`、`soh`（%）、`activePowerKw`（kW）、`batteryTemperatureC`（°C）、`availableEnergyKwh`（kWh） |
+| `virtual-power-plant` | 1 | `activePowerKw`、`availableUpKw`、`availableDownKw`、`baselinePowerKw`（kW） |
+
+识别的测点必须使用表中单位和数字类型。设备可按采样周期只上报部分字段。工作台显示每个字段的有效范围。接入时将有功功率统一为向外输出为正、输入为负，上下调容量分别使用非负值。站点汇总使用近 15 分钟每台设备最后收到的上报，储能设备与虚拟电厂聚合资源分别计算。
+
+### 设备台账与历史曲线
+
+使用 CSV 导入，每批最多 20 台。同批校验失败或设备冲突时整批回滚。
+
+```csv
+deviceId,productId,siteId,secret
+battery-01,energy-storage,north-station,<独立设备密钥>
+aggregate-01,virtual-power-plant,north-station,<独立设备密钥>
+```
+
+每台设备使用独立的 16～72 字节密钥。台账支持按站点和产品筛选、改站点、停用、退役、轮换或吊销密钥。停用或吊销后拒绝设备的新认证、新遥测和待下发命令。已经投递的命令仍可能完成。密钥轮换从下次认证起使用新密钥，已有 MQTT 连接的断开由 broker 的会话管理负责。
+
+设备详情按测点查询历史，曲线和 CSV 展示同一时间桶内的平均值与样本数。常规查询使用设备事件时间，告警详情跳转的前后 15 分钟使用服务端接收时间。
+
+### 设备影子
+
+管理员保存期望采样周期（1～3600 秒）。设备在启动和每次 MQTT 重连后，通过 HTTPS 调用下列路径读取期望配置，应用后以相同版本回报实际配置。在线期间也可周期查询。
+
+```text
+GET /device-api/v1/tenants/{tenant}/devices/{device}/shadow
+PUT /device-api/v1/tenants/{tenant}/devices/{device}/shadow
+```
+
+使用 HTTP Basic，用户名是租户 ID，密码是路径所指设备的注册密钥。GET 响应中的 `version`、`desired` 为最新期望配置。PUT 请求示例如下。
+
+```json
+{"version":1,"settings":{"reportIntervalSeconds":30}}
+```
+
+设备收到 409 时重新读取最新版本。控制台保存期望配置同样比较版本，只有版本号和配置内容都与设备回报匹配时显示已同步。
+
+### 业务告警和 Webhook
+
+按产品设置高于阈值、低于阈值或离线规则。同一产品的同一测点可配置一条规则。阈值需持续满足，并有后续样本证明该条件，两个样本间隔超出持续时长时重新计时。离线按服务端最后接收时间评估。收到恢复样本后系统更新告警，值班人员可独立确认并记录处理情况。
+
+命中业务告警后可从详情查看曲线。启用现有 AI 告警助手后，具备诊断权限的人员可分析该告警的结构化信息与附近的数值证据。
+
+为 device-worker 配置 `ENERGY_WEBHOOK_TENANT`、`ENERGY_WEBHOOK_URL`、`ENERGY_WEBHOOK_SECRET` 可把指定租户的触发与恢复事件推送到一个 HTTPS 地址。签名密钥至少 32 字节，通过现有应用 Secret 注入。接收端使用请求正文和 HMAC-SHA256 核对 `X-IoT-Signature`（`sha256=<十六进制>`），使用 `Idempotency-Key` 去重。2xx 表示已接收，失败最多尝试 8 次，发件记录保留 7 天。
+
+升级先运行 `migrate`。启用控制台后，为网关显式设置业务库的 `POSTGRES_DSN`，能源工作台随之启用。能源数据写入业务 PostgreSQL 的设备台账及新增表。网关与 device-worker 的数据库账号需要访问相关表，告警证据与设备数据按当前租户读取。
+
 ## 初始账号与服务凭据
 
 此版本使用独立的人员账号和随机访问密钥。每人生成一个密钥，通过团队的凭据管理工具交给本人。在服务端只保存个人密钥的 SHA-256 十六进制摘要。所有网关副本使用同一份配置。以下命令生成一组材料，输出的个人密钥和签名密钥均需保密。
@@ -115,7 +168,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.15 .
+docker build -t iot-app:3.17 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 

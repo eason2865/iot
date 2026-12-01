@@ -9,6 +9,8 @@ IoT Platform 是一个面向多租户的开源物联网平台，提供设备接�
   <img alt="License" src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" />
 </p>
 
+**能源工作台**支持储能和虚拟电厂物模型、设备批量导入、测点曲线、设备影子及业务告警。[使用说明](docs/console.md#能源工作台)
+
 ## 架构速览
 
 ![IoT 平台架构，展示设备接入、命令回执、租户管理和运维链路](docs/images/architecture.zh-CN.svg)
@@ -42,7 +44,7 @@ IoT Platform 是一个面向多租户的开源物联网平台，提供设备接�
 - 8 个运行入口：`cmd/ops-agent`、`cmd/management-api`、`cmd/iot-core`、`cmd/demo`、`cmd/telemetry-ingestor`、`cmd/device-worker`、`cmd/dlq-replay`、`cmd/migrate`，另有 2 个 E2E 测试工具（`cmd/e2eclient`、`cmd/e2espoof`）
 - `management-api` 使用 go-zero REST，`iot-core` 使用 gRPC + protobuf
 - 本地 Docker 编排不再包含业务服务发现组件
-- PostgreSQL 新库初始化脚本为 `migrations/001_init.sql`。
+- PostgreSQL 数据库的初始化与升级脚本位于 `migrations/`。
 - 1 份 MQTT 消息 Schema：`docs/mqtt-envelope.schema.json`
 - 已包含基础测试，`go test ./...` 可直接运行
 
@@ -379,7 +381,7 @@ scripts/helm-deploy-local.sh
 
 该脚本会强制 apps-only 部署，默认安装 `management-api`、`iot-core`、`telemetry-ingestor`、`device-worker` 以及它们共享的配置，不会安装 PostgreSQL、Kafka、EMQX、TDengine、Prometheus、Grafana 或 demo。运行前需要按上一步先创建本地 EMQX。
 其中 `iot-core` 是 `management-api` 的 gRPC 核心依赖，脚本会等待四个服务全部就绪。
-在 Docker Desktop Kubernetes 环境中，脚本会用镜像 ID 生成临时不可变 `iot-app:local-<image-id>` 标签，导入 `desktop-control-plane` 的 containerd 后再传给 Helm，避免固定 tag 重建后被 k8s `IfNotPresent` 复用旧镜像；导入完成即删除本机临时标签。本地镜像只需保留 `iot-app:3.15`。
+在 Docker Desktop Kubernetes 环境中，脚本会用镜像 ID 生成临时不可变 `iot-app:local-<image-id>` 标签，导入 `desktop-control-plane` 的 containerd 后再传给 Helm，避免固定 tag 重建后被 k8s `IfNotPresent` 复用旧镜像；导入完成即删除本机临时标签。本地镜像只需保留 `iot-app:3.17`。
 
 Helm Chart 定义四个业务服务和可选的 ops-agent。PostgreSQL、Kafka 与 TDengine 通过 Docker Desktop 网关 IP 连接，EMQX 则通过 Kubernetes Service DNS 连接。Docker 容器内访问宿主机端口时仍使用 `host.docker.internal`，例如 Prometheus 通过 `https://host.docker.internal:6443` 访问 Kubernetes apiserver 进行逐 Pod 指标抓取。
 
@@ -535,7 +537,7 @@ worker 每 30 秒按 ID 游标扫描最多 500 条、接收时间超过两分钟
 
 `telemetry-ingestor` 关闭 MQTT 自动 ACK，优先将遥测写入 PostgreSQL 收件记录后确认；Kafka 发布失败或进程随后退出时，worker 会补偿未完成的 TDengine 写入。PostgreSQL 不可用时，Kafka 或 DLQ 成功写入也可完成确认；所有存储失败则不确认并退出。停机先停止接收新任务，排空在途发布。此保证覆盖应用已接收的消息，设备离线和 broker 未投递消息仍需单独配置 EMQX 会话策略。
 
-迁移工具内嵌 `migrations/001_init.sql`，在空的 PostgreSQL 数据库中创建当前版本所需的表、约束和索引。初始化在同一事务中执行，通过 advisory lock 串行化并发调用，可在当前结构上重复运行。部署前用迁移角色执行下面的命令。
+迁移工具内嵌 `migrations/` 下的核心与能源 SQL 文件，用于创建空库结构和升级已有数据库。初始化在同一事务中执行，通过 advisory lock 串行化并发调用，可在当前结构上重复运行。部署前用迁移角色执行下面的命令。
 
 ```bash
 # POSTGRES_DSN 由部署环境注入，不将凭据写入命令或仓库。

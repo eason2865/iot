@@ -90,7 +90,15 @@ func Run() error {
 		consoleDB.SetMaxOpenConns(12)
 		defer consoleDB.Close()
 	}
-	routes, err := console.Wrap(router.NewRouter(), os.Getenv("CONSOLE_CONFIG"), runtimeconfig.EnvOrDefault("CONSOLE_AGENT_URL", "http://ops-agent:8084"), tenantTokens, consoleDB)
+	var energyStore *platform.PostgresStore
+	if dsn := os.Getenv("POSTGRES_DSN"); dsn != "" && os.Getenv("CONSOLE_CONFIG") != "" {
+		energyStore, err = platform.OpenPostgresStore(dsn, 0, false)
+		if err != nil {
+			return fmt.Errorf("energy storage: %w", err)
+		}
+		defer energyStore.Close()
+	}
+	routes, err := console.Wrap(router.NewRouter(), os.Getenv("CONSOLE_CONFIG"), runtimeconfig.EnvOrDefault("CONSOLE_AGENT_URL", "http://ops-agent:8084"), tenantTokens, consoleDB, energyStore)
 	if err != nil {
 		return err
 	}

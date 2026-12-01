@@ -277,7 +277,7 @@ func (s *PostgresStore) AuthenticateDeviceContext(ctx context.Context, tenantID,
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	var hash string
-	if err := s.db.QueryRowContext(ctx, `SELECT secret_hash FROM devices WHERE tenant_id = $1 AND device_id = $2`, tenantID, deviceID).Scan(&hash); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT secret_hash FROM devices WHERE tenant_id = $1 AND device_id = $2 AND lifecycle = 'active'`, tenantID, deviceID).Scan(&hash); err != nil {
 		return false
 	}
 	return VerifyDeviceSecret(hash, secret)
@@ -313,8 +313,13 @@ func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec Telemet
 		return TelemetryRecord{}, err
 	}
 	defer tx.Rollback()
-	if err := requireDevice(ctx, tx, rec.TenantID, rec.DeviceID); err != nil {
+	product, err := requireDevice(ctx, tx, rec.TenantID, rec.DeviceID)
+	if err != nil {
 		return TelemetryRecord{}, err
+	}
+	measurements, err := energyMeasurements(product, rec.Payload)
+	if err != nil {
+		return TelemetryRecord{}, fmt.Errorf("%w: %v", contracts.ErrInvalidEnvelope, err)
 	}
 	// Recheck the actual normalized bytes as a defense against differences in
 	// PostgreSQL representation; the preflight estimate already bounds DB work.
@@ -364,6 +369,11 @@ func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec Telemet
 		rec.TenantID, rec.DeviceID, rec.ReceivedAt, rec.MsgID, now)
 	if err != nil {
 		return TelemetryRecord{}, err
+	}
+	if measurements != nil {
+		if err := evaluateEnergySample(ctx, tx, rec, product, measurements); err != nil {
+			return TelemetryRecord{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return TelemetryRecord{}, err
@@ -513,15 +523,13 @@ func (s *PostgresStore) CreateCommand(tenantID, deviceID string, payload json.Ra
 	return s.CreateCommandWithKey(ctx, tenantID, deviceID, "", payload)
 }
 
-func requireDevice(ctx context.Context, tx *sql.Tx, tenantID, deviceID string) error {
-	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE tenant_id=$1 AND device_id=$2)`, tenantID, deviceID).Scan(&exists); err != nil {
-		return err
+func requireDevice(ctx context.Context, tx *sql.Tx, tenantID, deviceID string) (string, error) {
+	var product string
+	err := tx.QueryRowContext(ctx, `SELECT product_id FROM devices WHERE tenant_id=$1 AND device_id=$2 AND lifecycle='active' AND secret_hash<>'' FOR SHARE`, tenantID, deviceID).Scan(&product)
+	if err == sql.ErrNoRows {
+		err = fmt.Errorf("active device %w", ErrNotFound)
 	}
-	if !exists {
-		return fmt.Errorf("device %w", ErrNotFound)
-	}
-	return nil
+	return product, err
 }
 
 // CreateCommandWithKey atomically reuses a tenant-scoped request key. A changed
@@ -547,7 +555,7 @@ func (s *PostgresStore) CreateCommandWithKey(ctx context.Context, tenantID, devi
 		return Command{}, err
 	}
 	defer tx.Rollback()
-	if err := requireDevice(ctx, tx, tenantID, deviceID); err != nil {
+	if _, err := requireDevice(ctx, tx, tenantID, deviceID); err != nil {
 		return Command{}, err
 	}
 	if len(payload) == 0 {
@@ -972,7 +980,17 @@ func translateSQLError(err error, kind string) error {
 
 // GetCommandForDelivery fails closed on database errors before an MQTT publish.
 func (s *PostgresStore) GetCommandForDelivery(ctx context.Context, id string) (Command, error) {
-	return s.GetCommandContext(ctx, id)
+	cmd, err := s.GetCommandContext(ctx, id)
+	if err != nil {
+		return Command{}, err
+	}
+	var enabled bool
+	err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE tenant_id=$1 AND device_id=$2
+		AND lifecycle='active' AND secret_hash<>'')`, cmd.TenantID, cmd.DeviceID).Scan(&enabled)
+	if err == nil && !enabled {
+		return Command{}, ErrNotFound
+	}
+	return cmd, err
 }
 
 func (s *PostgresStore) GetCommandContext(ctx context.Context, id string) (Command, error) {

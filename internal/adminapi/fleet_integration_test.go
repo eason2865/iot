@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"google.golang.org/grpc"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,20 +13,21 @@ import (
 
 	"github.com/zeromicro/go-zero/rest"
 	"github.com/zeromicro/go-zero/rest/router"
+	"google.golang.org/grpc"
 
 	"iot/internal/console"
 	"iot/internal/contracts"
 	"iot/internal/platform"
 )
 
-func TestEnergyGatewayUsesCore(t *testing.T) {
+func TestFleetGatewayUsesCore(t *testing.T) {
 	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/energy/analyses" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("a", 32) {
+		if r.URL.Path != "/api/v1/fleet/analyses" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("a", 32) {
 			t.Errorf("unexpected agent request %s", r.URL.Path)
 		}
 		var analysis struct {
-			Alarm        platform.EnergyAlarm
-			Measurements []platform.EnergyPoint
+			Alarm        platform.FleetAlarm
+			Measurements []platform.FleetPoint
 		}
 		if err := json.NewDecoder(r.Body).Decode(&analysis); err != nil {
 			t.Error(err)
@@ -39,7 +39,7 @@ func TestEnergyGatewayUsesCore(t *testing.T) {
 	}))
 	defer agent.Close()
 	var deviceGateway http.Handler
-	h, db, schema := contractServerWithEnergyGateway(t, func(conn grpc.ClientConnInterface) *rest.Server {
+	h, db, schema := contractServerWithFleetGateway(t, func(conn grpc.ClientConnInterface) *rest.Server {
 		cfg := fmt.Sprintf(`{"alertToken":%q,"sessionKey":"local-test-signing-key-12345678901234","users":{"operator":{"keyHash":"%x","tenants":{"t":{"registerDevices":true,"write":true,"diagnose":true}}},"reader":{"keyHash":"%x","tenants":{"t":{}}}},"tenants":{"t":{"management":"tenant-t","operator":"diagnosis-only"}}}`,
 			strings.Repeat("a", 32), sha256.Sum256([]byte(consoleTestKey)), sha256.Sum256([]byte(consoleTestKey)))
 		routes, err := console.Wrap(router.NewRouter(), cfg, agent.URL, map[string]string{"tenant-t": "t"}, nil, conn)
@@ -71,22 +71,29 @@ func TestEnergyGatewayUsesCore(t *testing.T) {
 	login := func(name string) {
 		cookie = request("POST", "/console/api/session", fmt.Sprintf(`{"user":%q,"key":%q}`, name, consoleTestKey), 204).Result().Cookies()[0]
 	}
-	const base = "/console/api/tenants/t/energy"
+	const base = "/console/api/tenants/t/fleet"
 	const secret = "example-local-device-secret"
 	const registration = "deviceId,productId,siteId,secret\nbattery,energy-storage,station-1," + secret
+	const meterModel = `{"id":"water-meter","label":"Water meter","version":1,"metrics":[{"key":"flowLpm","label":"Flow","unit":"L/min","min":0,"max":100}]}`
 	const shadow = `{"version":0,"settings":{"reportIntervalSeconds":30}}`
 	const profile = `{"productId":"energy-storage","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"soc","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`
 
 	request("GET", base+"/models", "", 401)
 	login("reader")
 	request("GET", base+"/models", "", 200)
-	request("GET", "/console/api/tenants/other/energy/models", "", 403)
+	request("POST", base+"/models", meterModel, 403)
+	request("GET", "/console/api/tenants/other/fleet/models", "", 403)
 	request("POST", base+"/devices/import", registration, 403)
 	request("PUT", "/console/api/tenants/t/devices/battery/access", profile, 403)
 
 	login("operator")
+	request("POST", base+"/models", strings.Replace(meterModel, `"version":1`, `"version":2`, 1), 409)
+	request("POST", base+"/models", meterModel, 204)
+	request("POST", base+"/models", meterModel, 409)
+	request("POST", base+"/models", strings.Replace(meterModel, "water-meter", "energy-storage", 1), 409)
 	request("POST", "/console/api/tenants/t/devices", `{"deviceId":"meter","productId":"water-meter","secret":"example-local-device-secret"}`, 201)
 	const meterProfile = `{"productId":"water-meter","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"flowLpm","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`
+	request("PUT", "/console/api/tenants/t/devices/meter/access", strings.Replace(meterProfile, "flowLpm", "unknown", 1), 400)
 	request("PUT", "/console/api/tenants/t/devices/meter/access", meterProfile, 204)
 	gotMeter := request("GET", "/console/api/tenants/t/devices/meter/access", "", 200)
 	if !strings.Contains(gotMeter.Body.String(), `"metric":"flowLpm"`) {
@@ -132,6 +139,19 @@ func TestEnergyGatewayUsesCore(t *testing.T) {
 	}
 	request("PUT", base+"/devices/battery/shadow", `{"version":1,"settings":{"reportIntervalSeconds":60}}`, 400)
 
+	request("POST", base+"/models", strings.NewReplacer(`"version":1`, `"version":2`, "flowLpm", "totalLiters").Replace(meterModel), 204)
+	if got := request("GET", base+"/devices/meter", "", 200); !strings.Contains(got.Body.String(), `"modelVersion":1`) {
+		t.Fatalf("model version missing in device detail: %s", got.Body.String())
+	}
+	request("POST", base+"/rules", `{"productId":"water-meter","modelVersion":2,"metric":"flowLpm","threshold":15,"direction":"above","durationSeconds":1}`, 400)
+	request("POST", base+"/rules", `{"productId":"water-meter","modelVersion":1,"metric":"flowLpm","threshold":15,"direction":"above","durationSeconds":1}`, 204)
+	readingAt := time.Now().UTC()
+	sample := fmt.Sprintf(`{"msgId":"meter-1","ts":%d,"type":"telemetry","version":"v1","payload":{"flowLpm":23}}`, readingAt.UnixMilli())
+	contractRequest(t, h, "POST", "/api/v1/tenants/t/devices/meter/telemetry", "tenant-t", sample, 202)
+	meterQuery := url.Values{"from": {readingAt.Add(-time.Minute).Format(time.RFC3339Nano)}, "to": {readingAt.Add(time.Minute).Format(time.RFC3339Nano)}, "metric": {"flowLpm"}}
+	if got := request("GET", base+"/devices/meter/history?"+meterQuery.Encode(), "", 200); !strings.Contains(got.Body.String(), `"value":23`) {
+		t.Fatalf("first model version no longer available: %s", got.Body.String())
+	}
 	request("POST", base+"/rules", `{"productId":"energy-storage","metric":"soc","threshold":50,"direction":"above","durationSeconds":3}`, 204)
 	request("GET", base+"/rules", "", 200)
 	at := time.Now().UTC()
@@ -158,8 +178,8 @@ func TestEnergyGatewayUsesCore(t *testing.T) {
 		t.Fatalf("missing CSV measurement: %s", w.Body.String())
 	}
 	var id int64
-	if err := db.QueryRowContext(t.Context(), `INSERT INTO `+schema+`.energy_alarms (tenant_id,device_id,rule_id,opened_at,observed_value)
-		SELECT 't','battery',id,now(),60 FROM `+schema+`.energy_rules WHERE metric='soc' RETURNING id`).Scan(&id); err != nil {
+	if err := db.QueryRowContext(t.Context(), `INSERT INTO `+schema+`.fleet_alarms (tenant_id,device_id,rule_id,opened_at,observed_value)
+		SELECT 't','battery',id,now(),60 FROM `+schema+`.fleet_rules WHERE metric='soc' RETURNING id`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	request("GET", base+"/alarms", "", 200)

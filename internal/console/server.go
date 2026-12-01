@@ -66,7 +66,7 @@ type gateway struct {
 	agent     string
 	client    *http.Client
 	access    corev1.DeviceAccessServiceClient
-	energy    corev1.EnergyServiceClient
+	fleet     corev1.FleetServiceClient
 	deviceMux *http.ServeMux
 }
 
@@ -132,7 +132,7 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 	g.mux.HandleFunc("GET /console/api/session", func(w http.ResponseWriter, r *http.Request) {
 		a := current(r)
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"user": a.name, "tenants": a.Tenants, "grafanaURL": g.GrafanaURL, "platformAlerts": a.PlatformAlerts, "manageUsers": a.ManageUsers, "audit": a.Audit, "energy": g.energy != nil, "deviceAccess": g.access != nil})
+		json.NewEncoder(w).Encode(map[string]any{"user": a.name, "tenants": a.Tenants, "grafanaURL": g.GrafanaURL, "platformAlerts": a.PlatformAlerts, "manageUsers": a.ManageUsers, "audit": a.Audit, "fleet": g.fleet != nil, "deviceAccess": g.access != nil})
 	})
 	g.mux.HandleFunc("GET /console/api/monitoring", g.platformOps)
 	g.mux.HandleFunc("GET /console/api/alerts", g.platformOps)
@@ -157,11 +157,11 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 	}
 	if conn != nil {
 		g.access = corev1.NewDeviceAccessServiceClient(conn)
-		g.energy = corev1.NewEnergyServiceClient(conn)
+		g.fleet = corev1.NewFleetServiceClient(conn)
 		g.deviceMux = http.NewServeMux()
 		g.deviceMux.HandleFunc("GET /device-api/v1/tenants/{tenant}/devices/{device}/access", g.readDeviceAccess)
 		if raw != "" {
-			g.registerEnergy()
+			g.registerFleet()
 			g.registerDeviceAccess()
 		}
 	}

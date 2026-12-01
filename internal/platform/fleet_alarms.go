@@ -1,0 +1,221 @@
+package platform
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"iot/internal/contracts"
+)
+
+type FleetRule struct {
+	ID           int64   `json:"id,omitempty"`
+	ProductID    string  `json:"productId"`
+	ModelVersion int     `json:"modelVersion"`
+	Metric       string  `json:"metric"`
+	Threshold    float64 `json:"threshold"`
+	Direction    string  `json:"direction"`
+	DurationSec  int     `json:"durationSeconds"`
+}
+
+func (s *PostgresStore) SaveFleetRule(ctx context.Context, tenant string, rule FleetRule) error {
+	version := rule.ModelVersion
+	if version < 0 {
+		return contracts.ErrInvalidPayload
+	}
+	if version == 0 {
+		version = -1
+	}
+	model, err := lookupProductModel(ctx, s.db, tenant, rule.ProductID, version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return contracts.ErrInvalidPayload
+	}
+	if err != nil {
+		return err
+	}
+	field, ok := model.FindMetric(rule.Metric)
+	if rule.Metric == "offline" {
+		ok = model.Version > 0
+		rule.Direction, rule.Threshold = "above", 0
+	}
+	if !ok || rule.DurationSec < 1 || rule.DurationSec > 86400 ||
+		!field.Contains(rule.Threshold) || (rule.Direction != "above" && rule.Direction != "below") {
+		return contracts.ErrInvalidPayload
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO fleet_rules(tenant_id,product_id,model_version,metric,threshold,direction,duration_seconds) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+		tenant, rule.ProductID, model.Version, rule.Metric, rule.Threshold, rule.Direction, rule.DurationSec)
+	return translateSQLError(err, "fleet rule")
+}
+
+func (s *PostgresStore) FleetRules(ctx context.Context, tenant string) ([]FleetRule, error) {
+	return loadFleetRules(ctx, s.db, tenant, "", 0, nil)
+}
+
+type ruleQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func loadFleetRules(ctx context.Context, db ruleQuerier, tenant, product string, version int, at *time.Time) ([]FleetRule, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id,product_id,model_version,metric,threshold,direction,duration_seconds FROM fleet_rules WHERE tenant_id=$1 AND ($2='' OR (product_id=$2 AND model_version=$3)) AND ($4::timestamptz IS NULL OR created_at<=$4) ORDER BY id`,
+		tenant, product, version, at)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	rules := []FleetRule{}
+	for rows.Next() {
+		var rule FleetRule
+		if err := rows.Scan(&rule.ID, &rule.ProductID, &rule.ModelVersion, &rule.Metric, &rule.Threshold, &rule.Direction, &rule.DurationSec); err != nil {
+			return nil, err
+		}
+		rules = append(rules, rule)
+	}
+	return rules, rows.Err()
+}
+
+func evaluateFleetSample(ctx context.Context, tx *sql.Tx, rec TelemetryRecord, product string, version int, measurements map[string]float64) error {
+	rules, err := loadFleetRules(ctx, tx, rec.TenantID, product, version, &rec.ReceivedAt)
+	if err != nil {
+		return err
+	}
+	for _, rule := range rules {
+		// Offline alarms recover on a newly received sample, not on replay.
+		if rule.Metric == "offline" {
+			if err := transitionFleetAlarm(ctx, tx, rule.ID, rec.TenantID, rec.DeviceID, rec.ReceivedAt, nil, false); err != nil {
+				return err
+			}
+			continue
+		}
+		value, ok := measurements[rule.Metric]
+		if !ok {
+			continue
+		}
+		breach := rule.Direction == "above" && value > rule.Threshold || rule.Direction == "below" && value < rule.Threshold
+		var since sql.NullTime
+		err := tx.QueryRowContext(ctx, `INSERT INTO fleet_alarm_state(rule_id,tenant_id,device_id,since,last_sample)
+			VALUES($1,$2,$3,CASE WHEN $5 THEN $4::timestamptz END,$4)
+			ON CONFLICT(rule_id,device_id) DO UPDATE SET
+			since=CASE WHEN $5 THEN CASE WHEN EXCLUDED.last_sample-fleet_alarm_state.last_sample > make_interval(secs=>$6) THEN EXCLUDED.last_sample ELSE COALESCE(fleet_alarm_state.since,EXCLUDED.last_sample) END END,
+			last_sample=EXCLUDED.last_sample WHERE fleet_alarm_state.last_sample<EXCLUDED.last_sample RETURNING since`,
+			rule.ID, rec.TenantID, rec.DeviceID, rec.ReceivedAt, breach, rule.DurationSec).Scan(&since)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if breach && rec.ReceivedAt.Sub(since.Time) < time.Duration(rule.DurationSec)*time.Second {
+			continue
+		}
+		if err := transitionFleetAlarm(ctx, tx, rule.ID, rec.TenantID, rec.DeviceID, rec.ReceivedAt, &value, breach); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func transitionFleetAlarm(ctx context.Context, tx *sql.Tx, rule int64, tenant, device string, at time.Time, value *float64, open bool) error {
+	write := `UPDATE fleet_alarms SET recovered_at=$4 WHERE rule_id=$1 AND tenant_id=$2 AND device_id=$3 AND recovered_at IS NULL AND opened_at<=$4`
+	event := "recovered"
+	if open {
+		write = `INSERT INTO fleet_alarms(rule_id,tenant_id,device_id,opened_at,observed_value) VALUES($1,$2,$3,$4,$5)
+			ON CONFLICT(rule_id,device_id) WHERE recovered_at IS NULL DO NOTHING`
+		event = "opened"
+	}
+	_, err := tx.ExecContext(ctx, `WITH changed AS (`+write+` RETURNING id,tenant_id,device_id,rule_id)
+		INSERT INTO fleet_webhook_outbox(tenant_id,alarm_id,event,body)
+		SELECT c.tenant_id,c.id,$6,jsonb_build_object('alarmId',c.id,'tenantId',c.tenant_id,'deviceId',c.device_id,
+		'metric',r.metric,'productId',r.product_id,'value',$5::numeric,'at',$4::timestamptz)
+		FROM changed c JOIN fleet_rules r ON r.id=c.rule_id`, rule, tenant, device, at, value, event)
+	return err
+}
+
+func (s *PostgresStore) EvaluateFleetOffline(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT d.tenant_id,d.device_id,r.id,now()
+		FROM fleet_rules r JOIN devices d USING (tenant_id,product_id,model_version)
+		LEFT JOIN device_state st USING(tenant_id,device_id)
+		WHERE r.metric='offline' AND d.lifecycle='active' AND d.secret_hash<>''
+		AND GREATEST(COALESCE(st.last_seen_at,d.updated_at),r.created_at)<=now()-make_interval(secs=>r.duration_seconds)
+		AND NOT EXISTS(SELECT 1 FROM fleet_alarms a WHERE a.rule_id=r.id AND a.device_id=d.device_id AND a.recovered_at IS NULL)
+		ORDER BY d.tenant_id,d.device_id LIMIT 100 FOR UPDATE OF d SKIP LOCKED`)
+	if err != nil {
+		return err
+	}
+	type candidate struct {
+		tenant, device string
+		rule           int64
+		at             time.Time
+	}
+	var candidates []candidate
+	for rows.Next() {
+		var c candidate
+		if err := rows.Scan(&c.tenant, &c.device, &c.rule, &c.at); err != nil {
+			rows.Close()
+			return err
+		}
+		candidates = append(candidates, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, c := range candidates {
+		if err := transitionFleetAlarm(ctx, tx, c.rule, c.tenant, c.device, c.at, nil, true); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+type FleetAlarm struct {
+	ID          int64      `json:"id"`
+	DeviceID    string     `json:"deviceId"`
+	Rule        FleetRule  `json:"rule"`
+	Opened      time.Time  `json:"openedAt"`
+	Value       *float64   `json:"value,omitempty"`
+	Confirmed   *time.Time `json:"confirmedAt,omitempty"`
+	ConfirmedBy string     `json:"confirmedBy,omitempty"`
+	Note        string     `json:"note,omitempty"`
+	Recovered   *time.Time `json:"recoveredAt,omitempty"`
+}
+
+func (s *PostgresStore) FleetAlarms(ctx context.Context, tenant string, id, before int64) ([]FleetAlarm, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id,a.device_id,r.id,r.product_id,r.model_version,r.metric,r.threshold,r.direction,r.duration_seconds,
+		a.opened_at,a.observed_value,a.confirmed_at,COALESCE(a.confirmed_by,''),COALESCE(a.resolution_note,''),a.recovered_at
+		FROM fleet_alarms a JOIN fleet_rules r ON r.id=a.rule_id WHERE a.tenant_id=$1 AND ($2=0 OR a.id=$2)
+		AND ($3=0 OR a.id<$3) ORDER BY a.id DESC LIMIT 51`, tenant, id, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []FleetAlarm{}
+	for rows.Next() {
+		var a FleetAlarm
+		if err := rows.Scan(&a.ID, &a.DeviceID, &a.Rule.ID, &a.Rule.ProductID, &a.Rule.ModelVersion, &a.Rule.Metric, &a.Rule.Threshold, &a.Rule.Direction, &a.Rule.DurationSec, &a.Opened, &a.Value, &a.Confirmed, &a.ConfirmedBy, &a.Note, &a.Recovered); err != nil {
+			return nil, err
+		}
+		result = append(result, a)
+	}
+	return result, rows.Err()
+}
+
+func (s *PostgresStore) ConfirmFleetAlarm(ctx context.Context, tenant string, id int64, actor, note string) error {
+	if len(note) > 1200 {
+		return contracts.ErrInvalidPayload
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE fleet_alarms SET confirmed_at=now(),confirmed_by=$3,resolution_note=$4 WHERE tenant_id=$1 AND id=$2 AND confirmed_at IS NULL`, tenant, id, actor, note)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return ErrConfigConflict
+	}
+	return err
+}

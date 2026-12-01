@@ -19,6 +19,7 @@ import { usePageRequest } from "../../usePageRequest";
 const props = defineProps<{
   base: string;
   accessEnabled: boolean;
+  fleetEnabled: boolean;
   id: string;
   grant: Grant;
   api: Request;
@@ -208,6 +209,7 @@ watch(
       <dt>最近上报</dt>
       <dd>{{ stamp(health?.lastSeenAt) }}</dd>
     </dl>
+    <button v-if="fleetEnabled" @click="emit('navigate', 'fleet', device.deviceId)">测点历史与影子</button>
     <details v-if="accessEnabled" @toggle="event => { if ((event.target as HTMLDetailsElement).open) accessProfile(); }">
       <summary>接入配置</summary>
       <DeviceAccess v-if="profile" :profile="profile" :editable="grant.registerDevices === true" :busy="busy" @save="accessProfile" />

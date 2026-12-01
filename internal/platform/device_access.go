@@ -7,7 +7,6 @@ import (
 	"errors"
 
 	"iot/internal/contracts"
-	"iot/internal/energy"
 )
 
 var ErrConfigConflict = errors.New("configuration version conflict")
@@ -38,20 +37,14 @@ func (s *PostgresStore) SetDeviceAccess(ctx context.Context, tenant, device stri
 	if err := p.Validate(); err != nil {
 		return contracts.ErrInvalidPayload
 	}
-	if energy.SupportsProduct(p.ProductID) {
-		for _, reg := range p.Registers {
-			if _, ok := energy.FindMetric(p.ProductID, reg.Metric); !ok {
-				return contracts.ErrInvalidPayload
-			}
-		}
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	var product string
-	err = tx.QueryRowContext(ctx, `SELECT product_id FROM devices WHERE tenant_id=$1 AND device_id=$2 AND lifecycle <> 'retired' FOR UPDATE`, tenant, device).Scan(&product)
+	var version int
+	err = tx.QueryRowContext(ctx, `SELECT product_id,model_version FROM devices WHERE tenant_id=$1 AND device_id=$2 AND lifecycle <> 'retired' FOR UPDATE`, tenant, device).Scan(&product, &version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -60,6 +53,17 @@ func (s *PostgresStore) SetDeviceAccess(ctx context.Context, tenant, device stri
 	}
 	if p.ProductID != product {
 		return contracts.ErrInvalidPayload
+	}
+	if len(p.Registers) > 0 && version > 0 {
+		model, err := lookupProductModel(ctx, tx, tenant, product, version)
+		if err != nil {
+			return err
+		}
+		for _, reg := range p.Registers {
+			if _, ok := model.FindMetric(reg.Metric); !ok {
+				return contracts.ErrInvalidPayload
+			}
+		}
 	}
 	if p.Protocol == contracts.ProtocolMQTT {
 		_, err = tx.ExecContext(ctx, `DELETE FROM device_modbus_access WHERE tenant_id=$1 AND device_id=$2`, tenant, device)
@@ -89,7 +93,7 @@ func (s *PostgresStore) SetDeviceAccess(ctx context.Context, tenant, device stri
 
 // Serialize capability checks with SetDeviceAccess before creating downlink work.
 func requireDownlink(ctx context.Context, tx *sql.Tx, tenant, device string) error {
-	if _, err := requireDevice(ctx, tx, tenant, device); err != nil {
+	if _, _, err := requireDevice(ctx, tx, tenant, device); err != nil {
 		return err
 	}
 	var readOnly bool

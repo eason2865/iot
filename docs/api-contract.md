@@ -116,7 +116,7 @@ REST acknowledgement body:
 
 ## Device access profiles
 
-The console reads or replaces a profile at `/console/api/tenants/{tenant}/devices/{device}/access` (GET or PUT). Updating it requires the tenant device registration grant. The product ID must match the registered device. Generic products can map their own measurement names. Built-in models also validate those names against their catalog. A switch to Modbus requires all pending commands to finish. Modbus profiles allow telemetry collection only.
+The console reads or replaces a profile at `/console/api/tenants/{tenant}/devices/{device}/access` (GET or PUT). Updating it requires the tenant device registration grant. The product ID must match the registered device. Modeled devices validate register mappings against their bound version. Unmodeled devices can map arbitrary valid measurement names. A switch to Modbus requires all pending commands to finish. Modbus profiles allow telemetry collection only.
 
 ```json
 {"productId":"energy-storage","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"soc","address":0,"table":"holding","encoding":"uint16","scale":0.1}]}
@@ -126,10 +126,38 @@ Use `{"productId":"energy-storage","protocol":"mqtt"}` for native MQTT. The site
 
 MQTT telemetry may carry `backfill: true` for buffered samples. The inbox preserves the event timestamp, applies normal message-ID deduplication and records receipt time. Historical delivery bypasses live status, latest-value and alarm transitions. [Edge operation](modbus-edge.md)
 
+## Product models and fleet operations
+
+A console session can list its tenant's model versions at
+`GET /console/api/tenants/{tenant}/fleet/models`. A session with the
+`registerDevices` grant can publish a model to the same resource with POST.
+
+```json
+{"id":"water-meter","label":"Water meter","version":1,"metrics":[{"key":"flowLpm","label":"Flow","unit":"L/min","min":0,"max":120}]}
+```
+
+Published definitions are immutable. Versions start at 1 and increment per
+tenant and product. Publishing a duplicate or skipping a version returns 409.
+The built-in energy product IDs are reserved. The tenant catalog can store up
+to 100 published versions with up to 32 numeric measurements each.
+
+Single and bulk registration bind the latest available version to the device.
+The fleet device response includes `modelVersion`. Version zero identifies a device
+that accepts raw JSON telemetry without a published model. To use model-based
+history and rules, publish the model before registering the device. Declared numeric
+fields are checked whenever supplied. Additional payload fields remain available as raw telemetry.
+
+Under `/console/api/tenants/{tenant}/fleet`, the `/devices/{device}/history`
+resource accepts `metric`, `from`, and `to` with optional `format=csv` or
+`clock=received`. The `/rules` resource accepts `productId`, `modelVersion`,
+`metric`, `threshold`, `direction`, and `durationSeconds`. An omitted model
+version selects the latest. Rules evaluate only devices bound to that version.
+[Console workflow](console.md#产品物模型)
+
 ## Deployment
 
 Initialize an empty PostgreSQL database with the migrate binary before starting
-services with `POSTGRES_AUTO_MIGRATE=false`. The migrator applies both embedded SQL files. They initialize the core tables or update an existing database with the energy workspace schema.
+services with `POSTGRES_AUTO_MIGRATE=false`. The migrator applies both embedded SQL files. The core and fleet SQL files define the current schema. Deploy this schema into an empty business database before starting the services.
 
 ## Ops Agent 3.0
 

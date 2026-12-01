@@ -32,7 +32,7 @@ func TestRevocationSeparatesAdmittedAndPendingDownlinks(t *testing.T) {
 			t.Fatalf("second worker admitted the same attempt: %v", err)
 		}
 	}
-	if err := s.UpdateEnergyDevice(ctx, "t", "d", EnergyDeviceUpdate{Revoke: true}); err != nil {
+	if err := s.UpdateFleetDevice(ctx, "t", "d", FleetDeviceUpdate{Revoke: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.AdmitCommandDelivery(ctx, pending, commandDeliveryLease); !IsNotFound(err) {
@@ -62,7 +62,7 @@ func TestConcurrentDisableAndDeliveryAdmissionAgree(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
 	for i := 0; i < 12; i++ {
-		if err := s.UpdateEnergyDevice(ctx, "t", "d", EnergyDeviceUpdate{Lifecycle: "active"}); err != nil {
+		if err := s.UpdateFleetDevice(ctx, "t", "d", FleetDeviceUpdate{Lifecycle: "active"}); err != nil {
 			t.Fatal(err)
 		}
 		cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
@@ -79,7 +79,7 @@ func TestConcurrentDisableAndDeliveryAdmissionAgree(t *testing.T) {
 		})
 		calls.Go(func() {
 			<-ready
-			disableErr = s.UpdateEnergyDevice(ctx, "t", "d", EnergyDeviceUpdate{Lifecycle: "disabled"})
+			disableErr = s.UpdateFleetDevice(ctx, "t", "d", FleetDeviceUpdate{Lifecycle: "disabled"})
 		})
 		close(ready)
 		calls.Wait()
@@ -161,7 +161,7 @@ func TestRevokedAbandonedDeliveryCannotRetryAfterReactivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, lifecycle := range []string{"disabled", "active"} {
-		if err = s.UpdateEnergyDevice(ctx, "t", "d", EnergyDeviceUpdate{Lifecycle: lifecycle}); err != nil {
+		if err = s.UpdateFleetDevice(ctx, "t", "d", FleetDeviceUpdate{Lifecycle: lifecycle}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -193,7 +193,7 @@ func TestIdempotentCreateSurvivesDeviceDisable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.UpdateEnergyDevice(ctx, "t", "d", EnergyDeviceUpdate{Lifecycle: "disabled"}); err != nil {
+	if err = s.UpdateFleetDevice(ctx, "t", "d", FleetDeviceUpdate{Lifecycle: "disabled"}); err != nil {
 		t.Fatal(err)
 	}
 	retry, err := s.CreateCommandWithKey(ctx, "t", "d", "same-key", json.RawMessage(`{"value":1.00}`))

@@ -2,12 +2,12 @@ package platform
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"time"
 
 	"iot/internal/contracts"
-	"iot/internal/energy"
 )
 
 func (s *PostgresStore) RecordTelemetryContext(ctx context.Context, env contracts.Envelope) (TelemetryRecord, error) {
@@ -34,11 +34,15 @@ func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec Telemet
 		return TelemetryRecord{}, err
 	}
 	defer tx.Rollback()
-	product, err := requireDevice(ctx, tx, rec.TenantID, rec.DeviceID)
+	product, version, err := requireDevice(ctx, tx, rec.TenantID, rec.DeviceID)
 	if err != nil {
 		return TelemetryRecord{}, err
 	}
-	measurements, err := energy.Measurements(product, rec.Payload)
+	model, err := lookupProductModel(ctx, tx, rec.TenantID, product, version)
+	if err != nil {
+		return TelemetryRecord{}, err
+	}
+	measurements, err := model.Measurements(rec.Payload)
 	if err != nil {
 		return TelemetryRecord{}, fmt.Errorf("%w: %v", contracts.ErrInvalidEnvelope, err)
 	}
@@ -101,7 +105,7 @@ func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec Telemet
 		}
 	}
 	if measurements != nil {
-		if err := evaluateEnergySample(ctx, tx, rec, product, measurements); err != nil {
+		if err := evaluateFleetSample(ctx, tx, rec, product, version, measurements); err != nil {
 			return TelemetryRecord{}, err
 		}
 	}
@@ -217,4 +221,20 @@ func (s *PostgresStore) ListTelemetryPageContext(ctx context.Context, page PageR
 		return nil, "", err
 	}
 	return out, next, nil
+}
+
+// The inbox insert, latest measurements and alarm evaluation share one transaction.
+// Sorting the source rows gives concurrent batches the same metric lock order.
+func updateLatestMeasurements(ctx context.Context, tx *sql.Tx, rec TelemetryRecord, values map[string]float64) error {
+	data, err := json.Marshal(values)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO device_metric_latest (tenant_id,device_id,metric,value,received_at,msg_id)
+		SELECT $1,$2,key,value::double precision,$3,$4 FROM jsonb_each_text($5::jsonb) ORDER BY key
+		ON CONFLICT (tenant_id,device_id,metric) DO UPDATE SET
+			value=EXCLUDED.value,received_at=EXCLUDED.received_at,msg_id=EXCLUDED.msg_id
+		WHERE (device_metric_latest.received_at,device_metric_latest.msg_id)<(EXCLUDED.received_at,EXCLUDED.msg_id)`,
+		rec.TenantID, rec.DeviceID, rec.ReceivedAt, rec.MsgID, data)
+	return err
 }

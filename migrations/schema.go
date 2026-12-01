@@ -6,7 +6,7 @@ import _ "embed"
 //go:embed 001_init.sql
 var baseSQL string
 
-//go:embed 002_energy.sql
-var energySQL string
+//go:embed 002_fleet.sql
+var fleetSQL string
 
-var InitialSQL = baseSQL + "\n" + energySQL
+var InitialSQL = baseSQL + "\n" + fleetSQL

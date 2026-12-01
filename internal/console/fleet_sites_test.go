@@ -11,9 +11,9 @@ import (
 	corev1 "iot/proto/core/v1"
 )
 
-type siteClient struct{ corev1.EnergyServiceClient }
+type siteClient struct{ corev1.FleetServiceClient }
 
-func (siteClient) ListEnergySites(_ context.Context, req *corev1.EnergyTenantRequest, _ ...grpc.CallOption) (*corev1.ListEnergySitesResponse, error) {
+func (siteClient) ListEnergySites(_ context.Context, req *corev1.FleetTenantRequest, _ ...grpc.CallOption) (*corev1.ListEnergySitesResponse, error) {
 	value := 0.0
 	return &corev1.ListEnergySitesResponse{Sites: []*corev1.EnergySite{{SiteId: req.GetTenantId(), ProductId: "energy-storage", Devices: 3, Metrics: map[string]*corev1.SiteMetric{
 		"activePowerKw": {Value: &value, FreshDevices: 1, StaleDevices: 1}, "availableEnergyKwh": {},
@@ -21,10 +21,10 @@ func (siteClient) ListEnergySites(_ context.Context, req *corev1.EnergyTenantReq
 }
 
 func TestSiteRoutePreservesZeroAndCoverage(t *testing.T) {
-	g := &gateway{mux: http.NewServeMux(), energy: siteClient{}}
-	g.registerEnergy()
+	g := &gateway{mux: http.NewServeMux(), fleet: siteClient{}}
+	g.registerFleet()
 	account := person{account: account{Access: Access{Tenants: map[string]Grant{"t": {}}}}}
-	r := httptest.NewRequest(http.MethodGet, "/console/api/tenants/t/energy/sites", nil)
+	r := httptest.NewRequest(http.MethodGet, "/console/api/tenants/t/fleet/sites", nil)
 	w := httptest.NewRecorder()
 	g.mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), personKey{}, account)))
 	var got []struct {

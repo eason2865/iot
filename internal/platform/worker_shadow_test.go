@@ -8,24 +8,24 @@ import (
 	"testing"
 
 	"iot/internal/contracts"
-	"iot/internal/energy"
+	"iot/internal/productmodel"
 )
 
 type testDeviceShadow struct {
-	EnergyShadow
+	FleetShadow
 	saves int
 }
 
-func (s *testDeviceShadow) DeviceShadow(_ context.Context, tenant, device string) (EnergyShadow, error) {
+func (s *testDeviceShadow) DeviceShadow(_ context.Context, tenant, device string) (FleetShadow, error) {
 	if tenant != "site" || device != "bms" {
-		return EnergyShadow{}, ErrNotFound
+		return FleetShadow{}, ErrNotFound
 	}
-	return s.EnergyShadow, nil
+	return s.FleetShadow, nil
 }
 
-func (s *testDeviceShadow) SaveEnergyShadow(_ context.Context, tenant, device string, version int64, settings ShadowSettings, reported bool) error {
+func (s *testDeviceShadow) SaveFleetShadow(_ context.Context, tenant, device string, version int64, settings ShadowSettings, reported bool) error {
 	if tenant != "site" || device != "bms" || !reported || !settings.valid() {
-		return energy.ErrInvalidInput
+		return contracts.ErrInvalidPayload
 	}
 	if version != s.Version {
 		return ErrConfigConflict
@@ -38,7 +38,7 @@ func (s *testDeviceShadow) SaveEnergyShadow(_ context.Context, tenant, device st
 }
 
 func TestMQTTShadowReconciliation(t *testing.T) {
-	store := &testDeviceShadow{EnergyShadow: EnergyShadow{Version: 2, Desired: json.RawMessage(`{"reportIntervalSeconds":30}`)}}
+	store := &testDeviceShadow{FleetShadow: FleetShadow{Version: 2, Desired: json.RawMessage(`{"reportIntervalSeconds":30}`)}}
 	w := Worker{shadow: store}
 	ctx := context.Background()
 	for _, tc := range []struct {
@@ -57,7 +57,7 @@ func TestMQTTShadowReconciliation(t *testing.T) {
 		}
 	}
 	for _, body := range []string{`{"deviceId":"other","version":2,"settings":{"reportIntervalSeconds":60}}`, `{"version":1,"version":2,"settings":{"reportIntervalSeconds":60}}`, `null`} {
-		if _, err := w.processShadow(ctx, "site", "bms", contracts.TopicSuffixShadowReport, []byte(body)); !errors.Is(err, energy.ErrInvalidInput) {
+		if _, err := w.processShadow(ctx, "site", "bms", contracts.TopicSuffixShadowReport, []byte(body)); !errors.Is(err, contracts.ErrInvalidPayload) {
 			t.Fatalf("invalid report accepted: %s", body)
 		}
 	}
@@ -70,27 +70,27 @@ func TestShadowReadChecksCurrentDeviceAccess(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
 	for _, id := range []string{"revoked", "disabled", "fieldbus"} {
-		if err := s.ImportEnergyDevices(ctx, "t", []EnergyRegistration{{id, energy.StorageProduct, "s", "a-device-secret-for-test"}}); err != nil {
+		if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{{id, productmodel.StorageProduct, "s", "a-device-secret-for-test"}}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.DeviceShadow(ctx, "t", id); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := s.UpdateEnergyDevice(ctx, "t", "revoked", EnergyDeviceUpdate{Revoke: true}); err != nil {
+	if err := s.UpdateFleetDevice(ctx, "t", "revoked", FleetDeviceUpdate{Revoke: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateEnergyDevice(ctx, "t", "disabled", EnergyDeviceUpdate{Lifecycle: "disabled"}); err != nil {
+	if err := s.UpdateFleetDevice(ctx, "t", "disabled", FleetDeviceUpdate{Lifecycle: "disabled"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetDeviceAccess(ctx, "t", "fieldbus", contracts.AccessProfile{ProductID: energy.StorageProduct, Protocol: contracts.ProtocolModbusTCP, UnitID: 1, Registers: []contracts.RegisterMapping{{Metric: "soc", Table: "input", Encoding: "uint16", Scale: 1}}}); err != nil {
+	if err := s.SetDeviceAccess(ctx, "t", "fieldbus", contracts.AccessProfile{ProductID: productmodel.StorageProduct, Protocol: contracts.ProtocolModbusTCP, UnitID: 1, Registers: []contracts.RegisterMapping{{Metric: "soc", Table: "input", Encoding: "uint16", Scale: 1}}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"revoked", "disabled", "fieldbus"} {
 		if _, err := s.DeviceShadow(ctx, "t", id); !errors.Is(err, ErrNotFound) {
 			t.Errorf("device read %s: %v", id, err)
 		}
-		if _, err := s.EnergyShadow(ctx, "t", id); err != nil {
+		if _, err := s.FleetShadow(ctx, "t", id); err != nil {
 			t.Errorf("operator read %s: %v", id, err)
 		}
 	}

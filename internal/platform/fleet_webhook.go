@@ -19,28 +19,28 @@ import (
 	"iot/internal/contracts"
 )
 
-type EnergyWebhook struct {
+type FleetWebhook struct {
 	tenant string
 	url    string
 	key    []byte
 	client *http.Client
 }
 
-func NewEnergyWebhook(tenant, destination, secret string) (*EnergyWebhook, error) {
+func NewFleetWebhook(tenant, destination, secret string) (*FleetWebhook, error) {
 	if tenant == "" && destination == "" && secret == "" {
 		return nil, nil
 	}
 	u, err := url.Parse(destination)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
 		!contracts.IsValidTenantID(tenant) || len(secret) < 32 {
-		return nil, errors.New("invalid ENERGY_WEBHOOK_TENANT, ENERGY_WEBHOOK_URL or ENERGY_WEBHOOK_SECRET")
+		return nil, errors.New("invalid FLEET_WEBHOOK_TENANT, FLEET_WEBHOOK_URL or FLEET_WEBHOOK_SECRET")
 	}
-	return &EnergyWebhook{tenant: tenant, url: u.String(), key: []byte(secret), client: &http.Client{
+	return &FleetWebhook{tenant: tenant, url: u.String(), key: []byte(secret), client: &http.Client{
 		Timeout: 4 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
 }
 
-func (s *PostgresStore) RunEnergyMaintenance(ctx context.Context, hook *EnergyWebhook) {
+func (s *PostgresStore) RunFleetMaintenance(ctx context.Context, hook *FleetWebhook) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	var cycle int
@@ -51,18 +51,18 @@ func (s *PostgresStore) RunEnergyMaintenance(ctx context.Context, hook *EnergyWe
 		case <-ticker.C:
 			cycle++
 			op, cancel := context.WithTimeout(ctx, 10*time.Second)
-			if err := s.EvaluateEnergyOffline(op); err != nil && ctx.Err() == nil {
-				log.Printf("energy offline evaluation failed: %v", err)
+			if err := s.EvaluateFleetOffline(op); err != nil && ctx.Err() == nil {
+				log.Printf("fleet offline evaluation failed: %v", err)
 			}
 			if hook != nil {
-				if err := s.deliverEnergyWebhook(op, hook); err != nil && ctx.Err() == nil {
-					log.Printf("energy webhook delivery pending: %v", err)
+				if err := s.deliverFleetWebhook(op, hook); err != nil && ctx.Err() == nil {
+					log.Printf("fleet webhook delivery pending: %v", err)
 				}
 			}
 			if cycle%12 == 0 {
-				if _, err := s.db.ExecContext(op, `DELETE FROM energy_webhook_outbox WHERE id IN (
-				    SELECT id FROM energy_webhook_outbox WHERE created_at<now()-interval '7 days' ORDER BY id LIMIT 1000)`); err != nil && ctx.Err() == nil {
-					log.Printf("energy webhook cleanup failed: %v", err)
+				if _, err := s.db.ExecContext(op, `DELETE FROM fleet_webhook_outbox WHERE id IN (
+				    SELECT id FROM fleet_webhook_outbox WHERE created_at<now()-interval '7 days' ORDER BY id LIMIT 1000)`); err != nil && ctx.Err() == nil {
+					log.Printf("fleet webhook cleanup failed: %v", err)
 				}
 			}
 			cancel()
@@ -70,15 +70,15 @@ func (s *PostgresStore) RunEnergyMaintenance(ctx context.Context, hook *EnergyWe
 	}
 }
 
-func (s *PostgresStore) deliverEnergyWebhook(ctx context.Context, hook *EnergyWebhook) error {
+func (s *PostgresStore) deliverFleetWebhook(ctx context.Context, hook *FleetWebhook) error {
 	var id int64
 	var event string
 	var payload json.RawMessage
-	err := s.db.QueryRowContext(ctx, `UPDATE energy_webhook_outbox o SET attempts=o.attempts+1,
+	err := s.db.QueryRowContext(ctx, `UPDATE fleet_webhook_outbox o SET attempts=o.attempts+1,
 		available_at=now()+make_interval(secs=>30*(1<<LEAST(o.attempts,7)))
-		WHERE id=(SELECT id FROM energy_webhook_outbox WHERE tenant_id=$1 AND sent_at IS NULL AND attempts<8 AND available_at<=now()
-			AND NOT EXISTS (SELECT 1 FROM energy_webhook_outbox prior WHERE prior.alarm_id=energy_webhook_outbox.alarm_id
-				AND prior.id<energy_webhook_outbox.id AND prior.sent_at IS NULL AND prior.attempts<8)
+		WHERE id=(SELECT id FROM fleet_webhook_outbox WHERE tenant_id=$1 AND sent_at IS NULL AND attempts<8 AND available_at<=now()
+			AND NOT EXISTS (SELECT 1 FROM fleet_webhook_outbox prior WHERE prior.alarm_id=fleet_webhook_outbox.alarm_id
+				AND prior.id<fleet_webhook_outbox.id AND prior.sent_at IS NULL AND prior.attempts<8)
 			ORDER BY available_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING id,event,body`, hook.tenant).Scan(&id, &event, &payload)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -97,7 +97,7 @@ func (s *PostgresStore) deliverEnergyWebhook(ctx context.Context, hook *EnergyWe
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, hook.url, bytes.NewReader(body))
 	if err != nil {
-		return errors.New("invalid energy webhook request")
+		return errors.New("invalid fleet webhook request")
 	}
 	mac := hmac.New(sha256.New, hook.key)
 	mac.Write(body)
@@ -112,6 +112,6 @@ func (s *PostgresStore) deliverEnergyWebhook(ctx context.Context, hook *EnergyWe
 	if res.StatusCode/100 != 2 {
 		return fmt.Errorf("webhook event %d returned HTTP %d", id, res.StatusCode)
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE energy_webhook_outbox SET sent_at=now() WHERE id=$1`, id)
+	_, err = s.db.ExecContext(ctx, `UPDATE fleet_webhook_outbox SET sent_at=now() WHERE id=$1`, id)
 	return err
 }

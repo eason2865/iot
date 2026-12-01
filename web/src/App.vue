@@ -17,7 +17,7 @@ import {
   Terminal,
   X,
 } from "@lucide/vue";
-import EnergyWorkspace from "./features/energy/EnergyWorkspace.vue";
+import FleetWorkspace from "./features/fleet/FleetWorkspace.vue";
 import DevicePage from "./features/devices/DevicePage.vue";
 import CommandPage from "./features/commands/CommandPage.vue";
 import OverviewPage from "./features/overview/OverviewPage.vue";
@@ -32,7 +32,7 @@ type Session = {
   audit: boolean;
   grafanaURL?: string;
   platformAlerts: boolean;
-  energy?: boolean;
+  fleet?: boolean;
   deviceAccess?: boolean;
   user: string;
   tenants: Record<string, Grant>;
@@ -70,11 +70,11 @@ const nav = [
   },
   { key: "devices", label: "设备管理", icon: Cpu, group: "工作空间" },
   {
-    key: "energy",
-    label: "能源工作台",
+    key: "fleet",
+    label: "设备工作台",
     icon: Activity,
     group: "工作空间",
-    energy: true,
+    fleet: true,
   },
   { key: "commands", label: "命令中心", icon: Terminal, group: "工作空间" },
   {
@@ -111,7 +111,7 @@ const visibleNav = computed(() =>
   nav.filter(
     (n) =>
       (!n.platform || session.value?.platformAlerts) &&
-      (!n.energy || session.value?.energy) &&
+      (!n.fleet || session.value?.fleet) &&
       (!n.permission ||
         (n.permission === "audit"
           ? session.value?.audit
@@ -350,6 +350,7 @@ const permissionError = computed(() => {
         <DevicePage
           v-if="section === 'devices'"
           :access-enabled="!!session.deviceAccess"
+          :fleet-enabled="!!session.fleet"
           ref="activePage"
           :key="pageKey"
           :base="sub"
@@ -390,10 +391,11 @@ const permissionError = computed(() => {
           :api="api"
           :refresh-key="refreshKey"
         />
-        <EnergyWorkspace
-          v-else-if="section === 'energy'"
-          :key="tenant"
+        <FleetWorkspace
+          v-else-if="section === 'fleet'"
+          :key="pageKey"
           :tenant="tenant"
+          :device-id="id"
           :grant="grant"
           :api="api"
           :refresh-key="refreshKey"

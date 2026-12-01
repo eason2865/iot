@@ -9,13 +9,13 @@ import (
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+
 	"iot/internal/contracts"
-	"iot/internal/energy"
 )
 
 type MQTTShadowStore interface {
-	DeviceShadow(context.Context, string, string) (EnergyShadow, error)
-	SaveEnergyShadow(context.Context, string, string, int64, ShadowSettings, bool) error
+	DeviceShadow(context.Context, string, string) (FleetShadow, error)
+	SaveFleetShadow(context.Context, string, string, int64, ShadowSettings, bool) error
 }
 
 func (w *Worker) shadowSubscriptions() []string {
@@ -74,17 +74,17 @@ func (w *Worker) handleShadowMessage(client mqtt.Client, msg mqtt.Message) {
 			err = encodeErr
 		}
 	}
-	if err != nil && !errors.Is(err, energy.ErrInvalidInput) && !errors.Is(err, ErrNotFound) {
+	if err != nil && !errors.Is(err, contracts.ErrInvalidPayload) && !errors.Is(err, ErrNotFound) {
 		log.Printf("device shadow request: %v", err)
 	}
 	msg.Ack()
 }
 
-func (w *Worker) processShadow(ctx context.Context, tenant, device, suffix string, body []byte) (EnergyShadow, error) {
+func (w *Worker) processShadow(ctx context.Context, tenant, device, suffix string, body []byte) (FleetShadow, error) {
 	switch suffix {
 	case contracts.TopicSuffixShadowGet:
 		if err := contracts.DecodeRequestJSON(bytes.NewReader(body), &struct{}{}); err != nil {
-			return EnergyShadow{}, energy.ErrInvalidInput
+			return FleetShadow{}, contracts.ErrInvalidPayload
 		}
 	case contracts.TopicSuffixShadowReport:
 		var report struct {
@@ -92,13 +92,13 @@ func (w *Worker) processShadow(ctx context.Context, tenant, device, suffix strin
 			Settings ShadowSettings `json:"settings"`
 		}
 		if err := contracts.DecodeRequestJSON(bytes.NewReader(body), &report); err != nil {
-			return EnergyShadow{}, energy.ErrInvalidInput
+			return FleetShadow{}, contracts.ErrInvalidPayload
 		}
-		if err := w.shadow.SaveEnergyShadow(ctx, tenant, device, report.Version, report.Settings, true); err != nil && !errors.Is(err, ErrConfigConflict) {
-			return EnergyShadow{}, err
+		if err := w.shadow.SaveFleetShadow(ctx, tenant, device, report.Version, report.Settings, true); err != nil && !errors.Is(err, ErrConfigConflict) {
+			return FleetShadow{}, err
 		}
 	default:
-		return EnergyShadow{}, energy.ErrInvalidInput
+		return FleetShadow{}, contracts.ErrInvalidPayload
 	}
 	return w.shadow.DeviceShadow(ctx, tenant, device)
 }

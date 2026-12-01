@@ -1,12 +1,12 @@
 # IoT Platform Context
 
-## Release 3.23
+## Runtime architecture
 
 The [service architecture](docs/images/architecture.svg) shows deployment boundaries and dependencies. The [runtime flows](docs/images/platform-flows.svg) and [command lifecycle](docs/images/command-cycle.svg) trace interactions across those services. The [console guide](docs/console.md) includes screenshots for the workspace and all three flow diagrams. The Vue console is served by management-api at `/console/`. Managed access optionally stores personnel, tenant grants and console audit events in a dedicated PostgreSQL database. Authorization changes invalidate previous sessions on every gateway replica. The landing page reads tenant-wide 24-hour aggregates from Core and uses a separately authorized Agent query for service target counts. Operator sessions authorize tenant-scoped reads, command creation and diagnostics. The optional `ops-agent` is an independent Helm Deployment and ClusterIP service. A command diagnosis combines tenant-authorized command state, worker scrape health and sampled command spans; model advice is optional. Grafana can also send service alerts to the agent. A dedicated PostgreSQL queue drives time-window evidence collection and a supplementary DingTalk notification. Platform operators can open queue reports from the console sidebar and ask the agent follow-up questions. This requires a global permission and a separate service credential. The queue can also publish reports to the console alone. Grafana sends the original notification independently. Prometheus, Tempo and inference run outside the application release.
 
-Core owns product measurements, tenant-scoped device identities, and per-device access profiles. The gateway calls DeviceAccessService for protocol configuration and EnergyService for energy use cases on the same Core gRPC connection. The edge collector persists its last validated profile and unacknowledged telemetry per device. Historical uploads populate history without changing current state. A site-local `modbus-edge` process reads its authenticated register mapping, polls the configured TCP endpoint and sends model measurements to the existing MQTT ingress. Native MQTT devices also support command results and versioned shadow synchronization.
+Core owns product measurements, tenant-scoped device identities, and per-device access profiles. The gateway calls DeviceAccessService for protocol configuration and FleetService for device operations, product models, history, and rules on the same Core gRPC connection. Devices bind the latest published model at registration. Device and rule versions stay pinned. The built-in storage and VPP templates are available alongside tenant-defined products. The edge collector persists its last validated profile and unacknowledged telemetry per device. Historical uploads populate history without changing current state. A site-local `modbus-edge` process reads its authenticated register mapping, polls the configured TCP endpoint and sends model measurements to the existing MQTT ingress. Native MQTT devices also support command results and versioned shadow synchronization.
 
-The energy workspace adds storage and VPP product models, site telemetry, device shadows and tenant business alarms. Site totals use the latest received value of each measurement and expose fresh and stale device counts. Device charts and CSV exports share the [numeric history query](docs/adr/0012-energy-history-storage.md). The device worker evaluates offline rules and delivers optional signed alarm webhooks. See the [energy workspace guide](docs/console.md#能源工作台).
+The fleet workspace offers device shadows, numeric history, and tenant business alarms. The energy site view uses the built-in storage and VPP templates. Site totals use the latest received value of each measurement and expose fresh and stale device counts. Device charts and CSV exports share the [numeric history query](docs/adr/0012-energy-history-storage.md). The device worker evaluates offline rules and delivers optional signed alarm webhooks. See the [fleet workspace guide](docs/console.md#设备工作台).
 
 ## Domain Terms
 
@@ -30,7 +30,7 @@ The energy workspace adds storage and VPP product models, site telemetry, device
 ## Module Ownership
 
 - `internal/contracts`: 外部契约和领域约束，包括 topic、Envelope、命令状态机、REST 响应形状（`CommandResponse`）和 MQTT Schema。
-- `internal/energy`: 储能与虚拟电厂物模型、测点定义及数值校验。
+- `internal/productmodel`: 通用数值物模型、测点校验和预置行业模板。
 - `internal/core`: IoT Core 服务实现，承载核心业务用例。
 - `internal/opsagent`: 租户鉴权、固定只读诊断工具、证据汇总、可选模型建议，以及 Grafana 告警队列和钉钉补充通知。
 - `internal/adminapi`: Management API 的 REST 网关，负责 HTTP 到 IoT Core 的协议转换。

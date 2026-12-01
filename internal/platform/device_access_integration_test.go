@@ -6,18 +6,18 @@ import (
 	"testing"
 
 	"iot/internal/contracts"
-	"iot/internal/energy"
+	"iot/internal/productmodel"
 )
 
 func TestAccessProfileOwnsDeviceCapabilities(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
 	const device = "battery"
-	if err := s.ImportEnergyDevices(ctx, "t", []EnergyRegistration{{device, energy.StorageProduct, "site", "test-device-secret"}}); err != nil {
+	if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{{device, productmodel.StorageProduct, "site", "test-device-secret"}}); err != nil {
 		t.Fatal(err)
 	}
 	profile, err := s.DeviceAccess(ctx, "t", device)
-	if err != nil || profile.Protocol != contracts.ProtocolMQTT || profile.ProductID != energy.StorageProduct {
+	if err != nil || profile.Protocol != contracts.ProtocolMQTT || profile.ProductID != productmodel.StorageProduct {
 		t.Fatalf("initial profile: %+v %v", profile, err)
 	}
 	profile.Protocol = contracts.ProtocolModbusTCP
@@ -27,7 +27,7 @@ func TestAccessProfileOwnsDeviceCapabilities(t *testing.T) {
 		t.Fatalf("cross-tenant update: %v", err)
 	}
 	invalid := profile
-	invalid.ProductID = energy.VPPProduct
+	invalid.ProductID = productmodel.VPPProduct
 	if err := s.SetDeviceAccess(ctx, "t", device, invalid); !errors.Is(err, contracts.ErrInvalidPayload) {
 		t.Fatalf("wrong model: %v", err)
 	}
@@ -41,10 +41,10 @@ func TestAccessProfileOwnsDeviceCapabilities(t *testing.T) {
 	if _, err := s.CreateCommandWithKey(ctx, "t", device, "", nil); !errors.Is(err, ErrReadOnlyProtocol) {
 		t.Fatalf("read-only command: %v", err)
 	}
-	if err := s.SaveEnergyShadow(ctx, "t", device, 0, ShadowSettings{ReportIntervalSeconds: 10}, false); !errors.Is(err, ErrReadOnlyProtocol) {
+	if err := s.SaveFleetShadow(ctx, "t", device, 0, ShadowSettings{ReportIntervalSeconds: 10}, false); !errors.Is(err, ErrReadOnlyProtocol) {
 		t.Fatalf("read-only shadow: %v", err)
 	}
-	if err := s.SetDeviceAccess(ctx, "t", device, contracts.AccessProfile{ProductID: energy.StorageProduct, Protocol: contracts.ProtocolMQTT}); err != nil {
+	if err := s.SetDeviceAccess(ctx, "t", device, contracts.AccessProfile{ProductID: productmodel.StorageProduct, Protocol: contracts.ProtocolMQTT}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.CreateCommandWithKey(ctx, "t", device, "", nil); err != nil {

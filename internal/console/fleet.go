@@ -1,0 +1,301 @@
+package console
+
+import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"iot/internal/platform"
+	"iot/internal/productmodel"
+	corev1 "iot/proto/core/v1"
+)
+
+const fleetPrefix = "/console/api/tenants/{tenant}/fleet"
+
+func (g *gateway) registerFleet() {
+	read := func(_ Grant) bool { return true }
+	manage := func(grant Grant) bool { return grant.RegisterDevices }
+	write := func(grant Grant) bool { return grant.Write }
+	diagnose := func(grant Grant) bool { return grant.Diagnose }
+
+	g.fleetRoute("GET", "/models", "", read, g.fleetModels)
+	g.fleetRoute("POST", "/models", "fleet.model.publish", manage, g.publishFleetModel)
+	g.fleetRoute("GET", "/devices", "", read, g.fleetDevices)
+	g.fleetRoute("POST", "/devices/import", "fleet.import", manage, g.importFleetDevices)
+	g.fleetRoute("GET", "/devices/{device}", "", read, g.readFleetDevice)
+	g.fleetRoute("PATCH", "/devices/{device}", "fleet.device.update", manage, g.updateFleetDevice)
+	g.fleetRoute("GET", "/devices/{device}/shadow", "", read, g.readShadow)
+	g.fleetRoute("PUT", "/devices/{device}/shadow", "fleet.shadow.update", write, g.writeShadow)
+	g.fleetRoute("GET", "/devices/{device}/history", "", read, g.fleetHistory)
+	g.fleetRoute("GET", "/sites", "", read, g.energySites)
+	g.fleetRoute("GET", "/rules", "", read, g.fleetRules)
+	g.fleetRoute("POST", "/rules", "fleet.rule.create", write, g.addFleetRule)
+	g.fleetRoute("GET", "/alarms", "", read, g.fleetAlarms)
+	g.fleetRoute("POST", "/alarms/{alarm}/confirmation", "fleet.alarm.confirm", write, g.confirmFleetAlarm)
+	g.fleetRoute("POST", "/alarms/{alarm}/analysis", "fleet.alarm.analysis", diagnose, g.analyzeFleetAlarm)
+}
+
+func (g *gateway) fleetRoute(method, path, action string, allowed func(Grant) bool, handle http.HandlerFunc) {
+	g.tenantRoute(method, fleetPrefix+path, action, allowed, handle)
+}
+
+func fleetTenant(r *http.Request) *corev1.FleetTenantRequest {
+	return &corev1.FleetTenantRequest{TenantId: r.PathValue("tenant")}
+}
+
+func fleetDeviceRequest(r *http.Request) *corev1.FleetDeviceRequest {
+	return &corev1.FleetDeviceRequest{TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device")}
+}
+
+func (g *gateway) fleetModels(w http.ResponseWriter, r *http.Request) {
+	response, err := g.fleet.ListFleetModels(r.Context(), fleetTenant(r))
+	tenantResult(w, mapItems(response.GetModels(), fleetModel), err)
+}
+
+func (g *gateway) publishFleetModel(w http.ResponseWriter, r *http.Request) {
+	var input productmodel.Model
+	if !decodeTenantRequest(w, r, &input) {
+		return
+	}
+	if err := input.Validate(); err != nil {
+		invalidTenantRequest(w)
+		return
+	}
+	model := &corev1.FleetModel{Id: input.ID, Label: input.Label, Version: int32(input.Version)}
+	for _, metric := range input.Metrics {
+		model.Metrics = append(model.Metrics, &corev1.FleetMetric{
+			Key: metric.Key, Label: metric.Label, Unit: metric.Unit, Min: metric.Min, Max: metric.Max,
+		})
+	}
+	_, err := g.fleet.PublishFleetModel(r.Context(), &corev1.PublishFleetModelRequest{TenantId: r.PathValue("tenant"), Model: model})
+	tenantResult(w, nil, err)
+}
+
+func (g *gateway) fleetDevices(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	response, err := g.fleet.ListFleetDevices(r.Context(), &corev1.ListFleetDevicesRequest{
+		TenantId: r.PathValue("tenant"), SiteId: query.Get("site"), ProductId: query.Get("product"), AfterDeviceId: query.Get("after"),
+	})
+	tenantResult(w, map[string]any{"items": mapItems(response.GetDevices(), fleetDevice), "next": response.GetNextDeviceId()}, err)
+}
+
+func (g *gateway) readFleetDevice(w http.ResponseWriter, r *http.Request) {
+	item, err := g.fleet.GetFleetDevice(r.Context(), fleetDeviceRequest(r))
+	tenantResult(w, fleetDevice(item), err)
+}
+
+func (g *gateway) importFleetDevices(w http.ResponseWriter, r *http.Request) {
+	reader := csv.NewReader(http.MaxBytesReader(w, r.Body, 16<<10))
+	reader.FieldsPerRecord = 4
+	columns, err := reader.Read()
+	if err != nil || strings.Join(columns, ",") != "deviceId,productId,siteId,secret" {
+		invalidTenantRequest(w)
+		return
+	}
+	request := &corev1.ImportFleetDevicesRequest{TenantId: r.PathValue("tenant")}
+	for {
+		row, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil || len(request.Devices) == 20 {
+			invalidTenantRequest(w)
+			return
+		}
+		request.Devices = append(request.Devices, &corev1.FleetRegistration{DeviceId: row[0], ProductId: row[1], SiteId: row[2], Secret: row[3]})
+	}
+	_, err = g.fleet.ImportFleetDevices(r.Context(), request)
+	tenantResult(w, nil, err)
+}
+
+func (g *gateway) updateFleetDevice(w http.ResponseWriter, r *http.Request) {
+	var input platform.FleetDeviceUpdate
+	if decodeTenantRequest(w, r, &input) {
+		_, err := g.fleet.UpdateFleetDevice(r.Context(), &corev1.UpdateFleetDeviceRequest{
+			TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device"), SiteId: input.SiteID,
+			Lifecycle: input.Lifecycle, Secret: input.Secret, Revoke: input.Revoke,
+		})
+		tenantResult(w, nil, err)
+	}
+}
+
+func (g *gateway) readShadow(w http.ResponseWriter, r *http.Request) {
+	item, err := g.fleet.GetFleetShadow(r.Context(), fleetDeviceRequest(r))
+	if err != nil {
+		tenantRPCError(w, err)
+		return
+	}
+	reply(w, shadowView(item))
+}
+
+func (g *gateway) writeShadow(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Version  *int64              `json:"version"`
+		Settings fleetShadowSettings `json:"settings"`
+	}
+	if !decodeTenantRequest(w, r, &input) {
+		return
+	}
+	_, err := g.fleet.SetDesiredFleetShadow(r.Context(), &corev1.SetDesiredFleetShadowRequest{
+		TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device"), Version: input.Version,
+		Settings: &corev1.FleetShadowSettings{ReportIntervalSeconds: input.Settings.ReportIntervalSeconds},
+	})
+	tenantResult(w, nil, err)
+}
+
+func (g *gateway) fleetHistory(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	from, err := time.Parse(time.RFC3339Nano, q.Get("from"))
+	to, endErr := time.Parse(time.RFC3339Nano, q.Get("to"))
+	format := q.Get("format")
+	clock := q.Get("clock")
+	if err != nil || endErr != nil || (format != "" && format != "csv") || (clock != "" && clock != "received") {
+		invalidTenantRequest(w)
+		return
+	}
+	response, err := g.fleet.GetFleetHistory(r.Context(), &corev1.GetFleetHistoryRequest{
+		TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device"), Metric: q.Get("metric"),
+		From: timestamppb.New(from), To: timestamppb.New(to), Received: clock == "received",
+	})
+	if err != nil {
+		tenantRPCError(w, err)
+		return
+	}
+	metric := fleetMetric(response.GetMetric())
+	points := mapItems(response.GetPoints(), fleetPoint)
+	if format == "csv" {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="fleet-history.csv"`)
+		writer := csv.NewWriter(w)
+		_ = writer.Write([]string{"timestamp_utc", "metric", "unit", "average", "samples"})
+		for _, p := range points {
+			_ = writer.Write([]string{p.At.Format(time.RFC3339Nano), metric.Key, metric.Unit, strconv.FormatFloat(p.Value, 'f', -1, 64), strconv.Itoa(p.Count)})
+		}
+		writer.Flush()
+		return
+	}
+	reply(w, map[string]any{"metric": metric, "points": points})
+}
+
+func (g *gateway) energySites(w http.ResponseWriter, r *http.Request) {
+	response, err := g.fleet.ListEnergySites(r.Context(), fleetTenant(r))
+	tenantResult(w, mapItems(response.GetSites(), energySite), err)
+}
+
+func (g *gateway) fleetRules(w http.ResponseWriter, r *http.Request) {
+	response, err := g.fleet.ListFleetRules(r.Context(), fleetTenant(r))
+	tenantResult(w, mapItems(response.GetRules(), fleetRule), err)
+}
+
+func (g *gateway) addFleetRule(w http.ResponseWriter, r *http.Request) {
+	var rule platform.FleetRule
+	if decodeTenantRequest(w, r, &rule) {
+		if rule.ModelVersion < 0 || rule.ModelVersion > math.MaxInt32 {
+			invalidTenantRequest(w)
+			return
+		}
+		_, err := g.fleet.CreateFleetRule(r.Context(), &corev1.CreateFleetRuleRequest{
+			TenantId: r.PathValue("tenant"),
+			Rule: &corev1.FleetRule{
+				ProductId: rule.ProductID, ModelVersion: int32(rule.ModelVersion), Metric: rule.Metric, Threshold: rule.Threshold,
+				Direction: rule.Direction, DurationSeconds: int64(rule.DurationSec),
+			},
+		})
+		tenantResult(w, nil, err)
+	}
+}
+
+func (g *gateway) fleetAlarms(w http.ResponseWriter, r *http.Request) {
+	before := int64(0)
+	if raw := r.URL.Query().Get("before"); raw != "" {
+		value, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || value < 1 {
+			invalidTenantRequest(w)
+			return
+		}
+		before = value
+	}
+	response, err := g.fleet.ListFleetAlarms(r.Context(), &corev1.ListFleetAlarmsRequest{TenantId: r.PathValue("tenant"), BeforeId: before})
+	tenantResult(w, map[string]any{"items": mapItems(response.GetAlarms(), fleetAlarm), "next": response.GetNextId()}, err)
+}
+
+func (g *gateway) confirmFleetAlarm(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("alarm"), 10, 64)
+	if err != nil || id <= 0 {
+		invalidTenantRequest(w)
+		return
+	}
+	var input struct {
+		Note string `json:"note"`
+	}
+	if decodeTenantRequest(w, r, &input) {
+		_, err := g.fleet.ConfirmFleetAlarm(r.Context(), &corev1.ConfirmFleetAlarmRequest{
+			TenantId: r.PathValue("tenant"), Id: id, Actor: current(r).name, Note: input.Note,
+		})
+		tenantResult(w, nil, err)
+	}
+}
+
+func (g *gateway) analyzeFleetAlarm(w http.ResponseWriter, r *http.Request) {
+	if !g.extendAgentDeadline(w) {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("alarm"), 10, 64)
+	if err != nil || id <= 0 {
+		invalidTenantRequest(w)
+		return
+	}
+	if len(g.AlertToken) < 32 || g.agent == "" {
+		http.Error(w, "尚未配置运维 Agent 的控制台凭据", http.StatusServiceUnavailable)
+		return
+	}
+	var input struct {
+		Question string `json:"question"`
+	}
+	if !decodeTenantRequest(w, r, &input) {
+		return
+	}
+	if len(input.Question) > 1200 {
+		invalidTenantRequest(w)
+		return
+	}
+	tenant := r.PathValue("tenant")
+	record, err := g.fleet.GetFleetAlarm(r.Context(), &corev1.FleetAlarmRequest{TenantId: tenant, Id: id})
+	if err != nil {
+		tenantRPCError(w, err)
+		return
+	}
+	alarm := fleetAlarm(record)
+	// Send numeric evidence for this alarm, never full device payloads or operator notes.
+	alarm.Note, alarm.ConfirmedBy = "", ""
+	var points []platform.FleetPoint
+	if alarm.Rule.Metric != "offline" {
+		response, err := g.fleet.GetFleetHistory(r.Context(), &corev1.GetFleetHistoryRequest{
+			TenantId: tenant, DeviceId: alarm.DeviceID, Metric: alarm.Rule.Metric, Received: true,
+			From: timestamppb.New(alarm.Opened.Add(-15 * time.Minute)), To: timestamppb.New(alarm.Opened.Add(15 * time.Minute)),
+		})
+		if err != nil {
+			tenantRPCError(w, err)
+			return
+		}
+		points = mapItems(response.GetPoints(), fleetPoint)
+	}
+	body, _ := json.Marshal(map[string]any{"question": strings.TrimSpace(input.Question), "alarm": alarm, "measurements": points})
+	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, g.agent+"/api/v1/fleet/analyses", bytes.NewReader(body))
+	if err != nil {
+		tenantRPCError(w, err)
+		return
+	}
+	request.Header.Set("Authorization", "Bearer "+g.AlertToken)
+	request.Header.Set("Content-Type", "application/json")
+	g.forwardAgent(w, request)
+}

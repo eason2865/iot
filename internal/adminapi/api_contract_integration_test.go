@@ -28,10 +28,10 @@ func contractIntegrationServer(t *testing.T) (http.Handler, *sql.DB, string) {
 
 func contractServerWithGateway(t *testing.T, server *rest.Server) (http.Handler, *sql.DB, string) {
 	t.Helper()
-	return contractServerWithEnergyGateway(t, func(grpc.ClientConnInterface) *rest.Server { return server })
+	return contractServerWithFleetGateway(t, func(grpc.ClientConnInterface) *rest.Server { return server })
 }
 
-func contractServerWithEnergyGateway(t *testing.T, newGateway func(grpc.ClientConnInterface) *rest.Server) (http.Handler, *sql.DB, string) {
+func contractServerWithFleetGateway(t *testing.T, newGateway func(grpc.ClientConnInterface) *rest.Server) (http.Handler, *sql.DB, string) {
 	t.Helper()
 	dsn := os.Getenv("IOT_POSTGRES_TEST_DSN")
 	if dsn == "" {
@@ -65,7 +65,7 @@ func contractServerWithEnergyGateway(t *testing.T, newGateway func(grpc.ClientCo
 	rpc := grpc.NewServer()
 	corev1.RegisterCoreServiceServer(rpc, core.NewService(store, nil))
 	corev1.RegisterDeviceAccessServiceServer(rpc, core.NewDeviceAccessService(store))
-	corev1.RegisterEnergyServiceServer(rpc, core.NewEnergyService(store))
+	corev1.RegisterFleetServiceServer(rpc, core.NewFleetService(store))
 	go func() { _ = rpc.Serve(listener) }()
 	t.Cleanup(rpc.Stop)
 	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))

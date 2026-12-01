@@ -1,9 +1,3 @@
-ALTER TABLE devices ADD COLUMN IF NOT EXISTS site_id text NOT NULL DEFAULT '';
-ALTER TABLE devices ADD COLUMN IF NOT EXISTS lifecycle text NOT NULL DEFAULT 'active'
-  CHECK (lifecycle IN ('active','disabled','retired'));
-
-CREATE INDEX IF NOT EXISTS idx_devices_site ON devices(tenant_id,site_id,device_id);
-
 CREATE TABLE IF NOT EXISTS device_shadows (
   tenant_id text NOT NULL,
   device_id text NOT NULL,
@@ -15,20 +9,21 @@ CREATE TABLE IF NOT EXISTS device_shadows (
   FOREIGN KEY (tenant_id,device_id) REFERENCES devices ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS energy_rules (
+CREATE TABLE IF NOT EXISTS fleet_rules (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   tenant_id text NOT NULL REFERENCES tenants ON DELETE CASCADE,
   product_id text NOT NULL,
+  model_version integer NOT NULL CHECK (model_version > 0),
   metric text NOT NULL,
   threshold numeric NOT NULL,
   direction text NOT NULL CHECK (direction IN ('above','below')),
   duration_seconds int NOT NULL CHECK (duration_seconds BETWEEN 1 AND 86400),
   created_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (tenant_id,product_id,metric)
+  UNIQUE (tenant_id,product_id,model_version,metric)
 );
 
-CREATE TABLE IF NOT EXISTS energy_alarm_state (
-  rule_id bigint NOT NULL REFERENCES energy_rules ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS fleet_alarm_state (
+  rule_id bigint NOT NULL REFERENCES fleet_rules ON DELETE CASCADE,
   tenant_id text NOT NULL,
   device_id text NOT NULL,
   since timestamptz,
@@ -37,11 +32,11 @@ CREATE TABLE IF NOT EXISTS energy_alarm_state (
   FOREIGN KEY (tenant_id,device_id) REFERENCES devices ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS energy_alarms (
+CREATE TABLE IF NOT EXISTS fleet_alarms (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   tenant_id text NOT NULL,
   device_id text NOT NULL,
-  rule_id bigint NOT NULL REFERENCES energy_rules ON DELETE CASCADE,
+  rule_id bigint NOT NULL REFERENCES fleet_rules ON DELETE CASCADE,
   opened_at timestamptz NOT NULL,
   observed_value numeric,
   confirmed_at timestamptz,
@@ -50,13 +45,13 @@ CREATE TABLE IF NOT EXISTS energy_alarms (
   recovered_at timestamptz,
   FOREIGN KEY (tenant_id,device_id) REFERENCES devices ON DELETE CASCADE
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_energy_alarms_open ON energy_alarms(rule_id,device_id) WHERE recovered_at IS NULL;
-CREATE INDEX IF NOT EXISTS idx_energy_alarms_tenant ON energy_alarms(tenant_id,id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_alarms_open ON fleet_alarms(rule_id,device_id) WHERE recovered_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_fleet_alarms_tenant ON fleet_alarms(tenant_id,id DESC);
 
-CREATE TABLE IF NOT EXISTS energy_webhook_outbox (
+CREATE TABLE IF NOT EXISTS fleet_webhook_outbox (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   tenant_id text NOT NULL,
-  alarm_id bigint NOT NULL REFERENCES energy_alarms ON DELETE CASCADE,
+  alarm_id bigint NOT NULL REFERENCES fleet_alarms ON DELETE CASCADE,
   event text NOT NULL,
   body jsonb NOT NULL,
   attempts int NOT NULL DEFAULT 0,
@@ -65,7 +60,7 @@ CREATE TABLE IF NOT EXISTS energy_webhook_outbox (
   sent_at timestamptz,
   UNIQUE (alarm_id,event)
 );
-CREATE INDEX IF NOT EXISTS idx_energy_webhook_pending ON energy_webhook_outbox(tenant_id,available_at,id) WHERE sent_at IS NULL AND attempts < 8;
+CREATE INDEX IF NOT EXISTS idx_fleet_webhook_pending ON fleet_webhook_outbox(tenant_id,available_at,id) WHERE sent_at IS NULL AND attempts < 8;
 
 -- Keep each measurement independently when devices send partial telemetry.
 CREATE TABLE IF NOT EXISTS device_metric_latest (

@@ -1,0 +1,38 @@
+package productmodel
+
+import "slices"
+
+const StorageProduct = "energy-storage"
+const VPPProduct = "virtual-power-plant"
+
+var catalog = []Model{
+	{StorageProduct, "储能系统", 1, []Metric{
+		{"soc", "荷电状态", "%", 0, 100}, {"soh", "健康状态", "%", 0, 100},
+		{"activePowerKw", "有功功率", "kW", -1e7, 1e7},
+		{"batteryTemperatureC", "电池温度", "°C", -60, 180},
+		{"availableEnergyKwh", "可用能量", "kWh", 0, 1e8},
+	}},
+	{VPPProduct, "虚拟电厂聚合资源", 1, []Metric{
+		{"activePowerKw", "有功功率", "kW", -1e7, 1e7},
+		{"availableUpKw", "可上调容量", "kW", 0, 1e7},
+		{"availableDownKw", "可下调容量", "kW", 0, 1e7},
+		{"baselinePowerKw", "基线功率", "kW", -1e7, 1e7},
+	}},
+}
+
+func Templates() []Model {
+	result := slices.Clone(catalog)
+	for i := range result {
+		result[i].Metrics = slices.Clone(result[i].Metrics)
+	}
+	return result
+}
+
+func Template(id string) (Model, bool) {
+	for _, model := range catalog {
+		if model.ID == id {
+			return model, true
+		}
+	}
+	return Model{}, false
+}

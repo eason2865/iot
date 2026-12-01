@@ -2,27 +2,9 @@ package platform
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 
-	"iot/internal/energy"
+	"iot/internal/productmodel"
 )
-
-// The inbox insert, latest measurements and alarm evaluation share one transaction.
-// Sorting the source rows gives concurrent batches the same metric lock order.
-func updateLatestMeasurements(ctx context.Context, tx *sql.Tx, rec TelemetryRecord, values map[string]float64) error {
-	data, err := json.Marshal(values)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO device_metric_latest (tenant_id,device_id,metric,value,received_at,msg_id)
-		SELECT $1,$2,key,value::double precision,$3,$4 FROM jsonb_each_text($5::jsonb) ORDER BY key
-		ON CONFLICT (tenant_id,device_id,metric) DO UPDATE SET
-			value=EXCLUDED.value,received_at=EXCLUDED.received_at,msg_id=EXCLUDED.msg_id
-		WHERE (device_metric_latest.received_at,device_metric_latest.msg_id)<(EXCLUDED.received_at,EXCLUDED.msg_id)`,
-		rec.TenantID, rec.DeviceID, rec.ReceivedAt, rec.MsgID, data)
-	return err
-}
 
 type SiteMetric struct {
 	Value        *float64 `json:"value"`
@@ -54,7 +36,7 @@ func (s *PostgresStore) EnergySites(ctx context.Context, tenant string) ([]Energ
 			count(m.value) FILTER (WHERE m.received_at<now()-interval '15 minutes')
 		FROM sites s JOIN active d USING(site_id,product_id)
 		LEFT JOIN device_metric_latest m ON m.tenant_id=$1 AND m.device_id=d.device_id AND m.metric=ANY($4)
-		GROUP BY s.site_id,s.product_id,s.devices,m.metric ORDER BY s.site_id,s.product_id`, tenant, energy.StorageProduct, energy.VPPProduct, totals)
+		GROUP BY s.site_id,s.product_id,s.devices,m.metric ORDER BY s.site_id,s.product_id`, tenant, productmodel.StorageProduct, productmodel.VPPProduct, totals)
 	if err != nil {
 		return nil, err
 	}
@@ -69,8 +51,9 @@ func (s *PostgresStore) EnergySites(ctx context.Context, tenant string) ([]Energ
 		}
 		if len(sites) == 0 || sites[len(sites)-1].SiteID != siteID || sites[len(sites)-1].ProductID != product {
 			metrics := map[string]SiteMetric{}
+			model, _ := productmodel.Template(product)
 			for _, key := range totals {
-				if _, ok := energy.FindMetric(product, key); ok {
+				if _, ok := model.FindMetric(key); ok {
 					metrics[key] = SiteMetric{}
 				}
 			}

@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"iot/internal/energy"
+	"iot/internal/productmodel"
 )
 
-func TestEnergyHistoryClocksBoundariesAndReplay(t *testing.T) {
+func TestFleetHistoryClocksBoundariesAndReplay(t *testing.T) {
 	store := isolatedPostgresStore(t)
 	ctx := t.Context()
-	if err := store.ImportEnergyDevices(ctx, "t", []EnergyRegistration{{"battery", energy.StorageProduct, "site", "local-example-secret"}}); err != nil {
+	if err := store.ImportFleetDevices(ctx, "t", []FleetRegistration{{"battery", productmodel.StorageProduct, "site", "local-example-secret"}}); err != nil {
 		t.Fatal(err)
 	}
 	base := time.Now().UTC().Truncate(time.Second)
@@ -44,7 +44,7 @@ func TestEnergyHistoryClocksBoundariesAndReplay(t *testing.T) {
 		{true, time.Hour, 600*time.Microsecond + time.Nanosecond, 900*time.Microsecond + time.Nanosecond, 1},
 	} {
 		start := base.Add(tc.offset + tc.start)
-		got, _, err := store.EnergyHistory(ctx, "t", "battery", "soc", start, base.Add(tc.offset+tc.end), tc.received)
+		got, _, err := store.FleetHistory(ctx, "t", "battery", "soc", start, base.Add(tc.offset+tc.end), tc.received)
 		if err != nil || len(got) != 1 || got[0].Value != 40 || got[0].Count != tc.want || !got[0].At.Equal(start) {
 			t.Fatalf("clock %+v: %+v %v", tc, got, err)
 		}

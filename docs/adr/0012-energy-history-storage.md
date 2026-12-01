@@ -20,7 +20,7 @@ These are local sequential averages. They do not measure concurrent ingest, prod
 To repeat against a disposable PostgreSQL database, set `IOT_POSTGRES_TEST_DSN` and run:
 
 ```sh
-go test ./internal/platform -run '^$' -bench '^BenchmarkEnergyHistory30Days$' -benchtime=5x -v
+go test ./internal/platform -run '^$' -bench '^BenchmarkFleetHistory30Days$' -benchtime=5x -v
 ```
 
 The fixture uses an isolated schema, includes indexes in the size measurement and removes the schema on completion.

@@ -6,17 +6,17 @@ import (
 	"time"
 )
 
-// BenchmarkEnergyHistory30Days seeds an isolated schema once, outside the
+// BenchmarkFleetHistory30Days seeds an isolated schema once, outside the
 // measurement. Both sub-benchmarks exercise the same path as the chart and CSV.
-func BenchmarkEnergyHistory30Days(b *testing.B) {
+func BenchmarkFleetHistory30Days(b *testing.B) {
 	store := isolatedPostgresStore(b)
 	ctx := b.Context()
 	const devices = 50
 	const perDevice = 30 * 24 * 60
 	from := time.Now().Add(-31 * 24 * time.Hour).UTC().Truncate(time.Second)
 	to := from.Add(30 * 24 * time.Hour)
-	_, err := store.db.ExecContext(ctx, `INSERT INTO devices (tenant_id,device_id,product_id,secret_hash)
-		SELECT 't', 'battery-' || n, 'energy-storage', '' FROM generate_series(1,$1::int) n`, devices)
+	_, err := store.db.ExecContext(ctx, `INSERT INTO devices (tenant_id,device_id,product_id,secret_hash,model_version)
+		SELECT 't', 'battery-' || n, 'energy-storage', '', 1 FROM generate_series(1,$1::int) n`, devices)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func BenchmarkEnergyHistory30Days(b *testing.B) {
 	for _, clock := range []string{"event", "received"} {
 		b.Run(clock, func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
-				points, _, err := store.EnergyHistory(ctx, "t", fmt.Sprintf("battery-%d", i%devices+1), "soc", from, to, clock == "received")
+				points, _, err := store.FleetHistory(ctx, "t", fmt.Sprintf("battery-%d", i%devices+1), "soc", from, to, clock == "received")
 				if err != nil {
 					b.Fatal(err)
 				}

@@ -1,5 +1,5 @@
 images:
-  app: iot-app:3.23
+  app: iot-app:3.27
 
 replicas:
   managementAPI: 2

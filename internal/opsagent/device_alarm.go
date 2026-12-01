@@ -7,14 +7,14 @@ import (
 	"iot/internal/contracts"
 )
 
-func (s *Server) analyzeEnergy(w http.ResponseWriter, r *http.Request) {
+func (s *Server) analyzeDeviceAlarm(w http.ResponseWriter, r *http.Request) {
 	var evidence struct {
 		Question     string            `json:"question"`
 		Alarm        json.RawMessage   `json:"alarm"`
 		Measurements []json.RawMessage `json:"measurements"`
 	}
 	if err := contracts.DecodeRequestJSON(http.MaxBytesReader(w, r.Body, 64<<10), &evidence); err != nil || len(evidence.Alarm) == 0 || len(evidence.Question) > 1200 || len(evidence.Measurements) > 240 {
-		http.Error(w, "能源告警证据无效", http.StatusBadRequest)
+		http.Error(w, "设备告警证据无效", http.StatusBadRequest)
 		return
 	}
 	select {

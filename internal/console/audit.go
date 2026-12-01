@@ -35,15 +35,15 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 		if action == "alert.question" {
 			target = r.PathValue("id")
 		}
-		if action == "energy.alarm.confirm" || action == "energy.alarm.analysis" {
+		if action == "fleet.alarm.confirm" || action == "fleet.alarm.analysis" {
 			target = r.PathValue("alarm")
 		}
 		if action == "account.update" {
 			target = r.PathValue("user")
 		}
-		if action == "device.register" || action == "account.create" {
+		if action == "device.register" || action == "account.create" || action == "fleet.model.publish" {
 			limit := int64(1 << 20)
-			if action == "account.create" {
+			if action != "device.register" {
 				limit = 64 << 10
 			}
 			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
@@ -53,13 +53,17 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 			}
 			r.Body = io.NopCloser(bytes.NewReader(raw))
 			var ids struct {
-				DeviceID string `json:"deviceId"`
-				Username string `json:"username"`
+				DeviceID  string `json:"deviceId"`
+				ProductID string `json:"id"`
+				Username  string `json:"username"`
 			}
 			if json.Unmarshal(raw, &ids) == nil {
-				if action == "device.register" {
+				switch action {
+				case "device.register":
 					target = ids.DeviceID
-				} else {
+				case "fleet.model.publish":
+					target = ids.ProductID
+				case "account.create":
 					target = ids.Username
 				}
 			}

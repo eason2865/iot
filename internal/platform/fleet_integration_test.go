@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"iot/internal/contracts"
-	"iot/internal/energy"
+	"iot/internal/productmodel"
 )
 
-func TestEnergyWorkspaceLifecycle(t *testing.T) {
+func TestFleetWorkspaceLifecycle(t *testing.T) {
 	store := isolatedPostgresStore(t)
 	ctx := t.Context()
 	must := func(err error) {
@@ -27,18 +27,18 @@ func TestEnergyWorkspaceLifecycle(t *testing.T) {
 		}
 	}
 	const secret = "example-local-device-secret"
-	devices := []EnergyRegistration{
-		{"battery", energy.StorageProduct, "station-1", secret},
-		{"aggregator", energy.VPPProduct, "station-1", secret},
+	devices := []FleetRegistration{
+		{"battery", productmodel.StorageProduct, "station-1", secret},
+		{"aggregator", productmodel.VPPProduct, "station-1", secret},
 	}
-	must(store.ImportEnergyDevices(ctx, "t", devices))
+	must(store.ImportFleetDevices(ctx, "t", devices))
 	for _, device := range devices {
 		status, err := store.GetDeviceStatusContext(ctx, "t", device.DeviceID)
 		if err != nil || status.Online || !status.LastSeenAt.IsZero() {
 			t.Fatalf("initial imported status: %+v %v", status, err)
 		}
 	}
-	err := store.ImportEnergyDevices(ctx, "t", []EnergyRegistration{{"partial", energy.StorageProduct, "station-2", secret}, devices[0]})
+	err := store.ImportFleetDevices(ctx, "t", []FleetRegistration{{"partial", productmodel.StorageProduct, "station-2", secret}, devices[0]})
 	if !errors.Is(err, ErrAlreadyExists) {
 		t.Fatalf("expected duplicate, got %v", err)
 	}
@@ -48,11 +48,11 @@ func TestEnergyWorkspaceLifecycle(t *testing.T) {
 	if _, err := store.GetDeviceStatusContext(ctx, "t", "partial"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("rolled back registration left status: %v", err)
 	}
-	must(store.SaveEnergyRule(ctx, "t", EnergyRule{ProductID: energy.StorageProduct, Metric: "batteryTemperatureC", Threshold: 55, Direction: "above", DurationSec: 3}))
-	must(store.SaveEnergyRule(ctx, "t", EnergyRule{ProductID: energy.VPPProduct, Metric: "offline", DurationSec: 1}))
+	must(store.SaveFleetRule(ctx, "t", FleetRule{ProductID: productmodel.StorageProduct, Metric: "batteryTemperatureC", Threshold: 55, Direction: "above", DurationSec: 3}))
+	must(store.SaveFleetRule(ctx, "t", FleetRule{ProductID: productmodel.VPPProduct, Metric: "offline", DurationSec: 1}))
 	// Use controlled receive timestamps to exercise the timer without sleeping.
 	now := time.Now().UTC()
-	if _, err := store.db.ExecContext(ctx, `UPDATE energy_rules SET created_at=now()-interval '30 seconds'`); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE fleet_rules SET created_at=now()-interval '30 seconds'`); err != nil {
 		t.Fatal(err)
 	}
 	record := func(id, device, payload string, when time.Time) error {
@@ -69,19 +69,19 @@ func TestEnergyWorkspaceLifecycle(t *testing.T) {
 	if _, err := store.db.ExecContext(ctx, `UPDATE devices SET updated_at=now()-interval '30 seconds' WHERE device_id='aggregator'`); err != nil {
 		t.Fatal(err)
 	}
-	must(store.EvaluateEnergyOffline(ctx))
+	must(store.EvaluateFleetOffline(ctx))
 	must(record("online", "aggregator", `{"availableUpKw":18,"availableDownKw":9,"activePowerKw":30}`, time.Now().UTC()))
-	alarms, err := store.EnergyAlarms(ctx, "t", 0, 0)
+	alarms, err := store.FleetAlarms(ctx, "t", 0, 0)
 	must(err)
 	if len(alarms) != 2 || alarms[0].Rule.Metric != "offline" || alarms[0].Recovered == nil || alarms[1].Recovered == nil ||
 		alarms[1].Value == nil || *alarms[1].Value != 60 {
 		t.Fatalf("unexpected alarm transitions: %+v", alarms)
 	}
-	must(store.ConfirmEnergyAlarm(ctx, "t", alarms[1].ID, "operator", "Checked the temperature trend"))
-	if err := store.ConfirmEnergyAlarm(ctx, "other", alarms[1].ID, "operator", ""); !errors.Is(err, ErrConfigConflict) {
+	must(store.ConfirmFleetAlarm(ctx, "t", alarms[1].ID, "operator", "Checked the temperature trend"))
+	if err := store.ConfirmFleetAlarm(ctx, "other", alarms[1].ID, "operator", ""); !errors.Is(err, ErrConfigConflict) {
 		t.Fatalf("cross-tenant confirmation: %v", err)
 	}
-	history, _, err := store.EnergyHistory(ctx, "t", "battery", "batteryTemperatureC", now.Add(-time.Minute), now, true)
+	history, _, err := store.FleetHistory(ctx, "t", "battery", "batteryTemperatureC", now.Add(-time.Minute), now, true)
 	must(err)
 	if len(history) != 1 || history[0].Count != 4 || history[0].Value != 55.5 {
 		t.Fatalf("unexpected chart data: %+v", history)
@@ -94,20 +94,20 @@ func TestEnergyWorkspaceLifecycle(t *testing.T) {
 	}
 
 	settings := ShadowSettings{ReportIntervalSeconds: 15}
-	must(store.SaveEnergyShadow(ctx, "t", "battery", 0, settings, false))
-	shadow, err := store.EnergyShadow(ctx, "t", "battery")
+	must(store.SaveFleetShadow(ctx, "t", "battery", 0, settings, false))
+	shadow, err := store.FleetShadow(ctx, "t", "battery")
 	must(err)
 	if shadow.Version != 1 || shadow.InSync {
 		t.Fatalf("expected pending state: %+v", shadow)
 	}
-	must(store.SaveEnergyShadow(ctx, "t", "battery", shadow.Version, settings, true))
-	must(store.SaveEnergyShadow(ctx, "t", "battery", shadow.Version, settings, true))
-	shadow, err = store.EnergyShadow(ctx, "t", "battery")
+	must(store.SaveFleetShadow(ctx, "t", "battery", shadow.Version, settings, true))
+	must(store.SaveFleetShadow(ctx, "t", "battery", shadow.Version, settings, true))
+	shadow, err = store.FleetShadow(ctx, "t", "battery")
 	must(err)
 	if !shadow.InSync {
 		t.Fatalf("reported revision did not sync: %+v", shadow)
 	}
-	if err := store.SaveEnergyShadow(ctx, "t", "battery", 0, settings, false); !errors.Is(err, ErrConfigConflict) {
+	if err := store.SaveFleetShadow(ctx, "t", "battery", 0, settings, false); !errors.Is(err, ErrConfigConflict) {
 		t.Fatalf("stale write not rejected: %v", err)
 	}
 
@@ -125,16 +125,16 @@ func TestEnergyWorkspaceLifecycle(t *testing.T) {
 		}
 	}))
 	defer sink.Close()
-	hook, err := NewEnergyWebhook("t", sink.URL, signingKey)
+	hook, err := NewFleetWebhook("t", sink.URL, signingKey)
 	must(err)
 	hook.client.Transport = sink.Client().Transport
-	if err := store.deliverEnergyWebhook(ctx, hook); err == nil {
+	if err := store.deliverFleetWebhook(ctx, hook); err == nil {
 		t.Fatal("webhook error was not reported")
 	}
-	_, err = store.db.ExecContext(ctx, `UPDATE energy_webhook_outbox SET available_at=now() WHERE attempts=1`)
+	_, err = store.db.ExecContext(ctx, `UPDATE fleet_webhook_outbox SET available_at=now() WHERE attempts=1`)
 	must(err)
 	for range 4 {
-		must(store.deliverEnergyWebhook(ctx, hook))
+		must(store.deliverFleetWebhook(ctx, hook))
 	}
 	if requests.Load() != 5 {
 		t.Fatalf("expected four events and a retry, got %d requests", requests.Load())
@@ -142,7 +142,7 @@ func TestEnergyWorkspaceLifecycle(t *testing.T) {
 
 	cmd, err := store.CreateCommandWithKey(t.Context(), "t", "battery", "", nil)
 	must(err)
-	must(store.UpdateEnergyDevice(ctx, "t", "battery", EnergyDeviceUpdate{Revoke: true}))
+	must(store.UpdateFleetDevice(ctx, "t", "battery", FleetDeviceUpdate{Revoke: true}))
 	cmd, err = store.GetCommandContext(ctx, cmd.ID)
 	must(err)
 	if cmd.Status != contracts.CommandStatusFailed || store.AuthenticateDevice("t", "battery", secret) {
@@ -154,7 +154,7 @@ func TestEnergySitesPartialMeasurementsAndFreshness(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
 	const secret = "example-local-device-secret"
-	if err := s.ImportEnergyDevices(ctx, "t", []EnergyRegistration{
+	if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{
 		{"a", "energy-storage", "site", secret}, {"b", "energy-storage", "site", secret}, {"c", "energy-storage", "site", secret},
 	}); err != nil {
 		t.Fatal(err)

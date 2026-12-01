@@ -4,16 +4,29 @@ CREATE TABLE IF NOT EXISTS tenants (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS product_models (
+  tenant_id text NOT NULL REFERENCES tenants ON DELETE CASCADE,
+  product_id text NOT NULL,
+  version integer NOT NULL CHECK (version > 0),
+  definition jsonb NOT NULL,
+  PRIMARY KEY (tenant_id,product_id,version)
+);
+
 CREATE TABLE IF NOT EXISTS devices (
   tenant_id TEXT NOT NULL,
   device_id TEXT NOT NULL,
   product_id TEXT NOT NULL,
+  model_version integer NOT NULL DEFAULT 0 CHECK (model_version >= 0),
+  site_id text NOT NULL DEFAULT '',
+  lifecycle text NOT NULL DEFAULT 'active' CHECK (lifecycle IN ('active','disabled','retired')),
   secret_hash TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (tenant_id, device_id),
   CONSTRAINT fk_devices_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
 );
+
+CREATE INDEX IF NOT EXISTS idx_devices_site ON devices(tenant_id,site_id,device_id);
 
 -- MQTT devices need no fieldbus configuration. Only an explicitly bound device
 -- can be polled by the Modbus adapter.

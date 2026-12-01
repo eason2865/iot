@@ -2,16 +2,17 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { Activity, BellRing, Cpu, Download, Layers3 } from "@lucide/vue";
 import DeviceAccess from "../devices/DeviceAccess.vue";
-import EnergyHistory from "./EnergyHistory.vue";
+import MeasurementHistory from "./MeasurementHistory.vue";
 import type { AccessProfile } from "../devices/accessProfile";
-import type { Alarm, Device, EnergyPoint, Metric, Model, Rule, Shadow, Site } from "./types";
+import type { Alarm, Device, FleetPoint, Metric, Model, Rule, Shadow, Site } from "./types";
+import ProductModels from "./ProductModels.vue";
 import EnergySites from "./EnergySites.vue";
 import type { Grant } from "../../workspace";
 import type { Request } from "../../access";
 
-const props = defineProps<{ tenant: string; grant: Grant; api: Request; refreshKey: number }>();
-const root = computed(() => "/tenants/" + encodeURIComponent(props.tenant) + "/energy");
-const tab = ref<"sites"|"devices"|"alarms">("sites");
+const props = defineProps<{ tenant: string; deviceId: string; grant: Grant; api: Request; refreshKey: number }>();
+const root = computed(() => "/tenants/" + encodeURIComponent(props.tenant) + "/fleet");
+const tab = ref<"sites"|"models"|"devices"|"alarms">("devices");
 const models = ref<Model[]>([]), sites = ref<Site[]>([]), devices = ref<Device[]>([]), alarms = ref<Alarm[]>([]), rules = ref<Rule[]>([]);
 const message = ref(""), failure = ref(""), busy = ref(false), analyzing = ref(false);
 const site = ref(""), product = ref(""), nextDevice = ref(""), nextAlarm = ref(0);
@@ -19,18 +20,20 @@ const access = ref<AccessProfile>();
 const selected = ref<Device>(), shadow = ref<Shadow>(), desiredSeconds = ref(60), siteEdit = ref(""), nextSecret = ref("");
 const csv = ref<File>(), csvInput = ref<HTMLInputElement>();
 const metric = ref(""), interval = ref(24), window = ref({ from: "", to: "" });
-const history = ref<{ points: EnergyPoint[]; metric: Metric }>();
+const history = ref<{ points: FleetPoint[]; metric: Metric }>();
 const openedAlarm = ref<Alarm>(), note = ref(""), question = ref(""), answer = ref("");
 let analysisRevision = 0;
-const rule = ref<Rule>({ productId:"energy-storage", metric:"batteryTemperatureC", threshold:55, direction:"above", durationSeconds:60 });
-const ruleModel = computed(() => models.value.find(model => model.id === rule.value.productId));
-const deviceModel = computed(() => models.value.find(model => model.id === selected.value?.productId));
+const rule = ref<Rule>({ productId: "", modelVersion: 0, metric: "offline", threshold: 0, direction: "above", durationSeconds: 60 });
+const modelKey = (model: Model) => model.id + "@" + model.version;
+const ruleModelKey = ref("");
+const ruleModel = computed(() => models.value.find(model => modelKey(model) === ruleModelKey.value));
+const deviceModel = computed(() => models.value.find(model => model.id === selected.value?.productId && model.version === selected.value.modelVersion));
 const alarmFocus = ref<number>();
 const confirm = (text: string) => globalThis.confirm(text);
 const labels: Record<string,string> = { active:"启用", disabled:"停用", retired:"退役" };
 const date = (value?: string) => value ? new Date(value).toLocaleString("zh-CN", {hour12:false}) : "—";
 const modelLabel = (id: string) => models.value.find(model => model.id === id)?.label ?? id;
-const metricLabel = (r: Rule) => r.metric === "offline" ? "设备离线" : models.value.find(model => model.id === r.productId)?.metrics.find(m => m.key === r.metric)?.label ?? r.metric;
+const metricLabel = (r: Rule) => r.metric === "offline" ? "设备离线" : models.value.find(model => model.id === r.productId && model.version === r.modelVersion)?.metrics.find(m => m.key === r.metric)?.label ?? r.metric;
 const accessPath = (id: string) => "/tenants/" + encodeURIComponent(props.tenant) + "/devices/" + encodeURIComponent(id) + "/access";
 const devicePath = (id: string, path = "") => "/devices/" + encodeURIComponent(id) + path;
 
@@ -59,13 +62,24 @@ async function loadAlarms(more = false) {
 }
 async function openTab(next: typeof tab.value) {
   tab.value=next;
+  if(next==="models") await loadModels();
   if(next==="sites") sites.value=await request<Site[]>("/sites");
   if(next==="devices") await loadDevices();
   if(next==="alarms") [rules.value]=await Promise.all([request<Rule[]>("/rules"),loadAlarms()]);
 }
+async function loadModels() {
+  models.value = await request<Model[]>("/models");
+  if (!ruleModel.value && models.value[0]) ruleModelKey.value = modelKey(models.value[0]);
+}
+async function publishModel(model: Model) {
+  await request("/models", "POST", model);
+  await loadModels();
+  message.value = "物模型已发布";
+}
 onMounted(() => run(async () => {
-  models.value=await request<Model[]>("/models");
-  await openTab("sites");
+  await loadModels();
+  await openTab("devices");
+  if (props.deviceId) await selectDevice(await request<Device>(devicePath(props.deviceId)));
 }));
 
 watch(()=>props.refreshKey,()=>run(async()=>{
@@ -121,7 +135,7 @@ async function updateDevice(change: Record<string,unknown>) {
   const id=selected.value.deviceId;
   await request(devicePath(id),"PATCH",change);
   await loadDevices();
-  selected.value=devices.value.find(d=>d.deviceId===id);
+  selected.value=await request<Device>(devicePath(id));
   nextSecret.value="";
   message.value="设备已更新";
 }
@@ -145,14 +159,12 @@ async function readHistory() {
   const end=alarmFocus.value===undefined?Date.now():alarmFocus.value+15*60_000;
   const start=alarmFocus.value===undefined?end-interval.value*3600_000:alarmFocus.value-15*60_000;
   window.value={from:new Date(start).toISOString(),to:new Date(end).toISOString()};
-  history.value=await request<{metric:Metric;points:EnergyPoint[]}>(historyPath(metric.value));
+  history.value=await request<{metric:Metric;points:FleetPoint[]}>(historyPath(metric.value));
 }
 async function openAlarmHistory(alarm: Alarm) {
   site.value=product.value="";
   await openTab("devices");
-  const device=devices.value.find(d=>d.deviceId===alarm.deviceId) ?? {
-    deviceId:alarm.deviceId,productId:alarm.rule.productId,siteId:"",lifecycle:"",revoked:false,
-  };
+  const device = await request<Device>(devicePath(alarm.deviceId));
   await selectDevice(device, alarm);
 }
 async function createRule() {
@@ -160,8 +172,10 @@ async function createRule() {
   rules.value=await request<Rule[]>("/rules");
   message.value="告警规则已启用";
 }
-watch(()=>rule.value.productId,()=> {
-  const field=ruleModel.value?.metrics[0];
+watch(ruleModel, (model) => {
+  rule.value.productId = model?.id ?? "";
+  rule.value.modelVersion = model?.version ?? 0;
+  const field=model?.metrics[0];
   rule.value.metric=field?.key ?? "offline";
   rule.value.threshold=field?.min ?? 0;
 });
@@ -196,20 +210,22 @@ async function analyze() {
 </script>
 
 <template>
-  <div class="tabs energy-tabs">
-    <button :aria-pressed="tab==='sites'" :disabled="busy" @click="run(()=>openTab('sites'))"><Layers3/>站点总览</button>
+  <div class="tabs fleet-tabs">
     <button :aria-pressed="tab==='devices'" :disabled="busy" @click="run(()=>openTab('devices'))"><Cpu/>设备与影子</button>
+    <button :aria-pressed="tab==='models'" :disabled="busy" @click="run(()=>openTab('models'))"><Layers3/>产品物模型</button>
     <button :aria-pressed="tab==='alarms'" :disabled="busy" @click="run(()=>openTab('alarms'))"><BellRing/>设备告警</button>
+    <button :aria-pressed="tab==='sites'" :disabled="busy" @click="run(()=>openTab('sites'))"><Activity/>能源站点</button>
   </div>
   <p v-if="failure" role="alert" class="error">{{ failure }}</p>
   <p v-if="message" role="status">{{ message }}</p>
 
+  <ProductModels v-if="tab==='models'" :models="models" :busy="busy" :editable="!!grant.registerDevices" @publish="model => run(() => publishModel(model))" />
   <EnergySites v-if="tab==='sites'" :models="models" :sites="sites" />
 
   <template v-if="tab==='devices'">
     <form class="filterbar lookup" @submit.prevent="run(()=>loadDevices())">
       <label>站点<input v-model="site" placeholder="完整站点 ID"></label>
-      <label>产品<select v-model="product"><option value="">全部</option><option v-for="m in models" :key="m.id" :value="m.id">{{ m.label }}</option></select></label>
+      <label>产品<select v-model="product"><option value="">全部</option><option v-for="m in models.filter((model, index) => models.findIndex(item => item.id === model.id) === index)" :key="m.id" :value="m.id">{{ m.label }}</option></select></label>
       <button :disabled="busy">筛选</button>
     </form>
     <form v-if="grant.registerDevices" class="filterbar lookup" @submit.prevent="run(importDevices)">
@@ -222,7 +238,7 @@ async function analyze() {
         <thead><tr><th>设备</th><th>产品</th><th>站点</th><th>状态</th><th>最近上报</th></tr></thead>
         <tbody><tr v-for="d in devices" :key="d.deviceId">
           <td><button class="record-button" :disabled="busy" @click="run(()=>selectDevice(d))">{{ d.deviceId }}</button></td>
-          <td>{{ modelLabel(d.productId) }}</td><td>{{ d.siteId || '—' }}</td><td>{{ labels[d.lifecycle] }}{{ d.revoked ? ' · 凭据已吊销' : '' }}</td><td>{{ date(d.lastSeenAt) }}</td>
+          <td>{{ modelLabel(d.productId) }}<span v-if="d.modelVersion"> · v{{ d.modelVersion }}</span></td><td>{{ d.siteId || '—' }}</td><td>{{ labels[d.lifecycle] }}{{ d.revoked ? ' · 凭据已吊销' : '' }}</td><td>{{ date(d.lastSeenAt) }}</td>
         </tr></tbody>
       </table>
       <p v-else class="empty">暂无匹配的设备</p>
@@ -231,6 +247,7 @@ async function analyze() {
 
     <section v-if="selected">
       <h2>{{ selected.deviceId }}</h2>
+      <p v-if="deviceModel" class="muted">{{ deviceModel.label }} · v{{ deviceModel.version }}</p>
       <template v-if="grant.registerDevices && selected.lifecycle && selected.lifecycle!=='retired'">
         <form class="filterbar lookup" @submit.prevent="run(()=>updateDevice({siteId:siteEdit.trim()}))">
           <label>所属站点<input v-model="siteEdit" maxlength="64"></label><button :disabled="busy">保存站点</button>
@@ -266,7 +283,7 @@ async function analyze() {
           <a v-if="history" class="button-link" :href="'/console/api'+root+historyPath(history.metric.key)+'&format=csv'"><Download/>导出 CSV</a>
         </form>
         <p v-if="history" class="muted">{{ history.metric.label }} · {{ history.metric.unit }}<span v-if="alarmFocus!==undefined"> · 告警前后 15 分钟</span></p>
-        <EnergyHistory v-if="history" :points="history.points" :from="window.from" :to="window.to" :unit="history.metric.unit"/>
+        <MeasurementHistory v-if="history" :points="history.points" :from="window.from" :to="window.to" :unit="history.metric.unit"/>
       </template>
     </section>
   </template>
@@ -275,7 +292,7 @@ async function analyze() {
     <section>
       <h2>业务规则</h2>
       <form v-if="grant.write" class="filterbar lookup" @submit.prevent="run(createRule)">
-        <label>产品<select v-model="rule.productId"><option v-for="m in models" :key="m.id" :value="m.id">{{ m.label }}</option></select></label>
+        <label>产品与版本<select v-model="ruleModelKey"><option v-for="m in models" :key="modelKey(m)" :value="modelKey(m)">{{ m.label }} · v{{ m.version }}</option></select></label>
         <label>条件<select v-model="rule.metric"><option v-for="m in ruleModel?.metrics" :key="m.key" :value="m.key">{{ m.label }}</option><option value="offline">设备离线</option></select></label>
         <label v-if="rule.metric!=='offline'">方向<select v-model="rule.direction"><option value="above">高于</option><option value="below">低于</option></select></label>
         <label v-if="rule.metric!=='offline'">阈值<input v-model.number="rule.threshold" type="number" required step="any"></label>
@@ -283,7 +300,7 @@ async function analyze() {
         <button :disabled="busy">添加规则</button>
       </form>
       <table v-if="rules.length"><thead><tr><th>产品</th><th>条件</th><th>持续</th></tr></thead><tbody>
-        <tr v-for="r in rules" :key="r.id"><td>{{ modelLabel(r.productId) }}</td><td>{{ metricLabel(r) }}<span v-if="r.metric!=='offline'"> {{ r.direction==='above'?'高于':'低于' }} {{ r.threshold }}</span></td><td>{{ r.durationSeconds }} 秒</td></tr>
+        <tr v-for="r in rules" :key="r.id"><td>{{ modelLabel(r.productId) }} · v{{ r.modelVersion }}</td><td>{{ metricLabel(r) }}<span v-if="r.metric!=='offline'"> {{ r.direction==='above'?'高于':'低于' }} {{ r.threshold }}</span></td><td>{{ r.durationSeconds }} 秒</td></tr>
       </tbody></table>
       <p v-else class="muted">尚未配置规则</p>
     </section>
@@ -312,14 +329,14 @@ async function analyze() {
         <label>向 AI 告警助手追问<input v-model="question" maxlength="300" placeholder="例如，接下来应核对什么？"></label>
         <button :disabled="analyzing">{{ analyzing?'分析中…':'分析此告警' }}</button>
       </form>
-      <pre v-if="answer" class="energy-answer" role="status">{{ answer }}</pre>
+      <pre v-if="answer" class="fleet-answer" role="status">{{ answer }}</pre>
     </section>
   </template>
 </template>
 
 <style scoped>
-.energy-tabs { margin-bottom: 16px; }
-.energy-tabs svg, h3 svg { vertical-align: middle; }
+.fleet-tabs { margin-bottom: 16px; }
+.fleet-tabs svg, h3 svg { vertical-align: middle; }
 h3 svg { width: 17px; }
-.energy-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fleet-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

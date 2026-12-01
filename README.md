@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 IoT Platform is an open-source, multi-tenant platform for connecting field devices and operating them from one console. It brings device registration, telemetry, command delivery, monitoring, and incident diagnosis together behind a REST API and a Vue console.
 
-Use it to collect readings from connected equipment, track device health, and send commands with recorded device results. Energy storage and virtual power plants are built-in examples with their own models and workspace. Meters and other equipment can use the same device registry and telemetry pipeline.
+Use it to collect readings from connected equipment, track device health, and send commands with recorded device results. Energy storage and virtual power plants are built-in examples with templates and a dedicated energy site view. Meters and other equipment can use the same device registry and telemetry pipeline.
 
 [Platform features](#platform-features) · [Console](#console) · [Architecture](#architecture) · [Quick start](#quick-start) · [Documentation](#documentation)
 
@@ -17,9 +17,10 @@ Use it to collect readings from connected equipment, track device health, and se
 | **Reliable telemetry processing** | A durable inbox and Kafka decouple ingestion from processing. The worker retries unfinished time-series writes, and failed messages can be inspected and selectively replayed from a dead-letter topic. Backfilled samples retain their event time and stay out of live state and alert evaluation. |
 | **Commands with recorded results** | Create commands over REST or in the console. Track dispatch, device acknowledgement, failure or timeout, and review the result and audit trail. REST retries can reuse an idempotency key. |
 | **Observable services and AI-assisted diagnosis** | Prometheus metrics, Grafana dashboards and alerts, and sampled OpenTelemetry traces provide evidence for troubleshooting. The optional read-only Ops Agent diagnoses commands and analyzes supported Grafana alerts. Operators can ask follow-up questions in the console, with optional supplemental DingTalk notifications. |
-| **Built-in energy workspace** | Storage and virtual power plant models add a device inventory, numeric measurement history and CSV export, site totals, MQTT reporting-interval shadows, and threshold and offline alarms with an optional signed webhook. |
+| **Versioned product models** | Tenants can publish numeric measurements, units, and valid ranges. Modeled devices share history, CSV exports, and threshold and offline alarms. Native MQTT devices also support a reporting-interval shadow. |
+| **Built-in energy examples** | Storage and virtual power plant templates include an energy site view that aggregates power, available energy, and dispatch capacity. |
 
-Custom products can report JSON telemetry and define Modbus register mappings. The current model-based charts and business rule configuration use the built-in energy models. [Device access profiles](docs/api-contract.md#device-access-profiles) · [Energy workspace](docs/console.md#能源工作台)
+For example, publish a water-meter model and configure its flow measurement. MQTT and Modbus meters can then use the same charts and rules. Alarm events can also be delivered through a signed webhook. [Product models and device profiles](docs/api-contract.md#product-models-and-fleet-operations)
 
 ## Console
 
@@ -58,7 +59,7 @@ For a local environment, follow the [local deployment guide](docs/local-developm
 | --- | --- |
 | [Local development](docs/local-development.md) | Docker Desktop and Helm setup, demo traffic, Grafana, and dead-letter replay |
 | [Production deployment](docs/production-deployment.md) | Service topology, TLS, external dependencies, database initialization, and Ops Agent setup |
-| [Console](docs/console.md) | Accounts and roles, screenshots, command diagnosis, and the energy workspace |
+| [Console](docs/console.md) | Accounts and roles, screenshots, command diagnosis, and the fleet workspace |
 | [Management API contract](docs/api-contract.md) | REST resources, telemetry, command results, and device access configuration |
 | [MQTT message schema](docs/mqtt-envelope.schema.json) · [gRPC contracts](proto/core/v1/) | Device envelope and service interfaces |
 | [Modbus edge collector](docs/modbus-edge.md) · [EMQX deployment](deploy/emqx/README.md) | Field collection, offline replay, and broker provisioning |

@@ -145,9 +145,13 @@ func (s *PostgresStore) CreateDeviceContext(ctx context.Context, d Device) (Devi
 
 // Every registration starts with an offline status in the same transaction.
 func insertDevice(ctx context.Context, tx *sql.Tx, d Device, site, hash string) (Device, error) {
-	err := tx.QueryRowContext(ctx, `INSERT INTO devices (tenant_id, device_id, product_id, site_id, secret_hash)
-		SELECT id,$2,$3,$4,$5 FROM tenants WHERE id=$1 RETURNING created_at`,
-		d.TenantID, d.DeviceID, d.ProductID, site, hash).Scan(&d.CreatedAt)
+	model, err := lookupProductModel(ctx, tx, d.TenantID, d.ProductID, -1)
+	if err != nil {
+		return Device{}, err
+	}
+	err = tx.QueryRowContext(ctx, `INSERT INTO devices (tenant_id, device_id, product_id, site_id, secret_hash, model_version)
+		SELECT id,$2,$3,$4,$5,$6 FROM tenants WHERE id=$1 RETURNING created_at`,
+		d.TenantID, d.DeviceID, d.ProductID, site, hash, model.Version).Scan(&d.CreatedAt)
 	if err == sql.ErrNoRows {
 		return Device{}, fmt.Errorf("tenant %w", ErrNotFound)
 	}
@@ -212,11 +216,12 @@ func (s *PostgresStore) GetDeviceStatusContext(ctx context.Context, tenantID, de
 	return status, nil
 }
 
-func requireDevice(ctx context.Context, tx *sql.Tx, tenantID, deviceID string) (string, error) {
+func requireDevice(ctx context.Context, tx *sql.Tx, tenantID, deviceID string) (string, int, error) {
 	var product string
-	err := tx.QueryRowContext(ctx, `SELECT product_id FROM devices WHERE tenant_id=$1 AND device_id=$2 AND lifecycle='active' AND secret_hash<>'' FOR SHARE`, tenantID, deviceID).Scan(&product)
+	var version int
+	err := tx.QueryRowContext(ctx, `SELECT product_id,model_version FROM devices WHERE tenant_id=$1 AND device_id=$2 AND lifecycle='active' AND secret_hash<>'' FOR SHARE`, tenantID, deviceID).Scan(&product, &version)
 	if err == sql.ErrNoRows {
 		err = fmt.Errorf("active device %w", ErrNotFound)
 	}
-	return product, err
+	return product, version, err
 }

@@ -17,6 +17,7 @@ export type Device = {
   deviceId: string;
   productId: string;
   siteId: string;
+  modelVersion: number;
   lifecycle: string;
   revoked: boolean;
   lastSeenAt?: string;
@@ -40,6 +41,7 @@ export type Shadow = {
 export type Rule = {
   id?: number;
   productId: string;
+  modelVersion: number;
   metric: string;
   threshold: number;
   direction: string;
@@ -58,4 +60,4 @@ export type Alarm = {
   recoveredAt?: string;
 };
 
-export type EnergyPoint = { at: string; value: number; samples: number };
+export type FleetPoint = { at: string; value: number; samples: number };

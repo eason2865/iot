@@ -6,16 +6,16 @@ import (
 	"time"
 
 	"iot/internal/contracts"
-	"iot/internal/energy"
+	"iot/internal/productmodel"
 )
 
 func TestBackfillKeepsHistoryWithoutChangingCurrentState(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
-	if err := s.ImportEnergyDevices(ctx, "t", []EnergyRegistration{{"battery", energy.StorageProduct, "site", "example-device-secret"}}); err != nil {
+	if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{{"battery", productmodel.StorageProduct, "site", "example-device-secret"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SaveEnergyRule(ctx, "t", EnergyRule{ProductID: energy.StorageProduct, Metric: "soc", Direction: "above", Threshold: 75, DurationSec: 1}); err != nil {
+	if err := s.SaveFleetRule(ctx, "t", FleetRule{ProductID: productmodel.StorageProduct, Metric: "soc", Direction: "above", Threshold: 75, DurationSec: 1}); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Second)
@@ -31,7 +31,7 @@ func TestBackfillKeepsHistoryWithoutChangingCurrentState(t *testing.T) {
 			t.Fatalf("duplicate: %+v %v", duplicate, err)
 		}
 	}
-	points, _, err := s.EnergyHistory(ctx, "t", "battery", "soc", start, start.Add(2*time.Minute), false)
+	points, _, err := s.FleetHistory(ctx, "t", "battery", "soc", start, start.Add(2*time.Minute), false)
 	if err != nil || len(points) != 2 || points[0].Count+points[1].Count != 2 || points[0].Value != 90 {
 		t.Fatalf("history %+v %v", points, err)
 	}
@@ -44,10 +44,10 @@ func TestBackfillKeepsHistoryWithoutChangingCurrentState(t *testing.T) {
 		t.Fatalf("backfill changed site: %+v %v", sites, err)
 	}
 	var states int
-	if err = s.db.QueryRowContext(ctx, "SELECT count(*) FROM energy_alarm_state WHERE device_id='battery'").Scan(&states); err != nil || states != 0 {
+	if err = s.db.QueryRowContext(ctx, "SELECT count(*) FROM fleet_alarm_state WHERE device_id='battery'").Scan(&states); err != nil || states != 0 {
 		t.Fatalf("backfill evaluated live alarm: %d %v", states, err)
 	}
-	alarms, err := s.EnergyAlarms(ctx, "t", 0, 0)
+	alarms, err := s.FleetAlarms(ctx, "t", 0, 0)
 	if err != nil || len(alarms) != 0 {
 		t.Fatalf("alarms: %+v %v", alarms, err)
 	}

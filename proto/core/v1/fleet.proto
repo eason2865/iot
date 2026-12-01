@@ -1,0 +1,213 @@
+syntax = "proto3";
+
+package core.v1;
+
+option go_package = "iot/proto/core/v1;corev1";
+
+import "google/protobuf/empty.proto";
+import "google/protobuf/timestamp.proto";
+
+// FleetService is internal to the platform. The management gateway enforces
+// console grants for product models, fleet operations, and built-in workspaces.
+service FleetService {
+  rpc ListFleetModels(FleetTenantRequest) returns (ListFleetModelsResponse);
+  rpc PublishFleetModel(PublishFleetModelRequest) returns (google.protobuf.Empty);
+  rpc ListFleetDevices(ListFleetDevicesRequest) returns (ListFleetDevicesResponse);
+  rpc GetFleetDevice(FleetDeviceRequest) returns (FleetDevice);
+  rpc ImportFleetDevices(ImportFleetDevicesRequest) returns (google.protobuf.Empty);
+  rpc UpdateFleetDevice(UpdateFleetDeviceRequest) returns (google.protobuf.Empty);
+  rpc GetFleetShadow(FleetDeviceRequest) returns (FleetShadow);
+  rpc SetDesiredFleetShadow(SetDesiredFleetShadowRequest) returns (google.protobuf.Empty);
+  rpc GetFleetHistory(GetFleetHistoryRequest) returns (GetFleetHistoryResponse);
+  rpc ListEnergySites(FleetTenantRequest) returns (ListEnergySitesResponse);
+  rpc ListFleetRules(FleetTenantRequest) returns (ListFleetRulesResponse);
+  rpc CreateFleetRule(CreateFleetRuleRequest) returns (google.protobuf.Empty);
+  rpc ListFleetAlarms(ListFleetAlarmsRequest) returns (ListFleetAlarmsResponse);
+  rpc GetFleetAlarm(FleetAlarmRequest) returns (FleetAlarm);
+  rpc ConfirmFleetAlarm(ConfirmFleetAlarmRequest) returns (google.protobuf.Empty);
+}
+
+message FleetTenantRequest {
+  string tenant_id = 1;
+}
+
+message FleetDeviceRequest {
+  string tenant_id = 1;
+  string device_id = 2;
+}
+
+message FleetMetric {
+  string key = 1;
+  string label = 2;
+  string unit = 3;
+  double min = 4;
+  double max = 5;
+}
+
+message FleetModel {
+  string id = 1;
+  string label = 2;
+  int32 version = 3;
+  repeated FleetMetric metrics = 4;
+}
+
+message PublishFleetModelRequest {
+  string tenant_id = 1;
+  FleetModel model = 2;
+}
+
+message ListFleetModelsResponse {
+  repeated FleetModel models = 1;
+}
+
+message FleetDevice {
+  string device_id = 1;
+  string product_id = 2;
+  string site_id = 3;
+  string lifecycle = 4;
+  bool revoked = 5;
+  google.protobuf.Timestamp last_seen_at = 6;
+  int32 model_version = 7;
+}
+
+message ListFleetDevicesRequest {
+  string tenant_id = 1;
+  string site_id = 2;
+  string product_id = 3;
+  string after_device_id = 4;
+}
+
+message ListFleetDevicesResponse {
+  repeated FleetDevice devices = 1;
+  string next_device_id = 2;
+}
+
+message FleetRegistration {
+  string device_id = 1;
+  string product_id = 2;
+  string site_id = 3;
+  string secret = 4;
+}
+
+message ImportFleetDevicesRequest {
+  string tenant_id = 1;
+  repeated FleetRegistration devices = 2;
+}
+
+message UpdateFleetDeviceRequest {
+  string tenant_id = 1;
+  string device_id = 2;
+  optional string site_id = 3;
+  string lifecycle = 4;
+  string secret = 5;
+  bool revoke = 6;
+}
+
+message FleetShadowSettings {
+  optional int64 report_interval_seconds = 1;
+}
+
+message FleetShadow {
+  int64 version = 1;
+  FleetShadowSettings desired = 2;
+  int64 reported_version = 3;
+  FleetShadowSettings reported = 4;
+  bool in_sync = 5;
+}
+
+message SetDesiredFleetShadowRequest {
+  string tenant_id = 1;
+  string device_id = 2;
+  optional int64 version = 3;
+  FleetShadowSettings settings = 4;
+}
+
+message GetFleetHistoryRequest {
+  string tenant_id = 1;
+  string device_id = 2;
+  string metric = 3;
+  google.protobuf.Timestamp from = 4;
+  google.protobuf.Timestamp to = 5;
+  bool received = 6;
+}
+
+message FleetPoint {
+  google.protobuf.Timestamp at = 1;
+  double value = 2;
+  int64 samples = 3;
+}
+
+message GetFleetHistoryResponse {
+  FleetMetric metric = 1;
+  repeated FleetPoint points = 2;
+}
+
+message EnergySite {
+  string site_id = 1;
+  string product_id = 2;
+  int64 devices = 3;
+  map<string, SiteMetric> metrics = 4;
+}
+
+message SiteMetric {
+  optional double value = 1;
+  int64 fresh_devices = 2;
+  int64 stale_devices = 3;
+}
+
+message ListEnergySitesResponse {
+  repeated EnergySite sites = 1;
+}
+
+message FleetRule {
+  int64 id = 1;
+  string product_id = 2;
+  string metric = 3;
+  double threshold = 4;
+  string direction = 5;
+  int64 duration_seconds = 6;
+  int32 model_version = 7;
+}
+
+message ListFleetRulesResponse {
+  repeated FleetRule rules = 1;
+}
+
+message CreateFleetRuleRequest {
+  string tenant_id = 1;
+  FleetRule rule = 2;
+}
+
+message FleetAlarm {
+  int64 id = 1;
+  string device_id = 2;
+  FleetRule rule = 3;
+  google.protobuf.Timestamp opened_at = 4;
+  optional double value = 5;
+  google.protobuf.Timestamp confirmed_at = 6;
+  string confirmed_by = 7;
+  string note = 8;
+  google.protobuf.Timestamp recovered_at = 9;
+}
+
+message ListFleetAlarmsRequest {
+  string tenant_id = 1;
+  int64 before_id = 2;
+}
+
+message ListFleetAlarmsResponse {
+  repeated FleetAlarm alarms = 1;
+  int64 next_id = 2;
+}
+
+message FleetAlarmRequest {
+  string tenant_id = 1;
+  int64 id = 2;
+}
+
+message ConfirmFleetAlarmRequest {
+  string tenant_id = 1;
+  int64 id = 2;
+  string actor = 3;
+  string note = 4;
+}

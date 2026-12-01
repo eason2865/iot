@@ -21,7 +21,7 @@
   <text x="350" y="236" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">Sessions, tenant grants and audit</text>
   <rect x="704" y="163" width="291" height="104" rx="10" fill="#172f43" stroke="#436780"/>
   <text x="720" y="190" font-size="19" font-weight="680" fill="#f0f6ff" text-anchor="start">iot-core</text>
-  <text x="720" y="215" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">Devices, access profiles and models</text>
+  <text x="720" y="215" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">Devices and versioned models</text>
   <text x="720" y="236" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">Command dispatch · MQTT auth</text>
   <path d="M634 215H702" fill="none" stroke="#76d5c7" stroke-width="1.8" marker-end="url(#arrow)"/>
   <text x="669" y="203" font-size="13" font-weight="550" fill="#9fe2d5" text-anchor="middle">gRPC</text>

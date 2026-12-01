@@ -2,12 +2,14 @@ package platform
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
-	"iot/internal/energy"
+	"iot/internal/contracts"
+	"iot/internal/productmodel"
 )
 
-type EnergyPoint struct {
+type FleetPoint struct {
 	At    time.Time `json:"at"`
 	Value float64   `json:"value"`
 	Count int       `json:"samples"`
@@ -15,14 +17,23 @@ type EnergyPoint struct {
 
 // The timestamp column stays bare in each range predicate, so PostgreSQL can
 // use the device indexes for both clocks. Bounds are half-open [from, to).
-func (s *PostgresStore) EnergyHistory(ctx context.Context, tenant, device, metric string, from, to time.Time, received bool) ([]EnergyPoint, energy.Metric, error) {
-	record, err := s.GetDeviceContext(ctx, tenant, device)
-	if err != nil {
-		return nil, energy.Metric{}, err
+func (s *PostgresStore) FleetHistory(ctx context.Context, tenant, device, metric string, from, to time.Time, received bool) ([]FleetPoint, productmodel.Metric, error) {
+	var product string
+	var version int
+	err := s.db.QueryRowContext(ctx, `SELECT product_id,model_version FROM devices WHERE tenant_id=$1 AND device_id=$2`, tenant, device).Scan(&product, &version)
+	if err == sql.ErrNoRows {
+		return nil, productmodel.Metric{}, ErrNotFound
 	}
-	field, ok := energy.FindMetric(record.ProductID, metric)
+	if err != nil {
+		return nil, productmodel.Metric{}, err
+	}
+	model, err := lookupProductModel(ctx, s.db, tenant, product, version)
+	if err != nil {
+		return nil, productmodel.Metric{}, err
+	}
+	field, ok := model.FindMetric(metric)
 	if !ok || !from.Before(to) || to.Sub(from) > 31*24*time.Hour {
-		return nil, energy.Metric{}, energy.ErrInvalidInput
+		return nil, productmodel.Metric{}, contracts.ErrInvalidPayload
 	}
 	width := max(time.Minute, ((to.Sub(from)-1)/(240*time.Millisecond)+1)*time.Millisecond)
 
@@ -44,9 +55,9 @@ func (s *PostgresStore) EnergyHistory(ctx context.Context, tenant, device, metri
 		return nil, field, err
 	}
 	defer rows.Close()
-	points := []EnergyPoint{}
+	points := []FleetPoint{}
 	for rows.Next() {
-		var point EnergyPoint
+		var point FleetPoint
 		if err := rows.Scan(&point.At, &point.Value, &point.Count); err != nil {
 			return nil, field, err
 		}

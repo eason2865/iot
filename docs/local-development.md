@@ -71,6 +71,19 @@ curl --fail-with-body -u "admin:${GRAFANA_ADMIN_PASSWORD}" \
 
 Update an existing rule with `PUT /api/v1/provisioning/alert-rules/{uid}`. For the DingTalk webhook example, apply the [DingTalk message template](../monitoring/grafana/notifications/dingtalk.tmpl) to the `iot.dingtalk` template group before referencing it in a contact point. Keep the robot URL in Grafana. Validate the payload with `python3 scripts/test-grafana-notification-template.py -v`, which uses the template preview API. [Automatic alert analysis](production-deployment.md#automatic-grafana-alert-analysis)
 
+## End-to-end verification
+
+Run these tests in an isolated deployment. They create tenants, devices, commands and telemetry that remain in the test databases. From the test host, point `POSTGRES_DSN` at the deployed business database and `KAFKA_BROKERS` and `EMQX_URL` at the same brokers the services use. Set `MANAGEMENT_API_TOKEN` and `EMQX_PASSWORD` if you changed the local credentials. The compensation test writes to `iot.telemetry_v2`. For the full suite, use a dedicated TDengine instance, keep the worker's default database and table, and point the host's `TDENGINE_DSN` at `/iot` on that instance.
+
+```sh
+export IOT_E2E_API_URL=http://127.0.0.1:18080
+IOT_E2E=1 IOT_E2E_LOAD=1 go test -count=1 -v -run '^TestE2E' ./internal/platform ./cmd/dlq-replay
+```
+
+Expect four passing tests covering MQTT telemetry and command acknowledgements, load across five tenants and 50 devices (300 readings and 50 commands), TDengine write recovery, and acknowledgement recovery in PostgreSQL. If readiness succeeds but a command POST times out or returns EOF through the local port-forward, expose the gateway via a temporary NodePort and set `IOT_E2E_API_URL` to an address reachable from the test host. If using an HTTP proxy in front of it, retry with upstream and downstream connection reuse disabled. Remove the temporary endpoint after testing.
+
+Verify the AI Alert Assistant separately. Fire and resolve a Grafana test rule, then check the service and time window in the conversation. For a confirmed device command, match the command ID to the simulated device's ACK. For a single dead letter, correct the underlying failure, confirm the same record twice and verify one downstream result. [Alert conversation and permissions](console.md#ai-告警助手)
+
 ## Dead-letter replay
 
 1. Identify the failing stage from the alert. Inspect records with `-dry-run`, which leaves the Kafka consumer offsets untouched.

@@ -16,7 +16,7 @@ Use it to collect readings from connected equipment, track device health, and se
 | **MQTT and industrial edge collection** | MQTT devices connect through EMQX. A read-only Modbus TCP collector maps registers to measurements, keeps sampling with cached configuration during outages, and replays its disk-backed queue after reconnection. |
 | **Reliable telemetry processing** | A durable inbox and Kafka decouple ingestion from processing. The worker retries unfinished time-series writes, and failed messages can be inspected and selectively replayed from a dead-letter topic. Backfilled samples retain their event time and stay out of live state and alert evaluation. |
 | **Commands with recorded results** | Create commands over REST or in the console. Track dispatch, device acknowledgement, failure or timeout, and review the result and audit trail. REST retries can reuse an idempotency key. |
-| **Observable services and AI-assisted diagnosis** | Prometheus metrics, Grafana dashboards and alerts, and sampled OpenTelemetry traces provide evidence for troubleshooting. The optional read-only Ops Agent diagnoses commands and analyzes supported Grafana alerts. Alert conversations bring together scoped pod logs, dead-letter records, command status and device shadows. Operators with tenant write access can confirm a model-defined MQTT command, a sampling interval change or a single-record replay. |
+| **Observable services and AI-assisted diagnosis** | Prometheus metrics, Grafana dashboards and alerts, and sampled OpenTelemetry traces provide evidence for troubleshooting. The optional read-only Ops Agent diagnoses commands and analyzes supported Grafana alerts. Alert conversations bring together scoped pod logs, dead-letter records, command status and device shadows. After operator confirmation, the management gateway checks tenant write access before issuing a model-defined MQTT command, changing the sampling interval or replaying one dead letter. |
 | **Versioned product models** | Tenants can publish numeric measurements, units, and valid ranges. Modeled devices share history, CSV exports, and threshold and offline alarms. Native MQTT devices also support a reporting-interval shadow. |
 | **Built-in energy examples** | Storage and virtual power plant templates include an energy site view that aggregates power, available energy, and dispatch capacity. |
 
@@ -65,6 +65,7 @@ For a local environment, follow the [local deployment guide](docs/local-developm
 | Verify the gateway | `curl -fsS http://127.0.0.1:18080/readyz` |
 | Open the console | `http://127.0.0.1:18080/console/` after configuring a personnel account |
 | Generate sample telemetry and commands | Start `demo` as described in the [local guide](docs/local-development.md#monitoring-and-demo) |
+| Verify a running deployment | Follow the [end-to-end checks](docs/local-development.md#end-to-end-verification) for telemetry, command acknowledgements and recovery |
 | Run developer checks | `make fmt-check`, `make test`, and `make build` |
 
 ## Documentation

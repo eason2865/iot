@@ -107,7 +107,7 @@ worker 对合法 ACK 仅在 PostgreSQL 或 DLQ 保存成功后确认，双失败
 
 ## 运维 Agent 3.0
 
-构建当前版本（`make build && docker build -t iot-app:3.32 .`），生产环境将镜像推送到集群可用的仓库并设置 `images.app`。Agent 使用独立 ClusterIP 服务，端口 8084。四个业务服务可独立部署。
+构建当前版本（`make build && docker build -t iot-app:3.34 .`），生产环境将镜像推送到集群可用的仓库并设置 `images.app`。Agent 使用独立 ClusterIP 服务，端口 8084。四个业务服务可独立部署。
 
 1. 为每个租户分别生成运维令牌和命令只读令牌。在 management-api 使用的现有 Secret 中添加 `MANAGEMENT_COMMAND_READ_TOKENS`，值为 `{"<只读令牌>":"factory"}`，并滚动更新 management-api。本地脚本接受 `IOT_MANAGEMENT_COMMAND_READ_TOKENS`。只读凭据仅能 GET 该租户的一条命令。
 2. 在同一命名空间创建专用 Secret `iot-ops-agent`。键 `OPS_TENANTS` 的值为 `{"factory":{"operatorToken":"<运维令牌>","managementToken":"<只读令牌>"}}`。模型要求鉴权时增加键 `OPS_MODEL_KEY`。轮换 Secret 后滚动更新使用它的 Deployment。
@@ -134,6 +134,8 @@ tracing:
 ## Grafana 自动告警分析
 
 平台值班人员可从控制台左侧「AI 告警助手」查看报告并追问。按[控制台配置](console.md)设置平台级账号权限和独立凭据。仅在控制台接收补充分析时可省略两个外部渠道的配置。
+
+告警会话使用模型的 JSON 对象输出模式选择固定工具。设备查询沿用当前登录租户授权；修改 MQTT 设备采样周期还需要租户的 `write` 权限和一次单独确认。写入由管理网关调用 Core，Agent 使用现有只读取证凭据。[会话操作说明](console.md#ai-告警助手)
 
 原始告警由 Grafana 联系人直接发送。一个联系人可组合钉钉、企业微信、邮件、Slack、Microsoft Teams 和通用 Webhook。自建 Grafana 使用邮件时先配置 SMTP。另加一个指向 Agent 的 Webhook，即可按服务和时间窗生成补充报告。报告可在控制台查看，也可由 Agent 同时投递到钉钉机器人和 HTTPS 通知网关。[Grafana 联系人配置](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/)
 

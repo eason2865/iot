@@ -354,6 +354,7 @@ const permissionError = computed(() => {
           v-else-if="platformView"
           ref="activePage"
           :key="pageKey"
+          :tenant="tenant"
           :monitoring="section === 'monitoring'"
           :grafanaURL="session.grafanaURL"
           :api="api"

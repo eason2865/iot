@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import IntervalConfirmation, { type IntervalPreview } from "./IntervalConfirmation.vue";
+import type { Request } from "../../request";
 import RecordButton from "../../RecordButton.vue";
 import { ArrowUp, Bot, ChevronRight, FileText, MessageSquare, X } from "@lucide/vue";
 import { computed, nextTick, ref } from "vue";
@@ -12,10 +14,11 @@ export type AlertRecord = {
   status: string;
   report: string;
 };
-type Message = { role: "user" | "assistant"; content: string };
+type Message = { role: "user" | "assistant"; content: string; observed?: boolean; preview?: IntervalPreview; outcome?: string };
 const props = defineProps<{
   alerts: AlertRecord[];
-  answer: (id: string, messages: Message[]) => Promise<{ answer: string }>;
+  tenant: string;
+  api: Request;
 }>();
 const query = ref(""),
   state = ref("");
@@ -53,7 +56,7 @@ const report = computed(() => {
 });
 const prompts = computed(() => [
   selected.value?.title.includes("死信") ? "怎么定位这条原始消息？" : "哪些证据可以解释这条告警？",
-  "下一步应该核查什么？",
+  "查询这条告警时间窗的指标和错误链路",
 ]);
 
 function reset() {
@@ -83,15 +86,18 @@ async function ask(text = question.value) {
   if (!item?.report || pending.value || !content) return;
   const version = generation;
   const message: Message = { role: "user", content };
-  const messages = [...turns.value.slice(-8), message];
+  const messages = [...turns.value.slice(-8), message].map(({role, content, outcome}) => ({role, content: outcome ? content + "\n" + outcome : content}));
   pending.value = content;
   question.value = "";
   error.value = "";
   void scrollToLatest();
   try {
-    const result = await props.answer(item.id, messages);
+    const result = await props.api<{ answer: string; observed?: boolean; preview?: IntervalPreview }>(
+      `/tenants/${encodeURIComponent(props.tenant)}/alerts/${encodeURIComponent(item.id)}/messages`,
+      "POST", { messages },
+    );
     if (generation !== version) return;
-    turns.value.push(message, { role: "assistant", content: result.answer });
+    turns.value.push(message, { role: "assistant", content: result.answer, observed: result.observed, preview: result.preview });
   } catch (e) {
     if (version !== generation) return;
     error.value = e instanceof Error ? e.message : "追问失败，请重试";
@@ -165,7 +171,7 @@ function onEnter(event: KeyboardEvent) {
           <h2 id="alert-title">{{ selected.title }}</h2>
           <button type="button" class="icon-button" autofocus aria-label="关闭会话" @click="dialog?.close()"><X /></button>
         </div>
-        <div class="scope">{{ selected.service }}<span v-if="selected.stage"> / {{ selected.stage }}</span></div>
+        <div class="scope">操作租户 {{ tenant }} · {{ selected.service }}<span v-if="selected.stage"> / {{ selected.stage }}</span></div>
         <div class="context-time">
           {{ report.window ? "取证窗口" : "事件时间" }} · {{ report.window || new Date(selected.at).toLocaleString("zh-CN", { hour12: false }) }}
         </div>
@@ -184,8 +190,9 @@ function onEnter(event: KeyboardEvent) {
         </article>
         <div class="conversation" role="log" aria-label="告警问答">
           <div v-for="(turn, index) in turns" :key="index" class="turn" :class="turn.role">
-            <div class="speaker"><Bot v-if="turn.role === 'assistant'" aria-hidden="true" />{{ turn.role === "user" ? "你" : "运维助手 · 待核实" }}</div>
+            <div class="speaker"><Bot v-if="turn.role === 'assistant'" aria-hidden="true" />{{ turn.role === "user" ? "你" : turn.preview ? "采样周期操作" : turn.observed ? "工具查询结果" : "运维助手 · 待核实" }}</div>
             <p>{{ turn.content }}</p>
+            <IntervalConfirmation v-if="turn.preview" :preview="turn.preview" :alert-id="selected.id" :api="api" @outcome="turn.outcome = $event" />
           </div>
           <template v-if="pending">
             <div class="turn user"><div class="speaker">你</div><p>{{ pending }}</p></div>
@@ -202,7 +209,7 @@ function onEnter(event: KeyboardEvent) {
         </div>
         <p v-if="error" role="alert" class="error">{{ error }}</p>
         <div class="composer">
-          <textarea v-model="question" aria-label="就这条告警追问" placeholder="就这条告警追问…"
+          <textarea v-model="question" aria-label="就这条告警追问" placeholder="追问告警，或输入设备 ID 查询、修改采样周期…"
             rows="2" maxlength="600" :readonly="!!pending" :disabled="!report.evidence"
             @keydown.enter="onEnter"></textarea>
           <button class="primary" aria-label="发送" :disabled="!!pending || !question.trim() || !report.evidence"><ArrowUp aria-hidden="true" /></button>

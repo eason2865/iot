@@ -79,7 +79,7 @@ func TestConsoleTenantSession(t *testing.T) {
 	call("GET", "monitoring", "", false, 403)
 	call("POST", "tenants/factory/devices", "{}", true, 403)
 	call("GET", "alerts", "", false, 403)
-	call("POST", "alerts/"+strings.Repeat("a", 64)+"/messages", "{}", true, 403)
+	call("POST", "tenants/factory/alerts/"+strings.Repeat("a", 64)+"/messages", "{}", true, 403)
 	login = call("POST", "session", fmt.Sprintf(`{"user":"registrar","key":%q}`, key), true, 204)
 	cookie = login.Result().Cookies()[0]
 	call("POST", "tenants/factory/devices", `{"deviceId":"new-device","productId":"p","secret":"device-secret"}`, true, 201)
@@ -100,7 +100,7 @@ func TestAlertReplyOutlivesDefaultWriteDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	operator := person{account: account{Access: Access{PlatformAlerts: true}}}
+	operator := person{account: account{Access: Access{PlatformAlerts: true, Tenants: map[string]Grant{"factory": {}}}}}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.(*gateway).mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), personKey{}, operator)))
 	}))
@@ -108,13 +108,13 @@ func TestAlertReplyOutlivesDefaultWriteDeadline(t *testing.T) {
 	server.Start()
 	defer server.Close()
 
-	res, err := server.Client().Post(server.URL+"/console/api/alerts/"+strings.Repeat("a", 64)+"/messages", "application/json", strings.NewReader("{}"))
+	res, err := server.Client().Post(server.URL+"/console/api/tenants/factory/alerts/"+strings.Repeat("a", 64)+"/messages", "application/json", strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(res.Body)
-	if err != nil || res.StatusCode != http.StatusOK || string(body) != response {
+	if err != nil || res.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != response {
 		t.Fatalf("unexpected response: %d %s (%v)", res.StatusCode, body, err)
 	}
 }

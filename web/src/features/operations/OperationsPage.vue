@@ -7,6 +7,7 @@ import { usePageRequest } from "../../usePageRequest";
 import type { Request } from "../../request";
 import type { Monitoring, Page } from "../../workspace";
 const props = defineProps<{
+  tenant: string;
   monitoring: boolean;
   grafanaURL?: string;
   api: Request;
@@ -41,12 +42,8 @@ watch(
   <AlertSessions
     v-else-if="!busy && !error"
     :alerts="alerts"
-    :answer="
-      (id, messages) =>
-        api('/alerts/' + encodeURIComponent(id) + '/messages', 'POST', {
-          messages,
-        })
-    "
+    :tenant="tenant"
+    :api="api"
   />
   <p v-if="busy" role="status">正在读取…</p>
 </template>

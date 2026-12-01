@@ -167,7 +167,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.32 .
+docker build -t iot-app:3.34 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 
@@ -181,7 +181,20 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 
 告警来自 Grafana 的服务级规则，覆盖整个平台。静态账号模式下，在 `CONSOLE_CONFIG.users.<账号>` 设置 `"platformAlerts": true`。启用持久化人员目录后，由人员管理员在「人员与角色」授予「平台值班员」。租户的 `diagnose` 权限仅用于命令诊断。
 
-沿用 Grafana Webhook 和独立告警队列，启用 `opsAgent.alerts.enabled`。生成独立的至少 32 字节随机凭据，在 Agent Secret 的 `OPS_ALERT_CONSOLE_TOKEN` 和 `CONSOLE_CONFIG` 的顶层 `alertToken` 配置同一值。轮换后滚动更新两个服务。仅使用控制台接收报告时可以省略两种外部投递渠道的配置。追问使用 Agent 已配置的模型。
+沿用 Grafana Webhook 和独立告警队列，启用 `opsAgent.alerts.enabled`。生成独立的至少 32 字节随机凭据，在 Agent Secret 的 `OPS_ALERT_CONSOLE_TOKEN` 和 `CONSOLE_CONFIG` 的顶层 `alertToken` 配置同一值。轮换后滚动更新两个服务。仅使用控制台接收报告时可以省略两种外部投递渠道的配置。追问使用 Agent 已配置的模型。会话工具选择使用 Chat Completions 的 JSON 对象输出模式；供应商拒绝该参数时，仍可继续文字问答。
+
+在「AI 告警助手」打开一条有报告的告警后，可以直接输入以下请求。设备和命令查询使用会话顶部显示的租户。查询设备或命令时在本条消息中写明完整 ID。
+
+| 请求示例 | 会话结果 |
+| --- | --- |
+| 查询这条告警时间窗的指标和错误链路 | 重新读取告警时刻前五分钟的 Prometheus 指标和 Tempo 错误链路采样数。死信类规则返回对应的速率指标。 |
+| 查询命令 cmd-07 的执行状态 | 显示该租户内的设备、命令 ID 和持久化状态。 |
+| 查询设备 meter-07 的采样周期 | 显示期望值、设备已上报值和同步状态。 |
+| 把设备 meter-07 的采样周期改为 30 秒 | 具有当前租户写权限时显示预览。核对设备和目标值，再点「确认执行」。 |
+
+修改适用于已启用、凭据有效的 MQTT 设备，周期范围 1～3600 秒。确认在五分钟内有效，绑定当前用户、租户、告警和影子版本。配置有变时需要重新预览。成功后会话显示「平台已保存」，并在一分钟内轮询设备回报，之后可手动刷新。只有设备回报的版本和值与期望一致才显示「已同步」。启用人员库时，「操作审计」记录确认人、租户、设备和请求结果。
+
+![值班人员确认修改采样周期后，会话显示模拟设备已同步为 30 秒](images/console/alert-action.webp)
 
 ## 启用持久化人员目录和操作审计
 

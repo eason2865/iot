@@ -261,6 +261,13 @@ func TestPlatformAlertConversation(t *testing.T) {
 		if r.URL.Path != "/chat/completions" {
 			t.Errorf("unexpected upstream path %s", r.URL.Path)
 		}
+		var request struct {
+			ResponseFormat map[string]string `json:"response_format"`
+		}
+		if json.NewDecoder(r.Body).Decode(&request) == nil && request.ResponseFormat["type"] == "json_object" {
+			io.WriteString(w, `{"choices":[{"message":{"content":"{\"name\":\"answer\"}"}}]}`)
+			return
+		}
 		io.WriteString(w, `{"choices":[{"message":{"content":"check the worker"}}]}`)
 	}))
 	defer upstream.Close()

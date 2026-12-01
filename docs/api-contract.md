@@ -191,6 +191,12 @@ HTTP 401 covers an invalid operator credential or tenant mismatch. An authorized
 
 HTTP 202 confirms durable acceptance of the supported instances, including already accepted duplicates. HTTP 204 indicates that the group has no supported instances. Grafana’s DatasourceNoData and DatasourceError notifications follow the original notification path even when they carry a supported rule label. Invalid notifications return 400, invalid credentials return 401, and a queue write failure returns 503. Optional evidence and model failures are reported in the asynchronous supplement. See the [deployment guide](production-deployment.md#automatic-grafana-alert-analysis).
 
+## Alert conversation actions
+
+The console accepts `POST /console/api/tenants/{tenant}/alerts/{id}/messages` with alternating user and assistant messages and the latest user question last. An authenticated platform operator with access to that tenant receives an answer, an observed tool result, or a sampling interval preview. The gateway resolves the tenant independently of the model. A preview includes the target device, seconds, operation ID, expiry and a signed token.
+
+After user confirmation, `POST /console/api/tenants/{tenant}/alerts/{id}/confirmations` takes `{"token":"<preview token>"}`. A successful response includes the operation ID and desired shadow version. A stale version returns 409, an expired preview returns 410, and missing permissions or a mismatched signature or scope returns 403. Read the device shadow to check its reported version and synchronization status.
+
 ## Outbound webhooks
 
 | Sender | Request and credentials | Receiver acknowledgement and deduplication |

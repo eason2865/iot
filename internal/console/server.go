@@ -65,6 +65,7 @@ type gateway struct {
 	mux       *http.ServeMux
 	agent     string
 	client    *http.Client
+	core      corev1.CoreServiceClient
 	access    corev1.DeviceAccessServiceClient
 	fleet     corev1.FleetServiceClient
 	deviceMux *http.ServeMux
@@ -136,16 +137,17 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 	})
 	g.mux.HandleFunc("GET /console/api/monitoring", g.platformOps)
 	g.mux.HandleFunc("GET /console/api/alerts", g.platformOps)
-	alertHandler := http.HandlerFunc(g.platformOps)
+	alertHandler := http.HandlerFunc(g.alertConversation)
 	if db != nil {
 		alertHandler = g.audited("alert.question", alertHandler)
 	}
-	g.mux.HandleFunc("POST /console/api/alerts/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
-		if current(r).PlatformAlerts && !g.extendAgentDeadline(w) {
+	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/alerts/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
+		if !alertAccess(w, r) || !g.extendAgentDeadline(w) {
 			return
 		}
 		alertHandler(w, r)
 	})
+	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/alerts/{id}/confirmations", g.confirmAlertAction)
 	for _, route := range []string{"GET /overview", "POST /devices", "GET /devices", "GET /devices/{device}", "GET /devices/{device}/status", "GET /devices/{device}/telemetry", "GET /devices/{device}/commands", "POST /devices/{device}/commands", "GET /commands", "GET /commands/{command}", "POST /commands/{command}/diagnoses"} {
 		method, suffix, _ := strings.Cut(route, " ")
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.resource(w, r, suffix) })
@@ -156,6 +158,7 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 		g.mux.HandleFunc(method+" /console/api/tenants/{tenant}"+suffix, handler)
 	}
 	if conn != nil {
+		g.core = corev1.NewCoreServiceClient(conn)
 		g.access = corev1.NewDeviceAccessServiceClient(conn)
 		g.fleet = corev1.NewFleetServiceClient(conn)
 		g.deviceMux = http.NewServeMux()

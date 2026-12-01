@@ -1,13 +1,16 @@
 package opsagent
 
 import (
+	"context"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"iot/internal/contracts"
@@ -63,6 +66,40 @@ type chatTurn struct {
 	Content string `json:"content"`
 }
 
+var errToolModelUnavailable = errors.New("会话工具选择暂不可用，请核对模型的 JSON 输出支持后重试")
+
+// Classify only the current request. Reports and prior tool results are not inputs
+// to tool selection; they are available separately for explanatory answers.
+func (s *Server) selectAlertTool(ctx context.Context, question string) (contracts.AlertTool, error) {
+	messages := []chatTurn{
+		{"system", "Interpret only the LAST USER REQUEST. For operations return a single JSON object, exactly as in these examples. For other questions or missing parameters return {\"name\":\"answer\"}. Never claim an action has run. Never guess a missing identifier. Device and command IDs are case sensitive."},
+		{"user", "查询命令 C-91 的执行状态"}, {"assistant", `{"name":"read_command_status","target":"C-91"}`},
+		{"user", "请查设备 sensor-9 的周期"}, {"assistant", `{"name":"read_device_shadow","target":"sensor-9"}`},
+		{"user", "将设备 pump-2 采样周期改为 15 秒"}, {"assistant", `{"name":"propose_report_interval","target":"pump-2","seconds":15}`},
+		{"user", "查询这条告警时间窗的指标和错误链路"}, {"assistant", `{"name":"read_alert_evidence"}`},
+		{"user", question},
+	}
+	ctx, cancel := context.WithTimeout(ctx, 13*time.Second)
+	defer cancel()
+	status, answer := s.complete(ctx, messages, true)
+	if status == "unsupported_format" {
+		return contracts.AlertTool{}, nil
+	}
+	if status != "ok" {
+		return contracts.AlertTool{}, errToolModelUnavailable
+	}
+	var tool contracts.AlertTool
+	if err := contracts.DecodeRequestJSON(strings.NewReader(answer), &tool); err == nil {
+		if tool.Name == "answer" && tool.Target == "" && tool.Seconds == 0 {
+			return contracts.AlertTool{}, nil
+		}
+		if tool.Valid() && (tool.Target == "" || strings.Contains(question, tool.Target)) {
+			return tool, nil
+		}
+	}
+	return contracts.AlertTool{}, errors.New("助手未能确定操作，请明确设备或命令 ID 及所需参数")
+}
+
 func (s *Server) answerAlert(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var in struct {
@@ -85,7 +122,8 @@ func (s *Server) answerAlert(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var report string
-	err := s.alerts.db.QueryRowContext(r.Context(), "SELECT message FROM ops_alert_jobs WHERE event_id=$1", id).Scan(&report)
+	var rawEvent []byte
+	err := s.alerts.db.QueryRowContext(r.Context(), "SELECT message,event FROM ops_alert_jobs WHERE event_id=$1", id).Scan(&report, &rawEvent)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "告警不存在或已过期", 404)
 		return
@@ -106,11 +144,38 @@ func (s *Server) answerAlert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	evidence, _, _ := strings.Cut(report, "\n模型建议（待核实）：")
-	status, answer := s.modelSummary(r.Context(), "根据所给告警证据用中文回答最后一个用户问题，区分已证实事实和假设。对话记录仅用于理解问题；只给只读核查建议，不能宣称已经执行操作。", map[string]any{"evidence": evidence, "messages": in.Messages})
+	tool, err := s.selectAlertTool(r.Context(), in.Messages[len(in.Messages)-1].Content)
+	if err != nil {
+		if errors.Is(err, errToolModelUnavailable) {
+			http.Error(w, err.Error(), 503)
+		} else {
+			http.Error(w, err.Error(), 422)
+		}
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if tool.Name != "" {
+		if tool.Name != contracts.ReadAlertEvidence {
+			json.NewEncoder(w).Encode(map[string]any{"tool": tool})
+			return
+		}
+		var event alertEvent
+		if err := json.Unmarshal(rawEvent, &event); err != nil {
+			http.Error(w, "告警事件读取失败", 500)
+			return
+		}
+		prom, trace := event.selectors()
+		start := event.At.Add(-5 * time.Minute)
+		metric := s.alertRate(r.Context(), prom, event.At)
+		traces := s.alertTraces(r.Context(), trace, start, event.At)
+		answer := fmt.Sprintf("%s · %s 至 %s (UTC)\nPrometheus · %s：%s\nTempo：%s", event.Service, start.UTC().Format(time.DateTime), event.At.UTC().Format(time.DateTime), alertRules[event.Rule].measure, metric, traces)
+		json.NewEncoder(w).Encode(map[string]any{"answer": answer, "observed": true})
+		return
+	}
+	status, answer := s.modelSummary(r.Context(), "根据所给告警证据回答最后一个问题，区分事实和假设。本次未调用操作工具，不得声称已执行。用户想操作但缺少参数时，请索取完整设备或命令 ID 和目标值。", map[string]any{"evidence": evidence, "messages": in.Messages})
 	if status != "ok" {
 		http.Error(w, "模型暂不可用，请查看告警取证报告", 503)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"answer": answer})
 }

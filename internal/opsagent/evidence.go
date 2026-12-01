@@ -204,20 +204,31 @@ func (s *Server) modelSummary(ctx context.Context, instructions string, input an
 		return "disabled", ""
 	}
 	evidence, _ := json.Marshal(input)
-	type message struct {
-		Role    string `json:"role"`
-		Content string `json:"content"`
+	return s.complete(ctx, []chatTurn{{"system", instructions}, {"user", string(evidence)}}, false)
+}
+
+func (s *Server) complete(ctx context.Context, messages []chatTurn, jsonObject bool) (string, string) {
+	if s.modelURL == "" {
+		return "disabled", ""
 	}
-	body, _ := json.Marshal(struct {
-		Model     string    `json:"model"`
-		Messages  []message `json:"messages"`
-		MaxTokens int       `json:"max_tokens"`
-	}{s.model, []message{
-		{"system", instructions},
-		{"user", string(evidence)},
-	}, 400})
-	var response struct{ Choices []struct{ Message message } }
-	_, err := s.fetch(ctx, http.MethodPost, s.modelURL, "/chat/completions", s.modelKey, body, &response, 40*time.Second)
+	request := struct {
+		Model          string            `json:"model"`
+		Messages       []chatTurn        `json:"messages"`
+		MaxTokens      int               `json:"max_tokens"`
+		ResponseFormat map[string]string `json:"response_format,omitempty"`
+		Temperature    *float64          `json:"temperature,omitempty"`
+	}{Model: s.model, Messages: messages, MaxTokens: 400}
+	if jsonObject {
+		request.MaxTokens = 160
+		request.ResponseFormat = map[string]string{"type": "json_object"}
+		request.Temperature = new(float64)
+	}
+	body, _ := json.Marshal(request)
+	var response struct{ Choices []struct{ Message chatTurn } }
+	code, err := s.fetch(ctx, http.MethodPost, s.modelURL, "/chat/completions", s.modelKey, body, &response, 40*time.Second)
+	if jsonObject && (code == http.StatusBadRequest || code == http.StatusUnprocessableEntity) {
+		return "unsupported_format", ""
+	}
 	if err != nil || len(response.Choices) == 0 {
 		return "unavailable", ""
 	}

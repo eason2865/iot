@@ -131,7 +131,13 @@ func TestEnergyGatewayUsesCore(t *testing.T) {
 	contractRequest(t, h, "POST", "/api/v1/tenants/t/devices/battery/telemetry", "tenant-t",
 		fmt.Sprintf(`{"msgId":"sample","ts":%d,"type":"telemetry","version":"v1","payload":{"soc":60,"activePowerKw":2}}`, at.UnixMilli()), 202)
 	w = request("GET", base+"/sites", "", 200)
-	if !strings.Contains(w.Body.String(), `"activePowerKw":2`) || !strings.Contains(w.Body.String(), `"availableEnergyKwh":null`) {
+	var sites []platform.EnergySite
+	if err := json.Unmarshal(w.Body.Bytes(), &sites); err != nil || len(sites) != 1 {
+		t.Fatalf("site response: %s, %v", w.Body.String(), err)
+	}
+	power := sites[0].Metrics["activePowerKw"]
+	capacity, present := sites[0].Metrics["availableEnergyKwh"]
+	if power.Value == nil || *power.Value != 2 || power.FreshDevices != 1 || !present || capacity.Value != nil || capacity.FreshDevices != 0 {
 		t.Fatalf("site aggregates lost optional values: %s", w.Body.String())
 	}
 	q := url.Values{"from": {at.Add(-time.Minute).Format(time.RFC3339Nano)}, "to": {at.Add(time.Minute).Format(time.RFC3339Nano)}, "metric": {"soc"}}

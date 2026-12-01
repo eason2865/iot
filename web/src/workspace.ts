@@ -35,5 +35,29 @@ export const commandStates: Record<string, string> = {
 
 export type CommandTrace = {
   state: string;
-  stages?: { name: string; start: string; durationMs: number; status: string }[];
+  stages?: {
+    name: string;
+    start: string;
+    durationMs: number;
+    status: string;
+  }[];
 };
+
+export type Device = { deviceId: string; productId: string; createdAt: string };
+export type CommandRecord = {
+  id: string;
+  deviceId: string;
+  status: string;
+  payload: unknown;
+  result?: { errorCode?: string; payload: unknown };
+  updatedAt: string;
+};
+export type Page<T> = { items: T[]; nextCursor?: string };
+export function stamp(value?: string | number) {
+  return value && !String(value).startsWith("0001-")
+    ? new Date(value).toLocaleString("zh-CN", { hour12: false })
+    : "—";
+}
+export function messageOf(e: unknown) {
+  return e instanceof Error ? e.message : "请求失败";
+}

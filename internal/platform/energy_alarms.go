@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"iot/internal/energy"
 	"time"
 )
 
@@ -17,14 +18,14 @@ type EnergyRule struct {
 }
 
 func (s *PostgresStore) SaveEnergyRule(ctx context.Context, tenant string, rule EnergyRule) error {
-	field, ok := energyMetric(rule.ProductID, rule.Metric)
+	field, ok := energy.FindMetric(rule.ProductID, rule.Metric)
 	if rule.Metric == "offline" {
-		_, ok = energyModel(rule.ProductID)
+		ok = energy.SupportsProduct(rule.ProductID)
 		rule.Direction, rule.Threshold = "above", 0
 	}
 	if !ok || rule.DurationSec < 1 || rule.DurationSec > 86400 ||
-		!validEnergyThreshold(rule.Threshold, field) || (rule.Direction != "above" && rule.Direction != "below") {
-		return ErrEnergyInput
+		!field.Contains(rule.Threshold) || (rule.Direction != "above" && rule.Direction != "below") {
+		return energy.ErrInvalidInput
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO energy_rules(tenant_id,product_id,metric,threshold,direction,duration_seconds) VALUES ($1,$2,$3,$4,$5,$6)`,
 		tenant, rule.ProductID, rule.Metric, rule.Threshold, rule.Direction, rule.DurationSec)
@@ -190,7 +191,7 @@ func (s *PostgresStore) EnergyAlarms(ctx context.Context, tenant string, id, bef
 
 func (s *PostgresStore) ConfirmEnergyAlarm(ctx context.Context, tenant string, id int64, actor, note string) error {
 	if len(note) > 1200 {
-		return ErrEnergyInput
+		return energy.ErrInvalidInput
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE energy_alarms SET confirmed_at=now(),confirmed_by=$3,resolution_note=$4 WHERE tenant_id=$1 AND id=$2 AND confirmed_at IS NULL`, tenant, id, actor, note)
 	if err != nil {

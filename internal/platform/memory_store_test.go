@@ -170,15 +170,32 @@ func (s *memoryStore) AckCommandResultContext(ctx context.Context, id, tenantID,
 	return cmd, nil
 }
 
-func (s *memoryStore) GetCommandForDelivery(ctx context.Context, id string) (Command, error) {
+func (s *memoryStore) AdmitCommandDelivery(ctx context.Context, event Command, lease time.Duration) (Command, error) {
 	if err := ctx.Err(); err != nil {
 		return Command{}, err
 	}
-	cmd, ok := s.GetCommand(id)
-	if !ok {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cmd, ok := s.commands[event.ID]
+	if !ok || cmd.TenantID != event.TenantID || cmd.DeviceID != event.DeviceID || cmd.DispatchAttempts != event.DispatchAttempts || cmd.deliveryAttempt != 0 ||
+		(cmd.Status != CommandStatusCreated && cmd.Status != CommandStatusPublished) {
 		return Command{}, ErrNotFound
 	}
+	cmd.deliveryAttempt = 1
+	cmd.deliveryUntil = time.Now().Add(lease)
+	s.commands[cmd.ID] = cmd
 	return cmd, nil
+}
+
+func (s *memoryStore) MarkCommandSentContext(_ context.Context, attempt Command, deadline time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cmd := s.commands[attempt.ID]
+	if cmd.deliveryAttempt == attempt.deliveryAttempt && (cmd.Status == CommandStatusCreated || cmd.Status == CommandStatusPublished) {
+		cmd.Status, cmd.DeadlineAt = CommandStatusSent, deadline
+		s.commands[cmd.ID] = cmd
+	}
+	return nil
 }
 
 func (s *memoryStore) GetCommand(id string) (Command, bool) {

@@ -1,0 +1,209 @@
+package platform
+
+import (
+	"encoding/json"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"iot/internal/contracts"
+)
+
+func TestRevocationSeparatesAdmittedAndPendingDownlinks(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	newCommand := func() Command {
+		t.Helper()
+		cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cmd
+	}
+	pending, earlyAck, sent := newCommand(), newCommand(), newCommand()
+	for _, event := range []*Command{&earlyAck, &sent} {
+		var err error
+		*event, err = s.AdmitCommandDelivery(ctx, *event, commandDeliveryLease)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AdmitCommandDelivery(ctx, *event, commandDeliveryLease); !IsNotFound(err) {
+			t.Fatalf("second worker admitted the same attempt: %v", err)
+		}
+	}
+	if err := s.UpdateEnergyDevice(ctx, "t", "d", EnergyDeviceUpdate{Revoke: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AdmitCommandDelivery(ctx, pending, commandDeliveryLease); !IsNotFound(err) {
+		t.Fatalf("revoked pending downlink admitted: %v", err)
+	}
+	result := contracts.CommandResult{Status: contracts.CommandStatusAcked}
+	if _, err := s.AckCommandResultContext(ctx, earlyAck.ID, earlyAck.TenantID, earlyAck.DeviceID, result); err != nil {
+		t.Fatal(err)
+	}
+	for _, admission := range []Command{earlyAck, sent} {
+		if err := s.MarkCommandSentContext(ctx, admission, time.Now().Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, item := range []struct {
+		command Command
+		want    contracts.CommandStatus
+	}{{pending, CommandStatusFailed}, {earlyAck, CommandStatusAcked}, {sent, CommandStatusSent}} {
+		got, err := s.GetCommandContext(ctx, item.command.ID)
+		if err != nil || got.Status != item.want {
+			t.Errorf("command %s status=%s want=%s err=%v", item.command.ID, got.Status, item.want, err)
+		}
+	}
+}
+
+func TestConcurrentDisableAndDeliveryAdmissionAgree(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	for i := 0; i < 12; i++ {
+		if err := s.UpdateEnergyDevice(ctx, "t", "d", EnergyDeviceUpdate{Lifecycle: "active"}); err != nil {
+			t.Fatal(err)
+		}
+		cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var admitted Command
+		var admitErr, disableErr error
+		var calls sync.WaitGroup
+		ready := make(chan struct{})
+		calls.Go(func() {
+			<-ready
+			admitted, admitErr = s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease)
+		})
+		calls.Go(func() {
+			<-ready
+			disableErr = s.UpdateEnergyDevice(ctx, "t", "d", EnergyDeviceUpdate{Lifecycle: "disabled"})
+		})
+		close(ready)
+		calls.Wait()
+		if disableErr != nil || (admitErr != nil && !IsNotFound(admitErr)) {
+			t.Fatalf("disable=%v admit=%v", disableErr, admitErr)
+		}
+		want := CommandStatusFailed
+		if admitErr == nil {
+			if err := s.MarkCommandSentContext(ctx, admitted, time.Now().Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			want = CommandStatusSent
+		}
+		stored, err := s.GetCommandContext(ctx, cmd.ID)
+		if err != nil || stored.Status != want {
+			t.Fatalf("admission=%v command status=%s want=%s err=%v", admitErr, stored.Status, want, err)
+		}
+	}
+}
+
+func TestStaleDeliveryAdmissionRecoveredAndFenced(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older, err := s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleBefore := time.Now().Add(-time.Minute)
+	requeued, ended, err := s.RecoverStaleCommandsContext(ctx, staleBefore, maxDispatchAttempts)
+	if err != nil || requeued != 0 || ended != 0 {
+		t.Fatalf("live lease reaped: requeued=%d ended=%d err=%v", requeued, ended, err)
+	}
+	if _, err = s.db.ExecContext(ctx, `UPDATE commands SET delivery_lease_until=NOW()-interval '1s' WHERE id=$1`, cmd.ID); err != nil {
+		t.Fatal(err)
+	}
+	requeued, ended, err = s.RecoverStaleCommandsContext(ctx, staleBefore, maxDispatchAttempts)
+	if err != nil || requeued != 1 || ended != 0 {
+		t.Fatalf("abandoned lease not recovered: requeued=%d ended=%d err=%v", requeued, ended, err)
+	}
+	claimed, err := s.ClaimCommandsForDispatchContext(ctx, 1, time.Minute)
+	if err != nil || len(claimed) != 1 || claimed[0].ID != cmd.ID {
+		t.Fatalf("dispatcher must retry the same command: %+v, %v", claimed, err)
+	}
+	if _, err := s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease); !IsNotFound(err) {
+		t.Fatalf("old Kafka generation admitted: %v", err)
+	}
+	newer, err := s.AdmitCommandDelivery(ctx, claimed[0], commandDeliveryLease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.MarkCommandSentContext(ctx, older, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.GetCommandContext(ctx, cmd.ID)
+	if err != nil || current.Status == CommandStatusSent {
+		t.Fatalf("older completion overwrote new admission: %+v, %v", current, err)
+	}
+	if err = s.MarkCommandSentContext(ctx, newer, time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	current, err = s.GetCommandContext(ctx, cmd.ID)
+	if err != nil || current.Status != CommandStatusSent {
+		t.Fatalf("current admission not completed: %+v, %v", current, err)
+	}
+}
+
+func TestRevokedAbandonedDeliveryCannotRetryAfterReactivation(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease); err != nil {
+		t.Fatal(err)
+	}
+	for _, lifecycle := range []string{"disabled", "active"} {
+		if err = s.UpdateEnergyDevice(ctx, "t", "d", EnergyDeviceUpdate{Lifecycle: lifecycle}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = s.db.ExecContext(ctx, `UPDATE commands SET delivery_lease_until=NOW()-interval '1s' WHERE id=$1`, cmd.ID); err != nil {
+		t.Fatal(err)
+	}
+	stale := time.Now().Add(-time.Minute)
+	requeued, ended, err := s.RecoverStaleCommandsContext(ctx, stale, maxDispatchAttempts)
+	if err != nil || requeued != 0 || ended != 0 {
+		t.Fatalf("revoked admission must wait for possible ACK: requeued=%d ended=%d err=%v", requeued, ended, err)
+	}
+	if _, err := s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease); !IsNotFound(err) {
+		t.Fatalf("revoked admission retried after activation: %v", err)
+	}
+	requeued, ended, err = s.RecoverStaleCommandsContext(ctx, time.Now(), maxDispatchAttempts)
+	if err != nil || requeued != 0 || ended != 1 {
+		t.Fatalf("revoked admission did not expire: requeued=%d ended=%d err=%v", requeued, ended, err)
+	}
+	got, err := s.GetCommandContext(ctx, cmd.ID)
+	if err != nil || got.Status != CommandStatusTimeout {
+		t.Fatalf("unknown delivery outcome should be timeout: %+v, %v", got, err)
+	}
+}
+
+func TestIdempotentCreateSurvivesDeviceDisable(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "same-key", json.RawMessage(`{"value":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.UpdateEnergyDevice(ctx, "t", "d", EnergyDeviceUpdate{Lifecycle: "disabled"}); err != nil {
+		t.Fatal(err)
+	}
+	retry, err := s.CreateCommandWithKey(ctx, "t", "d", "same-key", json.RawMessage(`{"value":1.00}`))
+	if err != nil || retry.ID != cmd.ID || retry.Status != CommandStatusFailed {
+		t.Fatalf("disabled device masked original idempotent result: %+v, %v", retry, err)
+	}
+	if _, err = s.CreateCommandWithKey(ctx, "t", "d", "same-key", json.RawMessage(`{"value":2}`)); !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("disabled device masked idempotency conflict: %v", err)
+	}
+	if _, err = s.CreateCommandWithKey(ctx, "t", "d", "new-key", nil); !IsNotFound(err) {
+		t.Fatalf("disabled device accepted a new command: %v", err)
+	}
+}

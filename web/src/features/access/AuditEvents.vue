@@ -4,7 +4,7 @@ import {
   actions,
   type Access,
   type Request,
-} from "./access";
+} from "../../access";
 import AccessChangePopover from "./AccessChangePopover.vue";
 const props = defineProps<{ api: Request }>();
 type Event = {

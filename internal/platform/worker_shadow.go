@@ -10,6 +10,7 @@ import (
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"iot/internal/contracts"
+	"iot/internal/energy"
 )
 
 type MQTTShadowStore interface {
@@ -73,7 +74,7 @@ func (w *Worker) handleShadowMessage(client mqtt.Client, msg mqtt.Message) {
 			err = encodeErr
 		}
 	}
-	if err != nil && !errors.Is(err, ErrEnergyInput) && !errors.Is(err, ErrNotFound) {
+	if err != nil && !errors.Is(err, energy.ErrInvalidInput) && !errors.Is(err, ErrNotFound) {
 		log.Printf("device shadow request: %v", err)
 	}
 	msg.Ack()
@@ -83,7 +84,7 @@ func (w *Worker) processShadow(ctx context.Context, tenant, device, suffix strin
 	switch suffix {
 	case contracts.TopicSuffixShadowGet:
 		if err := contracts.DecodeRequestJSON(bytes.NewReader(body), &struct{}{}); err != nil {
-			return EnergyShadow{}, ErrEnergyInput
+			return EnergyShadow{}, energy.ErrInvalidInput
 		}
 	case contracts.TopicSuffixShadowReport:
 		var report struct {
@@ -91,13 +92,13 @@ func (w *Worker) processShadow(ctx context.Context, tenant, device, suffix strin
 			Settings ShadowSettings `json:"settings"`
 		}
 		if err := contracts.DecodeRequestJSON(bytes.NewReader(body), &report); err != nil {
-			return EnergyShadow{}, ErrEnergyInput
+			return EnergyShadow{}, energy.ErrInvalidInput
 		}
 		if err := w.shadow.SaveEnergyShadow(ctx, tenant, device, report.Version, report.Settings, true); err != nil && !errors.Is(err, ErrEnergyVersion) {
 			return EnergyShadow{}, err
 		}
 	default:
-		return EnergyShadow{}, ErrEnergyInput
+		return EnergyShadow{}, energy.ErrInvalidInput
 	}
 	return w.shadow.DeviceShadow(ctx, tenant, device)
 }

@@ -2,7 +2,7 @@
 import { autoUpdate, computePosition, flip, offset, shift, size } from "@floating-ui/dom";
 import { GitCompareArrows, KeyRound } from "@lucide/vue";
 import { onBeforeUnmount, ref, useId } from "vue";
-import { permissions, roles, type Access } from "./access";
+import { permissions, roles, type Access } from "../../access";
 
 defineProps<{ changes: { before: Access | null; after: Access; keyChanged: boolean } }>();
 const id = useId();

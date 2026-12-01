@@ -105,8 +105,14 @@ REST acknowledgement body:
   rejected and confirmed without applying business state. Valid results receive
   MQTT confirmation only after PostgreSQL or DLQ persistence. DLQ replay retains
   the full result and applies it directly, without another device action.
-- Execution remains at least once: devices must deduplicate command IDs. A
-  device-reported `acked` result is not independent proof of physical success.
+- The worker reserves the command in PostgreSQL before MQTT publication.
+  Disabling or revoking a device cancels commands whose publication has not
+  been admitted. An admitted command can still finish and report a result.
+  It receives no further delivery attempts after disable or revocation and
+  times out if no device result arrives within the ACK window.
+- After an abandoned delivery lease expires, active devices can receive
+  another attempt with the same command ID. Devices must deduplicate command IDs.
+  A device-reported `acked` result is not independent proof of physical success.
 
 ## Device access profiles
 

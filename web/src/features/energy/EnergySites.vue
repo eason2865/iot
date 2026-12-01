@@ -4,35 +4,44 @@ import type { Model, Site } from "./types";
 const props = defineProps<{ models: Model[]; sites: Site[] }>();
 const modelLabel = (id: string) =>
   props.models.find((model) => model.id === id)?.label ?? id;
+const columns = [
+  { key: "activePowerKw", title: "有功 kW" },
+  { key: "availableEnergyKwh", title: "可用 kWh" },
+  { key: "availableUpKw", title: "可上调 kW" },
+  { key: "availableDownKw", title: "可下调 kW" },
+];
 </script>
 
 <template>
   <section class="grid">
     <div class="padded">
       <h2>站点指标</h2>
-      <p class="muted">按站点和产品汇总近 15 分钟内各设备的最新样本。</p>
+      <p class="muted">每个测点分别汇总最近 15 分钟的最新值。覆盖数为贡献该指标的设备数。</p>
     </div>
     <table v-if="sites.length">
       <thead>
         <tr>
           <th>站点</th>
           <th>产品</th>
-          <th>有样本 / 设备</th>
-          <th>有功 kW</th>
-          <th>可用 kWh</th>
-          <th>可上调 kW</th>
-          <th>可下调 kW</th>
+          <th>设备数</th>
+          <th v-for="column in columns" :key="column.key">{{ column.title }}</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="item in sites" :key="JSON.stringify([item.siteId, item.productId])">
           <td>{{ item.siteId }}</td>
           <td>{{ modelLabel(item.productId) }}</td>
-          <td>{{ item.freshSamples }} / {{ item.devices }}</td>
-          <td>{{ item.activePowerKw ?? '—' }}</td>
-          <td>{{ item.availableEnergyKwh ?? '—' }}</td>
-          <td>{{ item.availableUpKw ?? '—' }}</td>
-          <td>{{ item.availableDownKw ?? '—' }}</td>
+          <td>{{ item.devices }}</td>
+          <td v-for="column in columns" :key="column.key">
+            <template v-if="item.metrics[column.key]">
+              {{ item.metrics[column.key].value ?? '暂无新值' }}
+              <small class="coverage muted">
+                覆盖 {{ item.metrics[column.key].freshDevices }}/{{ item.devices }}
+                <template v-if="item.metrics[column.key].staleDevices"> · 已过期 {{ item.metrics[column.key].staleDevices }}</template>
+              </small>
+            </template>
+            <span v-else class="muted" aria-label="产品无此测点">—</span>
+          </td>
         </tr>
       </tbody>
     </table>
@@ -55,3 +64,7 @@ const modelLabel = (id: string) =>
     </table>
   </section>
 </template>
+
+<style scoped>
+.coverage { display: block; white-space: nowrap; }
+</style>

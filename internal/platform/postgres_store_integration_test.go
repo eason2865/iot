@@ -18,7 +18,7 @@ import (
 )
 
 // Every test owns a schema; the application database and running workers are untouched.
-func isolatedPostgresStore(t *testing.T) *PostgresStore {
+func isolatedPostgresStore(t testing.TB) *PostgresStore {
 	t.Helper()
 	dsn := os.Getenv("IOT_POSTGRES_TEST_DSN")
 	if dsn == "" {
@@ -130,6 +130,18 @@ func TestCommandTransitionAuditAtomicity(t *testing.T) {
 			if _, err = s.db.Exec(`UPDATE commands SET status=$2, dispatch_attempts=10, next_dispatch_at=NOW()-INTERVAL '1 minute', updated_at=NOW()-INTERVAL '1 hour', deadline_at=NOW()-INTERVAL '1 minute' WHERE id=$1`, cmd.ID, prior); err != nil {
 				t.Fatal(err)
 			}
+			if event == "delivered" {
+				cmd.DispatchAttempts = 10
+				cmd, err = s.AdmitCommandDelivery(t.Context(), cmd, commandDeliveryLease)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if event == "requeued" {
+				if _, err = s.db.Exec(`UPDATE commands SET dispatch_attempts=9 WHERE id=$1`, cmd.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
 			// Force the audit insert to fail after the state update has run.
 			if _, err = s.db.Exec(`ALTER TABLE command_events ADD CONSTRAINT reject_event CHECK(event_type <> '` + event + `')`); err != nil {
 				t.Fatal(err)
@@ -144,12 +156,10 @@ func TestCommandTransitionAuditAtomicity(t *testing.T) {
 				case "published":
 					return s.MarkCommandPublishedContext(t.Context(), cmd.ID, 10)
 				case "delivered":
-					return s.MarkCommandSentContext(t.Context(), cmd.ID, time.Now().Add(time.Minute))
+					return s.MarkCommandSentContext(t.Context(), cmd, time.Now().Add(time.Minute))
 				case "timeout":
 					_, err = s.ExpireCommandsContext(t.Context(), time.Now())
-				case "requeued":
-					err = s.RequeueCommandContext(t.Context(), cmd.ID, time.Second)
-				case "failed":
+				case "requeued", "failed":
 					_, _, err = s.RecoverStaleCommandsContext(t.Context(), time.Now().Add(-time.Minute), 10)
 				}
 				return err

@@ -46,13 +46,10 @@ type WorkerConfig struct {
 	DLQTopicConfig KafkaTopicConfig
 }
 
-// mqttPublishTimeout bounds how long the command consumer waits for a
-// downlink publish to complete. paho queues publishes while disconnected
-// (AutoReconnect is enabled), so an unbounded Wait would stall the whole
-// command loop for the duration of an EMQX outage. A timed-out publish may
-// still be delivered by paho after reconnect, which is acceptable under
-// at-least-once semantics.
+// Allow both the bounded client enqueue/write and broker acknowledgement to
+// finish before a different worker can recover an abandoned admission.
 const mqttPublishTimeout = 5 * time.Second
+const commandDeliveryLease = 15 * time.Second
 
 // ACK store retry policy: short and bounded, because the ACK handler runs on
 // the MQTT client's callback goroutine and must not block it for long.
@@ -72,12 +69,12 @@ const (
 	tdengineCompensateBatch    = 500
 )
 
-// WorkerStore persists received telemetry and command results and reads the
-// current delivery state before a Kafka event is sent to the device.
+// WorkerStore persists received telemetry, command results and MQTT admission.
 type WorkerStore interface {
 	RestoreTelemetryContext(context.Context, TelemetryRecord) (TelemetryRecord, error)
 	CommandResultStore
-	GetCommandForDelivery(context.Context, string) (Command, error)
+	AdmitCommandDelivery(context.Context, Command, time.Duration) (Command, error)
+	MarkCommandSentContext(context.Context, Command, time.Time) error
 }
 
 type Worker struct {
@@ -173,7 +170,7 @@ func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine *TDengineWriter, me
 		})
 	}
 	if cfg.MQTTBrokerURL != "" {
-		opts := mqtt.NewClientOptions().AddBroker(cfg.MQTTBrokerURL)
+		opts := mqtt.NewClientOptions().AddBroker(cfg.MQTTBrokerURL).SetWriteTimeout(mqttPublishTimeout)
 		if cfg.MQTTClientID != "" {
 			opts.SetClientID(cfg.MQTTClientID)
 		} else {
@@ -525,6 +522,9 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 		}
 		return commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, StageCommandEncode, err, w.metrics)
 	}
+	if time.Until(cmd.deliveryUntil) <= 2*mqttPublishTimeout {
+		return errors.New("insufficient MQTT command delivery lease remaining")
+	}
 	err = w.publishMQTTCommand(ctx, cmd.ID, topic, payload)
 	if err != nil {
 		span.SetStatus(codes.Error, "mqtt publish failed")
@@ -532,29 +532,25 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 		if w.metrics != nil {
 			w.metrics.IncDeviceWorker("command", "error")
 		}
-		// Requeue immediately so a transient MQTT outage redelivers
-		// within seconds (bounded by dispatch attempts) instead of
-		// waiting up to 5 minutes for the stale-command recovery scan.
-		// The DLQ copy below still preserves the event for
-		// observability. Same backoff formula as the dispatcher.
-		if requeuer, ok := w.store.(interface {
-			RequeueCommandContext(ctx context.Context, id string, retryAfter time.Duration) error
-		}); ok {
-			backoff := commandRetryBackoff(cmd.DispatchAttempts)
-			if rqErr := requeuer.RequeueCommandContext(ctx, cmd.ID, backoff); rqErr != nil {
-				log.Printf("command requeue error: id=%s err=%v", cmd.ID, rqErr)
-			}
+		if errors.Is(err, errCommandPublishUnconfirmed) {
+			// Stop retries in the local client before another worker is eligible
+			// to acquire the lease, even if dead-letter persistence is slow.
+			w.mqtt.Disconnect(250)
 		}
-		return commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, StageCommandMQTT, err, w.metrics)
+		// The broker may have accepted the packet even when its PUBACK never
+		// arrived. Recovery waits for this admission lease to expire.
+		if dlqErr := commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, StageCommandMQTT, err, w.metrics); dlqErr != nil {
+			return dlqErr
+		}
+		if errors.Is(err, errCommandPublishUnconfirmed) {
+			// Restart the client so a queued publish cannot resume on reconnect
+			// after another worker recovers the lease.
+			return err
+		}
+		return nil
 	}
-	// MQTT downlink succeeded: transition published -> sent and start the
-	// ACK deadline now, so the command status reflects real delivery.
-	if marker, ok := w.store.(interface {
-		MarkCommandSentContext(ctx context.Context, id string, deadline time.Time) error
-	}); ok {
-		if err := marker.MarkCommandSentContext(ctx, cmd.ID, time.Now().UTC().Add(w.ackTimeout)); err != nil {
-			return fmt.Errorf("command mark sent: id=%s: %w", cmd.ID, err)
-		}
+	if err := w.store.MarkCommandSentContext(ctx, cmd, time.Now().UTC().Add(w.ackTimeout)); err != nil {
+		return fmt.Errorf("command mark sent: id=%s: %w", cmd.ID, err)
 	}
 	if w.metrics != nil {
 		w.metrics.IncDeviceWorker("command", "ok")
@@ -562,12 +558,23 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 	return w.commandReader.CommitMessages(ctx, msg)
 }
 
+var errCommandPublishUnconfirmed = errors.New("mqtt command publish unconfirmed")
+
 func (w *Worker) publishMQTTCommand(ctx context.Context, id, topic string, payload []byte) (err error) {
 	_, span := startCommandSpan(ctx, "command.mqtt.publish", id, trace.SpanKindProducer)
 	defer func() { endCommandSpan(span, err) }()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !w.mqtt.IsConnectionOpen() {
+		return errors.New("mqtt command connection is not open")
+	}
 	token := w.mqtt.Publish(topic, 1, false, payload)
 	if !token.WaitTimeout(mqttPublishTimeout) {
-		return errors.New("mqtt publish timeout")
+		return errCommandPublishUnconfirmed
+	}
+	if err := token.Error(); err != nil && !errors.Is(err, mqtt.ErrNotConnected) {
+		return errors.Join(errCommandPublishUnconfirmed, err)
 	}
 	return token.Error()
 }
@@ -719,15 +726,12 @@ func (w *Worker) commandForDelivery(ctx context.Context, event Command) (Command
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	cmd, err := w.store.GetCommandForDelivery(lookupCtx, event.ID)
+	cmd, err := w.store.AdmitCommandDelivery(lookupCtx, event, commandDeliveryLease)
 	if IsNotFound(err) {
 		return Command{}, false, nil
 	}
 	if err != nil {
 		return Command{}, false, err
 	}
-	if cmd.TenantID != event.TenantID || cmd.DeviceID != event.DeviceID {
-		return Command{}, false, nil
-	}
-	return cmd, cmd.Status == contracts.CommandStatusCreated || cmd.Status == contracts.CommandStatusPublished, nil
+	return cmd, true, nil
 }

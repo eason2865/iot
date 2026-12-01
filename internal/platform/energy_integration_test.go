@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"iot/internal/contracts"
+	"iot/internal/energy"
 )
 
 func TestEnergyWorkspaceLifecycle(t *testing.T) {
@@ -27,19 +28,28 @@ func TestEnergyWorkspaceLifecycle(t *testing.T) {
 	}
 	const secret = "example-local-device-secret"
 	devices := []EnergyRegistration{
-		{"battery", StorageProduct, "station-1", secret},
-		{"aggregator", VPPProduct, "station-1", secret},
+		{"battery", energy.StorageProduct, "station-1", secret},
+		{"aggregator", energy.VPPProduct, "station-1", secret},
 	}
 	must(store.ImportEnergyDevices(ctx, "t", devices))
-	err := store.ImportEnergyDevices(ctx, "t", []EnergyRegistration{{"partial", StorageProduct, "station-2", secret}, devices[0]})
+	for _, device := range devices {
+		status, err := store.GetDeviceStatusContext(ctx, "t", device.DeviceID)
+		if err != nil || status.Online || !status.LastSeenAt.IsZero() {
+			t.Fatalf("initial imported status: %+v %v", status, err)
+		}
+	}
+	err := store.ImportEnergyDevices(ctx, "t", []EnergyRegistration{{"partial", energy.StorageProduct, "station-2", secret}, devices[0]})
 	if !errors.Is(err, ErrAlreadyExists) {
 		t.Fatalf("expected duplicate, got %v", err)
 	}
 	if _, err := store.GetDeviceContext(ctx, "t", "partial"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("failed batch left a device behind: %v", err)
 	}
-	must(store.SaveEnergyRule(ctx, "t", EnergyRule{ProductID: StorageProduct, Metric: "batteryTemperatureC", Threshold: 55, Direction: "above", DurationSec: 3}))
-	must(store.SaveEnergyRule(ctx, "t", EnergyRule{ProductID: VPPProduct, Metric: "offline", DurationSec: 1}))
+	if _, err := store.GetDeviceStatusContext(ctx, "t", "partial"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("rolled back registration left status: %v", err)
+	}
+	must(store.SaveEnergyRule(ctx, "t", EnergyRule{ProductID: energy.StorageProduct, Metric: "batteryTemperatureC", Threshold: 55, Direction: "above", DurationSec: 3}))
+	must(store.SaveEnergyRule(ctx, "t", EnergyRule{ProductID: energy.VPPProduct, Metric: "offline", DurationSec: 1}))
 	// Use controlled receive timestamps to exercise the timer without sleeping.
 	now := time.Now().UTC()
 	if _, err := store.db.ExecContext(ctx, `UPDATE energy_rules SET created_at=now()-interval '30 seconds'`); err != nil {
@@ -78,8 +88,8 @@ func TestEnergyWorkspaceLifecycle(t *testing.T) {
 	}
 	sites, err := store.EnergySites(ctx, "t")
 	must(err)
-	if len(sites) != 2 || sites[0].AvailableEnergyKwh == nil || *sites[0].AvailableEnergyKwh != 80 ||
-		sites[1].AvailableUpKw == nil || *sites[1].AvailableUpKw != 18 {
+	if len(sites) != 2 || sites[0].Metrics["availableEnergyKwh"].Value == nil || *sites[0].Metrics["availableEnergyKwh"].Value != 80 ||
+		sites[1].Metrics["availableUpKw"].Value == nil || *sites[1].Metrics["availableUpKw"].Value != 18 {
 		t.Fatalf("unexpected separate storage / VPP totals: %+v", sites)
 	}
 
@@ -137,5 +147,48 @@ func TestEnergyWorkspaceLifecycle(t *testing.T) {
 	must(err)
 	if cmd.Status != contracts.CommandStatusFailed || store.AuthenticateDevice("t", "battery", secret) {
 		t.Fatalf("credential revocation did not stop queued commands: %s", cmd.Status)
+	}
+}
+
+func TestEnergySitesPartialMeasurementsAndFreshness(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	const secret = "example-local-device-secret"
+	if err := s.ImportEnergyDevices(ctx, "t", []EnergyRegistration{
+		{"a", "energy-storage", "site", secret}, {"b", "energy-storage", "site", secret}, {"c", "energy-storage", "site", secret},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	put := func(device, id, body string, received time.Time) error {
+		_, err := s.RestoreTelemetryContext(ctx, TelemetryRecord{TenantID: "t", DeviceID: device, MsgID: id, Type: "telemetry", Version: "v1", Ts: now.UnixMilli(), ReceivedAt: received, Payload: json.RawMessage(body)})
+		return err
+	}
+	for _, sample := range []struct {
+		device, id, body string
+		at               time.Time
+	}{
+		{"a", "power", `{"activePowerKw":0}`, now.Add(-time.Minute)},
+		{"a", "late", `{"activePowerKw":20}`, now.Add(-2 * time.Minute)},
+		{"a", "soc", `{"soc":65}`, now},
+		{"b", "stale", `{"activePowerKw":40,"availableEnergyKwh":10}`, now.Add(-16 * time.Minute)},
+	} {
+		if err := put(sample.device, sample.id, sample.body, sample.at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := put("b", "stale", `{"activePowerKw":999}`, now); !errors.Is(err, ErrDuplicateTelemetry) {
+		t.Fatalf("expected duplicate: %v", err)
+	}
+	sites, err := s.EnergySites(ctx, "t")
+	if err != nil || len(sites) != 1 {
+		t.Fatalf("sites=%v err=%v", sites, err)
+	}
+	site := sites[0]
+	power := site.Metrics["activePowerKw"]
+	capacity := site.Metrics["availableEnergyKwh"]
+	if site.Devices != 3 || power.Value == nil || *power.Value != 0 || power.FreshDevices != 1 || power.StaleDevices != 1 ||
+		capacity.Value != nil || capacity.FreshDevices != 0 || capacity.StaleDevices != 1 || len(site.Metrics) != 2 {
+		t.Fatalf("unexpected coverage: %+v", site)
 	}
 }

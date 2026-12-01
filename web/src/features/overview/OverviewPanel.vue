@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import RecordButton from "./RecordButton.vue";
+import RecordButton from "../../RecordButton.vue";
 import { computed, ref } from "vue";
 import {
   Activity,
@@ -11,8 +11,8 @@ import {
   Send,
   TriangleAlert,
 } from "@lucide/vue";
-import ServiceMonitor from "./ServiceMonitor.vue";
-import { commandStates, type Overview, type Monitoring } from "./workspace";
+import ServiceMonitor from "../operations/ServiceMonitor.vue";
+import { commandStates, type Overview, type Monitoring } from "../../workspace";
 const props = defineProps<{
   summary: Overview;
   commands: { id: string; status: string; deviceId: string }[];

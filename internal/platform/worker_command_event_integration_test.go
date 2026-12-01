@@ -17,20 +17,22 @@ import (
 type rejectedPublishToken struct{ mqtt.Token }
 
 func (rejectedPublishToken) WaitTimeout(time.Duration) bool { return true }
-func (rejectedPublishToken) Error() error                   { return errors.New("injected MQTT outage") }
+func (rejectedPublishToken) Error() error                   { return mqtt.ErrNotConnected }
 
 type rejectedPublishClient struct {
 	mqtt.Client
 	calls atomic.Int64
 }
 
+func (*rejectedPublishClient) IsConnectionOpen() bool { return true }
+
 func (c *rejectedPublishClient) Publish(string, byte, bool, interface{}) mqtt.Token {
 	c.calls.Add(1)
 	return rejectedPublishToken{}
 }
 
-func TestCommandEventAttemptsCannotCrashOrControlBackoff(t *testing.T) {
-	for _, attempt := range []int{-1, 99} {
+func TestInvalidEventRejectedAndMQTTFailureKeepsAdmission(t *testing.T) {
+	for _, attempt := range []int{-1, 2} {
 		t.Run(fmt.Sprint(attempt), func(t *testing.T) {
 			s := isolatedPostgresStore(t)
 			brokers, topic := regressionKafkaTopic(t)
@@ -100,16 +102,16 @@ func TestCommandEventAttemptsCannotCrashOrControlBackoff(t *testing.T) {
 				}
 			}
 			var state string
-			var delay float64
-			if err = s.db.QueryRow(`SELECT status,EXTRACT(EPOCH FROM (next_dispatch_at-updated_at)) FROM commands WHERE id=$1`, cmd.ID).Scan(&state, &delay); err != nil {
+			var admitted bool
+			if err = s.db.QueryRow(`SELECT status,delivery_lease_until>NOW() IS TRUE FROM commands WHERE id=$1`, cmd.ID).Scan(&state, &admitted); err != nil {
 				t.Fatal(err)
 			}
 			if attempt < 0 {
 				if mqttClient.calls.Load() != 0 || state != "published" {
 					t.Fatalf("invalid event delivered: calls=%d state=%s", mqttClient.calls.Load(), state)
 				}
-			} else if mqttClient.calls.Load() != 1 || state != "created" || delay < 3.9 || delay > 4.1 {
-				t.Fatalf("backoff must use DB attempt=2: calls=%d state=%s seconds=%f", mqttClient.calls.Load(), state, delay)
+			} else if mqttClient.calls.Load() != 1 || state != "published" || !admitted {
+				t.Fatalf("failed publish must retain admission: calls=%d state=%s active=%t", mqttClient.calls.Load(), state, admitted)
 			}
 			cancel()
 			select {

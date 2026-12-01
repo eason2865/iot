@@ -86,10 +86,10 @@ func (d *CommandDispatcher) scanCommands(ctx context.Context) {
 	// Requeue commands stranded in 'published' (Kafka event never confirmed by
 	// the worker) and fail commands that exhausted dispatch attempts.
 	staleBefore := time.Now().UTC().Add(-d.timeout)
-	if requeued, failed, err := d.store.RecoverStaleCommandsContext(ctx, staleBefore, maxDispatchAttempts); err != nil {
+	if requeued, ended, err := d.store.RecoverStaleCommandsContext(ctx, staleBefore, maxDispatchAttempts); err != nil {
 		log.Printf("command recovery scan error: %v", err)
-	} else if requeued > 0 || failed > 0 {
-		log.Printf("command recovery scan requeued %d, failed %d commands", requeued, failed)
+	} else if requeued > 0 || ended > 0 {
+		log.Printf("command recovery scan requeued %d, ended %d commands", requeued, ended)
 	}
 	if expired, err := d.store.ExpireCommandsContext(ctx, time.Now().UTC()); err != nil {
 		log.Printf("command timeout scan error: %v", err)

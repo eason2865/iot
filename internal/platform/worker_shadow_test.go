@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"iot/internal/contracts"
+	"iot/internal/energy"
 )
 
 type testDeviceShadow struct {
@@ -24,7 +25,7 @@ func (s *testDeviceShadow) DeviceShadow(_ context.Context, tenant, device string
 
 func (s *testDeviceShadow) SaveEnergyShadow(_ context.Context, tenant, device string, version int64, settings ShadowSettings, reported bool) error {
 	if tenant != "site" || device != "bms" || !reported || !settings.valid() {
-		return ErrEnergyInput
+		return energy.ErrInvalidInput
 	}
 	if version != s.Version {
 		return ErrEnergyVersion
@@ -56,7 +57,7 @@ func TestMQTTShadowReconciliation(t *testing.T) {
 		}
 	}
 	for _, body := range []string{`{"deviceId":"other","version":2,"settings":{"reportIntervalSeconds":60}}`, `{"version":1,"version":2,"settings":{"reportIntervalSeconds":60}}`, `null`} {
-		if _, err := w.processShadow(ctx, "site", "bms", contracts.TopicSuffixShadowReport, []byte(body)); !errors.Is(err, ErrEnergyInput) {
+		if _, err := w.processShadow(ctx, "site", "bms", contracts.TopicSuffixShadowReport, []byte(body)); !errors.Is(err, energy.ErrInvalidInput) {
 			t.Fatalf("invalid report accepted: %s", body)
 		}
 	}
@@ -69,7 +70,7 @@ func TestShadowReadChecksCurrentDeviceAccess(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
 	for _, id := range []string{"revoked", "disabled", "fieldbus"} {
-		if err := s.ImportEnergyDevices(ctx, "t", []EnergyRegistration{{id, StorageProduct, "s", "a-device-secret-for-test"}}); err != nil {
+		if err := s.ImportEnergyDevices(ctx, "t", []EnergyRegistration{{id, energy.StorageProduct, "s", "a-device-secret-for-test"}}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.DeviceShadow(ctx, "t", id); err != nil {
@@ -82,7 +83,7 @@ func TestShadowReadChecksCurrentDeviceAccess(t *testing.T) {
 	if err := s.UpdateEnergyDevice(ctx, "t", "disabled", EnergyDeviceUpdate{Lifecycle: "disabled"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetDeviceAccess(ctx, "t", "fieldbus", contracts.AccessProfile{ProductID: StorageProduct, Protocol: contracts.ProtocolModbusTCP, UnitID: 1, Registers: []contracts.RegisterMapping{{Metric: "soc", Table: "input", Encoding: "uint16", Scale: 1}}}); err != nil {
+	if err := s.SetDeviceAccess(ctx, "t", "fieldbus", contracts.AccessProfile{ProductID: energy.StorageProduct, Protocol: contracts.ProtocolModbusTCP, UnitID: 1, Registers: []contracts.RegisterMapping{{Metric: "soc", Table: "input", Encoding: "uint16", Scale: 1}}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"revoked", "disabled", "fieldbus"} {

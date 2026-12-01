@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { CommandTrace } from "./workspace";
+import type { CommandTrace } from "../../workspace";
 
 const props = defineProps<{ trace: CommandTrace }>();
 // The agent sorts spans at nanosecond precision and preserves repeated attempts.

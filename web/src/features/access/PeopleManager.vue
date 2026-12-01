@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, nextTick } from "vue";
 import { Plus, Pencil } from "@lucide/vue";
-import { roles, type Access, type Person, type Request } from "./access";
+import { roles, type Access, type Person, type Request } from "../../access";
 const props = defineProps<{ api: Request; user: string }>();
 type Directory = {
   items: Person[];

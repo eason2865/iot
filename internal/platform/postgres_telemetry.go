@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"iot/internal/contracts"
+	"iot/internal/energy"
 )
 
 func (s *PostgresStore) RecordTelemetryContext(ctx context.Context, env contracts.Envelope) (TelemetryRecord, error) {
@@ -37,7 +38,7 @@ func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec Telemet
 	if err != nil {
 		return TelemetryRecord{}, err
 	}
-	measurements, err := energyMeasurements(product, rec.Payload)
+	measurements, err := energy.Measurements(product, rec.Payload)
 	if err != nil {
 		return TelemetryRecord{}, fmt.Errorf("%w: %v", contracts.ErrInvalidEnvelope, err)
 	}
@@ -89,6 +90,11 @@ func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec Telemet
 		rec.TenantID, rec.DeviceID, rec.ReceivedAt, rec.MsgID, now)
 	if err != nil {
 		return TelemetryRecord{}, err
+	}
+	if len(measurements) > 0 {
+		if err := updateLatestMeasurements(ctx, tx, rec, measurements); err != nil {
+			return TelemetryRecord{}, err
+		}
 	}
 	if measurements != nil {
 		if err := evaluateEnergySample(ctx, tx, rec, product, measurements); err != nil {

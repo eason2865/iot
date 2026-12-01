@@ -9,7 +9,10 @@ import (
 	"time"
 
 	"iot/internal/contracts"
+	"iot/internal/energy"
 )
+
+var ErrEnergyVersion = errors.New("configuration version conflict")
 
 type EnergyDevice struct {
 	DeviceID  string     `json:"deviceId"`
@@ -33,20 +36,20 @@ func validEnergyID(id string) bool {
 
 func (s *PostgresStore) ImportEnergyDevices(ctx context.Context, tenant string, devices []EnergyRegistration) error {
 	if len(devices) == 0 || len(devices) > 20 {
-		return ErrEnergyInput
+		return energy.ErrInvalidInput
 	}
 	hashes := make([]string, len(devices))
 	seen := make(map[string]bool, len(devices))
 	for i, device := range devices {
 		if !validEnergyID(device.DeviceID) || !validEnergyID(device.SiteID) || seen[device.DeviceID] {
-			return ErrEnergyInput
+			return energy.ErrInvalidInput
 		}
-		if _, ok := energyModel(device.ProductID); !ok || len(device.Secret) < 16 {
-			return ErrEnergyInput
+		if !energy.SupportsProduct(device.ProductID) || len(device.Secret) < 16 {
+			return energy.ErrInvalidInput
 		}
 		hash, err := HashDeviceSecret(device.Secret)
 		if err != nil {
-			return ErrEnergyInput
+			return energy.ErrInvalidInput
 		}
 		seen[device.DeviceID], hashes[i] = true, hash
 	}
@@ -56,10 +59,9 @@ func (s *PostgresStore) ImportEnergyDevices(ctx context.Context, tenant string, 
 	}
 	defer tx.Rollback()
 	for i, device := range devices {
-		_, err := tx.ExecContext(ctx, `INSERT INTO devices (tenant_id, device_id, product_id, secret_hash, site_id) VALUES ($1,$2,$3,$4,$5)`,
-			tenant, device.DeviceID, device.ProductID, hashes[i], device.SiteID)
-		if err != nil {
-			return translateSQLError(err, "device")
+		d := Device{TenantID: tenant, DeviceID: device.DeviceID, ProductID: device.ProductID}
+		if _, err := insertDevice(ctx, tx, d, device.SiteID, hashes[i]); err != nil {
+			return err
 		}
 	}
 	return tx.Commit()
@@ -96,13 +98,13 @@ func (s *PostgresStore) UpdateEnergyDevice(ctx context.Context, tenant, device s
 	if update.SiteID != nil && *update.SiteID != "" && !validEnergyID(*update.SiteID) ||
 		update.Lifecycle != "" && update.Lifecycle != "active" && update.Lifecycle != "disabled" && update.Lifecycle != "retired" ||
 		update.Revoke && update.Secret != "" {
-		return ErrEnergyInput
+		return energy.ErrInvalidInput
 	}
 	var nextHash *string
 	if update.Secret != "" {
 		hash, err := HashDeviceSecret(update.Secret)
 		if err != nil || len(update.Secret) < 16 {
-			return ErrEnergyInput
+			return energy.ErrInvalidInput
 		}
 		nextHash = &hash
 	}
@@ -135,9 +137,15 @@ func (s *PostgresStore) UpdateEnergyDevice(ctx context.Context, tenant, device s
 		}
 	}
 	if update.Revoke || update.Lifecycle == "disabled" || update.Lifecycle == "retired" {
+		// An admitted publish might already have reached the broker. Keep its
+		// ACK path open, but never submit another delivery after revocation.
+		if _, err := tx.ExecContext(ctx, `UPDATE commands SET delivery_revoked=true WHERE tenant_id=$1 AND device_id=$2
+			AND status IN ('created','published') AND delivery_attempt>0`, tenant, device); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `WITH canceled AS (
 			UPDATE commands SET status='failed',updated_at=now() WHERE tenant_id=$1 AND device_id=$2
-			AND status IN ('created','published') RETURNING id)
+			AND status IN ('created','published') AND delivery_attempt=0 RETURNING id)
 			INSERT INTO command_events(command_id,event_type,detail)
 			SELECT id,'failed','{"reason":"device_access_disabled"}'::jsonb FROM canceled`, tenant, device)
 		if err != nil {
@@ -188,7 +196,7 @@ func (s *PostgresStore) readShadow(ctx context.Context, tenant, device string, d
 
 func (s *PostgresStore) SaveEnergyShadow(ctx context.Context, tenant, device string, version int64, settings ShadowSettings, reported bool) error {
 	if version < 0 || !settings.valid() || (reported && version == 0) {
-		return ErrEnergyInput
+		return energy.ErrInvalidInput
 	}
 	body, _ := json.Marshal(settings)
 	tx, err := s.db.BeginTx(ctx, nil)

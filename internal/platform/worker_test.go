@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"iot/internal/contracts"
 	"iot/internal/runtimeconfig"
@@ -229,7 +230,7 @@ func TestHandleAckMessageDeadLettersAfterRetriesExhausted(t *testing.T) {
 
 type unavailableDeliveryStore struct{ *memoryStore }
 
-func (s unavailableDeliveryStore) GetCommandForDelivery(context.Context, string) (Command, error) {
+func (s unavailableDeliveryStore) AdmitCommandDelivery(context.Context, Command, time.Duration) (Command, error) {
 	return Command{}, errors.New("database unavailable")
 }
 func TestCommandDeliveryFailsClosed(t *testing.T) {

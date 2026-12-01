@@ -2,8 +2,9 @@ package platform
 
 import (
 	"context"
-	"fmt"
 	"time"
+
+	"iot/internal/energy"
 )
 
 type EnergyPoint struct {
@@ -12,24 +13,33 @@ type EnergyPoint struct {
 	Count int       `json:"samples"`
 }
 
-func (s *PostgresStore) EnergyHistory(ctx context.Context, tenant, device, metric string, from, to time.Time, received bool) ([]EnergyPoint, EnergyMetric, error) {
+// The timestamp column stays bare in each range predicate, so PostgreSQL can
+// use the device indexes for both clocks. Bounds are half-open [from, to).
+func (s *PostgresStore) EnergyHistory(ctx context.Context, tenant, device, metric string, from, to time.Time, received bool) ([]EnergyPoint, energy.Metric, error) {
 	record, err := s.GetDeviceContext(ctx, tenant, device)
 	if err != nil {
-		return nil, EnergyMetric{}, err
+		return nil, energy.Metric{}, err
 	}
-	field, ok := energyMetric(record.ProductID, metric)
+	field, ok := energy.FindMetric(record.ProductID, metric)
 	if !ok || !from.Before(to) || to.Sub(from) > 31*24*time.Hour {
-		return nil, EnergyMetric{}, ErrEnergyInput
+		return nil, energy.Metric{}, energy.ErrInvalidInput
 	}
-	bucket := max(int64(time.Minute/time.Millisecond), to.Sub(from).Milliseconds()/240+1)
-	clock, filter := "t.ts", "t.ts >= $4 AND t.ts < $5"
+	width := max(time.Minute, ((to.Sub(from)-1)/(240*time.Millisecond)+1)*time.Millisecond)
+
+	// Round both endpoints up to the clock's representable precision. Rounding
+	// down can include an earlier sample or exclude the final sample.
+	start, end := ceilTime(from, time.Millisecond), ceilTime(to, time.Millisecond)
+	var lower, upper any = start.UnixMilli(), end.UnixMilli()
+	clock, stamp := "ts", "to_timestamp(ts::double precision / 1000)"
 	if received {
-		clock = "(EXTRACT(EPOCH FROM t.received_at)*1000)::bigint"
-		filter = "t.received_at >= to_timestamp($4/1000.0) AND t.received_at < to_timestamp($5/1000.0)"
+		start, end = ceilTime(from, time.Microsecond), ceilTime(to, time.Microsecond)
+		lower, upper = start, end
+		clock, stamp = "received_at", "received_at"
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT (`+clock+`-$4::bigint)/$6::bigint,AVG((t.payload->>$3)::numeric),count(*)
-		FROM telemetry_records t WHERE tenant_id=$1 AND device_id=$2 AND `+filter+` AND jsonb_typeof(payload->$3::text)='number'
-		GROUP BY 1 ORDER BY 1`, tenant, device, metric, from.UnixMilli(), to.UnixMilli(), bucket)
+	rows, err := s.db.QueryContext(ctx, `SELECT date_bin($6::bigint * interval '1 millisecond', `+stamp+`, $7::timestamptz),
+		AVG((payload->>$3)::numeric), COUNT(*) FROM telemetry_records
+		WHERE tenant_id=$1 AND device_id=$2 AND `+clock+` >= $4 AND `+clock+` < $5
+		AND jsonb_typeof(payload->$3::text)='number' GROUP BY 1 ORDER BY 1`, tenant, device, metric, lower, upper, width.Milliseconds(), start)
 	if err != nil {
 		return nil, field, err
 	}
@@ -37,52 +47,19 @@ func (s *PostgresStore) EnergyHistory(ctx context.Context, tenant, device, metri
 	points := []EnergyPoint{}
 	for rows.Next() {
 		var point EnergyPoint
-		var index int64
-		if err := rows.Scan(&index, &point.Value, &point.Count); err != nil {
+		if err := rows.Scan(&point.At, &point.Value, &point.Count); err != nil {
 			return nil, field, err
 		}
-		point.At = time.UnixMilli(from.UnixMilli() + index*bucket).UTC()
+		point.At = from.Add(point.At.Sub(start)).UTC()
 		points = append(points, point)
 	}
 	return points, field, rows.Err()
 }
 
-type EnergySite struct {
-	SiteID             string   `json:"siteId"`
-	ProductID          string   `json:"productId"`
-	Devices            int      `json:"devices"`
-	FreshSamples       int      `json:"freshSamples"`
-	ActivePowerKw      *float64 `json:"activePowerKw"`
-	AvailableEnergyKwh *float64 `json:"availableEnergyKwh"`
-	AvailableUpKw      *float64 `json:"availableUpKw"`
-	AvailableDownKw    *float64 `json:"availableDownKw"`
-}
-
-// Sum separate product groups to avoid double-counting the aggregate VPP meter
-// and an individual storage system.
-func (s *PostgresStore) EnergySites(ctx context.Context, tenant string) ([]EnergySite, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT d.site_id,d.product_id,count(*),count(t.payload),
-		sum(CASE WHEN jsonb_typeof(t.payload->'activePowerKw')='number' THEN (t.payload->>'activePowerKw')::numeric END),
-		sum(CASE WHEN jsonb_typeof(t.payload->'availableEnergyKwh')='number' THEN (t.payload->>'availableEnergyKwh')::numeric END),
-		sum(CASE WHEN jsonb_typeof(t.payload->'availableUpKw')='number' THEN (t.payload->>'availableUpKw')::numeric END),
-		sum(CASE WHEN jsonb_typeof(t.payload->'availableDownKw')='number' THEN (t.payload->>'availableDownKw')::numeric END)
-		FROM devices d LEFT JOIN LATERAL (
-			SELECT payload FROM telemetry_records
-			WHERE tenant_id=d.tenant_id AND device_id=d.device_id AND received_at>=now()-interval '15 minutes'
-			ORDER BY received_at DESC,id DESC LIMIT 1) t ON true
-		WHERE d.tenant_id=$1 AND d.site_id<>'' AND d.lifecycle='active' AND d.secret_hash<>'' AND product_id IN ($2,$3)
-		GROUP BY d.site_id,d.product_id ORDER BY d.site_id,d.product_id LIMIT 100`, tenant, StorageProduct, VPPProduct)
-	if err != nil {
-		return nil, err
+func ceilTime(t time.Time, precision time.Duration) time.Time {
+	rounded := t.Truncate(precision)
+	if rounded.Before(t) {
+		return rounded.Add(precision)
 	}
-	defer rows.Close()
-	sites := []EnergySite{}
-	for rows.Next() {
-		var site EnergySite
-		if err := rows.Scan(&site.SiteID, &site.ProductID, &site.Devices, &site.FreshSamples, &site.ActivePowerKw, &site.AvailableEnergyKwh, &site.AvailableUpKw, &site.AvailableDownKw); err != nil {
-			return nil, fmt.Errorf("read energy site: %w", err)
-		}
-		sites = append(sites, site)
-	}
-	return sites, rows.Err()
+	return rounded
 }

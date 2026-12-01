@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"iot/internal/contracts"
+	"iot/internal/energy"
 	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
@@ -26,7 +27,7 @@ type EnergyRepository interface {
 	UpdateEnergyDevice(context.Context, string, string, platform.EnergyDeviceUpdate) error
 	EnergyShadow(context.Context, string, string) (platform.EnergyShadow, error)
 	SaveEnergyShadow(context.Context, string, string, int64, platform.ShadowSettings, bool) error
-	EnergyHistory(context.Context, string, string, string, time.Time, time.Time, bool) ([]platform.EnergyPoint, platform.EnergyMetric, error)
+	EnergyHistory(context.Context, string, string, string, time.Time, time.Time, bool) ([]platform.EnergyPoint, energy.Metric, error)
 	EnergySites(context.Context, string) ([]platform.EnergySite, error)
 	EnergyRules(context.Context, string) ([]platform.EnergyRule, error)
 	SaveEnergyRule(context.Context, string, platform.EnergyRule) error
@@ -45,7 +46,7 @@ func NewEnergyService(repo EnergyRepository) *EnergyService {
 
 func energyRPCError(err error) error {
 	switch {
-	case errors.Is(err, platform.ErrEnergyInput), errors.Is(err, platform.ErrReadOnlyProtocol):
+	case errors.Is(err, energy.ErrInvalidInput), errors.Is(err, platform.ErrReadOnlyProtocol):
 		return status.Error(codes.InvalidArgument, "invalid energy input")
 	case errors.Is(err, platform.ErrEnergyVersion):
 		return status.Error(codes.Aborted, "energy record changed")
@@ -56,12 +57,12 @@ func energyRPCError(err error) error {
 	return status.Error(codes.Internal, "energy storage operation failed")
 }
 
-func energyMetricToPB(m platform.EnergyMetric) *corev1.EnergyMetric {
+func energyMetricToPB(m energy.Metric) *corev1.EnergyMetric {
 	return &corev1.EnergyMetric{Key: m.Key, Label: m.Label, Unit: m.Unit, Min: m.Min, Max: m.Max}
 }
 
 func (s *EnergyService) ListEnergyModels(context.Context, *emptypb.Empty) (*corev1.ListEnergyModelsResponse, error) {
-	models := platform.EnergyModels()
+	models := energy.Models()
 	out := make([]*corev1.EnergyModel, 0, len(models))
 	for _, model := range models {
 		metrics := make([]*corev1.EnergyMetric, 0, len(model.Metrics))
@@ -76,7 +77,7 @@ func (s *EnergyService) ListEnergyModels(context.Context, *emptypb.Empty) (*core
 func (s *EnergyService) ListEnergyDevices(ctx context.Context, req *corev1.ListEnergyDevicesRequest) (*corev1.ListEnergyDevicesResponse, error) {
 	if !contracts.IsValidTenantID(req.GetTenantId()) || !platform.ValidEnergyFilter(req.GetSiteId()) ||
 		!platform.ValidEnergyFilter(req.GetProductId()) || !platform.ValidEnergyFilter(req.GetAfterDeviceId()) {
-		return nil, energyRPCError(platform.ErrEnergyInput)
+		return nil, energyRPCError(energy.ErrInvalidInput)
 	}
 	items, err := s.repo.EnergyDevices(ctx, req.GetTenantId(), req.GetSiteId(), req.GetProductId(), req.GetAfterDeviceId())
 	if err != nil {
@@ -98,7 +99,7 @@ func (s *EnergyService) ListEnergyDevices(ctx context.Context, req *corev1.ListE
 
 func (s *EnergyService) ImportEnergyDevices(ctx context.Context, req *corev1.ImportEnergyDevicesRequest) (*emptypb.Empty, error) {
 	if !contracts.IsValidTenantID(req.GetTenantId()) || len(req.GetDevices()) == 0 || len(req.GetDevices()) > 20 {
-		return nil, energyRPCError(platform.ErrEnergyInput)
+		return nil, energyRPCError(energy.ErrInvalidInput)
 	}
 	items := make([]platform.EnergyRegistration, 0, len(req.GetDevices()))
 	for _, d := range req.GetDevices() {
@@ -147,12 +148,12 @@ func (s *EnergyService) SetDeviceAccess(ctx context.Context, req *corev1.SetDevi
 	}
 	profile := req.GetAccess()
 	if profile == nil || profile.GetUnitId() < 0 || profile.GetUnitId() > 247 || len(profile.GetRegisters()) > 64 {
-		return nil, energyRPCError(platform.ErrEnergyInput)
+		return nil, energyRPCError(energy.ErrInvalidInput)
 	}
 	in := contracts.AccessProfile{ProductID: profile.GetProductId(), Protocol: profile.GetProtocol(), UnitID: int(profile.GetUnitId())}
 	for _, r := range profile.GetRegisters() {
 		if r.GetAddress() < 0 || r.GetAddress() > 65535 {
-			return nil, energyRPCError(platform.ErrEnergyInput)
+			return nil, energyRPCError(energy.ErrInvalidInput)
 		}
 		in.Registers = append(in.Registers, contracts.RegisterMapping{Metric: r.GetMetric(), Address: int(r.GetAddress()), Table: r.GetTable(), Encoding: r.GetEncoding(), Scale: r.GetScale()})
 	}
@@ -203,7 +204,7 @@ func (s *EnergyService) SetDesiredEnergyShadow(ctx context.Context, req *corev1.
 	}
 	interval := req.GetSettings().GetReportIntervalSeconds()
 	if req.Version == nil || interval < 1 || interval > 3600 {
-		return nil, energyRPCError(platform.ErrEnergyInput)
+		return nil, energyRPCError(energy.ErrInvalidInput)
 	}
 	return &emptypb.Empty{}, energyRPCError(s.repo.SaveEnergyShadow(ctx, req.GetTenantId(), req.GetDeviceId(), *req.Version, platform.ShadowSettings{ReportIntervalSeconds: int(interval)}, false))
 }
@@ -213,7 +214,7 @@ func (s *EnergyService) GetEnergyHistory(ctx context.Context, req *corev1.GetEne
 		return nil, energyRPCError(err)
 	}
 	if req.GetFrom().CheckValid() != nil || req.GetTo().CheckValid() != nil {
-		return nil, energyRPCError(platform.ErrEnergyInput)
+		return nil, energyRPCError(energy.ErrInvalidInput)
 	}
 	items, metric, err := s.repo.EnergyHistory(ctx, req.GetTenantId(), req.GetDeviceId(), req.GetMetric(), req.GetFrom().AsTime(), req.GetTo().AsTime(), req.GetReceived())
 	if err != nil {
@@ -228,7 +229,7 @@ func (s *EnergyService) GetEnergyHistory(ctx context.Context, req *corev1.GetEne
 
 func (s *EnergyService) ListEnergySites(ctx context.Context, req *corev1.EnergyTenantRequest) (*corev1.ListEnergySitesResponse, error) {
 	if !contracts.IsValidTenantID(req.GetTenantId()) {
-		return nil, energyRPCError(platform.ErrEnergyInput)
+		return nil, energyRPCError(energy.ErrInvalidInput)
 	}
 	items, err := s.repo.EnergySites(ctx, req.GetTenantId())
 	if err != nil {
@@ -236,10 +237,12 @@ func (s *EnergyService) ListEnergySites(ctx context.Context, req *corev1.EnergyT
 	}
 	out := &corev1.ListEnergySitesResponse{}
 	for _, site := range items {
+		metrics := make(map[string]*corev1.SiteMetric, len(site.Metrics))
+		for key, metric := range site.Metrics {
+			metrics[key] = &corev1.SiteMetric{Value: metric.Value, FreshDevices: int64(metric.FreshDevices), StaleDevices: int64(metric.StaleDevices)}
+		}
 		out.Sites = append(out.Sites, &corev1.EnergySite{
-			SiteId: site.SiteID, ProductId: site.ProductID, Devices: int64(site.Devices), FreshSamples: int64(site.FreshSamples),
-			ActivePowerKw: site.ActivePowerKw, AvailableEnergyKwh: site.AvailableEnergyKwh,
-			AvailableUpKw: site.AvailableUpKw, AvailableDownKw: site.AvailableDownKw,
+			SiteId: site.SiteID, ProductId: site.ProductID, Devices: int64(site.Devices), Metrics: metrics,
 		})
 	}
 	return out, nil
@@ -251,7 +254,7 @@ func energyRuleToPB(rule platform.EnergyRule) *corev1.EnergyRule {
 
 func (s *EnergyService) ListEnergyRules(ctx context.Context, req *corev1.EnergyTenantRequest) (*corev1.ListEnergyRulesResponse, error) {
 	if !contracts.IsValidTenantID(req.GetTenantId()) {
-		return nil, energyRPCError(platform.ErrEnergyInput)
+		return nil, energyRPCError(energy.ErrInvalidInput)
 	}
 	items, err := s.repo.EnergyRules(ctx, req.GetTenantId())
 	if err != nil {
@@ -268,7 +271,7 @@ func (s *EnergyService) CreateEnergyRule(ctx context.Context, req *corev1.Create
 	rule := req.GetRule()
 	duration := rule.GetDurationSeconds()
 	if !contracts.IsValidTenantID(req.GetTenantId()) || duration < 1 || duration > 86400 {
-		return nil, energyRPCError(platform.ErrEnergyInput)
+		return nil, energyRPCError(energy.ErrInvalidInput)
 	}
 	in := platform.EnergyRule{ProductID: rule.GetProductId(), Metric: rule.GetMetric(), Threshold: rule.GetThreshold(), Direction: rule.GetDirection(), DurationSec: int(duration)}
 	return &emptypb.Empty{}, energyRPCError(s.repo.SaveEnergyRule(ctx, req.GetTenantId(), in))
@@ -276,7 +279,7 @@ func (s *EnergyService) CreateEnergyRule(ctx context.Context, req *corev1.Create
 
 func (s *EnergyService) ListEnergyAlarms(ctx context.Context, req *corev1.ListEnergyAlarmsRequest) (*corev1.ListEnergyAlarmsResponse, error) {
 	if !contracts.IsValidTenantID(req.GetTenantId()) || req.GetBeforeId() < 0 {
-		return nil, energyRPCError(platform.ErrEnergyInput)
+		return nil, energyRPCError(energy.ErrInvalidInput)
 	}
 	items, err := s.repo.EnergyAlarms(ctx, req.GetTenantId(), 0, req.GetBeforeId())
 	if err != nil {
@@ -295,7 +298,7 @@ func (s *EnergyService) ListEnergyAlarms(ctx context.Context, req *corev1.ListEn
 
 func (s *EnergyService) GetEnergyAlarm(ctx context.Context, req *corev1.EnergyAlarmRequest) (*corev1.EnergyAlarm, error) {
 	if !contracts.IsValidTenantID(req.GetTenantId()) || req.GetId() <= 0 {
-		return nil, energyRPCError(platform.ErrEnergyInput)
+		return nil, energyRPCError(energy.ErrInvalidInput)
 	}
 	items, err := s.repo.EnergyAlarms(ctx, req.GetTenantId(), req.GetId(), 0)
 	if err != nil {
@@ -309,7 +312,7 @@ func (s *EnergyService) GetEnergyAlarm(ctx context.Context, req *corev1.EnergyAl
 
 func (s *EnergyService) ConfirmEnergyAlarm(ctx context.Context, req *corev1.ConfirmEnergyAlarmRequest) (*emptypb.Empty, error) {
 	if !contracts.IsValidTenantID(req.GetTenantId()) || req.GetId() <= 0 || strings.TrimSpace(req.GetActor()) == "" {
-		return nil, energyRPCError(platform.ErrEnergyInput)
+		return nil, energyRPCError(energy.ErrInvalidInput)
 	}
 	return &emptypb.Empty{}, energyRPCError(s.repo.ConfirmEnergyAlarm(ctx, req.GetTenantId(), req.GetId(), req.GetActor(), strings.TrimSpace(req.GetNote())))
 }

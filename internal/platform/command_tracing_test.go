@@ -23,6 +23,8 @@ func (acceptedCommandPublish) Error() error                   { return nil }
 
 type commandTraceMQTT struct{ mqtt.Client }
 
+func (commandTraceMQTT) IsConnectionOpen() bool { return true }
+
 func (commandTraceMQTT) Publish(string, byte, bool, interface{}) mqtt.Token {
 	return acceptedCommandPublish{}
 }
@@ -67,7 +69,11 @@ func TestCommandTraceAcrossDispatchDeliveryAckAndTimeout(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		stored, err := store.GetCommandForDelivery(ctx, cmd.ID)
+		var event Command
+		if err := json.Unmarshal(msg.Value, &event); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := store.AdmitCommandDelivery(ctx, event, commandDeliveryLease)
 		if err != nil {
 			t.Fatal(err)
 		}

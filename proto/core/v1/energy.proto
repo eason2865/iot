@@ -168,11 +168,13 @@ message EnergySite {
   string site_id = 1;
   string product_id = 2;
   int64 devices = 3;
-  int64 fresh_samples = 4;
-  optional double active_power_kw = 5;
-  optional double available_energy_kwh = 6;
-  optional double available_up_kw = 7;
-  optional double available_down_kw = 8;
+  map<string, SiteMetric> metrics = 4;
+}
+
+message SiteMetric {
+  optional double value = 1;
+  int64 fresh_devices = 2;
+  int64 stale_devices = 3;
 }
 
 message ListEnergySitesResponse {

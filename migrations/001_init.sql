@@ -56,6 +56,9 @@ CREATE TABLE IF NOT EXISTS commands (
 
 -- The dispatcher and ACK handler resume the creation trace across restarts.
 ALTER TABLE commands ADD COLUMN IF NOT EXISTS trace_parent TEXT NOT NULL DEFAULT '';
+ALTER TABLE commands ADD COLUMN IF NOT EXISTS delivery_attempt INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE commands ADD COLUMN IF NOT EXISTS delivery_lease_until TIMESTAMPTZ;
+ALTER TABLE commands ADD COLUMN IF NOT EXISTS delivery_revoked BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS command_ack (
   id BIGSERIAL PRIMARY KEY,

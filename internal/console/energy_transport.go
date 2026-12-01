@@ -6,6 +6,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"iot/internal/contracts"
+	"iot/internal/energy"
 	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
@@ -26,12 +27,12 @@ func energyTime(at *timestamppb.Timestamp) *time.Time {
 	return &value
 }
 
-func energyMetric(m *corev1.EnergyMetric) platform.EnergyMetric {
-	return platform.EnergyMetric{Key: m.GetKey(), Label: m.GetLabel(), Unit: m.GetUnit(), Min: m.GetMin(), Max: m.GetMax()}
+func energyMetric(m *corev1.EnergyMetric) energy.Metric {
+	return energy.Metric{Key: m.GetKey(), Label: m.GetLabel(), Unit: m.GetUnit(), Min: m.GetMin(), Max: m.GetMax()}
 }
 
-func energyModel(m *corev1.EnergyModel) platform.EnergyModel {
-	return platform.EnergyModel{ID: m.GetId(), Label: m.GetLabel(), Version: int(m.GetVersion()), Metrics: mapEnergy(m.GetMetrics(), energyMetric)}
+func energyModel(m *corev1.EnergyModel) energy.Model {
+	return energy.Model{ID: m.GetId(), Label: m.GetLabel(), Version: int(m.GetVersion()), Metrics: mapEnergy(m.GetMetrics(), energyMetric)}
 }
 
 func energyDevice(d *corev1.EnergyDevice) platform.EnergyDevice {
@@ -89,10 +90,12 @@ func energyPoint(p *corev1.EnergyPoint) platform.EnergyPoint {
 }
 
 func energySite(s *corev1.EnergySite) platform.EnergySite {
+	metrics := make(map[string]platform.SiteMetric, len(s.GetMetrics()))
+	for key, metric := range s.GetMetrics() {
+		metrics[key] = platform.SiteMetric{Value: metric.Value, FreshDevices: int(metric.GetFreshDevices()), StaleDevices: int(metric.GetStaleDevices())}
+	}
 	return platform.EnergySite{
-		SiteID: s.GetSiteId(), ProductID: s.GetProductId(), Devices: int(s.GetDevices()), FreshSamples: int(s.GetFreshSamples()),
-		ActivePowerKw: s.ActivePowerKw, AvailableEnergyKwh: s.AvailableEnergyKwh,
-		AvailableUpKw: s.AvailableUpKw, AvailableDownKw: s.AvailableDownKw,
+		SiteID: s.GetSiteId(), ProductID: s.GetProductId(), Devices: int(s.GetDevices()), Metrics: metrics,
 	}
 }
 

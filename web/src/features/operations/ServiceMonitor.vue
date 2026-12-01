@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Activity, ArrowUpRight, RadioTower } from "@lucide/vue";
-import { serviceNames, targetState, type Monitoring } from "./workspace";
+import { serviceNames, targetState, type Monitoring } from "../../workspace";
 defineProps<{
   data?: Monitoring;
   error?: string;

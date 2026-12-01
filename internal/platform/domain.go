@@ -56,6 +56,8 @@ func DecodeTelemetryRecord(value []byte) (TelemetryRecord, error) {
 
 type Command struct {
 	traceParent      string                   // Durable server context, excluded from wire formats.
+	deliveryAttempt  int                      // Local token for the worker that admitted the MQTT publish.
+	deliveryUntil    time.Time                // The worker must start publishing before this lease expires.
 	ID               string                   `json:"id"`
 	TenantID         string                   `json:"tenantId"`
 	DeviceID         string                   `json:"deviceId"`

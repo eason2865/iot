@@ -77,3 +77,15 @@ CREATE TABLE IF NOT EXISTS device_modbus_access (
   PRIMARY KEY (tenant_id,device_id),
   FOREIGN KEY (tenant_id,device_id) REFERENCES devices ON DELETE CASCADE
 );
+
+-- Keep each measurement independently when devices send partial telemetry.
+CREATE TABLE IF NOT EXISTS device_metric_latest (
+  tenant_id text NOT NULL,
+  device_id text NOT NULL,
+  metric text NOT NULL,
+  value double precision NOT NULL,
+  received_at timestamptz NOT NULL,
+  msg_id text NOT NULL,
+  PRIMARY KEY (tenant_id, device_id, metric),
+  FOREIGN KEY (tenant_id, device_id) REFERENCES devices ON DELETE CASCADE
+);

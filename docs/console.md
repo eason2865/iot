@@ -83,7 +83,7 @@ Grafana 按配置直发原始通知，也可用 Webhook 将事件交给 Agent。
 | `energy-storage` | 1 | `soc`、`soh`（%）、`activePowerKw`（kW）、`batteryTemperatureC`（°C）、`availableEnergyKwh`（kWh） |
 | `virtual-power-plant` | 1 | `activePowerKw`、`availableUpKw`、`availableDownKw`、`baselinePowerKw`（kW） |
 
-识别的测点必须使用表中单位和数字类型。设备可按采样周期只上报部分字段。工作台显示每个字段的有效范围。接入时将有功功率统一为向外输出为正、输入为负，上下调容量分别使用非负值。站点汇总使用近 15 分钟每台设备最后收到的上报，储能设备与虚拟电厂聚合资源分别计算。
+识别的测点必须使用表中单位和数字类型。设备可按采样周期只上报部分字段。工作台显示每个字段的有效范围。接入时将有功功率统一为向外输出为正、输入为负，上下调容量分别使用非负值。站点按产品分别汇总有功功率、可用能量和调节容量。每个测点取各设备最近一次收到的数值，15 分钟内的数值参与求和。每项显示贡献设备数、设备总数和过期设备数。实测为零时显示 0，全部缺失或过期时显示「暂无新值」。
 
 ### 设备台账与历史曲线
 
@@ -95,7 +95,7 @@ battery-01,energy-storage,north-station,<独立设备密钥>
 aggregate-01,virtual-power-plant,north-station,<独立设备密钥>
 ```
 
-每台设备使用独立的 16～72 字节密钥。台账支持按站点和产品筛选、改站点、停用、退役、轮换或吊销密钥。停用或吊销后拒绝设备的新认证、新遥测和待下发命令。已经投递的命令仍可能完成。密钥轮换从下次认证起使用新密钥，已有 MQTT 连接的断开由 broker 的会话管理负责。
+每台设备使用独立的 16～72 字节密钥。台账支持按站点和产品筛选、改站点、停用、退役、轮换或吊销密钥。停用或吊销后拒绝新认证和新遥测，并取消尚未取得下发租约的命令。已取得下发租约的命令仍可回执，未收到回执会超时，平台停止重试。密钥轮换从下次认证起使用新密钥，已有 MQTT 连接的断开由 broker 的会话管理负责。
 
 设备详情按测点查询历史，曲线和 CSV 展示同一时间桶内的平均值与样本数。常规查询使用设备事件时间，告警详情跳转的前后 15 分钟使用服务端接收时间。
 
@@ -161,7 +161,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.20 .
+docker build -t iot-app:3.21 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 

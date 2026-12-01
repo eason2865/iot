@@ -1,0 +1,283 @@
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import { Command as CommandIcon, Plus, Search } from "@lucide/vue";
+import RegisterDevice from "./RegisterDevice.vue";
+import CommandTable from "../commands/CommandTable.vue";
+import RecordButton from "../../RecordButton.vue";
+import type { Request } from "../../access";
+import {
+  messageOf as msg,
+  stamp,
+  type CommandRecord,
+  type Device,
+  type Grant,
+  type Page,
+} from "../../workspace";
+import { usePageRequest } from "../../usePageRequest";
+const props = defineProps<{
+  base: string;
+  id: string;
+  grant: Grant;
+  api: Request;
+  refreshKey: number;
+}>();
+const emit = defineEmits<{ navigate: [section: string, id: string] }>();
+type Sample = { msgId: string; type: string; ts: number; payload: unknown };
+type Health = { online: boolean; lastSeenAt: string };
+const devices = ref<Device[]>([]),
+  device = ref<Device>(),
+  health = ref<Health>();
+const telemetry = ref<Sample[]>([]),
+  commands = ref<CommandRecord[]>([]),
+  next = ref("");
+const lookup = ref(""),
+  tab = ref<"commands" | "telemetry">("telemetry");
+const registering = ref(false),
+  editing = ref(false),
+  sending = ref(false),
+  payload = ref("{}");
+let pending: { path: string; body: string; key: string } | undefined;
+const { busy, error, run, guard } = usePageRequest();
+defineExpose({
+  refreshDisabled: computed(
+    () => busy.value || sending.value || registering.value,
+  ),
+});
+function load(more = false) {
+  return run(async (current) => {
+    if (!more) {
+      next.value = "";
+      devices.value = [];
+      commands.value = [];
+      telemetry.value = [];
+      device.value = undefined;
+      health.value = undefined;
+    }
+    const params = new URLSearchParams({ pageSize: "25" });
+    if (more) params.set("cursor", next.value);
+    const base = props.base + "/devices";
+    if (!props.id) {
+      const page = await props.api<Page<Device>>(base + "?" + params);
+      if (current()) {
+        devices.value.push(...page.items);
+        next.value = page.nextCursor || "";
+      }
+      return;
+    }
+    const endpoint = base + "/" + encodeURIComponent(props.id);
+    if (!more) {
+      const [d, h] = await Promise.all([
+        props.api<Device>(endpoint),
+        props.api<Health>(endpoint + "/status"),
+      ]);
+      if (!current()) return;
+      device.value = d;
+      health.value = h;
+    }
+    if (tab.value === "telemetry") {
+      const page = await props.api<Page<Sample>>(
+        endpoint + "/telemetry?" + params,
+      );
+      if (current()) {
+        telemetry.value.push(...page.items);
+        next.value = page.nextCursor || "";
+      }
+    } else {
+      const page = await props.api<Page<CommandRecord>>(
+        endpoint + "/commands?" + params,
+      );
+      if (current()) {
+        commands.value.push(...page.items);
+        next.value = page.nextCursor || "";
+      }
+    }
+  });
+}
+async function registerDevice(input: {
+  deviceId: string;
+  productId: string;
+  secret: string;
+}) {
+  const current = guard();
+  const created = await props.api<Device>(
+    props.base + "/devices",
+    "POST",
+    input,
+  );
+  if (current()) {
+    registering.value = false;
+    emit("navigate", "devices", created.deviceId);
+  }
+}
+function switchTab(value: "commands" | "telemetry") {
+  tab.value = value;
+  void load();
+}
+async function send() {
+  if (sending.value) return;
+  const current = guard();
+  sending.value = true;
+  error.value = "";
+  try {
+    const data = JSON.parse(payload.value);
+    if (!data || Array.isArray(data) || typeof data !== "object")
+      throw Error("请输入 JSON 对象");
+    const target =
+        props.base + "/devices/" + encodeURIComponent(props.id) + "/commands",
+      body = JSON.stringify(data);
+    if (!pending || pending.path !== target || pending.body !== body)
+      pending = { path: target, body, key: crypto.randomUUID() };
+    const c = await props.api<CommandRecord>(
+      target,
+      "POST",
+      { payload: data },
+      pending.key,
+    );
+    if (current()) {
+      pending = undefined;
+      emit("navigate", "commands", c.id);
+    }
+  } catch (e) {
+    if (current()) error.value = msg(e);
+  } finally {
+    if (current()) sending.value = false;
+  }
+}
+watch(
+  () => props.refreshKey,
+  () => load(),
+  { immediate: true },
+);
+</script>
+<template>
+  <div class="heading">
+    <h1>{{ id ? "设备详情" : "设备管理" }}</h1>
+    <button
+      v-if="!id && grant.registerDevices"
+      class="primary"
+      @click="registering = true"
+    >
+      <Plus />注册设备
+    </button>
+    <button
+      v-if="device && grant.write"
+      class="primary"
+      @click="editing = !editing"
+    >
+      <CommandIcon />下发命令
+    </button>
+  </div>
+  <RegisterDevice
+    v-if="registering"
+    :save="registerDevice"
+    @close="registering = false"
+  />
+  <p v-if="error" class="error" role="alert">{{ error }}</p>
+  <form
+    v-if="!id"
+    class="lookup filterbar"
+    @submit.prevent="emit('navigate', 'devices', lookup)"
+  >
+    <input
+      v-model.trim="lookup"
+      placeholder="输入完整设备 ID"
+      aria-label="设备 ID"
+      required
+    /><button><Search />打开设备</button>
+  </form>
+  <section v-if="device">
+    <div class="deviceHead">
+      <h2>{{ device.deviceId }}</h2>
+      <span class="pill">{{ health?.online ? "在线" : "离线" }}</span>
+    </div>
+    <dl>
+      <dt>产品 ID</dt>
+      <dd>{{ device.productId }}</dd>
+      <dt>最近上报</dt>
+      <dd>{{ stamp(health?.lastSeenAt) }}</dd>
+    </dl>
+    <form v-if="editing" class="compose" @submit.prevent="send">
+      <label
+        >发给 {{ device.deviceId }} 的命令载荷<textarea
+          v-model="payload"
+          rows="4"
+          required
+        ></textarea></label
+      ><button class="primary" :disabled="sending || busy">确认下发</button>
+    </form>
+    <div class="tabs">
+      <button
+        :aria-pressed="tab === 'telemetry'"
+        @click="switchTab('telemetry')"
+        :disabled="sending"
+      >
+        遥测记录</button
+      ><button
+        :aria-pressed="tab === 'commands'"
+        @click="switchTab('commands')"
+        :disabled="sending"
+      >
+        设备命令
+      </button>
+    </div>
+  </section>
+  <section v-if="!id || device" class="grid">
+    <table v-if="!id">
+      <thead>
+        <tr>
+          <th>设备 ID</th>
+          <th>产品 ID</th>
+          <th>注册时间</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="d in devices" :key="d.deviceId">
+          <td>
+            <RecordButton @click="emit('navigate', 'devices', d.deviceId)">
+              {{ d.deviceId }}
+            </RecordButton>
+          </td>
+          <td>{{ d.productId }}</td>
+          <td>{{ stamp(d.createdAt) }}</td>
+        </tr>
+      </tbody>
+    </table>
+    <table v-else-if="id && tab === 'telemetry'">
+      <thead>
+        <tr>
+          <th>上报时间</th>
+          <th>类型</th>
+          <th>载荷</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="s in telemetry" :key="s.msgId">
+          <td>{{ stamp(s.ts) }}</td>
+          <td>{{ s.type }}</td>
+          <td>
+            <code>{{ JSON.stringify(s.payload) }}</code>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <CommandTable
+      v-else
+      :rows="commands"
+      @open="emit('navigate', 'commands', $event)"
+    />
+    <div
+      v-if="
+        !busy &&
+        !error &&
+        !devices.length &&
+        !commands.length &&
+        !telemetry.length
+      "
+      class="empty"
+    >
+      暂无记录
+    </div>
+    <button v-if="next" :disabled="busy || sending" @click="load(true)">加载更多</button>
+  </section>
+  <p v-if="busy" role="status">正在读取…</p>
+</template>

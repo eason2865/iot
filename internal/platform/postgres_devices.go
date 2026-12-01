@@ -124,35 +124,37 @@ func (s *PostgresStore) CreateDeviceContext(ctx context.Context, d Device) (Devi
 	if !contracts.IsValidTenantID(d.TenantID) || !contracts.IsValidTopicPart(d.DeviceID) {
 		return Device{}, contracts.ErrInvalidTopicPart
 	}
+	hash, err := HashDeviceSecret(d.Secret)
+	if err != nil {
+		return Device{}, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Device{}, err
 	}
 	defer tx.Rollback()
-	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tenants WHERE id = $1)`, d.TenantID).Scan(&exists); err != nil {
-		return Device{}, err
-	}
-	if !exists {
-		return Device{}, fmt.Errorf("tenant %w", ErrNotFound)
-	}
-	d.CreatedAt = time.Now().UTC()
-	hash, err := HashDeviceSecret(d.Secret)
-	if err != nil {
-		return Device{}, err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO devices (tenant_id, device_id, product_id, secret_hash, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5)`,
-		d.TenantID, d.DeviceID, d.ProductID, hash, d.CreatedAt)
-	if err != nil {
-		return Device{}, translateSQLError(err, "device")
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO device_state (tenant_id, device_id, connected, updated_at) VALUES ($1, $2, false, $3)
-		ON CONFLICT (tenant_id, device_id) DO UPDATE SET updated_at = EXCLUDED.updated_at`,
-		d.TenantID, d.DeviceID, d.CreatedAt)
+	d, err = insertDevice(ctx, tx, d, "", hash)
 	if err != nil {
 		return Device{}, err
 	}
 	if err := tx.Commit(); err != nil {
+		return Device{}, err
+	}
+	return d, nil
+}
+
+// Every registration starts with an offline status in the same transaction.
+func insertDevice(ctx context.Context, tx *sql.Tx, d Device, site, hash string) (Device, error) {
+	err := tx.QueryRowContext(ctx, `INSERT INTO devices (tenant_id, device_id, product_id, site_id, secret_hash)
+		SELECT id,$2,$3,$4,$5 FROM tenants WHERE id=$1 RETURNING created_at`,
+		d.TenantID, d.DeviceID, d.ProductID, site, hash).Scan(&d.CreatedAt)
+	if err == sql.ErrNoRows {
+		return Device{}, fmt.Errorf("tenant %w", ErrNotFound)
+	}
+	if err != nil {
+		return Device{}, translateSQLError(err, "device")
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO device_state (tenant_id, device_id) VALUES ($1,$2)`, d.TenantID, d.DeviceID); err != nil {
 		return Device{}, err
 	}
 	d.Secret = ""

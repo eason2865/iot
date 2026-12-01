@@ -6,17 +6,18 @@ import (
 	"testing"
 
 	"iot/internal/contracts"
+	"iot/internal/energy"
 )
 
 func TestAccessProfileOwnsDeviceCapabilities(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
 	const device = "battery"
-	if err := s.ImportEnergyDevices(ctx, "t", []EnergyRegistration{{device, StorageProduct, "site", "test-device-secret"}}); err != nil {
+	if err := s.ImportEnergyDevices(ctx, "t", []EnergyRegistration{{device, energy.StorageProduct, "site", "test-device-secret"}}); err != nil {
 		t.Fatal(err)
 	}
 	profile, err := s.DeviceAccess(ctx, "t", device)
-	if err != nil || profile.Protocol != contracts.ProtocolMQTT || profile.ProductID != StorageProduct {
+	if err != nil || profile.Protocol != contracts.ProtocolMQTT || profile.ProductID != energy.StorageProduct {
 		t.Fatalf("initial profile: %+v %v", profile, err)
 	}
 	profile.Protocol = contracts.ProtocolModbusTCP
@@ -26,8 +27,8 @@ func TestAccessProfileOwnsDeviceCapabilities(t *testing.T) {
 		t.Fatalf("cross-tenant update: %v", err)
 	}
 	invalid := profile
-	invalid.ProductID = VPPProduct
-	if err := s.SetDeviceAccess(ctx, "t", device, invalid); !errors.Is(err, ErrEnergyInput) {
+	invalid.ProductID = energy.VPPProduct
+	if err := s.SetDeviceAccess(ctx, "t", device, invalid); !errors.Is(err, energy.ErrInvalidInput) {
 		t.Fatalf("wrong model: %v", err)
 	}
 	if err := s.SetDeviceAccess(ctx, "t", device, profile); err != nil {
@@ -43,7 +44,7 @@ func TestAccessProfileOwnsDeviceCapabilities(t *testing.T) {
 	if err := s.SaveEnergyShadow(ctx, "t", device, 0, ShadowSettings{ReportIntervalSeconds: 10}, false); !errors.Is(err, ErrReadOnlyProtocol) {
 		t.Fatalf("read-only shadow: %v", err)
 	}
-	if err := s.SetDeviceAccess(ctx, "t", device, contracts.AccessProfile{ProductID: StorageProduct, Protocol: contracts.ProtocolMQTT}); err != nil {
+	if err := s.SetDeviceAccess(ctx, "t", device, contracts.AccessProfile{ProductID: energy.StorageProduct, Protocol: contracts.ProtocolMQTT}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.CreateCommandWithKey(ctx, "t", device, "", nil); err != nil {

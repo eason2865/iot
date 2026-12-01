@@ -136,7 +136,11 @@ func TestExpiryCommitsWhileRealPostgresPublisherIsBlocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.MarkCommandSentContext(t.Context(), exp.ID, time.Now().Add(time.Hour)); err != nil {
+	exp, err = s.AdmitCommandDelivery(t.Context(), exp, commandDeliveryLease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.MarkCommandSentContext(t.Context(), exp, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.CreateCommandWithKey(t.Context(), "t", "d", "", nil); err != nil {

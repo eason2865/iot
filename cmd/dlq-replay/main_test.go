@@ -139,7 +139,11 @@ func TestE2EAckReplayPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.MarkCommandSentContext(t.Context(), cmd.ID, time.Now().Add(5*time.Minute)); err != nil {
+	cmd, err = store.AdmitCommandDelivery(t.Context(), cmd, 15*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkCommandSentContext(t.Context(), cmd, time.Now().Add(5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	item := platform.DeadLetter{Stage: platform.StageCommandAck, SourceTopic: "tenant/" + tenant + "/device/d/ack"}

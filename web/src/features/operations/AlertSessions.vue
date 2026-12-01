@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import RecordButton from "./RecordButton.vue";
+import RecordButton from "../../RecordButton.vue";
 import { ArrowUp, Bot, ChevronRight, FileText, MessageSquare, X } from "@lucide/vue";
 import { computed, nextTick, ref } from "vue";
 

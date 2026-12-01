@@ -26,11 +26,7 @@ export type Site = {
   siteId: string;
   productId: string;
   devices: number;
-  freshSamples: number;
-  activePowerKw: number | null;
-  availableEnergyKwh: number | null;
-  availableUpKw: number | null;
-  availableDownKw: number | null;
+  metrics: Record<string, { value: number | null; freshDevices: number; staleDevices: number }>;
 };
 
 export type Shadow = {

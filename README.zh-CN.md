@@ -40,7 +40,13 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 
 [Helm Chart](charts/iot) 部署应用服务。EMQX、Kafka、PostgreSQL、TDengine 和监控组件单独管理，Modbus 采集器运行在设备现场。
 
-[运行链路图](docs/images/platform-flows.zh-CN.svg) · [命令下发与回执时序图](docs/images/command-cycle.zh-CN.svg)
+### 运行链路图
+
+![遥测接入、命令投递、控制台诊断与 Grafana 告警处理链路](docs/images/platform-flows.zh-CN.svg)
+
+### 命令下发与回执时序图
+
+![命令从创建、派发到设备回执或超时，以及诊断查询的时序](docs/images/command-cycle.zh-CN.svg)
 
 ## 快速开始
 

@@ -40,7 +40,13 @@ The console at `/console/` combines a tenant overview, device details, command d
 
 The [Helm chart](charts/iot) deploys the application services. EMQX, Kafka, PostgreSQL, TDengine, and the observability stack are managed separately. The Modbus collector runs at the device site.
 
-[Runtime flow diagrams](docs/images/platform-flows.svg) · [Command sequence](docs/images/command-cycle.svg)
+### Runtime flows
+
+![Telemetry ingestion, command delivery, console diagnostics and Grafana alert handling](docs/images/platform-flows.svg)
+
+### Command delivery and acknowledgement
+
+![Command creation, dispatch, device acknowledgement, timeout and diagnosis](docs/images/command-cycle.svg)
 
 ## Quick start
 

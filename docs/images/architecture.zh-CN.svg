@@ -1,78 +1,146 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 890" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, 'PingFang SC', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 1120" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, PingFang SC, sans-serif">
   <title id="title">IoT 平台服务架构</title>
-  <desc id="desc">现场设备经外部 MQTT Broker 接入。应用发布包含管理网关、业务核心、遥测接入、设备处理和可选的运维 Agent。消息、存储与可观测组件独立部署。</desc>
+  <desc id="desc">箭头展示设备、应用服务与外部依赖之间的消息投递、接口调用和数据写入。下半部分展开监控、诊断和告警通知。</desc>
   <defs>
-    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z" fill="#76d5c7"/></marker>
+    <marker id="msg" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#70dbcb"/></marker>
+    <marker id="db" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#f2be86"/></marker>
+    <marker id="ops" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#c1adff"/></marker>
   </defs>
-  <rect x="1" y="1" width="1038" height="888" rx="16" fill="#0d1723" stroke="#293a4c"/>
-  <text x="26" y="45" font-size="32" font-weight="700" fill="#f1f6fb" text-anchor="start">IoT 平台服务架构</text>
-  <text x="27" y="73" font-size="17" font-weight="450" fill="#aac0d1" text-anchor="start">现场接入、应用服务部署边界与基础设施依赖</text>
-  <rect x="314" y="97" width="702" height="502" rx="14" fill="#112337" stroke="#467896"/>
-  <text x="335" y="130" font-size="22" font-weight="680" fill="#b4e3ff" text-anchor="start">平台应用服务</text>
-  <text x="993" y="129" font-size="15" font-weight="500" fill="#b0c7db" text-anchor="end">Helm 部署 · charts/iot</text>
-  <rect x="24" y="151" width="234" height="98" rx="10" fill="#163032" stroke="#42736f"/>
-  <text x="40" y="178" font-size="19" font-weight="680" fill="#e0f8f3" text-anchor="start">浏览器 / API 客户端</text>
-  <text x="40" y="203" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">控制台与租户 REST API</text>
-  <path d="M259 215H332" fill="none" stroke="#76d5c7" stroke-width="1.8" marker-end="url(#arrow)"/>
-  <text x="296" y="203" font-size="13" font-weight="550" fill="#9fe2d5" text-anchor="middle">HTTP(S)</text>
-  <rect x="334" y="163" width="299" height="104" rx="10" fill="#172f43" stroke="#436780"/>
-  <text x="350" y="190" font-size="19" font-weight="680" fill="#f0f6ff" text-anchor="start">management-api</text>
-  <text x="350" y="215" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">Vue 控制台 · REST 网关</text>
-  <text x="350" y="236" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">会话、租户授权与人员审计</text>
-  <rect x="704" y="163" width="291" height="104" rx="10" fill="#172f43" stroke="#436780"/>
-  <text x="720" y="190" font-size="19" font-weight="680" fill="#f0f6ff" text-anchor="start">iot-core</text>
-  <text x="720" y="215" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">设备、接入与版本化物模型</text>
-  <text x="720" y="236" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">命令派发 · MQTT 接入鉴权</text>
-  <path d="M634 215H702" fill="none" stroke="#76d5c7" stroke-width="1.8" marker-end="url(#arrow)"/>
-  <text x="669" y="203" font-size="13" font-weight="550" fill="#9fe2d5" text-anchor="middle">gRPC</text>
-  <rect x="24" y="280" width="234" height="147" rx="12" fill="#14292e" stroke="#396265"/>
-  <text x="40" y="309" font-size="19" font-weight="680" fill="#d7f5ef" text-anchor="start">现场设备</text>
-  <text x="40" y="334" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">原生 MQTT 设备</text>
-  <text x="40" y="362" font-size="15" font-weight="580" fill="#e1f4f1" text-anchor="start">Modbus TCP → modbus-edge</text>
-  <text x="40" y="386" font-size="14" font-weight="450" fill="#d4e0ed" text-anchor="start">现场缓存映射与采样队列</text>
-  <text x="40" y="408" font-size="14" font-weight="450" fill="#a9c9d7" text-anchor="start">经 management-api 获取映射</text>
-  <path d="M142 430V480" fill="none" stroke="#76d5c7" stroke-width="1.8" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
-  <text x="155" y="460" font-size="14" font-weight="550" fill="#9fe2d5" text-anchor="start">MQTT</text>
-  <path d="M483 270V312" fill="none" stroke="#76d5c7" stroke-width="1.8" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
-  <text x="496" y="298" font-size="14" font-weight="550" fill="#9fe2d5" text-anchor="start">HTTP</text>
-  <rect x="334" y="316" width="661" height="98" rx="10" fill="#252c42" stroke="#8b87ae" stroke-dasharray="6 4"/>
-  <text x="350" y="343" font-size="19" font-weight="680" fill="#e6e1ff" text-anchor="start">ops-agent  ·  可选部署</text>
-  <text x="350" y="368" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">经网关读取命令状态，查询 Prometheus 和 Tempo 获取告警证据。</text>
-  <text x="350" y="389" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">接收 Grafana Webhook · 告警报告队列 · 可选模型追问</text>
-  <rect x="24" y="483" width="234" height="92" rx="10" fill="#163032" stroke="#42736f"/>
-  <text x="40" y="510" font-size="19" font-weight="680" fill="#e0f8f3" text-anchor="start">EMQX</text>
-  <text x="40" y="535" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">独立部署的 MQTT Broker</text>
-  <text x="40" y="563" font-size="14" font-weight="450" fill="#a9c9d7" text-anchor="start">设备鉴权 → iot-core</text>
-  <path d="M259 527H332" fill="none" stroke="#76d5c7" stroke-width="1.8" marker-end="url(#arrow)"/>
-  <text x="296" y="515" font-size="13" font-weight="550" fill="#9fe2d5" text-anchor="middle">MQTT</text>
-  <rect x="334" y="476" width="299" height="104" rx="10" fill="#172f43" stroke="#436780"/>
-  <text x="350" y="503" font-size="19" font-weight="680" fill="#f0f6ff" text-anchor="start">telemetry-ingestor</text>
-  <text x="350" y="528" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">订阅设备遥测</text>
-  <text x="350" y="549" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">校验身份并记录收件</text>
-  <rect x="704" y="476" width="291" height="104" rx="10" fill="#172f43" stroke="#436780"/>
-  <text x="720" y="503" font-size="19" font-weight="680" fill="#f0f6ff" text-anchor="start">device-worker</text>
-  <text x="720" y="528" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">消费 Kafka · 写入遥测</text>
-  <text x="720" y="549" font-size="15" font-weight="450" fill="#d4e0ed" text-anchor="start">MQTT 命令、回执与影子同步</text>
-  <text x="335" y="455" font-size="16" font-weight="650" fill="#b4e3ff" text-anchor="start">设备数据服务</text>
-  <path d="M142 578V609H849V583" fill="none" stroke="#76d5c7" stroke-width="1.8" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
-  <text x="226" y="601" font-size="13" font-weight="550" fill="#9fe2d5" text-anchor="middle">MQTT 命令 / 回执</text>
-  <rect x="24" y="624" width="992" height="242" rx="14" fill="#151f2e" stroke="#47536b"/>
-  <text x="42" y="659" font-size="22" font-weight="680" fill="#dce6fb" text-anchor="start">独立部署的依赖组件</text>
-  <path d="M356 683V846" stroke="#37495d"/>
-  <path d="M686 683V846" stroke="#37495d"/>
-  <text x="42" y="698" font-size="19" font-weight="660" fill="#b5cdf2" text-anchor="start">消息与存储</text>
-  <text x="42" y="730" font-size="16" font-weight="600" fill="#ecf3fc" text-anchor="start">Kafka</text>
-  <text x="42" y="752" font-size="14" font-weight="450" fill="#bbcbdc" text-anchor="start">Core 与接入服务 → 主题 → Worker</text>
-  <text x="42" y="788" font-size="16" font-weight="600" fill="#ecf3fc" text-anchor="start">TDengine</text>
-  <text x="42" y="810" font-size="14" font-weight="450" fill="#bbcbdc" text-anchor="start">device-worker 写入时序数据</text>
-  <text x="374" y="698" font-size="19" font-weight="660" fill="#b5cdf2" text-anchor="start">PostgreSQL 数据库</text>
-  <text x="374" y="730" font-size="16" font-weight="600" fill="#ecf3fc" text-anchor="start">业务状态库</text>
-  <text x="374" y="752" font-size="14" font-weight="450" fill="#bbcbdc" text-anchor="start">Core、接入服务与 Worker 共用</text>
-  <text x="374" y="788" font-size="16" font-weight="600" fill="#ecf3fc" text-anchor="start">可选功能的专用库</text>
-  <text x="374" y="810" font-size="14" font-weight="450" fill="#bbcbdc" text-anchor="start">网关 → 人员与审计库 · Agent → 告警库</text>
-  <text x="704" y="698" font-size="19" font-weight="660" fill="#b5cdf2" text-anchor="start">可观测与外部集成</text>
-  <text x="704" y="730" font-size="16" font-weight="600" fill="#ecf3fc" text-anchor="start">Prometheus · Tempo · Grafana</text>
-  <text x="704" y="752" font-size="14" font-weight="450" fill="#bbcbdc" text-anchor="start">指标采集、链路追踪与告警</text>
-  <text x="704" y="788" font-size="16" font-weight="600" fill="#ecf3fc" text-anchor="start">模型服务 · 钉钉</text>
-  <text x="704" y="810" font-size="14" font-weight="450" fill="#bbcbdc" text-anchor="start">按需启用模型推理与通知</text>
-  </svg>
+  <rect x="1" y="1" width="1118" height="1118" rx="16" fill="#0d1723" stroke="#293a4c"/>
+  <text x="28" y="45" font-size="32" font-weight="700" fill="#f1f6fb">IoT 平台服务架构</text>
+  <text x="29" y="73" font-size="17" font-weight="450" fill="#bcd0df">箭头表示调用、写入或消息投递方向。虚线节点为可选组件。</text>
+  <rect x="321" y="96" width="350" height="495" rx="14" fill="#112337" stroke="#416780"/>
+  <text x="29" y="130" font-size="21" font-weight="650" fill="#aee7df">现场与客户端</text>
+  <text x="345" y="130" font-size="21" font-weight="650" fill="#b4e3ff">平台应用服务 · Helm</text>
+  <text x="808" y="130" font-size="21" font-weight="650" fill="#f2cba6">独立部署 · 消息与存储</text>
+  <rect x="28" y="157" width="214" height="70" rx="10" fill="#163032" stroke="#41766f"/>
+  <text x="41" y="185" font-size="19" font-weight="660" fill="#eff6fc">浏览器 / API 客户端</text>
+  <text x="41" y="210" font-size="15" font-weight="450" fill="#bcd0df">控制台与租户 API</text>
+  <rect x="28" y="269" width="214" height="70" rx="10" fill="#163032" stroke="#41766f"/>
+  <text x="41" y="297" font-size="19" font-weight="660" fill="#eff6fc">现场设备</text>
+  <text x="41" y="322" font-size="15" font-weight="450" fill="#bcd0df">MQTT 设备或 Modbus TCP</text>
+  <rect x="28" y="381" width="214" height="70" rx="10" fill="#163032" stroke="#41766f"/>
+  <text x="41" y="409" font-size="19" font-weight="660" fill="#eff6fc">EMQX</text>
+  <text x="41" y="434" font-size="15" font-weight="450" fill="#bcd0df">独立部署的 MQTT Broker</text>
+  <rect x="346" y="157" width="300" height="70" rx="10" fill="#172f43" stroke="#436780"/>
+  <text x="359" y="185" font-size="19" font-weight="660" fill="#eff6fc">management-api</text>
+  <text x="359" y="210" font-size="15" font-weight="450" fill="#bcd0df">Vue 控制台与 REST 网关</text>
+  <rect x="346" y="269" width="300" height="70" rx="10" fill="#172f43" stroke="#436780"/>
+  <text x="359" y="297" font-size="19" font-weight="660" fill="#eff6fc">iot-core</text>
+  <text x="359" y="322" font-size="15" font-weight="450" fill="#bcd0df">设备身份、版本化物模型与命令</text>
+  <rect x="346" y="381" width="300" height="70" rx="10" fill="#172f43" stroke="#436780"/>
+  <text x="359" y="409" font-size="19" font-weight="660" fill="#eff6fc">telemetry-ingestor</text>
+  <text x="359" y="434" font-size="15" font-weight="450" fill="#bcd0df">校验遥测并写入收件记录</text>
+  <rect x="346" y="493" width="300" height="70" rx="10" fill="#172f43" stroke="#436780"/>
+  <text x="359" y="521" font-size="19" font-weight="660" fill="#eff6fc">device-worker</text>
+  <text x="359" y="546" font-size="15" font-weight="450" fill="#bcd0df">消费事件并处理设备回执</text>
+  <rect x="808" y="157" width="282" height="70" rx="10" fill="#302b29" stroke="#81684e" stroke-dasharray="5 4"/>
+  <text x="821" y="185" font-size="19" font-weight="660" fill="#eff6fc">PostgreSQL</text>
+  <text x="821" y="210" font-size="15" font-weight="450" fill="#bcd0df">人员目录与操作审计库</text>
+  <rect x="808" y="269" width="282" height="70" rx="10" fill="#302b29" stroke="#81684e"/>
+  <text x="821" y="297" font-size="19" font-weight="660" fill="#eff6fc">PostgreSQL</text>
+  <text x="821" y="322" font-size="15" font-weight="450" fill="#bcd0df">业务状态与遥测收件库</text>
+  <rect x="808" y="381" width="282" height="70" rx="10" fill="#302b29" stroke="#81684e"/>
+  <text x="821" y="409" font-size="19" font-weight="660" fill="#eff6fc">Kafka</text>
+  <text x="821" y="434" font-size="15" font-weight="450" fill="#bcd0df">命令、遥测与死信主题</text>
+  <rect x="808" y="493" width="282" height="70" rx="10" fill="#302b29" stroke="#81684e"/>
+  <text x="821" y="521" font-size="19" font-weight="660" fill="#eff6fc">TDengine</text>
+  <text x="821" y="546" font-size="15" font-weight="450" fill="#bcd0df">遥测时序数据</text>
+  <path d="M243 181H344" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M243 181H344" fill="none" stroke="#70dbcb" stroke-width="2" stroke-linejoin="round" marker-end="url(#msg)"/>
+  <text x="259" y="171" font-size="13" font-weight="450" fill="#bcd0df">HTTPS</text>
+  <path d="M243 287H266V208H344" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M243 287H266V208H344" fill="none" stroke="#70dbcb" stroke-width="2" stroke-linejoin="round" marker-end="url(#msg)"/>
+  <text x="271" y="234" font-size="13" font-weight="450" fill="#bcd0df">取配置</text>
+  <path d="M103 340V379" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M103 340V379" fill="none" stroke="#70dbcb" stroke-width="2" stroke-linejoin="round" marker-end="url(#msg)" marker-start="url(#msg)"/>
+  <text x="114" y="365" font-size="13" font-weight="450" fill="#bcd0df">MQTT</text>
+  <path d="M243 393H287V313H344" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M243 393H287V313H344" fill="none" stroke="#70dbcb" stroke-width="2" stroke-linejoin="round" marker-end="url(#msg)"/>
+  <text x="291" y="305" font-size="13" font-weight="450" fill="#bcd0df">鉴权</text>
+  <path d="M243 419H344" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M243 419H344" fill="none" stroke="#70dbcb" stroke-width="2" stroke-linejoin="round" marker-end="url(#msg)"/>
+  <text x="252" y="412" font-size="13" font-weight="450" fill="#bcd0df">遥测</text>
+  <path d="M136 453V529H344" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M136 453V529H344" fill="none" stroke="#70dbcb" stroke-width="2" stroke-linejoin="round" marker-end="url(#msg)" marker-start="url(#msg)"/>
+  <text x="146" y="519" font-size="14" font-weight="450" fill="#bcd0df">命令 / 回执</text>
+  <path d="M494 228V267" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M494 228V267" fill="none" stroke="#70dbcb" stroke-width="2" stroke-linejoin="round" marker-end="url(#msg)"/>
+  <text x="506" y="252" font-size="14" font-weight="450" fill="#bcd0df">gRPC</text>
+  <path d="M647 192H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M647 192H806" fill="none" stroke="#f2be86" stroke-width="2" stroke-linejoin="round" marker-end="url(#db)"/>
+  <path d="M647 289H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M647 289H806" fill="none" stroke="#f2be86" stroke-width="2" stroke-linejoin="round" marker-end="url(#db)"/>
+  <path d="M647 404H735V307H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M647 404H735V307H806" fill="none" stroke="#f2be86" stroke-width="2" stroke-linejoin="round" marker-end="url(#db)"/>
+  <path d="M647 506H762V325H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M647 506H762V325H806" fill="none" stroke="#f2be86" stroke-width="2" stroke-linejoin="round" marker-end="url(#db)"/>
+  <path d="M647 322H701V395H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M647 322H701V395H806" fill="none" stroke="#70dbcb" stroke-width="2" stroke-linejoin="round" marker-end="url(#msg)"/>
+  <path d="M647 417H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M647 417H806" fill="none" stroke="#70dbcb" stroke-width="2" stroke-linejoin="round" marker-end="url(#msg)"/>
+  <path d="M647 541H719V437H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M647 541H719V437H806" fill="none" stroke="#70dbcb" stroke-width="2" stroke-linejoin="round" marker-end="url(#msg)" marker-start="url(#msg)"/>
+  <path d="M647 555H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M647 555H806" fill="none" stroke="#f2be86" stroke-width="2" stroke-linejoin="round" marker-end="url(#db)"/>
+  <text x="346" y="616" font-size="15" font-weight="450" fill="#bcd0df">modbus-edge 在现场缓存寄存器映射，断网期间继续采样。</text>
+  <path d="M28 641H1090" stroke="#37495d"/>
+  <text x="28" y="682" font-size="26" font-weight="680" fill="#e9e5ff">可观测与告警处理</text>
+  <text x="29" y="711" font-size="16" font-weight="450" fill="#bcd0df">网关与可选的 ops-agent 属于平台应用。监控、模型与通知服务独立部署。</text>
+  <rect x="28" y="747" width="250" height="70" rx="10" fill="#172f43" stroke="#436780"/>
+  <text x="41" y="775" font-size="19" font-weight="660" fill="#eff6fc">management-api</text>
+  <text x="41" y="800" font-size="15" font-weight="450" fill="#bcd0df">控制台与租户 API</text>
+  <rect x="28" y="854" width="250" height="70" rx="10" fill="#28273d" stroke="#716585"/>
+  <text x="41" y="882" font-size="19" font-weight="660" fill="#eff6fc">Grafana</text>
+  <text x="41" y="907" font-size="15" font-weight="450" fill="#bcd0df">指标看板与告警规则</text>
+  <rect x="28" y="994" width="250" height="70" rx="10" fill="#28273d" stroke="#716585" stroke-dasharray="5 4"/>
+  <text x="41" y="1022" font-size="19" font-weight="660" fill="#eff6fc">钉钉</text>
+  <text x="41" y="1047" font-size="15" font-weight="450" fill="#bcd0df">原始告警与补充分析通知</text>
+  <rect x="400" y="812" width="256" height="70" rx="10" fill="#172f43" stroke="#436780" stroke-dasharray="5 4"/>
+  <text x="413" y="840" font-size="19" font-weight="660" fill="#eff6fc">ops-agent</text>
+  <text x="413" y="865" font-size="15" font-weight="450" fill="#bcd0df">只读取证与告警分析</text>
+  <rect x="808" y="746" width="282" height="70" rx="10" fill="#302b29" stroke="#81684e" stroke-dasharray="5 4"/>
+  <text x="821" y="774" font-size="19" font-weight="660" fill="#eff6fc">PostgreSQL</text>
+  <text x="821" y="799" font-size="15" font-weight="450" fill="#bcd0df">告警队列与分析报告库</text>
+  <rect x="808" y="835" width="282" height="70" rx="10" fill="#28273d" stroke="#716585" stroke-dasharray="5 4"/>
+  <text x="821" y="863" font-size="19" font-weight="660" fill="#eff6fc">模型服务</text>
+  <text x="821" y="888" font-size="15" font-weight="450" fill="#bcd0df">基于筛选后的证据推理</text>
+  <rect x="808" y="924" width="282" height="70" rx="10" fill="#28273d" stroke="#716585"/>
+  <text x="821" y="952" font-size="19" font-weight="660" fill="#eff6fc">Prometheus</text>
+  <text x="821" y="977" font-size="15" font-weight="450" fill="#bcd0df">服务指标</text>
+  <rect x="808" y="1013" width="282" height="70" rx="10" fill="#28273d" stroke="#716585" stroke-dasharray="5 4"/>
+  <text x="821" y="1041" font-size="19" font-weight="660" fill="#eff6fc">Tempo</text>
+  <text x="821" y="1066" font-size="15" font-weight="450" fill="#bcd0df">OpenTelemetry 采样链路</text>
+  <rect x="400" y="1006" width="256" height="70" rx="10" fill="#172f43" stroke="#436780"/>
+  <text x="413" y="1034" font-size="19" font-weight="660" fill="#eff6fc">四个业务服务</text>
+  <text x="413" y="1059" font-size="15" font-weight="450" fill="#bcd0df">网关、Core、接入服务与 Worker</text>
+  <path d="M280 783H342V832H398" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M280 783H342V832H398" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)" marker-start="url(#ops)"/>
+  <text x="292" y="771" font-size="13" font-weight="450" fill="#bcd0df">HTTP</text>
+  <path d="M279 872H345V856H398" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M279 872H345V856H398" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
+  <text x="287" y="896" font-size="13" font-weight="450" fill="#bcd0df">Webhook</text>
+  <path d="M94 925V992" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M94 925V992" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
+  <text x="105" y="963" font-size="14" font-weight="450" fill="#bcd0df">原始告警</text>
+  <path d="M437 884V950H322V1016H280" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M437 884V950H322V1016H280" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
+  <text x="333" y="940" font-size="13" font-weight="450" fill="#bcd0df">补充分析</text>
+  <path d="M657 827H708V781H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M657 827H708V781H806" fill="none" stroke="#f2be86" stroke-width="2" stroke-linejoin="round" marker-end="url(#db)"/>
+  <path d="M657 846H751V860H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M657 846H751V860H806" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
+  <path d="M657 863H713V942H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M657 863H713V942H806" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
+  <path d="M639 884V907H683V1031H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M639 884V907H683V1031H806" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
+  <path d="M279 909H300V973H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M279 909H300V973H806" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
+  <text x="475" y="965" font-size="13" font-weight="450" fill="#bcd0df">PromQL</text>
+  <path d="M845 996V1002H726V1022H658" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M845 996V1002H726V1022H658" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
+  <text x="706" y="992" font-size="13" font-weight="450" fill="#bcd0df">指标抓取</text>
+  <path d="M657 1055H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M657 1055H806" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
+  <text x="699" y="1049" font-size="13" font-weight="450" fill="#bcd0df">OTLP</text>
+</svg>

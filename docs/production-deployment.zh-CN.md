@@ -13,6 +13,8 @@
 
 `charts/iot` 部署 `iot` 命名空间中的四个业务服务，并可按需启用 ops-agent。集群控制面的 etcd 由 Kubernetes 平台管理；本项目不再部署业务 etcd。`management-api` 通过 Kubernetes Service DNS `iot-core:9001` 调用 `iot-core`。
 
+管理网关同时提供浏览器控制台和业务 REST API。启用持久化人员目录时，为网关配置独立的人员与审计库。启用 Grafana 告警分析时，为 ops-agent 配置独立的告警队列库。[系统架构图](images/architecture.zh-CN.svg) · [控制台配置与截图](console.md)
+
 ## 生产与本地映射
 
 本地不是生产替代品，但按部署边界模拟生产：需要购买或托管的能力以 Docker 单实例模拟，需要自建 Kubernetes 的能力实际部署到本地 Kubernetes。这样可以提前验证网络、服务发现、凭证注入和发布边界，而不伪造高可用或跨可用区能力。
@@ -105,7 +107,7 @@ worker 对合法 ACK 仅在 PostgreSQL 或 DLQ 保存成功后确认，双失败
 
 ## 运维 Agent 3.0
 
-构建当前版本（`make build && docker build -t iot-app:3.14 .`），生产环境将镜像推送到集群可用的仓库并设置 `images.app`。Agent 使用独立 ClusterIP 服务，端口 8084。四个业务服务可独立部署。
+构建当前版本（`make build && docker build -t iot-app:3.15 .`），生产环境将镜像推送到集群可用的仓库并设置 `images.app`。Agent 使用独立 ClusterIP 服务，端口 8084。四个业务服务可独立部署。
 
 1. 为每个租户分别生成运维令牌和命令只读令牌。在 management-api 使用的现有 Secret 中添加 `MANAGEMENT_COMMAND_READ_TOKENS`，值为 `{"<只读令牌>":"factory"}`，并滚动更新 management-api。本地脚本接受 `IOT_MANAGEMENT_COMMAND_READ_TOKENS`。只读凭据仅能 GET 该租户的一条命令。
 2. 在同一命名空间创建专用 Secret `iot-ops-agent`。键 `OPS_TENANTS` 的值为 `{"factory":{"operatorToken":"<运维令牌>","managementToken":"<只读令牌>"}}`。模型要求鉴权时增加键 `OPS_MODEL_KEY`。轮换 Secret 后滚动更新使用它的 Deployment。

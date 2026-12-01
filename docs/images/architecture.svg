@@ -1,86 +1,133 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1220 850" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, 'PingFang SC', sans-serif">
-<title id="title">IoT 3.14 architecture</title><desc id="desc">Device traffic runs independently of the optional operations agent.</desc>
-<defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#476379"/></marker></defs>
-<rect width="1220" height="850" rx="12" fill="#f7fafb"/>
-<text x="28" y="44" text-anchor="start" font-size="28" font-weight="700" fill="#183248">IoT 3.14  /  System architecture</text>
-<text x="28" y="84" text-anchor="start" font-size="18" font-weight="650" fill="#183248">Telemetry ingestion</text>
-<rect x="28" y="99" width="166" height="60" rx="8" stroke="#a3bcc7" fill="#e4f0f6"/>
-<text x="111.0" y="123" text-anchor="middle" font-size="16" font-weight="650" fill="#183248">Device</text>
-<text x="111.0" y="144" text-anchor="middle" font-size="12" font-weight="400" fill="#183248">publish telemetry</text>
-<path d="M195 129 L225 129" stroke="#476379" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<rect x="228" y="99" width="166" height="60" rx="8" stroke="#a3bcc7" fill="#e4f0f6"/>
-<text x="311.0" y="123" text-anchor="middle" font-size="16" font-weight="650" fill="#183248">EMQX</text>
-<text x="311.0" y="144" text-anchor="middle" font-size="12" font-weight="400" fill="#183248">MQTT</text>
-<path d="M395 129 L425 129" stroke="#476379" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<rect x="428" y="99" width="166" height="60" rx="8" stroke="#a3bcc7" fill="#e4f0f6"/>
-<text x="511.0" y="123" text-anchor="middle" font-size="14" font-weight="650" fill="#183248">telemetry-ingestor</text>
-<text x="511.0" y="144" text-anchor="middle" font-size="12" font-weight="400" fill="#183248">normalize</text>
-<path d="M595 129 L625 129" stroke="#476379" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<rect x="628" y="99" width="166" height="60" rx="8" stroke="#a3bcc7" fill="#e4f0f6"/>
-<text x="711.0" y="123" text-anchor="middle" font-size="16" font-weight="650" fill="#183248">Kafka</text>
-<text x="711.0" y="144" text-anchor="middle" font-size="12" font-weight="400" fill="#183248">iot.telemetry</text>
-<path d="M795 129 L825 129" stroke="#476379" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<rect x="828" y="99" width="166" height="60" rx="8" stroke="#a3bcc7" fill="#e4f0f6"/>
-<text x="911.0" y="123" text-anchor="middle" font-size="16" font-weight="650" fill="#183248">device-worker</text>
-<text x="911.0" y="144" text-anchor="middle" font-size="12" font-weight="400" fill="#183248">consume and persist</text>
-<path d="M995 129 L1025 129" stroke="#476379" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<rect x="1028" y="99" width="166" height="60" rx="8" stroke="#a3bcc7" fill="#e4f0f6"/>
-<text x="1111.0" y="123" text-anchor="middle" font-size="14" font-weight="650" fill="#183248">Postgres / TDengine</text>
-<text x="1111.0" y="144" text-anchor="middle" font-size="12" font-weight="400" fill="#183248">state / time series</text>
-<text x="28" y="196" text-anchor="start" font-size="18" font-weight="650" fill="#183248">Device commands</text>
-<rect x="28" y="211" width="166" height="60" rx="8" stroke="#a3bcc7" fill="#e4f0f6"/>
-<text x="111.0" y="235" text-anchor="middle" font-size="16" font-weight="650" fill="#183248">management-api</text>
-<text x="111.0" y="256" text-anchor="middle" font-size="12" font-weight="400" fill="#183248">tenant REST API</text>
-<path d="M195 241 L225 241" stroke="#476379" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<rect x="228" y="211" width="166" height="60" rx="8" stroke="#a3bcc7" fill="#e4f0f6"/>
-<text x="311.0" y="235" text-anchor="middle" font-size="16" font-weight="650" fill="#183248">iot-core</text>
-<text x="311.0" y="256" text-anchor="middle" font-size="12" font-weight="400" fill="#183248">Postgres lease + dispatch</text>
-<path d="M395 241 L425 241" stroke="#476379" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<rect x="428" y="211" width="166" height="60" rx="8" stroke="#a3bcc7" fill="#e4f0f6"/>
-<text x="511.0" y="235" text-anchor="middle" font-size="16" font-weight="650" fill="#183248">Kafka</text>
-<text x="511.0" y="256" text-anchor="middle" font-size="12" font-weight="400" fill="#183248">iot.command</text>
-<path d="M595 241 L625 241" stroke="#476379" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<rect x="628" y="211" width="166" height="60" rx="8" stroke="#a3bcc7" fill="#e4f0f6"/>
-<text x="711.0" y="235" text-anchor="middle" font-size="16" font-weight="650" fill="#183248">device-worker</text>
-<text x="711.0" y="256" text-anchor="middle" font-size="12" font-weight="400" fill="#183248">deliver over MQTT</text>
-<path d="M795 241 L825 241" stroke="#476379" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<rect x="828" y="211" width="166" height="60" rx="8" stroke="#a3bcc7" fill="#e4f0f6"/>
-<text x="911.0" y="235" text-anchor="middle" font-size="16" font-weight="650" fill="#183248">EMQX</text>
-<text x="911.0" y="256" text-anchor="middle" font-size="12" font-weight="400" fill="#183248">broker confirmation</text>
-<path d="M995 241 L1025 241" stroke="#476379" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<rect x="1028" y="211" width="166" height="60" rx="8" stroke="#a3bcc7" fill="#e4f0f6"/>
-<text x="1111.0" y="235" text-anchor="middle" font-size="16" font-weight="650" fill="#183248">Device</text>
-<text x="1111.0" y="256" text-anchor="middle" font-size="12" font-weight="400" fill="#183248">execute and ACK</text>
-<text x="28" y="300" text-anchor="start" font-size="14" font-weight="400" fill="#183248">ACK returns through EMQX to device-worker, which records the result in PostgreSQL.</text>
-<rect x="18" y="325" width="1185" height="260" rx="12" fill="#eef7f2" stroke="#a7c9b7"/>
-<text x="34" y="359" text-anchor="start" font-size="20" font-weight="650" fill="#225b49">Read-only operations  /  optional Helm Deployment</text>
-<rect x="37" y="404" width="166" height="62" rx="8" stroke="#a3bcc7" fill="#fff"/>
-<text x="120.0" y="428" text-anchor="middle" font-size="16" font-weight="650" fill="#183248">Operator</text>
-<text x="120.0" y="449" text-anchor="middle" font-size="12" font-weight="400" fill="#183248">tenant operator token</text>
-<path d="M204 436 L248 436" stroke="#476379" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<rect x="251" y="404" width="175" height="62" rx="8" stroke="#a3bcc7" fill="#d1ecdf"/>
-<text x="338.5" y="428" text-anchor="middle" font-size="16" font-weight="650" fill="#183248">ops-agent</text>
-<text x="338.5" y="449" text-anchor="middle" font-size="12" font-weight="400" fill="#183248">fixed tools · HTTP 8084</text>
-<path d="M427 436 L489 436" stroke="#476379" stroke-width="1.6" fill="none"/>
-<path d="M489 393 L489 527" stroke="#476379" stroke-width="1.6" fill="none"/>
-<path d="M489 393 L532 393" stroke="#476379" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<text x="547" y="398" text-anchor="start" font-size="16" font-weight="650" fill="#183248">management-api</text>
-<text x="757" y="398" text-anchor="start" font-size="15" font-weight="400" fill="#183248">GET one command with a tenant read credential</text>
-<path d="M489 437 L532 437" stroke="#476379" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<text x="547" y="442" text-anchor="start" font-size="16" font-weight="650" fill="#183248">Prometheus</text>
-<text x="757" y="442" text-anchor="start" font-size="15" font-weight="400" fill="#183248">Worker scrape status at command update time</text>
-<path d="M489 481 L532 481" stroke="#476379" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<text x="547" y="486" text-anchor="start" font-size="16" font-weight="650" fill="#183248">Tempo</text>
-<text x="757" y="486" text-anchor="start" font-size="15" font-weight="400" fill="#183248">Search sampled spans by command ID</text>
-<path d="M489 527 L532 527" stroke="#476379" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<text x="547" y="532" text-anchor="start" font-size="16" font-weight="650" fill="#183248">Model endpoint</text>
-<text x="757" y="532" text-anchor="start" font-size="15" font-weight="400" fill="#183248">Question and filtered evidence → optional advice</text>
-<text x="34" y="568" text-anchor="start" font-size="14" font-weight="400" fill="#183248">The four business services export OpenTelemetry traces to Tempo using OTLP when configured.</text>
-<text x="32" y="619" text-anchor="start" font-size="17" font-weight="650" fill="#183248">Supporting services</text>
-<text x="32" y="647" text-anchor="start" font-size="14" font-weight="400" fill="#183248">EMQX → iot-core for device authentication  ·  Failed messages → Kafka DLQ  ·  Grafana → Prometheus / Tempo  ·  Demo → REST / MQTT</text>
-<text x="32" y="691" font-size="17" font-weight="650" fill="#183248">Grafana alert analysis</text>
-<text x="32" y="720" font-size="15" fill="#183248">Grafana → direct DingTalk alert    ·    Grafana → agent queue → service metrics and traces → DingTalk supplement</text>
-<text x="32" y="762" font-size="17" font-weight="650" fill="#183248">Device operations console</text>
-<text x="32" y="791" font-size="15" fill="#183248">Console → management-api session → tenant devices and commands · AI Alert Assistant → ops-agent / queue / model</text>
-<text x="32" y="819" font-size="15" fill="#183248">Managed access: management-api → dedicated PostgreSQL directory and audit log · grants are rechecked on every authenticated request</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1198" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, PingFang SC, sans-serif">
+  <title id="title">IoT Platform Architecture</title>
+  <desc id="desc">Device telemetry and commands, console access, and optional operations analysis.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+      <path d="M0 0L8 4L0 8Z" fill="#6dc5c0"/>
+    </marker>
+  </defs>
+  <rect width="1280" height="1198" rx="18" fill="#0d1520"/>
+  <text x="26" y="47" font-size="31" font-weight="700" fill="#f1f6fb">IoT Platform Architecture</text>
+  <text x="27" y="70" font-size="15" font-weight="450" fill="#a5b9cd">Device data, tenant control, and operational evidence</text>
+  <rect x="24" y="88" width="1232" height="208" rx="14" fill="#111d2b" stroke="#2a4255"/>
+  <text x="47" y="120" font-size="21" font-weight="650" fill="#83e2d3">Telemetry ingress</text>
+  <rect x="47" y="137" width="170" height="70" rx="10" fill="#183338" stroke="#397a7d"/>
+  <text x="132.0" y="163" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">Device</text>
+  <text x="132.0" y="183" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">MQTT telemetry</text>
+  <rect x="243" y="137" width="170" height="70" rx="10" fill="#292742" stroke="#68588d"/>
+  <text x="328.0" y="163" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">EMQX</text>
+  <text x="328.0" y="183" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">MQTT broker</text>
+  <rect x="439" y="137" width="170" height="70" rx="10" fill="#172d40" stroke="#3f6b89"/>
+  <text x="524.0" y="163" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">telemetry-ingestor</text>
+  <text x="524.0" y="183" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Validate and ingest</text>
+  <rect x="635" y="137" width="170" height="70" rx="10" fill="#292742" stroke="#68588d"/>
+  <text x="720.0" y="163" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">Kafka</text>
+  <text x="720.0" y="183" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">iot.telemetry</text>
+  <rect x="831" y="137" width="170" height="70" rx="10" fill="#172d40" stroke="#3f6b89"/>
+  <text x="916.0" y="163" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">device-worker</text>
+  <text x="916.0" y="183" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Consume and persist</text>
+  <rect x="1027" y="137" width="205" height="70" rx="10" fill="#382f28" stroke="#846445"/>
+  <text x="1129.5" y="163" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">PostgreSQL / TDengine</text>
+  <text x="1129.5" y="183" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Business records / time series</text>
+  <path d="M219 172 L238 172" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M415 172 L434 172" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M611 172 L630 172" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M807 172 L826 172" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M1003 172 L1022 172" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M524 209 L524 227" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="429" y="232" width="190" height="40" rx="8" fill="#382f28" stroke="#846445"/>
+  <text x="524" y="257" font-size="13" font-weight="450" fill="#cedae7" text-anchor="middle">PostgreSQL inbox</text>
+  <text x="643" y="249" font-size="14" font-weight="450" fill="#cedae7">The worker scans unfinished inbox rows and retries TDengine writes.</text>
+  <text x="48" y="251" font-size="14" font-weight="450" fill="#cedae7">EMQX checks device credentials with iot-core.</text>
+  <rect x="24" y="313" width="1232" height="216" rx="14" fill="#111d2b" stroke="#2a4255"/>
+  <text x="47" y="345" font-size="21" font-weight="650" fill="#83e2d3">Command delivery and device ACK</text>
+  <rect x="47" y="362" width="170" height="70" rx="10" fill="#172d40" stroke="#3f6b89"/>
+  <text x="132.0" y="388" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">management-api</text>
+  <text x="132.0" y="408" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Tenant REST API</text>
+  <rect x="243" y="362" width="170" height="70" rx="10" fill="#172d40" stroke="#3f6b89"/>
+  <text x="328.0" y="388" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">iot-core</text>
+  <text x="328.0" y="408" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Create and dispatch</text>
+  <rect x="439" y="362" width="170" height="70" rx="10" fill="#292742" stroke="#68588d"/>
+  <text x="524.0" y="388" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">Kafka</text>
+  <text x="524.0" y="408" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">iot.command</text>
+  <rect x="635" y="362" width="170" height="70" rx="10" fill="#172d40" stroke="#3f6b89"/>
+  <text x="720.0" y="388" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">device-worker</text>
+  <text x="720.0" y="408" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Publish and handle ACK</text>
+  <rect x="831" y="362" width="170" height="70" rx="10" fill="#292742" stroke="#68588d"/>
+  <text x="916.0" y="388" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">EMQX</text>
+  <text x="916.0" y="408" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">QoS 1 delivery</text>
+  <rect x="1027" y="362" width="205" height="70" rx="10" fill="#183338" stroke="#397a7d"/>
+  <text x="1129.5" y="388" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">Device</text>
+  <text x="1129.5" y="408" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Execute and publish ACK</text>
+  <path d="M219 397 L238 397" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M415 397 L434 397" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M611 397 L630 397" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M807 397 L826 397" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M1003 397 L1022 397" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M328 434 L328 452" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="214" y="457" width="228" height="43" rx="8" fill="#382f28" stroke="#846445"/>
+  <text x="328" y="483" font-size="13" font-weight="450" fill="#cedae7" text-anchor="middle">PostgreSQL · state and leases</text>
+  <text x="467" y="482" font-size="14" font-weight="450" fill="#cedae7">Device ACK → EMQX → device-worker → PostgreSQL (result and audit)</text>
+  <text x="467" y="505" font-size="14" font-weight="450" fill="#cedae7">iot-core marks commands without an ACK as timed out when the deadline expires.</text>
+  <rect x="24" y="547" width="1232" height="327" rx="14" fill="#111d2b" stroke="#2a4255"/>
+  <text x="47" y="579" font-size="21" font-weight="650" fill="#83e2d3">Console, tenant access and diagnostics</text>
+  <rect x="47" y="600" width="242" height="70" rx="10" fill="#183338" stroke="#397a7d"/>
+  <text x="168.0" y="626" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">Browser</text>
+  <text x="168.0" y="646" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Vue console at /console/</text>
+  <rect x="359" y="600" width="239" height="70" rx="10" fill="#172d40" stroke="#3f6b89"/>
+  <text x="478.5" y="626" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">management-api</text>
+  <text x="478.5" y="646" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Static UI, session and tenant grants</text>
+  <rect x="675" y="600" width="242" height="70" rx="10" fill="#172d40" stroke="#3f6b89"/>
+  <text x="796.0" y="626" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">iot-core</text>
+  <text x="796.0" y="646" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Device, telemetry and command queries</text>
+  <rect x="971" y="600" width="261" height="70" rx="10" fill="#382f28" stroke="#846445"/>
+  <text x="1101.5" y="626" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">PostgreSQL</text>
+  <text x="1101.5" y="646" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">IoT business data</text>
+  <path d="M291 634 L354 634" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M600 634 L670 634" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M919 634 L966 634" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="321" y="624" font-size="12" font-weight="450" fill="#cedae7" text-anchor="middle">HTTP(S)</text>
+  <text x="635" y="624" font-size="12" font-weight="450" fill="#cedae7" text-anchor="middle">gRPC</text>
+  <rect x="320" y="732" width="309" height="70" rx="10" fill="#382f28" stroke="#846445"/>
+  <text x="474.5" y="758" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">PostgreSQL</text>
+  <text x="474.5" y="778" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Optional personnel directory and audit</text>
+  <rect x="675" y="732" width="242" height="70" rx="10" fill="#172d40" stroke="#3f6b89"/>
+  <text x="796.0" y="758" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">ops-agent</text>
+  <text x="796.0" y="778" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Optional · diagnoses and alert replies</text>
+  <rect x="971" y="732" width="261" height="70" rx="10" fill="#262c3f" stroke="#56658c"/>
+  <text x="1101.5" y="758" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">Prometheus / Tempo</text>
+  <text x="1101.5" y="778" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Metrics and sampled traces</text>
+  <path d="M478 672 L478 727" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M600 657 L646 657 L646 767 L670 767" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M919 767 L966 767" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="47" y="711" font-size="14" font-weight="450" fill="#cedae7">Console requests use the</text>
+  <text x="47" y="733" font-size="14" font-weight="450" fill="#cedae7">personnel session and current grants.</text>
+  <text x="47" y="831" font-size="14" font-weight="450" fill="#cedae7">The agent reads command state back through the tenant REST API. Business services expose Prometheus metrics and can export OpenTelemetry traces to Tempo.</text>
+  <text x="47" y="853" font-size="14" font-weight="450" fill="#cedae7">An optional model receives filtered evidence from the agent.</text>
+  <rect x="24" y="892" width="1232" height="281" rx="14" fill="#111d2b" stroke="#2a4255"/>
+  <text x="47" y="924" font-size="21" font-weight="650" fill="#83e2d3">Grafana alert analysis and notifications</text>
+  <rect x="47" y="943" width="221" height="70" rx="10" fill="#262c3f" stroke="#56658c"/>
+  <text x="157.5" y="969" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">Grafana</text>
+  <text x="157.5" y="989" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Alert fired or resolved</text>
+  <rect x="361" y="943" width="246" height="70" rx="10" fill="#172d40" stroke="#3f6b89"/>
+  <text x="484.0" y="969" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">ops-agent</text>
+  <text x="484.0" y="989" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Queue intake and evidence collection</text>
+  <rect x="696" y="943" width="252" height="70" rx="10" fill="#382f28" stroke="#846445"/>
+  <text x="822.0" y="969" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">PostgreSQL</text>
+  <text x="822.0" y="989" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Dedicated alert queue and reports</text>
+  <path d="M270 978 L356 978" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M613 978 L688 978" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+  <text x="313" y="966" font-size="12" font-weight="450" fill="#cedae7" text-anchor="middle">Webhook</text>
+  <rect x="47" y="1051" width="221" height="70" rx="10" fill="#183338" stroke="#397a7d"/>
+  <text x="157.5" y="1077" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">DingTalk</text>
+  <text x="157.5" y="1097" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Original notification if configured</text>
+  <rect x="361" y="1051" width="246" height="70" rx="10" fill="#183338" stroke="#397a7d"/>
+  <text x="484.0" y="1077" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">AI Alert Assistant</text>
+  <text x="484.0" y="1097" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Reports and follow-ups via gateway</text>
+  <rect x="696" y="1051" width="252" height="70" rx="10" fill="#183338" stroke="#397a7d"/>
+  <text x="822.0" y="1077" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">DingTalk</text>
+  <text x="822.0" y="1097" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Optional supplemental report</text>
+  <path d="M157 1015 L157 1046" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M484 1015 L484 1046" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <path d="M609 1001 L655 1001 L655 1086 L691 1086" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
 </svg>

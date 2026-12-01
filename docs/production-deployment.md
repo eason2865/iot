@@ -13,6 +13,8 @@ Production is deployed by responsibility; not all components live in a single bu
 
 `charts/iot` deploys the four business services and, when enabled, ops-agent in the `iot` namespace. The cluster control plane's etcd is managed by the Kubernetes platform; this project no longer deploys a business etcd. `management-api` calls `iot-core` through the Kubernetes Service DNS `iot-core:9001`.
 
+The management gateway serves the browser console and the business REST API. Managed access uses a dedicated personnel and audit database. Grafana alert analysis uses a separate queue database accessed by ops-agent. [System architecture](images/architecture.svg) · [Console setup and screenshots](console.md)
+
 ## Production-to-Local Mapping
 
 Local is not a production substitute, but it mirrors production deployment boundaries: capabilities that would be purchased or managed are simulated with single Docker instances, while capabilities that would run on self-managed Kubernetes are actually deployed to local Kubernetes. This validates networking, service discovery, credential injection, and release boundaries early — without faking high availability or multi-AZ behavior.
@@ -128,7 +130,7 @@ alone does not supply broker persistence.
 
 ## Operations agent 3.0
 
-Build the current application image with `make build && docker build -t iot-app:3.14 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
+Build the current application image with `make build && docker build -t iot-app:3.15 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
 
 1. Generate separate operator and command-reader credentials for each tenant. Add `MANAGEMENT_COMMAND_READ_TOKENS` with value `{"<read-token>":"factory"}` to the management-api runtime Secret and roll management-api. The local deployment script accepts `IOT_MANAGEMENT_COMMAND_READ_TOKENS`. A reader can only GET an individual command in its tenant.
 2. Create a dedicated Secret named `iot-ops-agent` in the release namespace. Set `OPS_TENANTS` to `{"factory":{"operatorToken":"<operator-token>","managementToken":"<read-token>"}}`. Add `OPS_MODEL_KEY` if the model requires authentication. Roll the consuming Deployments after rotating credentials.

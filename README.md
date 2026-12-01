@@ -1,4 +1,4 @@
-# IoT Platform 3.14
+# IoT Platform 3.15
 
 English | [简体中文](README.zh-CN.md)
 
@@ -45,6 +45,12 @@ The Helm setting `opsAgent.enabled` defaults to false. The [deployment guide](do
 <p align="center">
   <img src="docs/images/command-cycle.svg" alt="IoT platform command lifecycle" />
 </p>
+
+## Console Preview
+
+![Tenant workspace with registered devices, telemetry, commands and service scrape health](docs/images/console/overview.webp)
+
+[View the console screenshots](docs/console.md#控制台截图) · [View all three flow diagrams](docs/console.md#场景链路图)
 
 ## Features
 
@@ -205,16 +211,10 @@ See the [API contract](docs/api-contract.md) for all fields, limits, boundaries 
 
 ## Architecture at a Glance
 
-To quickly understand the current version, read in this order:
-
-1. Devices connect to EMQX over MQTT
-2. `telemetry-ingestor` normalizes messages and decouples events
-3. `management-api` calls `iot-core` over gRPC
-4. `iot-core` claims command leases in PostgreSQL and publishes to Kafka
-5. `device-worker` consumes Kafka and persists time-series data and state
-6. Optional `ops-agent` reads the command and its observations independently of the message path.
-
-The design principle is to keep one clear core boundary first, then split further as business pressure demands — rather than fragmenting upfront into many small services that are hard to troubleshoot.
+- **Telemetry ingress.** Devices publish through EMQX. The ingestor validates telemetry and attempts to record it in the PostgreSQL inbox before publishing to Kafka. The worker consumes telemetry, writes to TDengine and retries unfinished writes from the inbox.
+- **Commands and acknowledgements.** The gateway calls iot-core over gRPC. Core claims dispatch leases in PostgreSQL and publishes to Kafka. The worker delivers commands through EMQX and persists device acknowledgements. Core marks commands that pass the acknowledgement deadline as timed out.
+- **Tenant console.** The browser accesses `/console/` on management-api. Tenant grants govern device and command access. Managed access can store personnel and audit events in a dedicated PostgreSQL database.
+- **Operations and alert analysis.** The optional ops-agent looks up command state through management-api and queries Prometheus and Tempo for evidence. Grafana can send alerts to the agent’s dedicated queue. Operators can review reports and ask follow-up questions in the AI Alert Assistant, with optional supplemental notifications to DingTalk.
 
 ## Demo Simulator
 
@@ -399,7 +399,7 @@ scripts/helm-deploy-local.sh
 
 The script enforces an apps-only deployment: by default it installs `management-api`, `iot-core`, `telemetry-ingestor`, `device-worker`, and their shared configuration — not PostgreSQL, Kafka, EMQX, TDengine, Prometheus, Grafana, or demo. Create the local EMQX first as described above.
 `iot-core` is the gRPC core dependency of `management-api`; the script waits for all four services to become ready.
-On Docker Desktop Kubernetes, the script generates a temporary immutable `iot-app:local-<image-id>` tag from the image ID, imports it into the `desktop-control-plane` containerd, and passes it to Helm — preventing a rebuilt fixed tag from being shadowed by a stale image under k8s `IfNotPresent`. The temporary tag is removed after the import; locally you only need to keep `iot-app:3.14`.
+On Docker Desktop Kubernetes, the script generates a temporary immutable `iot-app:local-<image-id>` tag from the image ID, imports it into the `desktop-control-plane` containerd, and passes it to Helm — preventing a rebuilt fixed tag from being shadowed by a stale image under k8s `IfNotPresent`. The temporary tag is removed after the import; locally you only need to keep `iot-app:3.15`.
 
 The Helm chart defines the four business services and an optional ops-agent. PostgreSQL, Kafka, and TDengine are reached through the Docker Desktop gateway IP, while EMQX is reached via Kubernetes Service DNS. Containers accessing host ports still use `host.docker.internal`, e.g. Prometheus reaching the Kubernetes apiserver at `https://host.docker.internal:6443` for per-Pod metric scraping.
 

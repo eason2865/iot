@@ -23,6 +23,56 @@
 
 首页遥测支持 6、12、24 小时视图。租户汇总采用同一个数据库快照。服务监控读取 Prometheus 的即时查询，未发现目标显示「暂无样本」。已有数据库升级时运行项目迁移，以安装租户遥测接收时间索引。
 
+## 控制台截图
+
+截图来自当前控制台，使用演示数据。
+
+### 工作台总览
+
+![租户工作台，显示设备数量、遥测趋势、命令统计和服务抓取状态](images/console/overview.webp)
+
+### 设备详情
+
+![设备详情，显示在线状态、最近上报时间和遥测记录](images/console/device.webp)
+
+### 命令诊断
+
+![超时命令详情与已观测阶段的诊断时间线](images/console/command-diagnosis.webp)
+
+### AI 告警助手会话
+
+![告警列表右侧展开单条告警的摘要、追问和模型回复](images/console/alert-assistant.webp)
+
+### 平台监控
+
+![平台监控的四项服务抓取状态和场景链路图入口](images/console/monitoring.webp)
+
+### 操作审计
+
+![操作审计按操作人、租户、对象、操作和结果筛选](images/console/audit.webp)
+
+## 场景链路图
+
+从「平台监控」打开「查看场景链路图」即可切换场景。箭头上的数据点演示传递方向，实时抓取状态由平台监控读取。
+
+### 上行遥测
+
+设备通过 EMQX 上报。接入服务先尝试持久化收件，再向 Kafka 发布遥测事件。Worker 消费事件并写入业务库和时序库。
+
+![上行遥测场景图，展示设备接入和异步写入](images/console/flow-telemetry.webp)
+
+### 下行命令
+
+网关和 Core 创建并派发命令，Worker 通过 EMQX 投递，设备的 ACK 回到 Worker 后写入 PostgreSQL。
+
+![下行命令场景图，展示创建、派发、设备执行与回执](images/console/flow-command.webp)
+
+### 告警分析
+
+Grafana 按配置直发原始通知，也可用 Webhook 将事件交给 Agent。Agent 从专用队列领取任务，按时间窗取证并保存报告，值班人员可在控制台查看。
+
+![告警分析场景图，展示原始通知、异步取证与报告](images/console/flow-alert.webp)
+
 ## 初始账号与服务凭据
 
 此版本使用独立的人员账号和随机访问密钥。每人生成一个密钥，通过团队的凭据管理工具交给本人。在服务端只保存个人密钥的 SHA-256 十六进制摘要。所有网关副本使用同一份配置。以下命令生成一组材料，输出的个人密钥和签名密钥均需保密。
@@ -65,7 +115,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.14 .
+docker build -t iot-app:3.15 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 

@@ -1,11 +1,11 @@
-# IoT Platform 3.14
+# IoT Platform 3.15
 
 [English](README.md) | 简体中文
 
 设备运维控制台由 management-api 在 `/console/` 提供，提供租户数据看板、设备注册与遥测查询、命令筛选、回执及 AI 诊断。平台监控展示四项服务的 Prometheus 抓取状态。平台值班人员可从侧栏「AI 告警助手」查看取证报告并追问。启用人员目录后可在页面开通账号、调整授权并查询操作审计。构建需要 Node 24 和 pnpm 11.25。[人员账号与部署](docs/console.md)
 
 <p align="center">
-  <img src="docs/images/architecture.zh-CN.svg" alt="IoT 3.14 系统架构与独立运维服务" />
+  <img src="docs/images/architecture.zh-CN.svg" alt="IoT 平台架构：设备链路、控制台和告警分析" />
 </p>
 
 <p align="center">
@@ -45,8 +45,14 @@ curl -fsS -X POST "http://localhost:18085/api/v1/tenants/$TENANT_ID/commands/$CO
 ## 一图看懂
 
 <p align="center">
-  <img src="docs/images/command-cycle.zh-CN.svg" alt="IoT 3.0 命令下发、回执和运维诊断时序" />
+  <img src="docs/images/command-cycle.zh-CN.svg" alt="命令下发、回执和运维诊断时序" />
 </p>
+
+## 控制台预览
+
+![工作台总览，展示租户设备、遥测趋势、命令和服务抓取状态](docs/images/console/overview.webp)
+
+[查看关键页面截图](docs/console.md#控制台截图) · [查看三种场景链路图](docs/console.md#场景链路图)
 
 ## 核心特性
 
@@ -207,16 +213,10 @@ ACK Body 为 `{ "status": "failed", "errorCode": "MOTOR_BLOCKED", "payload": {"r
 
 ## 架构速览
 
-如果你只想快速理解当前版本，按这个顺序看：
-
-1. 设备通过 MQTT 进入 EMQX
-2. `telemetry-ingestor` 负责标准化和事件解耦
-3. `management-api` 通过 gRPC 调用 `iot-core`
-4. `iot-core` 领取 PostgreSQL 中的命令租约并发布到 Kafka
-5. `device-worker` 消费 Kafka，完成时序和状态落库
-6. 可选的 `ops-agent` 通过管理 API 与观测后端获取诊断证据，独立于设备消息链路。
-
-这套拆法的原则是先保留一个清晰的核心边界，再根据业务压力继续扩展，而不是一下拆成很多很难排障的小服务。
+- **上行遥测。** 设备通过 EMQX 上报。接入服务校验消息，先尝试写入 PostgreSQL 收件记录，再发布 Kafka 事件。Worker 消费遥测并写入 TDengine，也会扫描未完成的收件记录补写。
+- **下行命令与回执。** 网关通过 gRPC 调用 iot-core。Core 在 PostgreSQL 领取派发租约，再将命令发布到 Kafka。Worker 经 EMQX 下发并保存设备回执。超过回执截止时间的命令由 Core 标记为超时。
+- **租户控制台。** 浏览器从 management-api 的 `/console/` 进入，按人员账号的租户授权访问设备和命令。启用持久化人员目录后，人员和操作审计存入独立的 PostgreSQL 库。
+- **运维与告警分析。** 可选的 ops-agent 经管理网关读取命令状态，查询 Prometheus 和 Tempo 获取证据。Grafana 可将告警发送至 Agent 专用队列。值班人员可在 AI 告警助手查看报告并追问，也可配置钉钉补充通知。
 
 ## Demo 模拟器
 
@@ -401,7 +401,7 @@ scripts/helm-deploy-local.sh
 
 该脚本会强制 apps-only 部署，默认安装 `management-api`、`iot-core`、`telemetry-ingestor`、`device-worker` 以及它们共享的配置，不会安装 PostgreSQL、Kafka、EMQX、TDengine、Prometheus、Grafana 或 demo。运行前需要按上一步先创建本地 EMQX。
 其中 `iot-core` 是 `management-api` 的 gRPC 核心依赖，脚本会等待四个服务全部就绪。
-在 Docker Desktop Kubernetes 环境中，脚本会用镜像 ID 生成临时不可变 `iot-app:local-<image-id>` 标签，导入 `desktop-control-plane` 的 containerd 后再传给 Helm，避免固定 tag 重建后被 k8s `IfNotPresent` 复用旧镜像；导入完成即删除本机临时标签。本地镜像只需保留 `iot-app:3.14`。
+在 Docker Desktop Kubernetes 环境中，脚本会用镜像 ID 生成临时不可变 `iot-app:local-<image-id>` 标签，导入 `desktop-control-plane` 的 containerd 后再传给 Helm，避免固定 tag 重建后被 k8s `IfNotPresent` 复用旧镜像；导入完成即删除本机临时标签。本地镜像只需保留 `iot-app:3.15`。
 
 Helm Chart 定义四个业务服务和可选的 ops-agent。PostgreSQL、Kafka 与 TDengine 通过 Docker Desktop 网关 IP 连接，EMQX 则通过 Kubernetes Service DNS 连接。Docker 容器内访问宿主机端口时仍使用 `host.docker.internal`，例如 Prometheus 通过 `https://host.docker.internal:6443` 访问 Kubernetes apiserver 进行逐 Pod 指标抓取。
 

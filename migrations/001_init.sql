@@ -15,6 +15,17 @@ CREATE TABLE IF NOT EXISTS devices (
   CONSTRAINT fk_devices_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
 );
 
+-- MQTT devices need no fieldbus configuration. Only an explicitly bound device
+-- can be polled by the Modbus adapter.
+CREATE TABLE IF NOT EXISTS device_modbus_access (
+  tenant_id text NOT NULL,
+  device_id text NOT NULL,
+  unit_id integer NOT NULL CHECK (unit_id BETWEEN 1 AND 247),
+  registers jsonb NOT NULL CHECK (jsonb_typeof(registers)='array' AND jsonb_array_length(registers) BETWEEN 1 AND 64),
+  PRIMARY KEY (tenant_id,device_id),
+  FOREIGN KEY (tenant_id,device_id) REFERENCES devices ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS device_state (
   tenant_id TEXT NOT NULL,
   device_id TEXT NOT NULL,
@@ -38,6 +49,7 @@ CREATE TABLE IF NOT EXISTS telemetry_records (
   received_at TIMESTAMPTZ NOT NULL,
   UNIQUE (msg_id, tenant_id, device_id)
 );
+ALTER TABLE telemetry_records ADD COLUMN IF NOT EXISTS backfill BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS commands (
   id TEXT PRIMARY KEY,

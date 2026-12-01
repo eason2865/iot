@@ -1,0 +1,173 @@
+// Package edge stores a collector's validated profile and unacknowledged telemetry.
+package edge
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	bolt "go.etcd.io/bbolt"
+
+	"iot/internal/contracts"
+)
+
+var (
+	countKey   = []byte("count")
+	profiles   = []byte("configuration")
+	samples    = []byte("telemetry")
+	profileKey = []byte("profile")
+	ErrFull    = errors.New("edge queue full: sample not recorded")
+)
+
+type Store struct {
+	db    *bolt.DB
+	limit int
+}
+
+// Each identity and installation has its own file and exclusive writer.
+// Queue order is independent of changes to the field device's clock.
+
+func Open(dir string, binding []string, limit int) (*Store, error) {
+	if limit < 1 {
+		return nil, errors.New("edge queue capacity must be positive")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	identity, err := json.Marshal(binding)
+	if err != nil {
+		return nil, err
+	}
+	name := fmt.Sprintf("%x.db", sha256.Sum256(identity))
+	db, err := bolt.Open(filepath.Join(dir, name), 0600, &bolt.Options{Timeout: time.Second})
+	if err != nil {
+		return nil, err
+	}
+	err = db.Update(func(tx *bolt.Tx) error {
+		for _, name := range [][]byte{profiles, samples} {
+			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db: db, limit: limit}, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) Profile() (contracts.AccessProfile, error) {
+	var p contracts.AccessProfile
+	err := s.db.View(func(tx *bolt.Tx) error {
+		data := tx.Bucket(profiles).Get(profileKey)
+		if data == nil {
+			return errors.New("no validated access profile cached")
+		}
+		return json.Unmarshal(data, &p)
+	})
+	return p, err
+}
+
+func (s *Store) SetProfile(p *contracts.AccessProfile) error {
+	var data []byte
+	if p != nil {
+		if err := p.Validate(); err != nil {
+			return err
+		}
+		var err error
+		data, err = json.Marshal(p)
+		if err != nil {
+			return err
+		}
+	}
+	var unchanged bool
+	err := s.db.View(func(tx *bolt.Tx) error {
+		unchanged = bytes.Equal(data, tx.Bucket(profiles).Get(profileKey))
+		return nil
+	})
+	if err != nil || unchanged {
+		return err
+	}
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(profiles)
+		if p == nil {
+			return b.Delete(profileKey)
+		}
+		return b.Put(profileKey, data)
+	})
+}
+
+type Sample struct {
+	Key      uint64
+	Envelope contracts.Envelope
+}
+
+func count(b *bolt.Bucket) uint64 {
+	if v := b.Get(countKey); v != nil {
+		return binary.BigEndian.Uint64(v)
+	}
+	return 0
+}
+
+func (s *Store) Enqueue(env contracts.Envelope) (Sample, error) {
+	data, err := json.Marshal(env)
+	if err != nil {
+		return Sample{}, err
+	}
+	sample := Sample{Envelope: env}
+	err = s.db.Update(func(tx *bolt.Tx) error {
+		meta, b := tx.Bucket(profiles), tx.Bucket(samples)
+		n := count(meta)
+		if n >= uint64(s.limit) {
+			return ErrFull
+		}
+		id, err := b.NextSequence()
+		if err != nil {
+			return err
+		}
+		sample.Key = id
+		if err = b.Put(binary.BigEndian.AppendUint64(nil, id), data); err != nil {
+			return err
+		}
+		return meta.Put(countKey, binary.BigEndian.AppendUint64(nil, n+1))
+	})
+	return sample, err
+}
+
+func (s *Store) Oldest() (Sample, bool, error) {
+	var sample Sample
+	err := s.db.View(func(tx *bolt.Tx) error {
+		k, v := tx.Bucket(samples).Cursor().First()
+		if k == nil {
+			return nil
+		}
+		sample.Key = binary.BigEndian.Uint64(k)
+		return json.Unmarshal(v, &sample.Envelope)
+	})
+	return sample, sample.Key != 0, err
+}
+
+func (s *Store) Ack(sample Sample) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(samples)
+		key := binary.BigEndian.AppendUint64(nil, sample.Key)
+		if b.Get(key) == nil {
+			return nil
+		}
+		if err := b.Delete(key); err != nil {
+			return err
+		}
+		meta := tx.Bucket(profiles)
+		return meta.Put(countKey, binary.BigEndian.AppendUint64(nil, count(meta)-1))
+	})
+}

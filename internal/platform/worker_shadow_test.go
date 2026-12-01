@@ -28,7 +28,7 @@ func (s *testDeviceShadow) SaveEnergyShadow(_ context.Context, tenant, device st
 		return energy.ErrInvalidInput
 	}
 	if version != s.Version {
-		return ErrEnergyVersion
+		return ErrConfigConflict
 	}
 	s.Reported, _ = json.Marshal(settings)
 	s.ReportedVersion = version

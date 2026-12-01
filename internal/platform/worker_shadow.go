@@ -94,7 +94,7 @@ func (w *Worker) processShadow(ctx context.Context, tenant, device, suffix strin
 		if err := contracts.DecodeRequestJSON(bytes.NewReader(body), &report); err != nil {
 			return EnergyShadow{}, energy.ErrInvalidInput
 		}
-		if err := w.shadow.SaveEnergyShadow(ctx, tenant, device, report.Version, report.Settings, true); err != nil && !errors.Is(err, ErrEnergyVersion) {
+		if err := w.shadow.SaveEnergyShadow(ctx, tenant, device, report.Version, report.Settings, true); err != nil && !errors.Is(err, ErrConfigConflict) {
 			return EnergyShadow{}, err
 		}
 	default:

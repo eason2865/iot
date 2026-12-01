@@ -19,9 +19,6 @@ import (
 )
 
 type EnergyRepository interface {
-	AuthenticateDeviceContext(context.Context, string, string, string) bool
-	DeviceAccess(context.Context, string, string) (contracts.AccessProfile, error)
-	SetDeviceAccess(context.Context, string, string, contracts.AccessProfile) error
 	EnergyDevices(context.Context, string, string, string, string) ([]platform.EnergyDevice, error)
 	ImportEnergyDevices(context.Context, string, []platform.EnergyRegistration) error
 	UpdateEnergyDevice(context.Context, string, string, platform.EnergyDeviceUpdate) error
@@ -48,7 +45,7 @@ func energyRPCError(err error) error {
 	switch {
 	case errors.Is(err, energy.ErrInvalidInput), errors.Is(err, platform.ErrReadOnlyProtocol):
 		return status.Error(codes.InvalidArgument, "invalid energy input")
-	case errors.Is(err, platform.ErrEnergyVersion):
+	case errors.Is(err, platform.ErrConfigConflict):
 		return status.Error(codes.Aborted, "energy record changed")
 	}
 	if mapped := mapRepoError(err); status.Code(mapped) != codes.Internal {
@@ -114,59 +111,6 @@ func (s *EnergyService) UpdateEnergyDevice(ctx context.Context, req *corev1.Upda
 	}
 	in := platform.EnergyDeviceUpdate{SiteID: req.SiteId, Lifecycle: req.GetLifecycle(), Secret: req.GetSecret(), Revoke: req.GetRevoke()}
 	return &emptypb.Empty{}, energyRPCError(s.repo.UpdateEnergyDevice(ctx, req.GetTenantId(), req.GetDeviceId(), in))
-}
-
-func (s *EnergyService) GetDeviceAccess(ctx context.Context, req *corev1.EnergyDeviceRequest) (*corev1.DeviceAccess, error) {
-	if err := contracts.ValidateDeviceIdentity(req.GetTenantId(), req.GetDeviceId()); err != nil {
-		return nil, energyRPCError(err)
-	}
-	return s.readAccess(ctx, req.GetTenantId(), req.GetDeviceId())
-}
-
-func (s *EnergyService) ReadDeviceAccess(ctx context.Context, req *corev1.DeviceEnergyCredentials) (*corev1.DeviceAccess, error) {
-	if err := s.authenticateDevice(ctx, req); err != nil {
-		return nil, err
-	}
-	return s.readAccess(ctx, req.GetTenantId(), req.GetDeviceId())
-}
-
-func (s *EnergyService) readAccess(ctx context.Context, tenant, device string) (*corev1.DeviceAccess, error) {
-	profile, err := s.repo.DeviceAccess(ctx, tenant, device)
-	if err != nil {
-		return nil, energyRPCError(err)
-	}
-	out := &corev1.DeviceAccess{ProductId: profile.ProductID, Protocol: profile.Protocol, UnitId: int64(profile.UnitID)}
-	for _, r := range profile.Registers {
-		out.Registers = append(out.Registers, &corev1.RegisterMapping{Metric: r.Metric, Address: int64(r.Address), Table: r.Table, Encoding: r.Encoding, Scale: r.Scale})
-	}
-	return out, nil
-}
-
-func (s *EnergyService) SetDeviceAccess(ctx context.Context, req *corev1.SetDeviceAccessRequest) (*emptypb.Empty, error) {
-	if err := contracts.ValidateDeviceIdentity(req.GetTenantId(), req.GetDeviceId()); err != nil {
-		return nil, energyRPCError(err)
-	}
-	profile := req.GetAccess()
-	if profile == nil || profile.GetUnitId() < 0 || profile.GetUnitId() > 247 || len(profile.GetRegisters()) > 64 {
-		return nil, energyRPCError(energy.ErrInvalidInput)
-	}
-	in := contracts.AccessProfile{ProductID: profile.GetProductId(), Protocol: profile.GetProtocol(), UnitID: int(profile.GetUnitId())}
-	for _, r := range profile.GetRegisters() {
-		if r.GetAddress() < 0 || r.GetAddress() > 65535 {
-			return nil, energyRPCError(energy.ErrInvalidInput)
-		}
-		in.Registers = append(in.Registers, contracts.RegisterMapping{Metric: r.GetMetric(), Address: int(r.GetAddress()), Table: r.GetTable(), Encoding: r.GetEncoding(), Scale: r.GetScale()})
-	}
-	return &emptypb.Empty{}, energyRPCError(s.repo.SetDeviceAccess(ctx, req.GetTenantId(), req.GetDeviceId(), in))
-}
-
-func (s *EnergyService) authenticateDevice(ctx context.Context, credential *corev1.DeviceEnergyCredentials) error {
-	tenant, device, secret := credential.GetTenantId(), credential.GetDeviceId(), credential.GetSecret()
-	if contracts.ValidateDeviceIdentity(tenant, device) != nil || contracts.ValidateDeviceSecret(secret) != nil ||
-		!s.repo.AuthenticateDeviceContext(ctx, tenant, device, secret) {
-		return status.Error(codes.Unauthenticated, "invalid device credential")
-	}
-	return nil
 }
 
 func (s *EnergyService) GetEnergyShadow(ctx context.Context, req *corev1.EnergyDeviceRequest) (*corev1.EnergyShadow, error) {

@@ -24,9 +24,6 @@ const (
 	EnergyService_ListEnergyDevices_FullMethodName      = "/core.v1.EnergyService/ListEnergyDevices"
 	EnergyService_ImportEnergyDevices_FullMethodName    = "/core.v1.EnergyService/ImportEnergyDevices"
 	EnergyService_UpdateEnergyDevice_FullMethodName     = "/core.v1.EnergyService/UpdateEnergyDevice"
-	EnergyService_GetDeviceAccess_FullMethodName        = "/core.v1.EnergyService/GetDeviceAccess"
-	EnergyService_SetDeviceAccess_FullMethodName        = "/core.v1.EnergyService/SetDeviceAccess"
-	EnergyService_ReadDeviceAccess_FullMethodName       = "/core.v1.EnergyService/ReadDeviceAccess"
 	EnergyService_GetEnergyShadow_FullMethodName        = "/core.v1.EnergyService/GetEnergyShadow"
 	EnergyService_SetDesiredEnergyShadow_FullMethodName = "/core.v1.EnergyService/SetDesiredEnergyShadow"
 	EnergyService_GetEnergyHistory_FullMethodName       = "/core.v1.EnergyService/GetEnergyHistory"
@@ -43,15 +40,12 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // EnergyService is internal to the platform. The management gateway enforces
-// console grants and the device methods verify the presented device credentials.
+// console grants for energy workspace operations.
 type EnergyServiceClient interface {
 	ListEnergyModels(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*ListEnergyModelsResponse, error)
 	ListEnergyDevices(ctx context.Context, in *ListEnergyDevicesRequest, opts ...grpc.CallOption) (*ListEnergyDevicesResponse, error)
 	ImportEnergyDevices(ctx context.Context, in *ImportEnergyDevicesRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	UpdateEnergyDevice(ctx context.Context, in *UpdateEnergyDeviceRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
-	GetDeviceAccess(ctx context.Context, in *EnergyDeviceRequest, opts ...grpc.CallOption) (*DeviceAccess, error)
-	SetDeviceAccess(ctx context.Context, in *SetDeviceAccessRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
-	ReadDeviceAccess(ctx context.Context, in *DeviceEnergyCredentials, opts ...grpc.CallOption) (*DeviceAccess, error)
 	GetEnergyShadow(ctx context.Context, in *EnergyDeviceRequest, opts ...grpc.CallOption) (*EnergyShadow, error)
 	SetDesiredEnergyShadow(ctx context.Context, in *SetDesiredEnergyShadowRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	GetEnergyHistory(ctx context.Context, in *GetEnergyHistoryRequest, opts ...grpc.CallOption) (*GetEnergyHistoryResponse, error)
@@ -105,36 +99,6 @@ func (c *energyServiceClient) UpdateEnergyDevice(ctx context.Context, in *Update
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(emptypb.Empty)
 	err := c.cc.Invoke(ctx, EnergyService_UpdateEnergyDevice_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *energyServiceClient) GetDeviceAccess(ctx context.Context, in *EnergyDeviceRequest, opts ...grpc.CallOption) (*DeviceAccess, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(DeviceAccess)
-	err := c.cc.Invoke(ctx, EnergyService_GetDeviceAccess_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *energyServiceClient) SetDeviceAccess(ctx context.Context, in *SetDeviceAccessRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(emptypb.Empty)
-	err := c.cc.Invoke(ctx, EnergyService_SetDeviceAccess_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *energyServiceClient) ReadDeviceAccess(ctx context.Context, in *DeviceEnergyCredentials, opts ...grpc.CallOption) (*DeviceAccess, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(DeviceAccess)
-	err := c.cc.Invoke(ctx, EnergyService_ReadDeviceAccess_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -236,15 +200,12 @@ func (c *energyServiceClient) ConfirmEnergyAlarm(ctx context.Context, in *Confir
 // for forward compatibility.
 //
 // EnergyService is internal to the platform. The management gateway enforces
-// console grants and the device methods verify the presented device credentials.
+// console grants for energy workspace operations.
 type EnergyServiceServer interface {
 	ListEnergyModels(context.Context, *emptypb.Empty) (*ListEnergyModelsResponse, error)
 	ListEnergyDevices(context.Context, *ListEnergyDevicesRequest) (*ListEnergyDevicesResponse, error)
 	ImportEnergyDevices(context.Context, *ImportEnergyDevicesRequest) (*emptypb.Empty, error)
 	UpdateEnergyDevice(context.Context, *UpdateEnergyDeviceRequest) (*emptypb.Empty, error)
-	GetDeviceAccess(context.Context, *EnergyDeviceRequest) (*DeviceAccess, error)
-	SetDeviceAccess(context.Context, *SetDeviceAccessRequest) (*emptypb.Empty, error)
-	ReadDeviceAccess(context.Context, *DeviceEnergyCredentials) (*DeviceAccess, error)
 	GetEnergyShadow(context.Context, *EnergyDeviceRequest) (*EnergyShadow, error)
 	SetDesiredEnergyShadow(context.Context, *SetDesiredEnergyShadowRequest) (*emptypb.Empty, error)
 	GetEnergyHistory(context.Context, *GetEnergyHistoryRequest) (*GetEnergyHistoryResponse, error)
@@ -275,15 +236,6 @@ func (UnimplementedEnergyServiceServer) ImportEnergyDevices(context.Context, *Im
 }
 func (UnimplementedEnergyServiceServer) UpdateEnergyDevice(context.Context, *UpdateEnergyDeviceRequest) (*emptypb.Empty, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method UpdateEnergyDevice not implemented")
-}
-func (UnimplementedEnergyServiceServer) GetDeviceAccess(context.Context, *EnergyDeviceRequest) (*DeviceAccess, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method GetDeviceAccess not implemented")
-}
-func (UnimplementedEnergyServiceServer) SetDeviceAccess(context.Context, *SetDeviceAccessRequest) (*emptypb.Empty, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method SetDeviceAccess not implemented")
-}
-func (UnimplementedEnergyServiceServer) ReadDeviceAccess(context.Context, *DeviceEnergyCredentials) (*DeviceAccess, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method ReadDeviceAccess not implemented")
 }
 func (UnimplementedEnergyServiceServer) GetEnergyShadow(context.Context, *EnergyDeviceRequest) (*EnergyShadow, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetEnergyShadow not implemented")
@@ -401,60 +353,6 @@ func _EnergyService_UpdateEnergyDevice_Handler(srv interface{}, ctx context.Cont
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(EnergyServiceServer).UpdateEnergyDevice(ctx, req.(*UpdateEnergyDeviceRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _EnergyService_GetDeviceAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(EnergyDeviceRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(EnergyServiceServer).GetDeviceAccess(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: EnergyService_GetDeviceAccess_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(EnergyServiceServer).GetDeviceAccess(ctx, req.(*EnergyDeviceRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _EnergyService_SetDeviceAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SetDeviceAccessRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(EnergyServiceServer).SetDeviceAccess(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: EnergyService_SetDeviceAccess_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(EnergyServiceServer).SetDeviceAccess(ctx, req.(*SetDeviceAccessRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
-func _EnergyService_ReadDeviceAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(DeviceEnergyCredentials)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(EnergyServiceServer).ReadDeviceAccess(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: EnergyService_ReadDeviceAccess_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(EnergyServiceServer).ReadDeviceAccess(ctx, req.(*DeviceEnergyCredentials))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -643,18 +541,6 @@ var EnergyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateEnergyDevice",
 			Handler:    _EnergyService_UpdateEnergyDevice_Handler,
-		},
-		{
-			MethodName: "GetDeviceAccess",
-			Handler:    _EnergyService_GetDeviceAccess_Handler,
-		},
-		{
-			MethodName: "SetDeviceAccess",
-			Handler:    _EnergyService_SetDeviceAccess_Handler,
-		},
-		{
-			MethodName: "ReadDeviceAccess",
-			Handler:    _EnergyService_ReadDeviceAccess_Handler,
 		},
 		{
 			MethodName: "GetEnergyShadow",

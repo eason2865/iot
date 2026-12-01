@@ -4,11 +4,9 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"net/http"
@@ -23,10 +21,11 @@ import (
 	"github.com/google/uuid"
 
 	"iot/internal/contracts"
-	"iot/internal/protocol/modbus"
+	"iot/internal/edge"
 )
 
 type collector struct {
+	store      *edge.Store
 	profileURL string
 	endpoint   string
 	tenant     string
@@ -53,6 +52,7 @@ func run(ctx context.Context, once bool) error {
 	if err != nil {
 		return err
 	}
+	defer c.store.Close()
 	defer c.http.CloseIdleConnections()
 	defer func() {
 		if c.mqtt.IsConnected() {
@@ -133,72 +133,20 @@ func configure() (*collector, error) {
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: broker.Hostname()}
 	c.mqtt = mqtt.NewClient(mqtt.NewClientOptions().AddBroker(broker.String()).SetTLSConfig(tlsConfig).SetClientID("edge-" + uuid.NewString()).
 		SetUsername(user).SetPassword(c.secret).SetConnectTimeout(4 * time.Second).SetWriteTimeout(4 * time.Second).SetAutoReconnect(false))
-	return c, nil
-}
-
-func (c *collector) collect(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.profileURL, nil)
-	if err != nil {
-		return err
+	dir := os.Getenv("EDGE_STATE_DIR")
+	if dir == "" {
+		dir = "edge-data"
 	}
-	req.SetBasicAuth(c.tenant, c.secret)
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("access profile HTTP %d", resp.StatusCode)
-	}
-	const maxSize = 32 << 10
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxSize+1))
-	if err != nil {
-		return err
-	}
-	if len(data) > maxSize {
-		return errors.New("access profile too large")
-	}
-	var profile contracts.AccessProfile
-	if err := json.Unmarshal(data, &profile); err != nil {
-		return fmt.Errorf("access profile: %w", err)
-	}
-	values, err := modbus.Read(ctx, c.endpoint, profile)
-	if err != nil {
-		return err
-	}
-	payload, err := json.Marshal(values)
-	if err != nil {
-		return err
-	}
-	env := contracts.Envelope{
-		MsgID: uuid.NewString(), Ts: time.Now().UnixMilli(),
-		TenantID: c.tenant, DeviceID: c.device, ProductID: profile.ProductID,
-		Type: "telemetry", Version: "v1", Payload: payload,
-	}
-	if err := contracts.ValidateEnvelope(env); err != nil {
-		return err
-	}
-	body, err := json.Marshal(env)
-	if err != nil {
-		return err
-	}
-	if !c.mqtt.IsConnected() {
-		if err := wait(ctx, c.mqtt.Connect()); err != nil {
-			return fmt.Errorf("connect MQTT: %w", err)
+	limit := 100000
+	if raw := os.Getenv("EDGE_QUEUE_LIMIT"); raw != "" {
+		limit, err = strconv.Atoi(raw)
+		if err != nil || limit < 1 {
+			return nil, errors.New("EDGE_QUEUE_LIMIT must be a positive sample count")
 		}
 	}
-	if err := wait(ctx, c.mqtt.Publish(c.topic, 1, false, body)); err != nil {
-		c.mqtt.Disconnect(0)
-		return fmt.Errorf("publish telemetry: %w", err)
+	c.store, err = edge.Open(dir, []string{c.profileURL, broker.String(), c.endpoint, c.tenant, c.device}, limit)
+	if err != nil {
+		return nil, fmt.Errorf("open edge state: %w", err)
 	}
-	return nil
-}
-
-func wait(ctx context.Context, token mqtt.Token) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-token.Done():
-		return token.Error()
-	}
+	return c, nil
 }

@@ -12,6 +12,7 @@ require (
 	github.com/segmentio/kafka-go v0.4.51
 	github.com/taosdata/driver-go/v3 v3.8.0
 	github.com/zeromicro/go-zero v1.9.0
+	go.etcd.io/bbolt v1.4.3
 	go.opentelemetry.io/otel v1.36.0
 	go.opentelemetry.io/otel/exporters/stdout/stdouttrace v1.24.0
 	go.opentelemetry.io/otel/sdk v1.36.0

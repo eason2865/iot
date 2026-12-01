@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"google.golang.org/grpc"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,7 +18,6 @@ import (
 	"iot/internal/console"
 	"iot/internal/contracts"
 	"iot/internal/platform"
-	corev1 "iot/proto/core/v1"
 )
 
 func TestEnergyGatewayUsesCore(t *testing.T) {
@@ -39,14 +39,14 @@ func TestEnergyGatewayUsesCore(t *testing.T) {
 	}))
 	defer agent.Close()
 	var deviceGateway http.Handler
-	h, db, schema := contractServerWithEnergyGateway(t, func(energy corev1.EnergyServiceClient) *rest.Server {
+	h, db, schema := contractServerWithEnergyGateway(t, func(conn grpc.ClientConnInterface) *rest.Server {
 		cfg := fmt.Sprintf(`{"alertToken":%q,"sessionKey":"local-test-signing-key-12345678901234","users":{"operator":{"keyHash":"%x","tenants":{"t":{"registerDevices":true,"write":true,"diagnose":true}}},"reader":{"keyHash":"%x","tenants":{"t":{}}}},"tenants":{"t":{"management":"tenant-t","operator":"diagnosis-only"}}}`,
 			strings.Repeat("a", 32), sha256.Sum256([]byte(consoleTestKey)), sha256.Sum256([]byte(consoleTestKey)))
-		routes, err := console.Wrap(router.NewRouter(), cfg, agent.URL, map[string]string{"tenant-t": "t"}, nil, energy)
+		routes, err := console.Wrap(router.NewRouter(), cfg, agent.URL, map[string]string{"tenant-t": "t"}, nil, conn)
 		if err != nil {
 			t.Fatal(err)
 		}
-		deviceGateway, err = console.Wrap(router.NewRouter(), "", "", nil, nil, energy)
+		deviceGateway, err = console.Wrap(router.NewRouter(), "", "", nil, nil, conn)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,9 +82,16 @@ func TestEnergyGatewayUsesCore(t *testing.T) {
 	request("GET", base+"/models", "", 200)
 	request("GET", "/console/api/tenants/other/energy/models", "", 403)
 	request("POST", base+"/devices/import", registration, 403)
-	request("PUT", base+"/devices/battery/access", profile, 403)
+	request("PUT", "/console/api/tenants/t/devices/battery/access", profile, 403)
 
 	login("operator")
+	request("POST", "/console/api/tenants/t/devices", `{"deviceId":"meter","productId":"water-meter","secret":"example-local-device-secret"}`, 201)
+	const meterProfile = `{"productId":"water-meter","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"flowLpm","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`
+	request("PUT", "/console/api/tenants/t/devices/meter/access", meterProfile, 204)
+	gotMeter := request("GET", "/console/api/tenants/t/devices/meter/access", "", 200)
+	if !strings.Contains(gotMeter.Body.String(), `"metric":"flowLpm"`) {
+		t.Fatal(gotMeter.Body.String())
+	}
 	request("POST", base+"/devices/import", registration, 204)
 	request("POST", base+"/devices/import", registration, 409)
 	request("GET", base+"/devices?site=station-1", "", 200)
@@ -115,8 +122,8 @@ func TestEnergyGatewayUsesCore(t *testing.T) {
 	checkDeviceAccess(h, "t", "invalid-secret", 401)
 	checkDeviceAccess(deviceGateway, "t", secret, 200)
 	request("GET", devicePath+"/shadow", "", 404)
-	request("PUT", base+"/devices/battery/access", profile, 204)
-	request("GET", base+"/devices/battery/access", "", 200)
+	request("PUT", "/console/api/tenants/t/devices/battery/access", profile, 204)
+	request("GET", "/console/api/tenants/t/devices/battery/access", "", 200)
 	w = checkDeviceAccess(h, "t", secret, 200)
 	var access contracts.AccessProfile
 	if err := json.Unmarshal(w.Body.Bytes(), &access); err != nil || access.Protocol != contracts.ProtocolModbusTCP ||

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { Activity, BellRing, Cpu, Download, Layers3 } from "@lucide/vue";
-import DeviceAccess from "./DeviceAccess.vue";
+import DeviceAccess from "../devices/DeviceAccess.vue";
 import EnergyHistory from "./EnergyHistory.vue";
-import type { AccessProfile, Alarm, Device, EnergyPoint, Metric, Model, Rule, Shadow, Site } from "./types";
+import type { AccessProfile } from "../devices/accessProfile";
+import type { Alarm, Device, EnergyPoint, Metric, Model, Rule, Shadow, Site } from "./types";
 import EnergySites from "./EnergySites.vue";
 import type { Grant } from "../../workspace";
 import type { Request } from "../../access";
@@ -30,6 +31,7 @@ const labels: Record<string,string> = { active:"启用", disabled:"停用", reti
 const date = (value?: string) => value ? new Date(value).toLocaleString("zh-CN", {hour12:false}) : "—";
 const modelLabel = (id: string) => models.value.find(model => model.id === id)?.label ?? id;
 const metricLabel = (r: Rule) => r.metric === "offline" ? "设备离线" : models.value.find(model => model.id === r.productId)?.metrics.find(m => m.key === r.metric)?.label ?? r.metric;
+const accessPath = (id: string) => "/tenants/" + encodeURIComponent(props.tenant) + "/devices/" + encodeURIComponent(id) + "/access";
 const devicePath = (id: string, path = "") => "/devices/" + encodeURIComponent(id) + path;
 
 async function run(work: () => Promise<void>) {
@@ -103,14 +105,14 @@ async function selectDevice(device: Device, alarm?: Alarm) {
   await readHistory();
 }
 async function loadDeviceConfig(id: string) {
-  access.value = await request<AccessProfile>(devicePath(id, "/access"));
+  access.value = await props.api<AccessProfile>(accessPath(id));
   shadow.value = access.value.protocol === "mqtt" ? await request<Shadow>(devicePath(id, "/shadow")) : undefined;
   desiredSeconds.value = shadow.value?.desired.reportIntervalSeconds ?? 60;
 }
 async function saveAccess(profile: AccessProfile) {
   if (!selected.value) return;
   const id = selected.value.deviceId;
-  await request(devicePath(id, "/access"), "PUT", profile);
+  await props.api(accessPath(id), "PUT", profile);
   await loadDeviceConfig(id);
   message.value = "接入配置已保存";
 }

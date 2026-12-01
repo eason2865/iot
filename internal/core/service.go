@@ -422,6 +422,8 @@ func mapRepoError(err error) error {
 		return status.Error(codes.Canceled, "request canceled")
 	case errors.Is(err, platform.ErrAcknowledgementConflict):
 		return status.Error(codes.Aborted, err.Error())
+	case errors.Is(err, platform.ErrConfigConflict):
+		return status.Error(codes.Aborted, err.Error())
 	case errors.Is(err, platform.ErrIdempotencyConflict):
 		return status.Error(codes.AlreadyExists, err.Error())
 	case platform.IsAlreadyExists(err):

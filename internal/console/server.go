@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"google.golang.org/grpc"
 	"io"
 	"log"
 	"net/http"
@@ -64,11 +65,12 @@ type gateway struct {
 	mux       *http.ServeMux
 	agent     string
 	client    *http.Client
+	access    corev1.DeviceAccessServiceClient
 	energy    corev1.EnergyServiceClient
 	deviceMux *http.ServeMux
 }
 
-func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *sql.DB, energy corev1.EnergyServiceClient) (httpx.Router, error) {
+func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *sql.DB, conn grpc.ClientConnInterface) (httpx.Router, error) {
 	g := &gateway{Router: router, db: db, mux: http.NewServeMux(), agent: strings.TrimRight(agent, "/"), client: &http.Client{Timeout: 55 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if db != nil && raw == "" {
 		return nil, errors.New("managed access requires CONSOLE_CONFIG")
@@ -130,7 +132,7 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 	g.mux.HandleFunc("GET /console/api/session", func(w http.ResponseWriter, r *http.Request) {
 		a := current(r)
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"user": a.name, "tenants": a.Tenants, "grafanaURL": g.GrafanaURL, "platformAlerts": a.PlatformAlerts, "manageUsers": a.ManageUsers, "audit": a.Audit, "energy": g.energy != nil})
+		json.NewEncoder(w).Encode(map[string]any{"user": a.name, "tenants": a.Tenants, "grafanaURL": g.GrafanaURL, "platformAlerts": a.PlatformAlerts, "manageUsers": a.ManageUsers, "audit": a.Audit, "energy": g.energy != nil, "deviceAccess": g.access != nil})
 	})
 	g.mux.HandleFunc("GET /console/api/monitoring", g.platformOps)
 	g.mux.HandleFunc("GET /console/api/alerts", g.platformOps)
@@ -153,12 +155,14 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 		}
 		g.mux.HandleFunc(method+" /console/api/tenants/{tenant}"+suffix, handler)
 	}
-	if energy != nil {
-		g.energy = energy
+	if conn != nil {
+		g.access = corev1.NewDeviceAccessServiceClient(conn)
+		g.energy = corev1.NewEnergyServiceClient(conn)
 		g.deviceMux = http.NewServeMux()
 		g.deviceMux.HandleFunc("GET /device-api/v1/tenants/{tenant}/devices/{device}/access", g.readDeviceAccess)
 		if raw != "" {
 			g.registerEnergy()
+			g.registerDeviceAccess()
 		}
 	}
 	return g, nil

@@ -10,6 +10,8 @@ import (
 	"iot/internal/energy"
 )
 
+var ErrConfigConflict = errors.New("configuration version conflict")
+
 var ErrReadOnlyProtocol = errors.New("device protocol supports telemetry only")
 
 func (s *PostgresStore) DeviceAccess(ctx context.Context, tenant, device string) (contracts.AccessProfile, error) {
@@ -34,11 +36,13 @@ func (s *PostgresStore) DeviceAccess(ctx context.Context, tenant, device string)
 
 func (s *PostgresStore) SetDeviceAccess(ctx context.Context, tenant, device string, p contracts.AccessProfile) error {
 	if err := p.Validate(); err != nil {
-		return energy.ErrInvalidInput
+		return contracts.ErrInvalidPayload
 	}
-	for _, reg := range p.Registers {
-		if _, ok := energy.FindMetric(p.ProductID, reg.Metric); !ok {
-			return energy.ErrInvalidInput
+	if energy.SupportsProduct(p.ProductID) {
+		for _, reg := range p.Registers {
+			if _, ok := energy.FindMetric(p.ProductID, reg.Metric); !ok {
+				return contracts.ErrInvalidPayload
+			}
 		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -55,7 +59,7 @@ func (s *PostgresStore) SetDeviceAccess(ctx context.Context, tenant, device stri
 		return err
 	}
 	if p.ProductID != product {
-		return energy.ErrInvalidInput
+		return contracts.ErrInvalidPayload
 	}
 	if p.Protocol == contracts.ProtocolMQTT {
 		_, err = tx.ExecContext(ctx, `DELETE FROM device_modbus_access WHERE tenant_id=$1 AND device_id=$2`, tenant, device)
@@ -66,7 +70,7 @@ func (s *PostgresStore) SetDeviceAccess(ctx context.Context, tenant, device stri
 			return err
 		}
 		if pending {
-			return ErrEnergyVersion
+			return ErrConfigConflict
 		}
 		var registers []byte
 		registers, err = json.Marshal(p.Registers)

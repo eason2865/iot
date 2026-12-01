@@ -8,15 +8,12 @@ import "google/protobuf/empty.proto";
 import "google/protobuf/timestamp.proto";
 
 // EnergyService is internal to the platform. The management gateway enforces
-// console grants and the device methods verify the presented device credentials.
+// console grants for energy workspace operations.
 service EnergyService {
   rpc ListEnergyModels(google.protobuf.Empty) returns (ListEnergyModelsResponse);
   rpc ListEnergyDevices(ListEnergyDevicesRequest) returns (ListEnergyDevicesResponse);
   rpc ImportEnergyDevices(ImportEnergyDevicesRequest) returns (google.protobuf.Empty);
   rpc UpdateEnergyDevice(UpdateEnergyDeviceRequest) returns (google.protobuf.Empty);
-  rpc GetDeviceAccess(EnergyDeviceRequest) returns (DeviceAccess);
-  rpc SetDeviceAccess(SetDeviceAccessRequest) returns (google.protobuf.Empty);
-  rpc ReadDeviceAccess(DeviceEnergyCredentials) returns (DeviceAccess);
   rpc GetEnergyShadow(EnergyDeviceRequest) returns (EnergyShadow);
   rpc SetDesiredEnergyShadow(SetDesiredEnergyShadowRequest) returns (google.protobuf.Empty);
   rpc GetEnergyHistory(GetEnergyHistoryRequest) returns (GetEnergyHistoryResponse);
@@ -108,33 +105,6 @@ message EnergyShadow {
   int64 reported_version = 3;
   EnergyShadowSettings reported = 4;
   bool in_sync = 5;
-}
-
-message DeviceEnergyCredentials {
-  string tenant_id = 1;
-  string device_id = 2;
-  string secret = 3;
-}
-
-message RegisterMapping {
-  string metric = 1;
-  int64 address = 2;
-  string table = 3;
-  string encoding = 4;
-  double scale = 5;
-}
-
-message DeviceAccess {
-  string product_id = 1;
-  string protocol = 2;
-  int64 unit_id = 3;
-  repeated RegisterMapping registers = 4;
-}
-
-message SetDeviceAccessRequest {
-  string tenant_id = 1;
-  string device_id = 2;
-  DeviceAccess access = 3;
 }
 
 message SetDesiredEnergyShadowRequest {

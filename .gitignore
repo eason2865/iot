@@ -42,3 +42,4 @@ temp/
 
 # Local dependency folders from tooling
 node_modules/
+edge-data/

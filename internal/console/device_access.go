@@ -1,0 +1,62 @@
+package console
+
+import (
+	"net/http"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"iot/internal/contracts"
+	corev1 "iot/proto/core/v1"
+)
+
+func (g *gateway) registerDeviceAccess() {
+	const path = "/console/api/tenants/{tenant}/devices/{device}/access"
+	g.tenantRoute("GET", path, "", func(Grant) bool { return true }, g.getAccessProfile)
+	g.tenantRoute("PUT", path, "device.access.update", func(grant Grant) bool { return grant.RegisterDevices }, g.setAccessProfile)
+}
+func (g *gateway) getAccessProfile(w http.ResponseWriter, r *http.Request) {
+	profile, err := g.access.GetDeviceAccess(r.Context(), &corev1.GetDeviceRequest{TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device")})
+	tenantResult(w, accessProfile(profile), err)
+}
+
+func (g *gateway) setAccessProfile(w http.ResponseWriter, r *http.Request) {
+	var input contracts.AccessProfile
+	if !decodeTenantRequest(w, r, &input) {
+		return
+	}
+	_, err := g.access.SetDeviceAccess(r.Context(), &corev1.SetDeviceAccessRequest{
+		TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device"), Access: accessProfileToPB(input),
+	})
+	tenantResult(w, nil, err)
+}
+
+func (g *gateway) readDeviceAccess(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	tenant := r.PathValue("tenant")
+	user, secret, ok := r.BasicAuth()
+	if !ok || user != tenant {
+		tenantRPCError(w, status.Error(codes.Unauthenticated, "invalid device credential"))
+		return
+	}
+	profile, err := g.access.ReadDeviceAccess(r.Context(), &corev1.DeviceCredentials{
+		TenantId: tenant, DeviceId: r.PathValue("device"), Secret: secret,
+	})
+	tenantResult(w, accessProfile(profile), err)
+}
+
+func accessProfile(a *corev1.DeviceAccess) contracts.AccessProfile {
+	out := contracts.AccessProfile{ProductID: a.GetProductId(), Protocol: a.GetProtocol(), UnitID: int(a.GetUnitId())}
+	out.Registers = mapItems(a.GetRegisters(), func(r *corev1.RegisterMapping) contracts.RegisterMapping {
+		return contracts.RegisterMapping{Metric: r.GetMetric(), Address: int(r.GetAddress()), Table: r.GetTable(), Encoding: r.GetEncoding(), Scale: r.GetScale()}
+	})
+	return out
+}
+
+func accessProfileToPB(a contracts.AccessProfile) *corev1.DeviceAccess {
+	out := &corev1.DeviceAccess{ProductId: a.ProductID, Protocol: a.Protocol, UnitId: int64(a.UnitID)}
+	out.Registers = mapItems(a.Registers, func(r contracts.RegisterMapping) *corev1.RegisterMapping {
+		return &corev1.RegisterMapping{Metric: r.Metric, Address: int64(r.Address), Table: r.Table, Encoding: r.Encoding, Scale: r.Scale}
+	})
+	return out
+}

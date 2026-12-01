@@ -28,7 +28,7 @@ func TestAccessProfileOwnsDeviceCapabilities(t *testing.T) {
 	}
 	invalid := profile
 	invalid.ProductID = energy.VPPProduct
-	if err := s.SetDeviceAccess(ctx, "t", device, invalid); !errors.Is(err, energy.ErrInvalidInput) {
+	if err := s.SetDeviceAccess(ctx, "t", device, invalid); !errors.Is(err, contracts.ErrInvalidPayload) {
 		t.Fatalf("wrong model: %v", err)
 	}
 	if err := s.SetDeviceAccess(ctx, "t", device, profile); err != nil {
@@ -50,7 +50,7 @@ func TestAccessProfileOwnsDeviceCapabilities(t *testing.T) {
 	if _, err := s.CreateCommandWithKey(ctx, "t", device, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetDeviceAccess(ctx, "t", device, profile); !errors.Is(err, ErrEnergyVersion) {
+	if err := s.SetDeviceAccess(ctx, "t", device, profile); !errors.Is(err, ErrConfigConflict) {
 		t.Fatalf("pending command lost downlink: %v", err)
 	}
 }

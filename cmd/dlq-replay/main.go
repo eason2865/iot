@@ -235,6 +235,6 @@ func replayKafkaPayload(item platform.DeadLetter, value []byte) (string, []byte,
 	if err != nil || received.IsZero() {
 		return "", nil, fmt.Errorf("mqtt.kafka replay requires valid occurredAt")
 	}
-	payload, err := json.Marshal(platform.TelemetryRecord{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: received})
+	payload, err := json.Marshal(platform.TelemetryRecord{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts, Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: received})
 	return topic, payload, err
 }

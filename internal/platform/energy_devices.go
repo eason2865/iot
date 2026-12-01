@@ -12,8 +12,6 @@ import (
 	"iot/internal/energy"
 )
 
-var ErrEnergyVersion = errors.New("configuration version conflict")
-
 type EnergyDevice struct {
 	DeviceID  string     `json:"deviceId"`
 	ProductID string     `json:"productId"`
@@ -224,7 +222,7 @@ func (s *PostgresStore) SaveEnergyShadow(ctx context.Context, tenant, device str
 		return err
 	}
 	if n == 0 {
-		return ErrEnergyVersion
+		return ErrConfigConflict
 	}
 	return tx.Commit()
 }

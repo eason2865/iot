@@ -78,7 +78,7 @@ func TestEnergyWorkspaceLifecycle(t *testing.T) {
 		t.Fatalf("unexpected alarm transitions: %+v", alarms)
 	}
 	must(store.ConfirmEnergyAlarm(ctx, "t", alarms[1].ID, "operator", "Checked the temperature trend"))
-	if err := store.ConfirmEnergyAlarm(ctx, "other", alarms[1].ID, "operator", ""); !errors.Is(err, ErrEnergyVersion) {
+	if err := store.ConfirmEnergyAlarm(ctx, "other", alarms[1].ID, "operator", ""); !errors.Is(err, ErrConfigConflict) {
 		t.Fatalf("cross-tenant confirmation: %v", err)
 	}
 	history, _, err := store.EnergyHistory(ctx, "t", "battery", "batteryTemperatureC", now.Add(-time.Minute), now, true)
@@ -107,7 +107,7 @@ func TestEnergyWorkspaceLifecycle(t *testing.T) {
 	if !shadow.InSync {
 		t.Fatalf("reported revision did not sync: %+v", shadow)
 	}
-	if err := store.SaveEnergyShadow(ctx, "t", "battery", 0, settings, false); !errors.Is(err, ErrEnergyVersion) {
+	if err := store.SaveEnergyShadow(ctx, "t", "battery", 0, settings, false); !errors.Is(err, ErrConfigConflict) {
 		t.Fatalf("stale write not rejected: %v", err)
 	}
 

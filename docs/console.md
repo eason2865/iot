@@ -101,7 +101,7 @@ aggregate-01,virtual-power-plant,north-station,<独立设备密钥>
 
 ### 接入协议与设备影子
 
-在「设备与影子」中选择设备即可查看接入配置。具备设备注册权限的人员可以为储能或虚拟电厂设备选择 Modbus TCP，设置单元 ID，并将寄存器映射到产品测点。例如保持寄存器地址 0 的无符号值 815，倍率 0.1，对应 `soc = 81.5 %`。现场采集进程读取映射，使用该设备的 MQTT 身份上传样本。两种协议共用物模型、曲线和业务告警。现场地址与凭据在采集进程上配置。[边缘采集部署](modbus-edge.md)
+在「设备管理」的设备详情中展开「接入配置」即可查看协议。具备设备注册权限的人员可以为普通仪表配置自定义测点、Modbus 单元 ID 和寄存器。能源工作台的「设备与影子」也可按内置物模型选择测点。例如保持寄存器地址 0 的无符号值 815，倍率 0.1，对应 `soc = 81.5 %`。现场采集进程读取映射，使用该设备的 MQTT 身份上传样本。两种协议共用物模型、曲线和业务告警。现场地址与凭据在采集进程上配置。[边缘采集部署](modbus-edge.md)
 
 原生 MQTT 设备支持命令和采样周期影子。管理员保存期望采样周期（1～3600 秒）后，设备按以下步骤同步。主题前缀为 `tenant/{tenant}/device/{device}/`，使用 QoS 1。
 
@@ -161,7 +161,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.21 .
+docker build -t iot-app:3.23 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 

@@ -34,6 +34,10 @@
       "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]+$",
       "description": "1..32 UTF-8 bytes, enforced by the server in addition to the character limit."
     },
+    "backfill": {
+      "type": "boolean",
+      "description": "Historical sample replayed from an edge buffer. Store in history without updating current device state or evaluating live alarms."
+    },
     "traceId": {
       "type": "string"
     },

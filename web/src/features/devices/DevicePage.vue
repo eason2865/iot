@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { Command as CommandIcon, Plus, Search } from "@lucide/vue";
+import DeviceAccess from "./DeviceAccess.vue";
+import type { AccessProfile } from "./accessProfile";
 import RegisterDevice from "./RegisterDevice.vue";
 import CommandTable from "../commands/CommandTable.vue";
 import RecordButton from "../../RecordButton.vue";
@@ -16,6 +18,7 @@ import {
 import { usePageRequest } from "../../usePageRequest";
 const props = defineProps<{
   base: string;
+  accessEnabled: boolean;
   id: string;
   grant: Grant;
   api: Request;
@@ -32,6 +35,7 @@ const telemetry = ref<Sample[]>([]),
   next = ref("");
 const lookup = ref(""),
   tab = ref<"commands" | "telemetry">("telemetry");
+const profile = ref<AccessProfile>();
 const registering = ref(false),
   editing = ref(false),
   sending = ref(false),
@@ -108,6 +112,14 @@ async function registerDevice(input: {
     registering.value = false;
     emit("navigate", "devices", created.deviceId);
   }
+}
+function accessProfile(update?: AccessProfile) {
+  const path = props.base + "/devices/" + encodeURIComponent(props.id) + "/access";
+  return run(async current => {
+    if (update) await props.api(path, "PUT", update);
+    const result = await props.api<AccessProfile>(path);
+    if (current()) profile.value = result;
+  });
 }
 function switchTab(value: "commands" | "telemetry") {
   tab.value = value;
@@ -196,6 +208,10 @@ watch(
       <dt>最近上报</dt>
       <dd>{{ stamp(health?.lastSeenAt) }}</dd>
     </dl>
+    <details v-if="accessEnabled" @toggle="event => { if ((event.target as HTMLDetailsElement).open) accessProfile(); }">
+      <summary>接入配置</summary>
+      <DeviceAccess v-if="profile" :profile="profile" :editable="grant.registerDevices === true" :busy="busy" @save="accessProfile" />
+    </details>
     <form v-if="editing" class="compose" @submit.prevent="send">
       <label
         >发给 {{ device.deviceId }} 的命令载荷<textarea

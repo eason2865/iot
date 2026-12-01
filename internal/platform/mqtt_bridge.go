@@ -149,7 +149,7 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message) {
 		b.deadLetter(msg, StageMQTTIdentity, errIdentityMismatch, false)
 		return
 	}
-	rec := TelemetryRecord{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: time.Now().UTC()}
+	rec := TelemetryRecord{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts, Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: time.Now().UTC()}
 	durable := false
 	if b.inbox != nil {
 		ctx, cancel := context.WithTimeout(b.ctx, 5*time.Second)

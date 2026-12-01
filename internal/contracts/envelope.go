@@ -30,6 +30,7 @@ const (
 )
 
 type Envelope struct {
+	Backfill  bool            `json:"backfill,omitempty"`
 	MsgID     string          `json:"msgId"`
 	TenantID  string          `json:"tenantId"`
 	DeviceID  string          `json:"deviceId"`

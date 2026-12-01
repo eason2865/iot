@@ -3,6 +3,7 @@ package contracts
 import (
 	"errors"
 	"math"
+	"strings"
 )
 
 const (
@@ -46,7 +47,7 @@ func (p AccessProfile) Validate() error {
 	}
 	seen := make(map[string]bool, len(p.Registers))
 	for _, reg := range p.Registers {
-		if reg.Metric == "" || seen[reg.Metric] || reg.Address < 0 || reg.Address > 65535 ||
+		if ValidateStorageField("metric", reg.Metric, 64) != nil || strings.TrimSpace(reg.Metric) != reg.Metric || seen[reg.Metric] || reg.Address < 0 || reg.Address > 65535 ||
 			(reg.Table != "holding" && reg.Table != "input") || (reg.Encoding != "uint16" && reg.Encoding != "int16") ||
 			reg.Scale == 0 || math.IsNaN(reg.Scale) || math.IsInf(reg.Scale*65535, 0) {
 			return errors.New("invalid or duplicate Modbus measurement mapping")

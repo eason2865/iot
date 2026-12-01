@@ -9,7 +9,9 @@ IoT Platform 是一个面向多租户的开源物联网平台，提供设备接�
   <img alt="License" src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" />
 </p>
 
-**能源工作台**支持储能和虚拟电厂物模型、原生 MQTT 与 Modbus TCP 边缘采集、设备批量导入、测点曲线、设备影子及业务告警。[使用说明](docs/console.md#能源工作台)
+设备可直接发布 MQTT 遥测，也可通过 Modbus TCP 采集器接入。采集器支持自定义产品测点、断网落盘和恢复补传。[边缘采集部署](docs/modbus-edge.md)
+
+**能源工作台**支持储能和虚拟电厂物模型、设备批量导入、测点曲线、设备影子及业务告警。[使用说明](docs/console.md#能源工作台)
 
 ## 架构速览
 
@@ -383,7 +385,7 @@ scripts/helm-deploy-local.sh
 
 该脚本会强制 apps-only 部署，默认安装 `management-api`、`iot-core`、`telemetry-ingestor`、`device-worker` 以及它们共享的配置，不会安装 PostgreSQL、Kafka、EMQX、TDengine、Prometheus、Grafana 或 demo。运行前需要按上一步先创建本地 EMQX。
 其中 `iot-core` 是 `management-api` 的 gRPC 核心依赖，脚本会等待四个服务全部就绪。
-在 Docker Desktop Kubernetes 环境中，脚本会用镜像 ID 生成临时不可变 `iot-app:local-<image-id>` 标签，导入 `desktop-control-plane` 的 containerd 后再传给 Helm，避免固定 tag 重建后被 k8s `IfNotPresent` 复用旧镜像；导入完成即删除本机临时标签。本地镜像只需保留 `iot-app:3.21`。
+在 Docker Desktop Kubernetes 环境中，脚本会用镜像 ID 生成临时不可变 `iot-app:local-<image-id>` 标签，导入 `desktop-control-plane` 的 containerd 后再传给 Helm，避免固定 tag 重建后被 k8s `IfNotPresent` 复用旧镜像；导入完成即删除本机临时标签。本地镜像只需保留 `iot-app:3.23`。
 
 Helm Chart 定义四个业务服务和可选的 ops-agent。PostgreSQL、Kafka 与 TDengine 通过 Docker Desktop 网关 IP 连接，EMQX 则通过 Kubernetes Service DNS 连接。Docker 容器内访问宿主机端口时仍使用 `host.docker.internal`，例如 Prometheus 通过 `https://host.docker.internal:6443` 访问 Kubernetes apiserver 进行逐 Pod 指标抓取。
 

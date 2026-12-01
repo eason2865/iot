@@ -13,7 +13,7 @@ import (
 func (s *PostgresStore) RecordTelemetryContext(ctx context.Context, env contracts.Envelope) (TelemetryRecord, error) {
 	return s.RestoreTelemetryContext(ctx, TelemetryRecord{
 		MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts,
-		Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: time.Now().UTC(),
+		Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: time.Now().UTC(),
 	})
 }
 
@@ -56,10 +56,10 @@ func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec Telemet
 		return TelemetryRecord{}, err
 	}
 	now := time.Now().UTC()
-	res, err := tx.ExecContext(ctx, `INSERT INTO telemetry_records (msg_id, tenant_id, device_id, ts, type, version, payload, received_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+	res, err := tx.ExecContext(ctx, `INSERT INTO telemetry_records (msg_id, tenant_id, device_id, ts, type, version, payload, received_at,backfill)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 		ON CONFLICT (msg_id, tenant_id, device_id) DO NOTHING`,
-		rec.MsgID, rec.TenantID, rec.DeviceID, rec.Ts, rec.Type, rec.Version, payloadBytes, rec.ReceivedAt)
+		rec.MsgID, rec.TenantID, rec.DeviceID, rec.Ts, rec.Type, rec.Version, payloadBytes, rec.ReceivedAt, rec.Backfill)
 	if err != nil {
 		return TelemetryRecord{}, err
 	}
@@ -72,14 +72,18 @@ func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec Telemet
 		// never landed.
 		var stored TelemetryRecord
 		var payload []byte
-		if err := tx.QueryRowContext(ctx, `SELECT msg_id, tenant_id, device_id, ts, type, version, payload, received_at, tdengine_written
+		if err := tx.QueryRowContext(ctx, `SELECT msg_id, tenant_id, device_id, ts, type, version, payload, received_at, backfill, tdengine_written
 			FROM telemetry_records WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
 			rec.MsgID, rec.TenantID, rec.DeviceID).
-			Scan(&stored.MsgID, &stored.TenantID, &stored.DeviceID, &stored.Ts, &stored.Type, &stored.Version, &payload, &stored.ReceivedAt, &stored.TDengineWritten); err != nil {
+			Scan(&stored.MsgID, &stored.TenantID, &stored.DeviceID, &stored.Ts, &stored.Type, &stored.Version, &payload, &stored.ReceivedAt, &stored.Backfill, &stored.TDengineWritten); err != nil {
 			return TelemetryRecord{}, err
 		}
 		stored.Payload = json.RawMessage(payload)
 		return stored, ErrDuplicateTelemetry
+	}
+	// Historical samples contribute to history and sink compensation only.
+	if rec.Backfill {
+		return rec, tx.Commit()
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO device_state (tenant_id, device_id, connected, last_seen_at, last_msg_id, updated_at)
 		VALUES ($1,$2,true,$3,$4,$5)
@@ -127,7 +131,7 @@ func (s *PostgresStore) ListUnwrittenTelemetry(ctx context.Context, olderThan ti
 	if limit < 1 {
 		return nil, afterID, nil
 	}
-	query := `SELECT id,msg_id,tenant_id,device_id,ts,type,version,payload,received_at FROM telemetry_records WHERE tdengine_written=FALSE AND received_at <= $1 AND id>$2`
+	query := `SELECT id,msg_id,tenant_id,device_id,ts,type,version,payload,received_at,backfill FROM telemetry_records WHERE tdengine_written=FALSE AND received_at <= $1 AND id>$2`
 	args := []any{olderThan, afterID, limit}
 	if len(tenantIDs) > 0 {
 		query += ` AND tenant_id = ANY($4)`
@@ -144,7 +148,7 @@ func (s *PostgresStore) ListUnwrittenTelemetry(ctx context.Context, olderThan ti
 	for rows.Next() {
 		var rec TelemetryRecord
 		var payload []byte
-		if err := rows.Scan(&cursor, &rec.MsgID, &rec.TenantID, &rec.DeviceID, &rec.Ts, &rec.Type, &rec.Version, &payload, &rec.ReceivedAt); err != nil {
+		if err := rows.Scan(&cursor, &rec.MsgID, &rec.TenantID, &rec.DeviceID, &rec.Ts, &rec.Type, &rec.Version, &payload, &rec.ReceivedAt, &rec.Backfill); err != nil {
 			return nil, afterID, err
 		}
 		rec.Payload = json.RawMessage(payload)
@@ -179,7 +183,7 @@ func (s *PostgresStore) ListTelemetryPageContext(ctx context.Context, page PageR
 	if page.HasEndTime {
 		endMillis = page.EndTime.UnixMilli()
 	}
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT msg_id,tenant_id,device_id,ts,type,version,payload,received_at
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT msg_id,tenant_id,device_id,ts,type,version,payload,received_at,backfill
  FROM telemetry_records WHERE tenant_id=$1 AND device_id=$2
  AND ($3::bigint IS NULL OR ts >= $3) AND ($4::bigint IS NULL OR ts < $4)
  AND ($5='' OR type=$5) AND ($6::bigint IS NULL OR (ts,msg_id) %s ($6,$7))
@@ -194,7 +198,7 @@ func (s *PostgresStore) ListTelemetryPageContext(ctx context.Context, page PageR
 	for rows.Next() {
 		var rec TelemetryRecord
 		var payload []byte
-		if err := rows.Scan(&rec.MsgID, &rec.TenantID, &rec.DeviceID, &rec.Ts, &rec.Type, &rec.Version, &payload, &rec.ReceivedAt); err != nil {
+		if err := rows.Scan(&rec.MsgID, &rec.TenantID, &rec.DeviceID, &rec.Ts, &rec.Type, &rec.Version, &payload, &rec.ReceivedAt, &rec.Backfill); err != nil {
 			return nil, "", err
 		}
 		rec.Payload = json.RawMessage(payload)

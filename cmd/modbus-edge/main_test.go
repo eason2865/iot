@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -13,11 +14,13 @@ import (
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"iot/internal/contracts"
+	"iot/internal/edge"
 )
 
 type captureBroker struct {
 	mqtt.Client
 	messages []contracts.Envelope
+	fail     bool
 	t        *testing.T
 }
 
@@ -34,16 +37,22 @@ func (b *captureBroker) Publish(topic string, qos byte, retained bool, data any)
 	b.messages = append(b.messages, env)
 	done := make(chan struct{})
 	close(done)
-	return immediateAck{done: done}
+	if b.fail {
+		err = errors.New("PUBACK lost")
+	}
+	return immediateAck{done: done, err: err}
 }
 
+func (*captureBroker) Disconnect(uint) {}
+
 type immediateAck struct {
+	err error
 	mqtt.Token
 	done chan struct{}
 }
 
 func (ack immediateAck) Done() <-chan struct{} { return ack.done }
-func (immediateAck) Error() error              { return nil }
+func (ack immediateAck) Error() error          { return ack.err }
 
 func TestRevokedProfileStopsFieldReadsAndTelemetry(t *testing.T) {
 	var requests atomic.Int32
@@ -60,39 +69,12 @@ func TestRevokedProfileStopsFieldReadsAndTelemetry(t *testing.T) {
 		_, _ = io.WriteString(w, `{"productId":"energy-storage","protocol":"modbus-tcp","unitId":17,"registers":[{"metric":"soc","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`)
 	}))
 	defer api.Close()
-	field, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var reads atomic.Int32
-	done := make(chan struct{})
-	defer func() { field.Close(); <-done }()
-	go func() {
-		defer close(done)
-		for {
-			conn, err := field.Accept()
-			if err != nil {
-				return
-			}
-			reads.Add(1)
-			var req [12]byte
-			if _, err := io.ReadFull(conn, req[:]); err == nil {
-				_, _ = conn.Write([]byte{0, 1, 0, 0, 0, 5, 17, 4, 2, 3, 57})
-			}
-			conn.Close()
-		}
-	}()
-	t.Setenv("EDGE_API_URL", api.URL)
-	t.Setenv("EDGE_MQTT_URL", "tcp://127.0.0.1:1883")
-	t.Setenv("EDGE_TENANT_ID", "station")
-	t.Setenv("EDGE_DEVICE_ID", "bms")
-	t.Setenv("EDGE_DEVICE_SECRET", "device-only")
-	t.Setenv("EDGE_POLL_INTERVAL", "1s")
-	t.Setenv("MODBUS_ENDPOINT", field.Addr().String())
+	reads := setupFieldDevice(t, api.URL)
 	c, err := configure()
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer c.store.Close()
 	defer c.http.CloseIdleConnections()
 	broker := &captureBroker{t: t}
 	c.mqtt = broker
@@ -109,5 +91,117 @@ func TestRevokedProfileStopsFieldReadsAndTelemetry(t *testing.T) {
 	var fields map[string]float64
 	if err := json.Unmarshal(env.Payload, &fields); err != nil || fields["soc"] != 82.5 || env.ProductID != "energy-storage" || env.TenantID != "station" || env.DeviceID != "bms" {
 		t.Fatalf("invalid sample %+v", env)
+	}
+}
+
+func setupFieldDevice(t *testing.T, origin string) *atomic.Int32 {
+	t.Helper()
+	field, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reads atomic.Int32
+	done := make(chan struct{})
+	t.Cleanup(func() { field.Close(); <-done })
+	go func() {
+		defer close(done)
+		for {
+			conn, err := field.Accept()
+			if err != nil {
+				return
+			}
+			reads.Add(1)
+			var req [12]byte
+			if _, err := io.ReadFull(conn, req[:]); err == nil {
+				_, _ = conn.Write([]byte{0, 1, 0, 0, 0, 5, 17, 4, 2, 3, 57})
+			}
+			conn.Close()
+		}
+	}()
+	t.Setenv("EDGE_STATE_DIR", t.TempDir())
+	t.Setenv("EDGE_API_URL", origin)
+	t.Setenv("EDGE_MQTT_URL", "tcp://127.0.0.1:1883")
+	t.Setenv("EDGE_TENANT_ID", "station")
+	t.Setenv("EDGE_DEVICE_ID", "bms")
+	t.Setenv("EDGE_DEVICE_SECRET", "device-only")
+	t.Setenv("EDGE_POLL_INTERVAL", "1s")
+	t.Setenv("MODBUS_ENDPOINT", field.Addr().String())
+	return &reads
+}
+
+// Drive the normal sampling cycle with a real TCP instrument and HTTP endpoint.
+// Lose a PUBACK after the broker sees the sample, close the database, then restart.
+func TestGenericMeterOfflineRestartAndReplay(t *testing.T) {
+	ctx := t.Context()
+	var status atomic.Int32
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if code := status.Load(); code != 0 {
+			w.WriteHeader(int(code))
+			return
+		}
+		io.WriteString(w, `{"productId":"water-meter","protocol":"modbus-tcp","unitId":17,"registers":[{"metric":"flowLpm","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`)
+	}))
+	defer api.Close()
+	reads := setupFieldDevice(t, api.URL)
+	t.Setenv("EDGE_QUEUE_LIMIT", "2")
+	broker := &captureBroker{t: t, fail: true}
+	start := func() *collector {
+		c, err := configure()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.mqtt = broker
+		return c
+	}
+	c := start()
+	status.Store(503)
+	if c.collect(ctx) == nil || reads.Load() != 0 {
+		t.Fatal("cold start sampled without a profile")
+	}
+	status.Store(0)
+	if c.collect(ctx) == nil || len(broker.messages) != 1 {
+		t.Fatal("expected ambiguous publish")
+	}
+	original := broker.messages[0]
+	if original.Backfill || !strings.Contains(string(original.Payload), "flowLpm") {
+		t.Fatal(original)
+	}
+	if err := c.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c.http.CloseIdleConnections()
+	c = start()
+	defer c.store.Close()
+	defer c.http.CloseIdleConnections()
+	status.Store(503)
+	if c.collect(ctx) == nil || reads.Load() != 2 {
+		t.Fatal("offline restart did not sample")
+	}
+	if !errors.Is(c.collect(ctx), edge.ErrFull) {
+		t.Fatal("full queue must report data loss explicitly")
+	}
+	broker.fail = false
+	status.Store(0)
+	if err := c.collect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(broker.messages) != 4 {
+		t.Fatal(broker.messages)
+	}
+	replay, live, offline := broker.messages[1], broker.messages[2], broker.messages[3]
+	if !replay.Backfill || replay.MsgID != original.MsgID || replay.Ts != original.Ts || string(replay.Payload) != string(original.Payload) || live.Backfill || !offline.Backfill || offline.MsgID == original.MsgID {
+		t.Fatalf("incorrect replay: %+v", broker.messages)
+	}
+	if _, ok, err := c.store.Oldest(); ok || err != nil {
+		t.Fatalf("queue after PUBACK: %v %v", ok, err)
+	}
+	status.Store(403)
+	if c.collect(ctx) == nil {
+		t.Fatal("accepted denied profile")
+	}
+	status.Store(503)
+	before := reads.Load()
+	if c.collect(ctx) == nil || reads.Load() != before {
+		t.Fatal("used revoked profile during outage")
 	}
 }

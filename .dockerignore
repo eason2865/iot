@@ -14,3 +14,4 @@ k8s/
 charts/
 
 web/node_modules/
+**/edge-data/

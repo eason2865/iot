@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package core.v1;
+
+option go_package = "iot/proto/core/v1;corev1";
+
+import "google/protobuf/empty.proto";
+import "proto/core/v1/core.proto";
+
+service DeviceAccessService {
+  rpc GetDeviceAccess(GetDeviceRequest) returns (DeviceAccess);
+  rpc SetDeviceAccess(SetDeviceAccessRequest) returns (google.protobuf.Empty);
+  rpc ReadDeviceAccess(DeviceCredentials) returns (DeviceAccess);
+}
+
+message DeviceCredentials {
+  string tenant_id = 1;
+  string device_id = 2;
+  string secret = 3;
+}
+
+message RegisterMapping {
+  string metric = 1;
+  int64 address = 2;
+  string table = 3;
+  string encoding = 4;
+  double scale = 5;
+}
+
+message DeviceAccess {
+  string product_id = 1;
+  string protocol = 2;
+  int64 unit_id = 3;
+  repeated RegisterMapping registers = 4;
+}
+
+message SetDeviceAccessRequest {
+  string tenant_id = 1;
+  string device_id = 2;
+  DeviceAccess access = 3;
+}

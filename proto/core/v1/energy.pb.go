@@ -835,270 +835,6 @@ func (x *EnergyShadow) GetInSync() bool {
 	return false
 }
 
-type DeviceEnergyCredentials struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	DeviceId      string                 `protobuf:"bytes,2,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
-	Secret        string                 `protobuf:"bytes,3,opt,name=secret,proto3" json:"secret,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DeviceEnergyCredentials) Reset() {
-	*x = DeviceEnergyCredentials{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[13]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DeviceEnergyCredentials) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DeviceEnergyCredentials) ProtoMessage() {}
-
-func (x *DeviceEnergyCredentials) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[13]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DeviceEnergyCredentials.ProtoReflect.Descriptor instead.
-func (*DeviceEnergyCredentials) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{13}
-}
-
-func (x *DeviceEnergyCredentials) GetTenantId() string {
-	if x != nil {
-		return x.TenantId
-	}
-	return ""
-}
-
-func (x *DeviceEnergyCredentials) GetDeviceId() string {
-	if x != nil {
-		return x.DeviceId
-	}
-	return ""
-}
-
-func (x *DeviceEnergyCredentials) GetSecret() string {
-	if x != nil {
-		return x.Secret
-	}
-	return ""
-}
-
-type RegisterMapping struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Metric        string                 `protobuf:"bytes,1,opt,name=metric,proto3" json:"metric,omitempty"`
-	Address       int64                  `protobuf:"varint,2,opt,name=address,proto3" json:"address,omitempty"`
-	Table         string                 `protobuf:"bytes,3,opt,name=table,proto3" json:"table,omitempty"`
-	Encoding      string                 `protobuf:"bytes,4,opt,name=encoding,proto3" json:"encoding,omitempty"`
-	Scale         float64                `protobuf:"fixed64,5,opt,name=scale,proto3" json:"scale,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RegisterMapping) Reset() {
-	*x = RegisterMapping{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[14]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RegisterMapping) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RegisterMapping) ProtoMessage() {}
-
-func (x *RegisterMapping) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[14]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RegisterMapping.ProtoReflect.Descriptor instead.
-func (*RegisterMapping) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{14}
-}
-
-func (x *RegisterMapping) GetMetric() string {
-	if x != nil {
-		return x.Metric
-	}
-	return ""
-}
-
-func (x *RegisterMapping) GetAddress() int64 {
-	if x != nil {
-		return x.Address
-	}
-	return 0
-}
-
-func (x *RegisterMapping) GetTable() string {
-	if x != nil {
-		return x.Table
-	}
-	return ""
-}
-
-func (x *RegisterMapping) GetEncoding() string {
-	if x != nil {
-		return x.Encoding
-	}
-	return ""
-}
-
-func (x *RegisterMapping) GetScale() float64 {
-	if x != nil {
-		return x.Scale
-	}
-	return 0
-}
-
-type DeviceAccess struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ProductId     string                 `protobuf:"bytes,1,opt,name=product_id,json=productId,proto3" json:"product_id,omitempty"`
-	Protocol      string                 `protobuf:"bytes,2,opt,name=protocol,proto3" json:"protocol,omitempty"`
-	UnitId        int64                  `protobuf:"varint,3,opt,name=unit_id,json=unitId,proto3" json:"unit_id,omitempty"`
-	Registers     []*RegisterMapping     `protobuf:"bytes,4,rep,name=registers,proto3" json:"registers,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *DeviceAccess) Reset() {
-	*x = DeviceAccess{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[15]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *DeviceAccess) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*DeviceAccess) ProtoMessage() {}
-
-func (x *DeviceAccess) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[15]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use DeviceAccess.ProtoReflect.Descriptor instead.
-func (*DeviceAccess) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{15}
-}
-
-func (x *DeviceAccess) GetProductId() string {
-	if x != nil {
-		return x.ProductId
-	}
-	return ""
-}
-
-func (x *DeviceAccess) GetProtocol() string {
-	if x != nil {
-		return x.Protocol
-	}
-	return ""
-}
-
-func (x *DeviceAccess) GetUnitId() int64 {
-	if x != nil {
-		return x.UnitId
-	}
-	return 0
-}
-
-func (x *DeviceAccess) GetRegisters() []*RegisterMapping {
-	if x != nil {
-		return x.Registers
-	}
-	return nil
-}
-
-type SetDeviceAccessRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	DeviceId      string                 `protobuf:"bytes,2,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
-	Access        *DeviceAccess          `protobuf:"bytes,3,opt,name=access,proto3" json:"access,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *SetDeviceAccessRequest) Reset() {
-	*x = SetDeviceAccessRequest{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[16]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *SetDeviceAccessRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*SetDeviceAccessRequest) ProtoMessage() {}
-
-func (x *SetDeviceAccessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[16]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use SetDeviceAccessRequest.ProtoReflect.Descriptor instead.
-func (*SetDeviceAccessRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{16}
-}
-
-func (x *SetDeviceAccessRequest) GetTenantId() string {
-	if x != nil {
-		return x.TenantId
-	}
-	return ""
-}
-
-func (x *SetDeviceAccessRequest) GetDeviceId() string {
-	if x != nil {
-		return x.DeviceId
-	}
-	return ""
-}
-
-func (x *SetDeviceAccessRequest) GetAccess() *DeviceAccess {
-	if x != nil {
-		return x.Access
-	}
-	return nil
-}
-
 type SetDesiredEnergyShadowRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
@@ -1111,7 +847,7 @@ type SetDesiredEnergyShadowRequest struct {
 
 func (x *SetDesiredEnergyShadowRequest) Reset() {
 	*x = SetDesiredEnergyShadowRequest{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[17]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1123,7 +859,7 @@ func (x *SetDesiredEnergyShadowRequest) String() string {
 func (*SetDesiredEnergyShadowRequest) ProtoMessage() {}
 
 func (x *SetDesiredEnergyShadowRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[17]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1136,7 +872,7 @@ func (x *SetDesiredEnergyShadowRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetDesiredEnergyShadowRequest.ProtoReflect.Descriptor instead.
 func (*SetDesiredEnergyShadowRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{17}
+	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SetDesiredEnergyShadowRequest) GetTenantId() string {
@@ -1181,7 +917,7 @@ type GetEnergyHistoryRequest struct {
 
 func (x *GetEnergyHistoryRequest) Reset() {
 	*x = GetEnergyHistoryRequest{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[18]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1193,7 +929,7 @@ func (x *GetEnergyHistoryRequest) String() string {
 func (*GetEnergyHistoryRequest) ProtoMessage() {}
 
 func (x *GetEnergyHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[18]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1206,7 +942,7 @@ func (x *GetEnergyHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEnergyHistoryRequest.ProtoReflect.Descriptor instead.
 func (*GetEnergyHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{18}
+	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GetEnergyHistoryRequest) GetTenantId() string {
@@ -1262,7 +998,7 @@ type EnergyPoint struct {
 
 func (x *EnergyPoint) Reset() {
 	*x = EnergyPoint{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[19]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1274,7 +1010,7 @@ func (x *EnergyPoint) String() string {
 func (*EnergyPoint) ProtoMessage() {}
 
 func (x *EnergyPoint) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[19]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1287,7 +1023,7 @@ func (x *EnergyPoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnergyPoint.ProtoReflect.Descriptor instead.
 func (*EnergyPoint) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{19}
+	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *EnergyPoint) GetAt() *timestamppb.Timestamp {
@@ -1321,7 +1057,7 @@ type GetEnergyHistoryResponse struct {
 
 func (x *GetEnergyHistoryResponse) Reset() {
 	*x = GetEnergyHistoryResponse{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[20]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1333,7 +1069,7 @@ func (x *GetEnergyHistoryResponse) String() string {
 func (*GetEnergyHistoryResponse) ProtoMessage() {}
 
 func (x *GetEnergyHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[20]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1346,7 +1082,7 @@ func (x *GetEnergyHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEnergyHistoryResponse.ProtoReflect.Descriptor instead.
 func (*GetEnergyHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{20}
+	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GetEnergyHistoryResponse) GetMetric() *EnergyMetric {
@@ -1375,7 +1111,7 @@ type EnergySite struct {
 
 func (x *EnergySite) Reset() {
 	*x = EnergySite{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[21]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1387,7 +1123,7 @@ func (x *EnergySite) String() string {
 func (*EnergySite) ProtoMessage() {}
 
 func (x *EnergySite) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[21]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1400,7 +1136,7 @@ func (x *EnergySite) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnergySite.ProtoReflect.Descriptor instead.
 func (*EnergySite) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{21}
+	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *EnergySite) GetSiteId() string {
@@ -1442,7 +1178,7 @@ type SiteMetric struct {
 
 func (x *SiteMetric) Reset() {
 	*x = SiteMetric{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[22]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1454,7 +1190,7 @@ func (x *SiteMetric) String() string {
 func (*SiteMetric) ProtoMessage() {}
 
 func (x *SiteMetric) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[22]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1467,7 +1203,7 @@ func (x *SiteMetric) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SiteMetric.ProtoReflect.Descriptor instead.
 func (*SiteMetric) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{22}
+	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *SiteMetric) GetValue() float64 {
@@ -1500,7 +1236,7 @@ type ListEnergySitesResponse struct {
 
 func (x *ListEnergySitesResponse) Reset() {
 	*x = ListEnergySitesResponse{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[23]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1512,7 +1248,7 @@ func (x *ListEnergySitesResponse) String() string {
 func (*ListEnergySitesResponse) ProtoMessage() {}
 
 func (x *ListEnergySitesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[23]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1525,7 +1261,7 @@ func (x *ListEnergySitesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEnergySitesResponse.ProtoReflect.Descriptor instead.
 func (*ListEnergySitesResponse) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{23}
+	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ListEnergySitesResponse) GetSites() []*EnergySite {
@@ -1549,7 +1285,7 @@ type EnergyRule struct {
 
 func (x *EnergyRule) Reset() {
 	*x = EnergyRule{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[24]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1561,7 +1297,7 @@ func (x *EnergyRule) String() string {
 func (*EnergyRule) ProtoMessage() {}
 
 func (x *EnergyRule) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[24]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1574,7 +1310,7 @@ func (x *EnergyRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnergyRule.ProtoReflect.Descriptor instead.
 func (*EnergyRule) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{24}
+	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *EnergyRule) GetId() int64 {
@@ -1628,7 +1364,7 @@ type ListEnergyRulesResponse struct {
 
 func (x *ListEnergyRulesResponse) Reset() {
 	*x = ListEnergyRulesResponse{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[25]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1640,7 +1376,7 @@ func (x *ListEnergyRulesResponse) String() string {
 func (*ListEnergyRulesResponse) ProtoMessage() {}
 
 func (x *ListEnergyRulesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[25]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1653,7 +1389,7 @@ func (x *ListEnergyRulesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEnergyRulesResponse.ProtoReflect.Descriptor instead.
 func (*ListEnergyRulesResponse) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{25}
+	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ListEnergyRulesResponse) GetRules() []*EnergyRule {
@@ -1673,7 +1409,7 @@ type CreateEnergyRuleRequest struct {
 
 func (x *CreateEnergyRuleRequest) Reset() {
 	*x = CreateEnergyRuleRequest{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[26]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1685,7 +1421,7 @@ func (x *CreateEnergyRuleRequest) String() string {
 func (*CreateEnergyRuleRequest) ProtoMessage() {}
 
 func (x *CreateEnergyRuleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[26]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1698,7 +1434,7 @@ func (x *CreateEnergyRuleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateEnergyRuleRequest.ProtoReflect.Descriptor instead.
 func (*CreateEnergyRuleRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{26}
+	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *CreateEnergyRuleRequest) GetTenantId() string {
@@ -1732,7 +1468,7 @@ type EnergyAlarm struct {
 
 func (x *EnergyAlarm) Reset() {
 	*x = EnergyAlarm{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[27]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1744,7 +1480,7 @@ func (x *EnergyAlarm) String() string {
 func (*EnergyAlarm) ProtoMessage() {}
 
 func (x *EnergyAlarm) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[27]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1757,7 +1493,7 @@ func (x *EnergyAlarm) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnergyAlarm.ProtoReflect.Descriptor instead.
 func (*EnergyAlarm) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{27}
+	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *EnergyAlarm) GetId() int64 {
@@ -1833,7 +1569,7 @@ type ListEnergyAlarmsRequest struct {
 
 func (x *ListEnergyAlarmsRequest) Reset() {
 	*x = ListEnergyAlarmsRequest{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[28]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1845,7 +1581,7 @@ func (x *ListEnergyAlarmsRequest) String() string {
 func (*ListEnergyAlarmsRequest) ProtoMessage() {}
 
 func (x *ListEnergyAlarmsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[28]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1858,7 +1594,7 @@ func (x *ListEnergyAlarmsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEnergyAlarmsRequest.ProtoReflect.Descriptor instead.
 func (*ListEnergyAlarmsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{28}
+	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ListEnergyAlarmsRequest) GetTenantId() string {
@@ -1885,7 +1621,7 @@ type ListEnergyAlarmsResponse struct {
 
 func (x *ListEnergyAlarmsResponse) Reset() {
 	*x = ListEnergyAlarmsResponse{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[29]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1897,7 +1633,7 @@ func (x *ListEnergyAlarmsResponse) String() string {
 func (*ListEnergyAlarmsResponse) ProtoMessage() {}
 
 func (x *ListEnergyAlarmsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[29]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1910,7 +1646,7 @@ func (x *ListEnergyAlarmsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEnergyAlarmsResponse.ProtoReflect.Descriptor instead.
 func (*ListEnergyAlarmsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{29}
+	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ListEnergyAlarmsResponse) GetAlarms() []*EnergyAlarm {
@@ -1937,7 +1673,7 @@ type EnergyAlarmRequest struct {
 
 func (x *EnergyAlarmRequest) Reset() {
 	*x = EnergyAlarmRequest{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[30]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1949,7 +1685,7 @@ func (x *EnergyAlarmRequest) String() string {
 func (*EnergyAlarmRequest) ProtoMessage() {}
 
 func (x *EnergyAlarmRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[30]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1962,7 +1698,7 @@ func (x *EnergyAlarmRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnergyAlarmRequest.ProtoReflect.Descriptor instead.
 func (*EnergyAlarmRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{30}
+	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *EnergyAlarmRequest) GetTenantId() string {
@@ -1991,7 +1727,7 @@ type ConfirmEnergyAlarmRequest struct {
 
 func (x *ConfirmEnergyAlarmRequest) Reset() {
 	*x = ConfirmEnergyAlarmRequest{}
-	mi := &file_proto_core_v1_energy_proto_msgTypes[31]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2003,7 +1739,7 @@ func (x *ConfirmEnergyAlarmRequest) String() string {
 func (*ConfirmEnergyAlarmRequest) ProtoMessage() {}
 
 func (x *ConfirmEnergyAlarmRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_energy_proto_msgTypes[31]
+	mi := &file_proto_core_v1_energy_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2016,7 +1752,7 @@ func (x *ConfirmEnergyAlarmRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfirmEnergyAlarmRequest.ProtoReflect.Descriptor instead.
 func (*ConfirmEnergyAlarmRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{31}
+	return file_proto_core_v1_energy_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ConfirmEnergyAlarmRequest) GetTenantId() string {
@@ -2114,27 +1850,7 @@ const file_proto_core_v1_energy_proto_rawDesc = "" +
 	"\adesired\x18\x02 \x01(\v2\x1d.core.v1.EnergyShadowSettingsR\adesired\x12)\n" +
 	"\x10reported_version\x18\x03 \x01(\x03R\x0freportedVersion\x129\n" +
 	"\breported\x18\x04 \x01(\v2\x1d.core.v1.EnergyShadowSettingsR\breported\x12\x17\n" +
-	"\ain_sync\x18\x05 \x01(\bR\x06inSync\"k\n" +
-	"\x17DeviceEnergyCredentials\x12\x1b\n" +
-	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
-	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\x12\x16\n" +
-	"\x06secret\x18\x03 \x01(\tR\x06secret\"\x8b\x01\n" +
-	"\x0fRegisterMapping\x12\x16\n" +
-	"\x06metric\x18\x01 \x01(\tR\x06metric\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\x03R\aaddress\x12\x14\n" +
-	"\x05table\x18\x03 \x01(\tR\x05table\x12\x1a\n" +
-	"\bencoding\x18\x04 \x01(\tR\bencoding\x12\x14\n" +
-	"\x05scale\x18\x05 \x01(\x01R\x05scale\"\x9a\x01\n" +
-	"\fDeviceAccess\x12\x1d\n" +
-	"\n" +
-	"product_id\x18\x01 \x01(\tR\tproductId\x12\x1a\n" +
-	"\bprotocol\x18\x02 \x01(\tR\bprotocol\x12\x17\n" +
-	"\aunit_id\x18\x03 \x01(\x03R\x06unitId\x126\n" +
-	"\tregisters\x18\x04 \x03(\v2\x18.core.v1.RegisterMappingR\tregisters\"\x81\x01\n" +
-	"\x16SetDeviceAccessRequest\x12\x1b\n" +
-	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
-	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\x12-\n" +
-	"\x06access\x18\x03 \x01(\v2\x15.core.v1.DeviceAccessR\x06access\"\xbf\x01\n" +
+	"\ain_sync\x18\x05 \x01(\bR\x06inSync\"\xbf\x01\n" +
 	"\x1dSetDesiredEnergyShadowRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\x12\x1d\n" +
@@ -2212,16 +1928,12 @@ const file_proto_core_v1_energy_proto_rawDesc = "" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\x03R\x02id\x12\x14\n" +
 	"\x05actor\x18\x03 \x01(\tR\x05actor\x12\x12\n" +
-	"\x04note\x18\x04 \x01(\tR\x04note2\xa0\n" +
-	"\n" +
+	"\x04note\x18\x04 \x01(\tR\x04note2\xbf\b\n" +
 	"\rEnergyService\x12M\n" +
 	"\x10ListEnergyModels\x12\x16.google.protobuf.Empty\x1a!.core.v1.ListEnergyModelsResponse\x12Z\n" +
 	"\x11ListEnergyDevices\x12!.core.v1.ListEnergyDevicesRequest\x1a\".core.v1.ListEnergyDevicesResponse\x12R\n" +
 	"\x13ImportEnergyDevices\x12#.core.v1.ImportEnergyDevicesRequest\x1a\x16.google.protobuf.Empty\x12P\n" +
 	"\x12UpdateEnergyDevice\x12\".core.v1.UpdateEnergyDeviceRequest\x1a\x16.google.protobuf.Empty\x12F\n" +
-	"\x0fGetDeviceAccess\x12\x1c.core.v1.EnergyDeviceRequest\x1a\x15.core.v1.DeviceAccess\x12J\n" +
-	"\x0fSetDeviceAccess\x12\x1f.core.v1.SetDeviceAccessRequest\x1a\x16.google.protobuf.Empty\x12K\n" +
-	"\x10ReadDeviceAccess\x12 .core.v1.DeviceEnergyCredentials\x1a\x15.core.v1.DeviceAccess\x12F\n" +
 	"\x0fGetEnergyShadow\x12\x1c.core.v1.EnergyDeviceRequest\x1a\x15.core.v1.EnergyShadow\x12X\n" +
 	"\x16SetDesiredEnergyShadow\x12&.core.v1.SetDesiredEnergyShadowRequest\x1a\x16.google.protobuf.Empty\x12W\n" +
 	"\x10GetEnergyHistory\x12 .core.v1.GetEnergyHistoryRequest\x1a!.core.v1.GetEnergyHistoryResponse\x12Q\n" +
@@ -2244,7 +1956,7 @@ func file_proto_core_v1_energy_proto_rawDescGZIP() []byte {
 	return file_proto_core_v1_energy_proto_rawDescData
 }
 
-var file_proto_core_v1_energy_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
+var file_proto_core_v1_energy_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
 var file_proto_core_v1_energy_proto_goTypes = []any{
 	(*EnergyTenantRequest)(nil),           // 0: core.v1.EnergyTenantRequest
 	(*EnergyDeviceRequest)(nil),           // 1: core.v1.EnergyDeviceRequest
@@ -2259,92 +1971,80 @@ var file_proto_core_v1_energy_proto_goTypes = []any{
 	(*UpdateEnergyDeviceRequest)(nil),     // 10: core.v1.UpdateEnergyDeviceRequest
 	(*EnergyShadowSettings)(nil),          // 11: core.v1.EnergyShadowSettings
 	(*EnergyShadow)(nil),                  // 12: core.v1.EnergyShadow
-	(*DeviceEnergyCredentials)(nil),       // 13: core.v1.DeviceEnergyCredentials
-	(*RegisterMapping)(nil),               // 14: core.v1.RegisterMapping
-	(*DeviceAccess)(nil),                  // 15: core.v1.DeviceAccess
-	(*SetDeviceAccessRequest)(nil),        // 16: core.v1.SetDeviceAccessRequest
-	(*SetDesiredEnergyShadowRequest)(nil), // 17: core.v1.SetDesiredEnergyShadowRequest
-	(*GetEnergyHistoryRequest)(nil),       // 18: core.v1.GetEnergyHistoryRequest
-	(*EnergyPoint)(nil),                   // 19: core.v1.EnergyPoint
-	(*GetEnergyHistoryResponse)(nil),      // 20: core.v1.GetEnergyHistoryResponse
-	(*EnergySite)(nil),                    // 21: core.v1.EnergySite
-	(*SiteMetric)(nil),                    // 22: core.v1.SiteMetric
-	(*ListEnergySitesResponse)(nil),       // 23: core.v1.ListEnergySitesResponse
-	(*EnergyRule)(nil),                    // 24: core.v1.EnergyRule
-	(*ListEnergyRulesResponse)(nil),       // 25: core.v1.ListEnergyRulesResponse
-	(*CreateEnergyRuleRequest)(nil),       // 26: core.v1.CreateEnergyRuleRequest
-	(*EnergyAlarm)(nil),                   // 27: core.v1.EnergyAlarm
-	(*ListEnergyAlarmsRequest)(nil),       // 28: core.v1.ListEnergyAlarmsRequest
-	(*ListEnergyAlarmsResponse)(nil),      // 29: core.v1.ListEnergyAlarmsResponse
-	(*EnergyAlarmRequest)(nil),            // 30: core.v1.EnergyAlarmRequest
-	(*ConfirmEnergyAlarmRequest)(nil),     // 31: core.v1.ConfirmEnergyAlarmRequest
-	nil,                                   // 32: core.v1.EnergySite.MetricsEntry
-	(*timestamppb.Timestamp)(nil),         // 33: google.protobuf.Timestamp
-	(*emptypb.Empty)(nil),                 // 34: google.protobuf.Empty
+	(*SetDesiredEnergyShadowRequest)(nil), // 13: core.v1.SetDesiredEnergyShadowRequest
+	(*GetEnergyHistoryRequest)(nil),       // 14: core.v1.GetEnergyHistoryRequest
+	(*EnergyPoint)(nil),                   // 15: core.v1.EnergyPoint
+	(*GetEnergyHistoryResponse)(nil),      // 16: core.v1.GetEnergyHistoryResponse
+	(*EnergySite)(nil),                    // 17: core.v1.EnergySite
+	(*SiteMetric)(nil),                    // 18: core.v1.SiteMetric
+	(*ListEnergySitesResponse)(nil),       // 19: core.v1.ListEnergySitesResponse
+	(*EnergyRule)(nil),                    // 20: core.v1.EnergyRule
+	(*ListEnergyRulesResponse)(nil),       // 21: core.v1.ListEnergyRulesResponse
+	(*CreateEnergyRuleRequest)(nil),       // 22: core.v1.CreateEnergyRuleRequest
+	(*EnergyAlarm)(nil),                   // 23: core.v1.EnergyAlarm
+	(*ListEnergyAlarmsRequest)(nil),       // 24: core.v1.ListEnergyAlarmsRequest
+	(*ListEnergyAlarmsResponse)(nil),      // 25: core.v1.ListEnergyAlarmsResponse
+	(*EnergyAlarmRequest)(nil),            // 26: core.v1.EnergyAlarmRequest
+	(*ConfirmEnergyAlarmRequest)(nil),     // 27: core.v1.ConfirmEnergyAlarmRequest
+	nil,                                   // 28: core.v1.EnergySite.MetricsEntry
+	(*timestamppb.Timestamp)(nil),         // 29: google.protobuf.Timestamp
+	(*emptypb.Empty)(nil),                 // 30: google.protobuf.Empty
 }
 var file_proto_core_v1_energy_proto_depIdxs = []int32{
 	2,  // 0: core.v1.EnergyModel.metrics:type_name -> core.v1.EnergyMetric
 	3,  // 1: core.v1.ListEnergyModelsResponse.models:type_name -> core.v1.EnergyModel
-	33, // 2: core.v1.EnergyDevice.last_seen_at:type_name -> google.protobuf.Timestamp
+	29, // 2: core.v1.EnergyDevice.last_seen_at:type_name -> google.protobuf.Timestamp
 	5,  // 3: core.v1.ListEnergyDevicesResponse.devices:type_name -> core.v1.EnergyDevice
 	8,  // 4: core.v1.ImportEnergyDevicesRequest.devices:type_name -> core.v1.EnergyRegistration
 	11, // 5: core.v1.EnergyShadow.desired:type_name -> core.v1.EnergyShadowSettings
 	11, // 6: core.v1.EnergyShadow.reported:type_name -> core.v1.EnergyShadowSettings
-	14, // 7: core.v1.DeviceAccess.registers:type_name -> core.v1.RegisterMapping
-	15, // 8: core.v1.SetDeviceAccessRequest.access:type_name -> core.v1.DeviceAccess
-	11, // 9: core.v1.SetDesiredEnergyShadowRequest.settings:type_name -> core.v1.EnergyShadowSettings
-	33, // 10: core.v1.GetEnergyHistoryRequest.from:type_name -> google.protobuf.Timestamp
-	33, // 11: core.v1.GetEnergyHistoryRequest.to:type_name -> google.protobuf.Timestamp
-	33, // 12: core.v1.EnergyPoint.at:type_name -> google.protobuf.Timestamp
-	2,  // 13: core.v1.GetEnergyHistoryResponse.metric:type_name -> core.v1.EnergyMetric
-	19, // 14: core.v1.GetEnergyHistoryResponse.points:type_name -> core.v1.EnergyPoint
-	32, // 15: core.v1.EnergySite.metrics:type_name -> core.v1.EnergySite.MetricsEntry
-	21, // 16: core.v1.ListEnergySitesResponse.sites:type_name -> core.v1.EnergySite
-	24, // 17: core.v1.ListEnergyRulesResponse.rules:type_name -> core.v1.EnergyRule
-	24, // 18: core.v1.CreateEnergyRuleRequest.rule:type_name -> core.v1.EnergyRule
-	24, // 19: core.v1.EnergyAlarm.rule:type_name -> core.v1.EnergyRule
-	33, // 20: core.v1.EnergyAlarm.opened_at:type_name -> google.protobuf.Timestamp
-	33, // 21: core.v1.EnergyAlarm.confirmed_at:type_name -> google.protobuf.Timestamp
-	33, // 22: core.v1.EnergyAlarm.recovered_at:type_name -> google.protobuf.Timestamp
-	27, // 23: core.v1.ListEnergyAlarmsResponse.alarms:type_name -> core.v1.EnergyAlarm
-	22, // 24: core.v1.EnergySite.MetricsEntry.value:type_name -> core.v1.SiteMetric
-	34, // 25: core.v1.EnergyService.ListEnergyModels:input_type -> google.protobuf.Empty
-	6,  // 26: core.v1.EnergyService.ListEnergyDevices:input_type -> core.v1.ListEnergyDevicesRequest
-	9,  // 27: core.v1.EnergyService.ImportEnergyDevices:input_type -> core.v1.ImportEnergyDevicesRequest
-	10, // 28: core.v1.EnergyService.UpdateEnergyDevice:input_type -> core.v1.UpdateEnergyDeviceRequest
-	1,  // 29: core.v1.EnergyService.GetDeviceAccess:input_type -> core.v1.EnergyDeviceRequest
-	16, // 30: core.v1.EnergyService.SetDeviceAccess:input_type -> core.v1.SetDeviceAccessRequest
-	13, // 31: core.v1.EnergyService.ReadDeviceAccess:input_type -> core.v1.DeviceEnergyCredentials
-	1,  // 32: core.v1.EnergyService.GetEnergyShadow:input_type -> core.v1.EnergyDeviceRequest
-	17, // 33: core.v1.EnergyService.SetDesiredEnergyShadow:input_type -> core.v1.SetDesiredEnergyShadowRequest
-	18, // 34: core.v1.EnergyService.GetEnergyHistory:input_type -> core.v1.GetEnergyHistoryRequest
-	0,  // 35: core.v1.EnergyService.ListEnergySites:input_type -> core.v1.EnergyTenantRequest
-	0,  // 36: core.v1.EnergyService.ListEnergyRules:input_type -> core.v1.EnergyTenantRequest
-	26, // 37: core.v1.EnergyService.CreateEnergyRule:input_type -> core.v1.CreateEnergyRuleRequest
-	28, // 38: core.v1.EnergyService.ListEnergyAlarms:input_type -> core.v1.ListEnergyAlarmsRequest
-	30, // 39: core.v1.EnergyService.GetEnergyAlarm:input_type -> core.v1.EnergyAlarmRequest
-	31, // 40: core.v1.EnergyService.ConfirmEnergyAlarm:input_type -> core.v1.ConfirmEnergyAlarmRequest
-	4,  // 41: core.v1.EnergyService.ListEnergyModels:output_type -> core.v1.ListEnergyModelsResponse
-	7,  // 42: core.v1.EnergyService.ListEnergyDevices:output_type -> core.v1.ListEnergyDevicesResponse
-	34, // 43: core.v1.EnergyService.ImportEnergyDevices:output_type -> google.protobuf.Empty
-	34, // 44: core.v1.EnergyService.UpdateEnergyDevice:output_type -> google.protobuf.Empty
-	15, // 45: core.v1.EnergyService.GetDeviceAccess:output_type -> core.v1.DeviceAccess
-	34, // 46: core.v1.EnergyService.SetDeviceAccess:output_type -> google.protobuf.Empty
-	15, // 47: core.v1.EnergyService.ReadDeviceAccess:output_type -> core.v1.DeviceAccess
-	12, // 48: core.v1.EnergyService.GetEnergyShadow:output_type -> core.v1.EnergyShadow
-	34, // 49: core.v1.EnergyService.SetDesiredEnergyShadow:output_type -> google.protobuf.Empty
-	20, // 50: core.v1.EnergyService.GetEnergyHistory:output_type -> core.v1.GetEnergyHistoryResponse
-	23, // 51: core.v1.EnergyService.ListEnergySites:output_type -> core.v1.ListEnergySitesResponse
-	25, // 52: core.v1.EnergyService.ListEnergyRules:output_type -> core.v1.ListEnergyRulesResponse
-	34, // 53: core.v1.EnergyService.CreateEnergyRule:output_type -> google.protobuf.Empty
-	29, // 54: core.v1.EnergyService.ListEnergyAlarms:output_type -> core.v1.ListEnergyAlarmsResponse
-	27, // 55: core.v1.EnergyService.GetEnergyAlarm:output_type -> core.v1.EnergyAlarm
-	34, // 56: core.v1.EnergyService.ConfirmEnergyAlarm:output_type -> google.protobuf.Empty
-	41, // [41:57] is the sub-list for method output_type
-	25, // [25:41] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	11, // 7: core.v1.SetDesiredEnergyShadowRequest.settings:type_name -> core.v1.EnergyShadowSettings
+	29, // 8: core.v1.GetEnergyHistoryRequest.from:type_name -> google.protobuf.Timestamp
+	29, // 9: core.v1.GetEnergyHistoryRequest.to:type_name -> google.protobuf.Timestamp
+	29, // 10: core.v1.EnergyPoint.at:type_name -> google.protobuf.Timestamp
+	2,  // 11: core.v1.GetEnergyHistoryResponse.metric:type_name -> core.v1.EnergyMetric
+	15, // 12: core.v1.GetEnergyHistoryResponse.points:type_name -> core.v1.EnergyPoint
+	28, // 13: core.v1.EnergySite.metrics:type_name -> core.v1.EnergySite.MetricsEntry
+	17, // 14: core.v1.ListEnergySitesResponse.sites:type_name -> core.v1.EnergySite
+	20, // 15: core.v1.ListEnergyRulesResponse.rules:type_name -> core.v1.EnergyRule
+	20, // 16: core.v1.CreateEnergyRuleRequest.rule:type_name -> core.v1.EnergyRule
+	20, // 17: core.v1.EnergyAlarm.rule:type_name -> core.v1.EnergyRule
+	29, // 18: core.v1.EnergyAlarm.opened_at:type_name -> google.protobuf.Timestamp
+	29, // 19: core.v1.EnergyAlarm.confirmed_at:type_name -> google.protobuf.Timestamp
+	29, // 20: core.v1.EnergyAlarm.recovered_at:type_name -> google.protobuf.Timestamp
+	23, // 21: core.v1.ListEnergyAlarmsResponse.alarms:type_name -> core.v1.EnergyAlarm
+	18, // 22: core.v1.EnergySite.MetricsEntry.value:type_name -> core.v1.SiteMetric
+	30, // 23: core.v1.EnergyService.ListEnergyModels:input_type -> google.protobuf.Empty
+	6,  // 24: core.v1.EnergyService.ListEnergyDevices:input_type -> core.v1.ListEnergyDevicesRequest
+	9,  // 25: core.v1.EnergyService.ImportEnergyDevices:input_type -> core.v1.ImportEnergyDevicesRequest
+	10, // 26: core.v1.EnergyService.UpdateEnergyDevice:input_type -> core.v1.UpdateEnergyDeviceRequest
+	1,  // 27: core.v1.EnergyService.GetEnergyShadow:input_type -> core.v1.EnergyDeviceRequest
+	13, // 28: core.v1.EnergyService.SetDesiredEnergyShadow:input_type -> core.v1.SetDesiredEnergyShadowRequest
+	14, // 29: core.v1.EnergyService.GetEnergyHistory:input_type -> core.v1.GetEnergyHistoryRequest
+	0,  // 30: core.v1.EnergyService.ListEnergySites:input_type -> core.v1.EnergyTenantRequest
+	0,  // 31: core.v1.EnergyService.ListEnergyRules:input_type -> core.v1.EnergyTenantRequest
+	22, // 32: core.v1.EnergyService.CreateEnergyRule:input_type -> core.v1.CreateEnergyRuleRequest
+	24, // 33: core.v1.EnergyService.ListEnergyAlarms:input_type -> core.v1.ListEnergyAlarmsRequest
+	26, // 34: core.v1.EnergyService.GetEnergyAlarm:input_type -> core.v1.EnergyAlarmRequest
+	27, // 35: core.v1.EnergyService.ConfirmEnergyAlarm:input_type -> core.v1.ConfirmEnergyAlarmRequest
+	4,  // 36: core.v1.EnergyService.ListEnergyModels:output_type -> core.v1.ListEnergyModelsResponse
+	7,  // 37: core.v1.EnergyService.ListEnergyDevices:output_type -> core.v1.ListEnergyDevicesResponse
+	30, // 38: core.v1.EnergyService.ImportEnergyDevices:output_type -> google.protobuf.Empty
+	30, // 39: core.v1.EnergyService.UpdateEnergyDevice:output_type -> google.protobuf.Empty
+	12, // 40: core.v1.EnergyService.GetEnergyShadow:output_type -> core.v1.EnergyShadow
+	30, // 41: core.v1.EnergyService.SetDesiredEnergyShadow:output_type -> google.protobuf.Empty
+	16, // 42: core.v1.EnergyService.GetEnergyHistory:output_type -> core.v1.GetEnergyHistoryResponse
+	19, // 43: core.v1.EnergyService.ListEnergySites:output_type -> core.v1.ListEnergySitesResponse
+	21, // 44: core.v1.EnergyService.ListEnergyRules:output_type -> core.v1.ListEnergyRulesResponse
+	30, // 45: core.v1.EnergyService.CreateEnergyRule:output_type -> google.protobuf.Empty
+	25, // 46: core.v1.EnergyService.ListEnergyAlarms:output_type -> core.v1.ListEnergyAlarmsResponse
+	23, // 47: core.v1.EnergyService.GetEnergyAlarm:output_type -> core.v1.EnergyAlarm
+	30, // 48: core.v1.EnergyService.ConfirmEnergyAlarm:output_type -> google.protobuf.Empty
+	36, // [36:49] is the sub-list for method output_type
+	23, // [23:36] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_proto_core_v1_energy_proto_init() }
@@ -2354,16 +2054,16 @@ func file_proto_core_v1_energy_proto_init() {
 	}
 	file_proto_core_v1_energy_proto_msgTypes[10].OneofWrappers = []any{}
 	file_proto_core_v1_energy_proto_msgTypes[11].OneofWrappers = []any{}
-	file_proto_core_v1_energy_proto_msgTypes[17].OneofWrappers = []any{}
-	file_proto_core_v1_energy_proto_msgTypes[22].OneofWrappers = []any{}
-	file_proto_core_v1_energy_proto_msgTypes[27].OneofWrappers = []any{}
+	file_proto_core_v1_energy_proto_msgTypes[13].OneofWrappers = []any{}
+	file_proto_core_v1_energy_proto_msgTypes[18].OneofWrappers = []any{}
+	file_proto_core_v1_energy_proto_msgTypes[23].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_core_v1_energy_proto_rawDesc), len(file_proto_core_v1_energy_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   33,
+			NumMessages:   29,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

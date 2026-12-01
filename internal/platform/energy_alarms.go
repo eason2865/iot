@@ -199,7 +199,7 @@ func (s *PostgresStore) ConfirmEnergyAlarm(ctx context.Context, tenant string, i
 	}
 	n, err := res.RowsAffected()
 	if err == nil && n == 0 {
-		return ErrEnergyVersion
+		return ErrConfigConflict
 	}
 	return err
 }

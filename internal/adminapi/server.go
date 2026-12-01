@@ -90,7 +90,7 @@ func Run() error {
 		consoleDB.SetMaxOpenConns(12)
 		defer consoleDB.Close()
 	}
-	routes, err := console.Wrap(router.NewRouter(), os.Getenv("CONSOLE_CONFIG"), runtimeconfig.EnvOrDefault("CONSOLE_AGENT_URL", "http://ops-agent:8084"), tenantTokens, consoleDB, corev1.NewEnergyServiceClient(client.Conn()))
+	routes, err := console.Wrap(router.NewRouter(), os.Getenv("CONSOLE_CONFIG"), runtimeconfig.EnvOrDefault("CONSOLE_AGENT_URL", "http://ops-agent:8084"), tenantTokens, consoleDB, client.Conn())
 	if err != nil {
 		return err
 	}

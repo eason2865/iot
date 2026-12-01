@@ -33,6 +33,7 @@ type Session = {
   grafanaURL?: string;
   platformAlerts: boolean;
   energy?: boolean;
+  deviceAccess?: boolean;
   user: string;
   tenants: Record<string, Grant>;
 };
@@ -348,6 +349,7 @@ const permissionError = computed(() => {
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <DevicePage
           v-if="section === 'devices'"
+          :access-enabled="!!session.deviceAccess"
           ref="activePage"
           :key="pageKey"
           :base="sub"

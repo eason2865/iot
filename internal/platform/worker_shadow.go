@@ -14,8 +14,8 @@ import (
 )
 
 type MQTTShadowStore interface {
-	DeviceShadow(context.Context, string, string) (FleetShadow, error)
-	SaveFleetShadow(context.Context, string, string, int64, ShadowSettings, bool) error
+	DeviceShadow(context.Context, string, string) (contracts.DeviceShadow, error)
+	ReportShadow(context.Context, string, string, int64, contracts.ShadowSettings) error
 }
 
 func (w *Worker) shadowSubscriptions() []string {
@@ -80,25 +80,25 @@ func (w *Worker) handleShadowMessage(client mqtt.Client, msg mqtt.Message) {
 	msg.Ack()
 }
 
-func (w *Worker) processShadow(ctx context.Context, tenant, device, suffix string, body []byte) (FleetShadow, error) {
+func (w *Worker) processShadow(ctx context.Context, tenant, device, suffix string, body []byte) (contracts.DeviceShadow, error) {
 	switch suffix {
 	case contracts.TopicSuffixShadowGet:
 		if err := contracts.DecodeRequestJSON(bytes.NewReader(body), &struct{}{}); err != nil {
-			return FleetShadow{}, contracts.ErrInvalidPayload
+			return contracts.DeviceShadow{}, contracts.ErrInvalidPayload
 		}
 	case contracts.TopicSuffixShadowReport:
 		var report struct {
-			Version  int64          `json:"version"`
-			Settings ShadowSettings `json:"settings"`
+			Version  int64                    `json:"version"`
+			Settings contracts.ShadowSettings `json:"settings"`
 		}
 		if err := contracts.DecodeRequestJSON(bytes.NewReader(body), &report); err != nil {
-			return FleetShadow{}, contracts.ErrInvalidPayload
+			return contracts.DeviceShadow{}, contracts.ErrInvalidPayload
 		}
-		if err := w.shadow.SaveFleetShadow(ctx, tenant, device, report.Version, report.Settings, true); err != nil && !errors.Is(err, ErrConfigConflict) {
-			return FleetShadow{}, err
+		if err := w.shadow.ReportShadow(ctx, tenant, device, report.Version, report.Settings); err != nil && !errors.Is(err, ErrConfigConflict) {
+			return contracts.DeviceShadow{}, err
 		}
 	default:
-		return FleetShadow{}, contracts.ErrInvalidPayload
+		return contracts.DeviceShadow{}, contracts.ErrInvalidPayload
 	}
 	return w.shadow.DeviceShadow(ctx, tenant, device)
 }

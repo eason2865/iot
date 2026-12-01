@@ -2,7 +2,7 @@
 import { ref, watch } from "vue";
 import { Clock3 } from "@lucide/vue";
 import OverviewPanel from "./OverviewPanel.vue";
-import type { Request } from "../../access";
+import type { Request } from "../../request";
 import { usePageRequest } from "../../usePageRequest";
 import {
   messageOf,

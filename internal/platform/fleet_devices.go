@@ -3,7 +3,6 @@ package platform
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -173,80 +172,6 @@ func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, device st
 		if err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
-}
-
-// ShadowSettings is limited to device observability settings.
-type ShadowSettings struct {
-	ReportIntervalSeconds int `json:"reportIntervalSeconds"`
-}
-
-func (s ShadowSettings) valid() bool {
-	return s.ReportIntervalSeconds >= 1 && s.ReportIntervalSeconds <= 3600
-}
-
-type FleetShadow struct {
-	Version         int64           `json:"version"`
-	Desired         json.RawMessage `json:"desired"`
-	ReportedVersion int64           `json:"reportedVersion"`
-	Reported        json.RawMessage `json:"reported"`
-	InSync          bool            `json:"inSync"`
-}
-
-func (s *PostgresStore) FleetShadow(ctx context.Context, tenant, device string) (FleetShadow, error) {
-	return s.readShadow(ctx, tenant, device, false)
-}
-
-func (s *PostgresStore) DeviceShadow(ctx context.Context, tenant, device string) (FleetShadow, error) {
-	return s.readShadow(ctx, tenant, device, true)
-}
-
-func (s *PostgresStore) readShadow(ctx context.Context, tenant, device string, deviceAccess bool) (FleetShadow, error) {
-	var value FleetShadow
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(sh.version,0),COALESCE(sh.desired,'{}'),COALESCE(sh.reported_version,0),
-		COALESCE(sh.reported,'{}'),COALESCE(sh.version>0 AND sh.version=sh.reported_version AND sh.desired=sh.reported,false)
-		FROM devices d LEFT JOIN device_shadows sh USING (tenant_id,device_id) WHERE d.tenant_id=$1 AND d.device_id=$2
-		AND (NOT $3 OR (d.lifecycle='active' AND d.secret_hash<>'' AND NOT EXISTS (
-			SELECT 1 FROM device_modbus_access a WHERE a.tenant_id=d.tenant_id AND a.device_id=d.device_id)))`, tenant, device, deviceAccess).
-		Scan(&value.Version, &value.Desired, &value.ReportedVersion, &value.Reported, &value.InSync)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = ErrNotFound
-	}
-	return value, err
-}
-
-func (s *PostgresStore) SaveFleetShadow(ctx context.Context, tenant, device string, version int64, settings ShadowSettings, reported bool) error {
-	if version < 0 || !settings.valid() || (reported && version == 0) {
-		return contracts.ErrInvalidPayload
-	}
-	body, _ := json.Marshal(settings)
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := requireDownlink(ctx, tx, tenant, device); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO device_shadows(tenant_id,device_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, tenant, device); err != nil {
-		return err
-	}
-	query := `UPDATE device_shadows SET desired=$4,version=version+CASE WHEN desired=$4 THEN 0 ELSE 1 END
-		WHERE tenant_id=$1 AND device_id=$2 AND version=$3`
-	if reported {
-		query = `UPDATE device_shadows SET reported_version=$3,reported=$4 WHERE tenant_id=$1 AND device_id=$2 AND version=$3`
-	}
-	res, err := tx.ExecContext(ctx, query, tenant, device, version, body)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrConfigConflict
 	}
 	return tx.Commit()
 }

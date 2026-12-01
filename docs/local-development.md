@@ -6,7 +6,7 @@ This setup uses Docker Desktop with kind-based Kubernetes. Docker Compose runs P
 
 ## Start the dependencies and application
 
-Version 3.27 expects a database initialized from the current SQL. Set `IOT_POSTGRES_DSN` to an empty application database when deploying alongside an older local environment.
+The application expects a database initialized from the current SQL. Set `IOT_POSTGRES_DSN` to an empty application database when deploying alongside an older local environment.
 
 Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, Python 3, and the project's [Go toolchain](../go.mod), Node.js 24 and pnpm 11.25.0. On non-ARM machines, set `GOARCH=amd64` for the image build. The Compose file expects an external `kind` Docker network and advertises Kafka at `192.168.65.254:29092` for Kubernetes and `localhost:9092` for host clients. If your cluster uses a different Docker gateway, update both the Kafka advertised listener and the deploy script's `DOCKER_GATEWAY_HOST`.
 
@@ -15,7 +15,7 @@ Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, P
    ```sh
    docker compose -f monitoring/docker-compose.yml up -d --wait postgres kafka tdengine
    make build
-   docker build -t iot-app:3.27 .
+   docker build -t iot-app:3.30 .
    ```
 
    Use the same image tag for Compose demo traffic. To deploy a different application tag, set `APP_IMAGE` when running the Helm script.

@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"iot/internal/contracts"
 	"iot/internal/platform"
 	"iot/internal/productmodel"
 	corev1 "iot/proto/core/v1"
@@ -139,8 +140,8 @@ func (g *gateway) readShadow(w http.ResponseWriter, r *http.Request) {
 
 func (g *gateway) writeShadow(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Version  *int64              `json:"version"`
-		Settings fleetShadowSettings `json:"settings"`
+		Version  *int64                   `json:"version"`
+		Settings contracts.ShadowSettings `json:"settings"`
 	}
 	if !decodeTenantRequest(w, r, &input) {
 		return

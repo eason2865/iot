@@ -6,7 +6,7 @@ import type { AccessProfile } from "./accessProfile";
 import RegisterDevice from "./RegisterDevice.vue";
 import CommandTable from "../commands/CommandTable.vue";
 import RecordButton from "../../RecordButton.vue";
-import type { Request } from "../../access";
+import type { Request } from "../../request";
 import {
   messageOf as msg,
   stamp,

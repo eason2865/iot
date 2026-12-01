@@ -4,7 +4,7 @@ import ServiceMonitor from "./ServiceMonitor.vue";
 import ScenarioDiagrams from "./ScenarioDiagrams.vue";
 import AlertSessions, { type AlertRecord } from "./AlertSessions.vue";
 import { usePageRequest } from "../../usePageRequest";
-import type { Request } from "../../access";
+import type { Request } from "../../request";
 import type { Monitoring, Page } from "../../workspace";
 const props = defineProps<{
   monitoring: boolean;

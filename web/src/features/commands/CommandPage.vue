@@ -5,7 +5,7 @@ import RecordButton from "../../RecordButton.vue";
 import CommandTimeline from "./CommandTimeline.vue";
 import CommandTable from "./CommandTable.vue";
 import { usePageRequest } from "../../usePageRequest";
-import type { Request } from "../../access";
+import type { Request } from "../../request";
 import {
   commandStates,
   stamp,

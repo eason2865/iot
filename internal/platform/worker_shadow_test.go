@@ -2,7 +2,6 @@ package platform
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -12,33 +11,33 @@ import (
 )
 
 type testDeviceShadow struct {
-	FleetShadow
-	saves int
+	snapshot contracts.DeviceShadow
+	saves    int
 }
 
-func (s *testDeviceShadow) DeviceShadow(_ context.Context, tenant, device string) (FleetShadow, error) {
+func (s *testDeviceShadow) DeviceShadow(_ context.Context, tenant, device string) (contracts.DeviceShadow, error) {
 	if tenant != "site" || device != "bms" {
-		return FleetShadow{}, ErrNotFound
+		return contracts.DeviceShadow{}, ErrNotFound
 	}
-	return s.FleetShadow, nil
+	return s.snapshot, nil
 }
 
-func (s *testDeviceShadow) SaveFleetShadow(_ context.Context, tenant, device string, version int64, settings ShadowSettings, reported bool) error {
-	if tenant != "site" || device != "bms" || !reported || !settings.valid() {
+func (s *testDeviceShadow) ReportShadow(_ context.Context, tenant, device string, version int64, settings contracts.ShadowSettings) error {
+	if tenant != "site" || device != "bms" || !settings.Valid() {
 		return contracts.ErrInvalidPayload
 	}
-	if version != s.Version {
+	if version != s.snapshot.Version {
 		return ErrConfigConflict
 	}
-	s.Reported, _ = json.Marshal(settings)
-	s.ReportedVersion = version
-	s.InSync = string(s.Reported) == string(s.Desired)
+	s.snapshot.Reported = settings
+	s.snapshot.ReportedVersion = version
+	s.snapshot.InSync = *settings.ReportIntervalSeconds == *s.snapshot.Desired.ReportIntervalSeconds
 	s.saves++
 	return nil
 }
 
 func TestMQTTShadowReconciliation(t *testing.T) {
-	store := &testDeviceShadow{FleetShadow: FleetShadow{Version: 2, Desired: json.RawMessage(`{"reportIntervalSeconds":30}`)}}
+	store := &testDeviceShadow{snapshot: contracts.DeviceShadow{Version: 2, Desired: contracts.ShadowSettings{ReportIntervalSeconds: new(int64(30))}}}
 	w := Worker{shadow: store}
 	ctx := context.Background()
 	for _, tc := range []struct {

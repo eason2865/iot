@@ -93,21 +93,21 @@ func TestFleetWorkspaceLifecycle(t *testing.T) {
 		t.Fatalf("unexpected separate storage / VPP totals: %+v", sites)
 	}
 
-	settings := ShadowSettings{ReportIntervalSeconds: 15}
-	must(store.SaveFleetShadow(ctx, "t", "battery", 0, settings, false))
+	settings := contracts.ShadowSettings{ReportIntervalSeconds: new(int64(15))}
+	must(store.SetDesiredShadow(ctx, "t", "battery", 0, settings))
 	shadow, err := store.FleetShadow(ctx, "t", "battery")
 	must(err)
 	if shadow.Version != 1 || shadow.InSync {
 		t.Fatalf("expected pending state: %+v", shadow)
 	}
-	must(store.SaveFleetShadow(ctx, "t", "battery", shadow.Version, settings, true))
-	must(store.SaveFleetShadow(ctx, "t", "battery", shadow.Version, settings, true))
+	must(store.ReportShadow(ctx, "t", "battery", shadow.Version, settings))
+	must(store.ReportShadow(ctx, "t", "battery", shadow.Version, settings))
 	shadow, err = store.FleetShadow(ctx, "t", "battery")
 	must(err)
 	if !shadow.InSync {
 		t.Fatalf("reported revision did not sync: %+v", shadow)
 	}
-	if err := store.SaveFleetShadow(ctx, "t", "battery", 0, settings, false); !errors.Is(err, ErrConfigConflict) {
+	if err := store.SetDesiredShadow(ctx, "t", "battery", 0, settings); !errors.Is(err, ErrConfigConflict) {
 		t.Fatalf("stale write not rejected: %v", err)
 	}
 
@@ -128,14 +128,12 @@ func TestFleetWorkspaceLifecycle(t *testing.T) {
 	hook, err := NewFleetWebhook("t", sink.URL, signingKey)
 	must(err)
 	hook.client.Transport = sink.Client().Transport
-	if err := store.deliverFleetWebhook(ctx, hook); err == nil {
+	if claimed, err := store.deliverFleetWebhook(ctx, hook); !claimed || err == nil {
 		t.Fatal("webhook error was not reported")
 	}
 	_, err = store.db.ExecContext(ctx, `UPDATE fleet_webhook_outbox SET available_at=now() WHERE attempts=1`)
 	must(err)
-	for range 4 {
-		must(store.deliverFleetWebhook(ctx, hook))
-	}
+	store.deliverFleetWebhookBatch(ctx, hook)
 	if requests.Load() != 5 {
 		t.Fatalf("expected four events and a retry, got %d requests", requests.Load())
 	}

@@ -107,6 +107,9 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"desired":{}`) || !strings.Contains(w.Body.String(), `"reported":{}`) {
 		t.Fatalf("unexpected initial shadow: %s", w.Body.String())
 	}
+	for _, body := range []string{`{"version":0,"settings":{}}`, `{"version":0,"settings":{"reportIntervalSeconds":3601}}`} {
+		request("PUT", base+"/devices/battery/shadow", body, 400)
+	}
 	request("PUT", base+"/devices/battery/shadow", shadow, 204)
 	request("PUT", base+"/devices/battery/shadow", shadow, 409)
 

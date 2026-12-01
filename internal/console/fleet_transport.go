@@ -5,6 +5,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"iot/internal/contracts"
 	"iot/internal/platform"
 	"iot/internal/productmodel"
 	corev1 "iot/proto/core/v1"
@@ -33,31 +34,19 @@ func fleetDevice(d *corev1.FleetDevice) platform.FleetDevice {
 	}
 }
 
-type fleetShadowSettings struct {
-	ReportIntervalSeconds *int64 `json:"reportIntervalSeconds,omitempty"`
-}
-
-type fleetShadow struct {
-	Version         int64               `json:"version"`
-	Desired         fleetShadowSettings `json:"desired"`
-	ReportedVersion int64               `json:"reportedVersion"`
-	Reported        fleetShadowSettings `json:"reported"`
-	InSync          bool                `json:"inSync"`
-}
-
-func shadowView(s *corev1.FleetShadow) fleetShadow {
-	return fleetShadow{
+func shadowView(s *corev1.FleetShadow) contracts.DeviceShadow {
+	return contracts.DeviceShadow{
 		Version: s.GetVersion(), Desired: shadowSettings(s.GetDesired()),
 		ReportedVersion: s.GetReportedVersion(), Reported: shadowSettings(s.GetReported()),
 		InSync: s.GetInSync(),
 	}
 }
 
-func shadowSettings(s *corev1.FleetShadowSettings) fleetShadowSettings {
+func shadowSettings(s *corev1.FleetShadowSettings) contracts.ShadowSettings {
 	if s == nil {
-		return fleetShadowSettings{}
+		return contracts.ShadowSettings{}
 	}
-	return fleetShadowSettings{ReportIntervalSeconds: s.ReportIntervalSeconds}
+	return contracts.ShadowSettings{ReportIntervalSeconds: s.ReportIntervalSeconds}
 }
 
 func fleetPoint(p *corev1.FleetPoint) platform.FleetPoint {

@@ -8,7 +8,7 @@ import type { Alarm, Device, FleetPoint, Metric, Model, Rule, Shadow, Site } fro
 import ProductModels from "./ProductModels.vue";
 import EnergySites from "./EnergySites.vue";
 import type { Grant } from "../../workspace";
-import type { Request } from "../../access";
+import type { Request } from "../../request";
 
 const props = defineProps<{ tenant: string; deviceId: string; grant: Grant; api: Request; refreshKey: number }>();
 const root = computed(() => "/tenants/" + encodeURIComponent(props.tenant) + "/fleet");
@@ -95,10 +95,8 @@ watch(()=>props.refreshKey,()=>run(async()=>{
 
 async function importDevices() {
   if(!csv.value)return;
-  const res=await fetch("/console/api"+root.value+"/devices/import", {
-    method:"POST",headers:{"Content-Type":"text/csv","X-Console-Request":"1"},body:csv.value,
-  });
-  if(!res.ok)throw Error((await res.text()).trim() || "导入失败");
+  const file = csv.value;
+  await request("/devices/import", "POST", file.slice(0, file.size, "text/csv"));
   csv.value=undefined;
   if(csvInput.value)csvInput.value.value="";
   message.value="设备已导入";

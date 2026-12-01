@@ -3,8 +3,8 @@ import { onMounted, ref } from "vue";
 import {
   actions,
   type Access,
-  type Request,
 } from "../../access";
+import type { Request } from "../../request";
 import AccessChangePopover from "./AccessChangePopover.vue";
 const props = defineProps<{ api: Request }>();
 type Event = {

@@ -40,7 +40,7 @@ func NewFleetWebhook(tenant, destination, secret string) (*FleetWebhook, error) 
 	}}, nil
 }
 
-func (s *PostgresStore) RunFleetMaintenance(ctx context.Context, hook *FleetWebhook) {
+func (s *PostgresStore) RunFleetMaintenance(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	var cycle int
@@ -54,11 +54,6 @@ func (s *PostgresStore) RunFleetMaintenance(ctx context.Context, hook *FleetWebh
 			if err := s.EvaluateFleetOffline(op); err != nil && ctx.Err() == nil {
 				log.Printf("fleet offline evaluation failed: %v", err)
 			}
-			if hook != nil {
-				if err := s.deliverFleetWebhook(op, hook); err != nil && ctx.Err() == nil {
-					log.Printf("fleet webhook delivery pending: %v", err)
-				}
-			}
 			if cycle%12 == 0 {
 				if _, err := s.db.ExecContext(op, `DELETE FROM fleet_webhook_outbox WHERE id IN (
 				    SELECT id FROM fleet_webhook_outbox WHERE created_at<now()-interval '7 days' ORDER BY id LIMIT 1000)`); err != nil && ctx.Err() == nil {
@@ -70,22 +65,55 @@ func (s *PostgresStore) RunFleetMaintenance(ctx context.Context, hook *FleetWebh
 	}
 }
 
-func (s *PostgresStore) deliverFleetWebhook(ctx context.Context, hook *FleetWebhook) error {
+func (s *PostgresStore) RunFleetWebhook(ctx context.Context, hook *FleetWebhook) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.deliverFleetWebhookBatch(ctx, hook)
+		}
+	}
+}
+
+func (s *PostgresStore) deliverFleetWebhookBatch(ctx context.Context, hook *FleetWebhook) {
+	for range 32 {
+		if ctx.Err() != nil {
+			return
+		}
+		op, cancel := context.WithTimeout(ctx, 10*time.Second)
+		claimed, err := s.deliverFleetWebhook(op, hook)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			log.Printf("fleet webhook delivery pending: %v", err)
+		}
+		if !claimed {
+			return
+		}
+	}
+}
+
+func (s *PostgresStore) deliverFleetWebhook(ctx context.Context, hook *FleetWebhook) (bool, error) {
 	var id int64
 	var event string
 	var payload json.RawMessage
+	// A final attempt still owns its event while the HTTP request is in flight.
+	// Its short lease lets another replica release the following event after a crash.
 	err := s.db.QueryRowContext(ctx, `UPDATE fleet_webhook_outbox o SET attempts=o.attempts+1,
-		available_at=now()+make_interval(secs=>30*(1<<LEAST(o.attempts,7)))
+		available_at=now()+CASE WHEN o.attempts=7 THEN interval '30 seconds'
+			ELSE make_interval(secs=>30*(1<<o.attempts)) END
 		WHERE id=(SELECT id FROM fleet_webhook_outbox WHERE tenant_id=$1 AND sent_at IS NULL AND attempts<8 AND available_at<=now()
 			AND NOT EXISTS (SELECT 1 FROM fleet_webhook_outbox prior WHERE prior.alarm_id=fleet_webhook_outbox.alarm_id
-				AND prior.id<fleet_webhook_outbox.id AND prior.sent_at IS NULL AND prior.attempts<8)
+				AND prior.id<fleet_webhook_outbox.id AND prior.sent_at IS NULL AND (prior.attempts<8 OR prior.available_at>now()))
 			ORDER BY available_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING id,event,body`, hook.tenant).Scan(&id, &event, &payload)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	body, err := json.Marshal(struct {
 		ID    int64           `json:"id"`
@@ -93,11 +121,11 @@ func (s *PostgresStore) deliverFleetWebhook(ctx context.Context, hook *FleetWebh
 		Data  json.RawMessage `json:"data"`
 	}{id, event, payload})
 	if err != nil {
-		return err
+		return true, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, hook.url, bytes.NewReader(body))
 	if err != nil {
-		return errors.New("invalid fleet webhook request")
+		return true, errors.New("invalid fleet webhook request")
 	}
 	mac := hmac.New(sha256.New, hook.key)
 	mac.Write(body)
@@ -106,12 +134,12 @@ func (s *PostgresStore) deliverFleetWebhook(ctx context.Context, hook *FleetWebh
 	req.Header.Set("X-IoT-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	res, err := hook.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("webhook request failed for event %d", id)
+		return true, fmt.Errorf("webhook request failed for event %d", id)
 	}
 	res.Body.Close()
 	if res.StatusCode/100 != 2 {
-		return fmt.Errorf("webhook event %d returned HTTP %d", id, res.StatusCode)
+		return true, fmt.Errorf("webhook event %d returned HTTP %d", id, res.StatusCode)
 	}
 	_, err = s.db.ExecContext(ctx, `UPDATE fleet_webhook_outbox SET sent_at=now() WHERE id=$1`, id)
-	return err
+	return true, err
 }

@@ -41,7 +41,7 @@ func TestAccessProfileOwnsDeviceCapabilities(t *testing.T) {
 	if _, err := s.CreateCommandWithKey(ctx, "t", device, "", nil); !errors.Is(err, ErrReadOnlyProtocol) {
 		t.Fatalf("read-only command: %v", err)
 	}
-	if err := s.SaveFleetShadow(ctx, "t", device, 0, ShadowSettings{ReportIntervalSeconds: 10}, false); !errors.Is(err, ErrReadOnlyProtocol) {
+	if err := s.SetDesiredShadow(ctx, "t", device, 0, contracts.ShadowSettings{ReportIntervalSeconds: new(int64(10))}); !errors.Is(err, ErrReadOnlyProtocol) {
 		t.Fatalf("read-only shadow: %v", err)
 	}
 	if err := s.SetDeviceAccess(ctx, "t", device, contracts.AccessProfile{ProductID: productmodel.StorageProduct, Protocol: contracts.ProtocolMQTT}); err != nil {

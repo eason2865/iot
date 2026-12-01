@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -25,8 +24,8 @@ type FleetRepository interface {
 	FleetDevices(context.Context, string, string, string, string) ([]platform.FleetDevice, error)
 	ImportFleetDevices(context.Context, string, []platform.FleetRegistration) error
 	UpdateFleetDevice(context.Context, string, string, platform.FleetDeviceUpdate) error
-	FleetShadow(context.Context, string, string) (platform.FleetShadow, error)
-	SaveFleetShadow(context.Context, string, string, int64, platform.ShadowSettings, bool) error
+	FleetShadow(context.Context, string, string) (contracts.DeviceShadow, error)
+	SetDesiredShadow(context.Context, string, string, int64, contracts.ShadowSettings) error
 	FleetHistory(context.Context, string, string, string, time.Time, time.Time, bool) ([]platform.FleetPoint, productmodel.Metric, error)
 	EnergySites(context.Context, string) ([]platform.EnergySite, error)
 	FleetRules(context.Context, string) ([]platform.FleetRule, error)
@@ -163,36 +162,22 @@ func (s *FleetService) GetFleetShadow(ctx context.Context, req *corev1.FleetDevi
 	if err != nil {
 		return nil, fleetRPCError(err)
 	}
-	desired, err := shadowSettingsToPB(record.Desired)
-	if err != nil {
-		return nil, fleetRPCError(err)
-	}
-	reported, err := shadowSettingsToPB(record.Reported)
-	if err != nil {
-		return nil, fleetRPCError(err)
-	}
-	return &corev1.FleetShadow{Version: record.Version, Desired: desired, ReportedVersion: record.ReportedVersion, Reported: reported, InSync: record.InSync}, nil
-}
-
-func shadowSettingsToPB(raw []byte) (*corev1.FleetShadowSettings, error) {
-	var parsed struct {
-		ReportIntervalSeconds *int64 `json:"reportIntervalSeconds"`
-	}
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return nil, err
-	}
-	return &corev1.FleetShadowSettings{ReportIntervalSeconds: parsed.ReportIntervalSeconds}, nil
+	return &corev1.FleetShadow{
+		Version: record.Version, ReportedVersion: record.ReportedVersion, InSync: record.InSync,
+		Desired:  &corev1.FleetShadowSettings{ReportIntervalSeconds: record.Desired.ReportIntervalSeconds},
+		Reported: &corev1.FleetShadowSettings{ReportIntervalSeconds: record.Reported.ReportIntervalSeconds},
+	}, nil
 }
 
 func (s *FleetService) SetDesiredFleetShadow(ctx context.Context, req *corev1.SetDesiredFleetShadowRequest) (*emptypb.Empty, error) {
 	if err := contracts.ValidateDeviceIdentity(req.GetTenantId(), req.GetDeviceId()); err != nil {
 		return nil, fleetRPCError(err)
 	}
-	interval := req.GetSettings().GetReportIntervalSeconds()
-	if req.Version == nil || interval < 1 || interval > 3600 {
+	if req.Version == nil || req.Settings == nil {
 		return nil, fleetRPCError(productmodel.ErrInvalidInput)
 	}
-	return &emptypb.Empty{}, fleetRPCError(s.repo.SaveFleetShadow(ctx, req.GetTenantId(), req.GetDeviceId(), *req.Version, platform.ShadowSettings{ReportIntervalSeconds: int(interval)}, false))
+	settings := contracts.ShadowSettings{ReportIntervalSeconds: req.Settings.ReportIntervalSeconds}
+	return &emptypb.Empty{}, fleetRPCError(s.repo.SetDesiredShadow(ctx, req.GetTenantId(), req.GetDeviceId(), *req.Version, settings))
 }
 
 func (s *FleetService) GetFleetHistory(ctx context.Context, req *corev1.GetFleetHistoryRequest) (*corev1.GetFleetHistoryResponse, error) {

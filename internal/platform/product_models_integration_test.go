@@ -45,7 +45,7 @@ func TestPublishedProductModelDrivesTelemetryAndAlarms(t *testing.T) {
 	}))
 	_, err = store.FleetShadow(ctx, tenant, "meter-mqtt")
 	must(err)
-	err = store.SaveFleetShadow(ctx, tenant, "meter-edge", 0, ShadowSettings{ReportIntervalSeconds: 30}, false)
+	err = store.SetDesiredShadow(ctx, tenant, "meter-edge", 0, contracts.ShadowSettings{ReportIntervalSeconds: new(int64(30))})
 	if !errors.Is(err, ErrReadOnlyProtocol) {
 		t.Fatalf("Modbus shadow should be read-only, got %v", err)
 	}

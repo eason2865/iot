@@ -17,6 +17,7 @@ import {
   Terminal,
   X,
 } from "@lucide/vue";
+import { createConsoleRequest } from "./request";
 import FleetWorkspace from "./features/fleet/FleetWorkspace.vue";
 import DevicePage from "./features/devices/DevicePage.vue";
 import CommandPage from "./features/commands/CommandPage.vue";
@@ -141,40 +142,7 @@ function go(t: string, s: string, item = "") {
 function hashChange() {
   locationKey.value = location.hash;
 }
-async function api<T>(
-  path: string,
-  method = "GET",
-  body?: unknown,
-  key?: string,
-): Promise<T> {
-  const requestingSession = session.value;
-  const res = await fetch("/console/api" + path, {
-    method,
-    headers: {
-      "Content-Type": "application/json",
-      "X-Console-Request": "1",
-      ...(key ? { "Idempotency-Key": key } : {}),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!res.ok) {
-    if (
-      res.status === 401 &&
-      path !== "/session" &&
-      requestingSession === session.value
-    )
-      session.value = undefined;
-    const text = await res.text();
-    let message = text;
-    try {
-      message = JSON.parse(text).error || text;
-    } catch {
-      /* plain text error */
-    }
-    throw Error(message.trim() || String(res.status));
-  }
-  return res.status === 204 ? (undefined as T) : res.json();
-}
+const api = createConsoleRequest(session);
 async function authenticate() {
   busy.value = true;
   error.value = "";

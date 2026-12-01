@@ -1,10 +1,4 @@
 import type { Grant } from "./workspace";
-export type Request = <T>(
-  path: string,
-  method?: string,
-  body?: unknown,
-  idempotencyKey?: string,
-) => Promise<T>;
 export type Access = {
   disabled?: boolean;
   manageUsers?: boolean;

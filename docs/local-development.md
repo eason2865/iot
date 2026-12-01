@@ -1,0 +1,88 @@
+# Local development and deployment
+
+English | [简体中文](local-development.zh-CN.md) · [Project README](../README.md)
+
+This setup uses Docker Desktop with kind-based Kubernetes. Docker Compose runs PostgreSQL, Kafka and TDengine, plus optional monitoring and a simulator. Kubernetes runs EMQX and the application chart. Run commands from the repository root in a local development context.
+
+## Start the dependencies and application
+
+Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, Python 3, and the project's [Go toolchain](../go.mod), Node.js 24 and pnpm 11.25.0. On non-ARM machines, set `GOARCH=amd64` for the image build. The Compose file expects an external `kind` Docker network and advertises Kafka at `192.168.65.254:29092` for Kubernetes and `localhost:9092` for host clients. If your cluster uses a different Docker gateway, update both the Kafka advertised listener and the deploy script's `DOCKER_GATEWAY_HOST`.
+
+1. Start the data services and build the application image.
+
+   ```sh
+   docker compose -f monitoring/docker-compose.yml up -d --wait postgres kafka tdengine
+   make build
+   docker build -t iot-app:3.23 .
+   ```
+
+   Use the same image tag for Compose demo traffic. To deploy a different application tag, set `APP_IMAGE` when running the Helm script.
+
+2. Install the pinned EMQX Operator using the [EMQX guide](../deploy/emqx/README.md). On a fresh cluster, seed the local auth callback Secret before creating EMQX. The application deploy script later reconciles that Secret with the same token.
+
+   ```sh
+   export IOT_CORE_MQTT_AUTH_TOKEN="${IOT_CORE_MQTT_AUTH_TOKEN:-local-mqtt-auth-token}"
+   kubectl create namespace emqx --dry-run=client -o yaml | kubectl apply -f -
+   kubectl -n emqx create secret generic iot-runtime-secrets \
+     --from-literal=IOT_CORE_MQTT_AUTH_TOKEN="$IOT_CORE_MQTT_AUTH_TOKEN" \
+     --from-literal=EMQX_AUTHN_HEADERS_JSON="$(IOT_AUTH_CALLBACK_TOKEN="$IOT_CORE_MQTT_AUTH_TOKEN" python3 scripts/emqx-auth-headers.py)" \
+     --dry-run=client -o yaml | kubectl apply -f -
+   kubectl apply -f deploy/emqx/cluster.local.yaml
+   kubectl wait --for=condition=Ready emqx/emqx -n emqx --timeout=10m
+   ```
+
+3. Run the deployment script and open the API and monitoring connections.
+
+   ```sh
+   scripts/helm-deploy-local.sh
+   scripts/port-forward-local-monitoring.sh
+   curl -fsS http://127.0.0.1:18080/readyz
+   ```
+
+   The deploy script checks connectivity from a Pod, prepares the image and credentials, and waits for rollout. It accepts an overlay through `IOT_VALUES_FILE`. Local defaults enable gRPC mTLS and PostgreSQL schema initialization. For a deployment with separate database roles, follow the [production database instructions](production-deployment.md#production-overlay-and-database-releases).
+
+## Console access
+
+Prepare a personnel account and session-signing configuration under [Initial accounts and service credentials](console.md#初始账号与服务凭据). Apply it as the `iot-console` Secret using the [console deployment steps](console.md#构建和部署). Set `console.existingSecret: iot-console` in the values overlay and rerun the deploy script with `IOT_VALUES_FILE` set to that file. After rollout, open `http://127.0.0.1:18080/console/` and sign in with the configured personnel account.
+
+For frontend work, use the Vite development server in `web/`. It proxies console API requests to the local gateway on port 18080. [Frontend build and development](console.md#构建和部署)
+
+## Monitoring and demo
+
+```sh
+docker compose -f monitoring/docker-compose.yml up -d grafana demo
+curl -fsS http://127.0.0.1:18084/healthz
+```
+
+The simulator creates tenants and devices, sends MQTT telemetry and acknowledges commands. Its defaults in [Compose](../monitoring/docker-compose.yml) create five tenants with ten devices each. Grant the console account access to a demo tenant to see the generated records. Use the same local API token and MQTT service password for the deployment script and Compose if you override their defaults.
+
+Prometheus at `http://127.0.0.1:9090` discovers and scrapes individual Pods through the Kubernetes API with a read-only ServiceAccount. Grafana at `http://127.0.0.1:3000` starts with local credentials `admin` / `admin` and includes the IoT overview, management API, data pipeline and core dashboards. To collect command traces in Tempo, start the Compose `tracing` profile and point `tracing.endpoint` at an OTLP receiver reachable from the Pods. [Tracing and Ops Agent setup](production-deployment.md#operations-agent-30)
+
+Grafana dashboard links to alert rules start working after you import the [rule templates](../monitoring/grafana/alerts/). Create the DingTalk contact point named `钉钉` first or set the receiver name in the rule. With `GRAFANA_ADMIN_PASSWORD` set in the shell, import the HTTP 5xx rule as follows. Reuse the request with the other files to import the health-check rate and dead-letter rules.
+
+```sh
+curl --fail-with-body -u "admin:${GRAFANA_ADMIN_PASSWORD}" \
+  -H 'Content-Type: application/json' -H 'X-Disable-Provenance: true' \
+  --data-binary @monitoring/grafana/alerts/management-api-http-5xx.json \
+  http://localhost:3000/api/v1/provisioning/alert-rules
+```
+
+Update an existing rule with `PUT /api/v1/provisioning/alert-rules/{uid}`. Apply the [DingTalk message template](../monitoring/grafana/notifications/dingtalk.tmpl) to the `iot.dingtalk` template group before referencing it in a contact point. Keep the robot URL in Grafana. Validate the payload with `python3 scripts/test-grafana-notification-template.py -v`, which uses the template preview API. [Automatic alert analysis](production-deployment.md#automatic-grafana-alert-analysis)
+
+## Dead-letter replay
+
+1. Identify the failing stage from the alert. Inspect records with `-dry-run`, which leaves the Kafka consumer offsets untouched.
+
+   ```sh
+   kubectl exec -n iot deploy/device-worker -- /usr/local/bin/dlq-replay \
+     -brokers '<bootstrap>:9092' -stage '<stage>' -dry-run
+   ```
+
+2. Fix the underlying failure. Review pending commands before replay because a replay can trigger device action. An ACK-only replay applies the persisted result without sending the command again.
+3. Run `dlq-replay` with the same stage and a bounded `-limit`. Inspect its summary and use another dry run to check the remaining records. Use the stage-specific replay group and complete recovery within the configured Kafka DLQ retention window. [Replay semantics](adr/0006-dead-letter-alerting-and-manual-replay.md)
+
+## Run individual services from source
+
+Start the same dependencies, then set connection URLs, credentials, and development settings using [`.env.example`](../.env.example). Run `make web-build` before starting the gateway if you need the console. In separate terminals, run `go run ./cmd/iot-core`, `go run ./cmd/management-api`, `go run ./cmd/telemetry-ingestor`, and `go run ./cmd/device-worker`.
+
+Run `make fmt-check` and `make test` for developer checks. Set `IOT_POSTGRES_TEST_DSN` to a dedicated PostgreSQL database to enable the integration tests. Test schemas are created and removed by the tests.

@@ -56,8 +56,8 @@ Set against that, the volume is low and a fix almost always needs a human anyway
   messages are inspectable but cannot be blindly replayed.
 - PostgreSQL-backed telemetry sink compensation is a separate bounded scan,
   described in ADR 0007. It never consumes the DLQ or resends commands.
-- The operator procedure is documented as the dead-letter replay runbook in the
-  README.
+- The [dead-letter replay guide](../local-development.md#dead-letter-replay)
+  documents the operator procedure.
 
 ## Consequences
 

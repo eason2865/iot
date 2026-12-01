@@ -1,0 +1,88 @@
+# 本地开发与部署
+
+[English](local-development.md) | 简体中文 · [项目首页](../README.zh-CN.md)
+
+以 Docker Desktop 的 kind Kubernetes 为例。Docker Compose 运行 PostgreSQL、Kafka、TDengine，也可启动监控和模拟器。Kubernetes 运行 EMQX 和平台服务。以下命令在仓库根目录执行，kubectl 指向本地开发集群。
+
+## 启动依赖与应用
+
+准备启用了 Kubernetes 的 Docker Desktop、Docker Compose、kubectl、Helm、Python 3、项目规定的 [Go 工具链](../go.mod)、Node.js 24 和 pnpm 11.25.0。在非 ARM 机器上以 `GOARCH=amd64` 构建镜像。Compose 使用外部 `kind` 网络。Kafka 向 Kubernetes 客户端公布 `192.168.65.254:29092`，向宿主机客户端公布 `localhost:9092`。实际网关地址不同时，同时调整 Kafka 公布地址和部署脚本的 `DOCKER_GATEWAY_HOST`。
+
+1. 启动数据依赖并构建应用镜像。
+
+   ```sh
+   docker compose -f monitoring/docker-compose.yml up -d --wait postgres kafka tdengine
+   make build
+   docker build -t iot-app:3.23 .
+   ```
+
+   Compose 的模拟器使用同一镜像标签。部署其他标签时，通过 `APP_IMAGE` 传给 Helm 脚本。
+
+2. 根据 [EMQX 部署说明](../deploy/emqx/README.zh-CN.md)安装固定版本的 Operator。空集群先准备本地认证回调 Secret，再创建 EMQX。应用部署脚本会用同一令牌更新这个 Secret。
+
+   ```sh
+   export IOT_CORE_MQTT_AUTH_TOKEN="${IOT_CORE_MQTT_AUTH_TOKEN:-local-mqtt-auth-token}"
+   kubectl create namespace emqx --dry-run=client -o yaml | kubectl apply -f -
+   kubectl -n emqx create secret generic iot-runtime-secrets \
+     --from-literal=IOT_CORE_MQTT_AUTH_TOKEN="$IOT_CORE_MQTT_AUTH_TOKEN" \
+     --from-literal=EMQX_AUTHN_HEADERS_JSON="$(IOT_AUTH_CALLBACK_TOKEN="$IOT_CORE_MQTT_AUTH_TOKEN" python3 scripts/emqx-auth-headers.py)" \
+     --dry-run=client -o yaml | kubectl apply -f -
+   kubectl apply -f deploy/emqx/cluster.local.yaml
+   kubectl wait --for=condition=Ready emqx/emqx -n emqx --timeout=10m
+   ```
+
+3. 执行部署脚本，打开 API 与监控连接。
+
+   ```sh
+   scripts/helm-deploy-local.sh
+   scripts/port-forward-local-monitoring.sh
+   curl -fsS http://127.0.0.1:18080/readyz
+   ```
+
+   部署脚本从 Pod 检查依赖网络，准备镜像与凭据并等待服务就绪。使用 `IOT_VALUES_FILE` 加载额外的 Helm values。本地默认启用 gRPC mTLS 和 PostgreSQL 结构初始化。使用独立数据库角色部署时，参照[生产数据库发布步骤](production-deployment.zh-CN.md#生产配置与数据库发布)。
+
+## 登录控制台
+
+按[初始账号与服务凭据](console.md#初始账号与服务凭据)创建人员账号和会话签名配置，再按[控制台部署步骤](console.md#构建和部署)创建 `iot-console` Secret。在 Helm values 中设置 `console.existingSecret: iot-console`，将该文件通过 `IOT_VALUES_FILE` 传给部署脚本。发布后打开 `http://127.0.0.1:18080/console/`，使用已配置的人员账号登录。
+
+开发前端时在 `web/` 启动 Vite。开发服务器将控制台 API 请求转发到本机 18080 端口。[构建及前端联调](console.md#构建和部署)
+
+## 监控与模拟器
+
+```sh
+docker compose -f monitoring/docker-compose.yml up -d grafana demo
+curl -fsS http://127.0.0.1:18084/healthz
+```
+
+模拟器会创建租户与设备、发布 MQTT 遥测、创建命令并回 ACK。[Compose](../monitoring/docker-compose.yml) 默认创建五个租户，每个十台设备。给控制台账号授予相应租户权限后即可查看记录。如果覆盖了本地 API 令牌和 MQTT 服务密码，部署脚本和 Compose 使用同一份凭据。
+
+Prometheus 通过只读 ServiceAccount 逐 Pod 抓取指标，访问地址为 `http://127.0.0.1:9090`。Grafana 地址为 `http://127.0.0.1:3000`，本地初始账号和密码均为 `admin`，预置了总览、管理 API、数据链路和 Core 看板。使用 Compose 的 `tracing` profile 启动 Tempo 后，将 `tracing.endpoint` 指向 Pod 可达的 OTLP 入口。[链路追踪与运维 Agent 配置](production-deployment.zh-CN.md#运维-agent-30)
+
+导入[告警规则模板](../monitoring/grafana/alerts/)后，看板中的规则链接才可打开。先创建名为「钉钉」的联系人，或在模板中指定实际联系人。在终端中设置 `GRAFANA_ADMIN_PASSWORD`，以下命令导入 HTTP 5xx 规则。替换文件名可继续导入健康检查请求速率和死信告警规则。
+
+```sh
+curl --fail-with-body -u "admin:${GRAFANA_ADMIN_PASSWORD}" \
+  -H 'Content-Type: application/json' -H 'X-Disable-Provenance: true' \
+  --data-binary @monitoring/grafana/alerts/management-api-http-5xx.json \
+  http://localhost:3000/api/v1/provisioning/alert-rules
+```
+
+更新已有规则时调用 `PUT /api/v1/provisioning/alert-rules/{uid}`。先将[钉钉消息模板](../monitoring/grafana/notifications/dingtalk.tmpl)保存到 `iot.dingtalk` 模板组，再由联系人引用。机器人地址保存在 Grafana 内。运行 `python3 scripts/test-grafana-notification-template.py -v` 调用模板预览 API 验证消息体。[Grafana 自动告警分析](production-deployment.zh-CN.md#grafana-自动告警分析)
+
+## 死信重放
+
+1. 根据告警确定失败阶段，用 `-dry-run` 检查记录。该操作保留 Kafka 消费位点。
+
+   ```sh
+   kubectl exec -n iot deploy/device-worker -- /usr/local/bin/dlq-replay \
+     -brokers '<bootstrap>:9092' -stage '<stage>' -dry-run
+   ```
+
+2. 先修复根因。重放可能触发仍在待发状态的命令，操作前核对设备。ACK 阶段的重放只补写回执。
+3. 使用相同的 `-stage`，指定 `-limit` 分批运行 `dlq-replay`，查看结果并再次用 dry run 核对是否仍有待处理消息。在 Kafka 死信保留期内完成恢复，沿用各阶段的重放消费组。[重放语义](adr/0006-dead-letter-alerting-and-manual-replay.md)
+
+## 从源码运行单个服务
+
+启动所需依赖后，参照 [`.env.example`](../.env.example) 设置连接地址、凭据与开发参数。需要控制台时先执行 `make web-build`。在不同终端执行 `go run ./cmd/iot-core`、`go run ./cmd/management-api`、`go run ./cmd/telemetry-ingestor` 和 `go run ./cmd/device-worker`。
+
+使用 `make fmt-check` 和 `make test` 运行开发检查。将 `IOT_POSTGRES_TEST_DSN` 指向独立测试数据库可启用 PostgreSQL 集成测试，测试自行创建和清理 schema。

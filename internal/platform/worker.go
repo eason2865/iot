@@ -19,6 +19,7 @@ import (
 )
 
 type WorkerConfig struct {
+	ShadowStore      MQTTShadowStore
 	KafkaBrokers     []string
 	KafkaGroupID     string
 	KafkaStartOffset int64
@@ -80,6 +81,8 @@ type WorkerStore interface {
 }
 
 type Worker struct {
+	shadow          MQTTShadowStore
+	shadowSlots     chan struct{}
 	startupErr      error
 	store           WorkerStore
 	tdengine        *TDengineWriter
@@ -101,6 +104,8 @@ func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine *TDengineWriter, me
 	}
 	w := &Worker{
 		store:           store,
+		shadow:          cfg.ShadowStore,
+		shadowSlots:     make(chan struct{}, 32),
 		tdengine:        tdengine,
 		metrics:         metrics,
 		tenantAllowlist: tenantAllowlist(cfg.TenantIDs),
@@ -195,7 +200,7 @@ func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine *TDengineWriter, me
 		opts.OnReconnecting = func(mqtt.Client, *mqtt.ClientOptions) { w.readiness.reset() }
 		ackTopics := normalizeAckTopicFilters(cfg)
 		opts.OnConnect = func(client mqtt.Client) {
-			w.subscribeAckTopics(client, ackTopics)
+			w.subscribeDeviceTopics(client, ackTopics)
 		}
 		w.mqtt = mqtt.NewClient(opts)
 	}
@@ -287,7 +292,7 @@ func (w *Worker) Run(ctx context.Context) error {
 
 func (w *Worker) CheckReady(context.Context) error {
 	if w == nil || w.mqtt == nil || !w.mqtt.IsConnectionOpen() || !w.readiness.ready() {
-		return errors.New("MQTT command ACK subscriptions are not ready")
+		return errors.New("MQTT device subscriptions are not ready")
 	}
 	return nil
 }

@@ -39,7 +39,7 @@ func (s *PostgresStore) CreateCommandWithKey(ctx context.Context, tenantID, devi
 		return Command{}, err
 	}
 	defer tx.Rollback()
-	if _, err := requireDevice(ctx, tx, tenantID, deviceID); err != nil {
+	if err := requireDownlink(ctx, tx, tenantID, deviceID); err != nil {
 		return Command{}, err
 	}
 	if len(payload) == 0 {

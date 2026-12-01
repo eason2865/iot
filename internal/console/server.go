@@ -22,7 +22,7 @@ import (
 
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"iot/internal/contracts"
-	"iot/internal/platform"
+	corev1 "iot/proto/core/v1"
 )
 
 //go:embed all:static
@@ -64,11 +64,11 @@ type gateway struct {
 	mux       *http.ServeMux
 	agent     string
 	client    *http.Client
-	energy    *platform.PostgresStore
+	energy    corev1.EnergyServiceClient
 	deviceMux *http.ServeMux
 }
 
-func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *sql.DB, energy ...*platform.PostgresStore) (httpx.Router, error) {
+func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *sql.DB, energy corev1.EnergyServiceClient) (httpx.Router, error) {
 	g := &gateway{Router: router, db: db, mux: http.NewServeMux(), agent: strings.TrimRight(agent, "/"), client: &http.Client{Timeout: 55 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if db != nil && raw == "" {
 		return nil, errors.New("managed access requires CONSOLE_CONFIG")
@@ -153,10 +153,13 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 		}
 		g.mux.HandleFunc(method+" /console/api/tenants/{tenant}"+suffix, handler)
 	}
-	if len(energy) > 0 && energy[0] != nil {
-		g.energy = energy[0]
+	if energy != nil {
+		g.energy = energy
 		g.deviceMux = http.NewServeMux()
-		g.registerEnergy()
+		g.deviceMux.HandleFunc("GET /device-api/v1/tenants/{tenant}/devices/{device}/access", g.readDeviceAccess)
+		if raw != "" {
+			g.registerEnergy()
+		}
 	}
 	return g, nil
 }

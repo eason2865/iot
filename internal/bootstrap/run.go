@@ -199,6 +199,7 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 			res.closers = append(res.closers, closer)
 		}
 		res.worker = platform.NewWorker(platform.WorkerConfig{
+			ShadowStore:  store,
 			KafkaBrokers: runtimeconfig.SplitCSV(runtimeconfig.EnvOrDefault("KAFKA_BROKERS", "localhost:9092")),
 			KafkaGroupID: "iot-device-worker",
 			// FirstOffset: on a fresh consumer group (first deploy, recreated

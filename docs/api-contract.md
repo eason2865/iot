@@ -108,6 +108,16 @@ REST acknowledgement body:
 - Execution remains at least once: devices must deduplicate command IDs. A
   device-reported `acked` result is not independent proof of physical success.
 
+## Device access profiles
+
+The console reads or replaces a profile at `/console/api/tenants/{tenant}/energy/devices/{device}/access` (GET or PUT). Updating it requires the tenant device registration grant. The product ID must match the registered device. A switch to Modbus requires all pending commands to finish. Modbus profiles allow telemetry collection only.
+
+```json
+{"productId":"energy-storage","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"soc","address":0,"table":"holding","encoding":"uint16","scale":0.1}]}
+```
+
+Use `{"productId":"energy-storage","protocol":"mqtt"}` for native MQTT. The site collector retrieves its own profile with GET on `/device-api/v1/tenants/{tenant}/devices/{device}/access`, using HTTPS Basic authentication (tenant ID and device secret). The profile contains model mappings. The edge installation supplies the fieldbus endpoint. Devices use MQTT for shadow synchronization. [Edge configuration](modbus-edge.md) · [Shadow topics](console.md#接入协议与设备影子)
+
 ## Deployment
 
 Initialize an empty PostgreSQL database with the migrate binary before starting

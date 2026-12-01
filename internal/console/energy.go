@@ -11,8 +11,14 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/emptypb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	"iot/internal/contracts"
 	"iot/internal/platform"
+	corev1 "iot/proto/core/v1"
 )
 
 const energyPrefix = "/console/api/tenants/{tenant}/energy"
@@ -23,10 +29,12 @@ func (g *gateway) registerEnergy() {
 	write := func(grant Grant) bool { return grant.Write }
 	diagnose := func(grant Grant) bool { return grant.Diagnose }
 
-	g.energyRoute("GET", "/models", "", read, func(w http.ResponseWriter, _ *http.Request) { reply(w, platform.EnergyModels()) })
+	g.energyRoute("GET", "/models", "", read, g.energyModels)
 	g.energyRoute("GET", "/devices", "", read, g.energyDevices)
 	g.energyRoute("POST", "/devices/import", "energy.import", manage, g.importEnergyDevices)
 	g.energyRoute("PATCH", "/devices/{device}", "energy.device.update", manage, g.updateEnergyDevice)
+	g.energyRoute("GET", "/devices/{device}/access", "", read, g.readEnergyAccess)
+	g.energyRoute("PUT", "/devices/{device}/access", "energy.access.update", manage, g.writeEnergyAccess)
 	g.energyRoute("GET", "/devices/{device}/shadow", "", read, g.readShadow)
 	g.energyRoute("PUT", "/devices/{device}/shadow", "energy.shadow.update", write, g.writeShadow)
 	g.energyRoute("GET", "/devices/{device}/history", "", read, g.energyHistory)
@@ -36,9 +44,6 @@ func (g *gateway) registerEnergy() {
 	g.energyRoute("GET", "/alarms", "", read, g.energyAlarms)
 	g.energyRoute("POST", "/alarms/{alarm}/confirmation", "energy.alarm.confirm", write, g.confirmEnergyAlarm)
 	g.energyRoute("POST", "/alarms/{alarm}/analysis", "energy.alarm.analysis", diagnose, g.analyzeEnergyAlarm)
-	base := "/device-api/v1/tenants/{tenant}/devices/{device}/shadow"
-	g.deviceMux.HandleFunc("GET "+base, g.deviceShadow(g.readShadow))
-	g.deviceMux.HandleFunc("PUT "+base, g.deviceShadow(func(w http.ResponseWriter, r *http.Request) { g.saveShadow(w, r, true) }))
 }
 
 func (g *gateway) energyRoute(method, path, action string, allowed func(Grant) bool, handle http.HandlerFunc) {
@@ -58,13 +63,20 @@ func (g *gateway) energyRoute(method, path, action string, allowed func(Grant) b
 	})
 }
 
+func energyInputError(w http.ResponseWriter) {
+	http.Error(w, "参数不符合能源模型或操作范围", http.StatusBadRequest)
+}
+
 func energyError(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, platform.ErrEnergyInput):
-		http.Error(w, "参数不符合能源模型或操作范围", http.StatusBadRequest)
-	case errors.Is(err, platform.ErrNotFound):
+	switch status.Code(err) {
+	case codes.InvalidArgument:
+		energyInputError(w)
+	case codes.Unauthenticated:
+		w.Header().Set("WWW-Authenticate", `Basic realm="iot-device"`)
+		http.Error(w, "设备凭据无效", http.StatusUnauthorized)
+	case codes.NotFound:
 		http.Error(w, "设备或告警不存在", http.StatusNotFound)
-	case errors.Is(err, platform.ErrAlreadyExists), errors.Is(err, platform.ErrEnergyVersion):
+	case codes.AlreadyExists, codes.Aborted:
 		http.Error(w, "记录已存在或已更新，请刷新后重试", http.StatusConflict)
 	default:
 		http.Error(w, "能源数据暂不可用", http.StatusServiceUnavailable)
@@ -85,28 +97,31 @@ func energyResult(w http.ResponseWriter, value any, err error) {
 
 func decodeEnergy(w http.ResponseWriter, r *http.Request, out any) bool {
 	if err := contracts.DecodeRequestJSON(http.MaxBytesReader(w, r.Body, 64<<10), out); err != nil {
-		energyError(w, platform.ErrEnergyInput)
+		energyInputError(w)
 		return false
 	}
 	return true
 }
 
+func energyTenant(r *http.Request) *corev1.EnergyTenantRequest {
+	return &corev1.EnergyTenantRequest{TenantId: r.PathValue("tenant")}
+}
+
+func energyDeviceRequest(r *http.Request) *corev1.EnergyDeviceRequest {
+	return &corev1.EnergyDeviceRequest{TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device")}
+}
+
+func (g *gateway) energyModels(w http.ResponseWriter, r *http.Request) {
+	response, err := g.energy.ListEnergyModels(r.Context(), &emptypb.Empty{})
+	energyResult(w, mapEnergy(response.GetModels(), energyModel), err)
+}
+
 func (g *gateway) energyDevices(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	site, product, after := query.Get("site"), query.Get("product"), query.Get("after")
-	for _, v := range []string{site, product, after} {
-		if !platform.ValidEnergyFilter(v) {
-			energyError(w, platform.ErrEnergyInput)
-			return
-		}
-	}
-	items, err := g.energy.EnergyDevices(r.Context(), r.PathValue("tenant"), site, product, after)
-	next := ""
-	if len(items) > 100 {
-		items = items[:100]
-		next = items[99].DeviceID
-	}
-	energyResult(w, map[string]any{"items": items, "next": next}, err)
+	response, err := g.energy.ListEnergyDevices(r.Context(), &corev1.ListEnergyDevicesRequest{
+		TenantId: r.PathValue("tenant"), SiteId: query.Get("site"), ProductId: query.Get("product"), AfterDeviceId: query.Get("after"),
+	})
+	energyResult(w, map[string]any{"items": mapEnergy(response.GetDevices(), energyDevice), "next": response.GetNextDeviceId()}, err)
 }
 
 func (g *gateway) importEnergyDevices(w http.ResponseWriter, r *http.Request) {
@@ -114,65 +129,88 @@ func (g *gateway) importEnergyDevices(w http.ResponseWriter, r *http.Request) {
 	reader.FieldsPerRecord = 4
 	columns, err := reader.Read()
 	if err != nil || strings.Join(columns, ",") != "deviceId,productId,siteId,secret" {
-		energyError(w, platform.ErrEnergyInput)
+		energyInputError(w)
 		return
 	}
-	items := []platform.EnergyRegistration{}
+	request := &corev1.ImportEnergyDevicesRequest{TenantId: r.PathValue("tenant")}
 	for {
 		row, err := reader.Read()
 		if errors.Is(err, io.EOF) {
 			break
 		}
-		if err != nil || len(items) == 20 {
-			energyError(w, platform.ErrEnergyInput)
+		if err != nil || len(request.Devices) == 20 {
+			energyInputError(w)
 			return
 		}
-		items = append(items, platform.EnergyRegistration{DeviceID: row[0], ProductID: row[1], SiteID: row[2], Secret: row[3]})
+		request.Devices = append(request.Devices, &corev1.EnergyRegistration{DeviceId: row[0], ProductId: row[1], SiteId: row[2], Secret: row[3]})
 	}
-	energyResult(w, nil, g.energy.ImportEnergyDevices(r.Context(), r.PathValue("tenant"), items))
+	_, err = g.energy.ImportEnergyDevices(r.Context(), request)
+	energyResult(w, nil, err)
 }
 
 func (g *gateway) updateEnergyDevice(w http.ResponseWriter, r *http.Request) {
 	var input platform.EnergyDeviceUpdate
 	if decodeEnergy(w, r, &input) {
-		energyResult(w, nil, g.energy.UpdateEnergyDevice(r.Context(), r.PathValue("tenant"), r.PathValue("device"), input))
+		_, err := g.energy.UpdateEnergyDevice(r.Context(), &corev1.UpdateEnergyDeviceRequest{
+			TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device"), SiteId: input.SiteID,
+			Lifecycle: input.Lifecycle, Secret: input.Secret, Revoke: input.Revoke,
+		})
+		energyResult(w, nil, err)
 	}
 }
 
-func (g *gateway) deviceShadow(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		tenant, device := r.PathValue("tenant"), r.PathValue("device")
-		user, password, ok := r.BasicAuth()
-		if !ok || user != tenant || !g.energy.AuthenticateDeviceContext(r.Context(), tenant, device, password) {
-			w.Header().Set("WWW-Authenticate", `Basic realm="iot-device"`)
-			http.Error(w, "设备凭据无效", http.StatusUnauthorized)
-			return
-		}
-		next(w, r)
+func (g *gateway) readEnergyAccess(w http.ResponseWriter, r *http.Request) {
+	profile, err := g.energy.GetDeviceAccess(r.Context(), energyDeviceRequest(r))
+	energyResult(w, accessProfile(profile), err)
+}
+
+func (g *gateway) writeEnergyAccess(w http.ResponseWriter, r *http.Request) {
+	var input contracts.AccessProfile
+	if !decodeEnergy(w, r, &input) {
+		return
 	}
+	_, err := g.energy.SetDeviceAccess(r.Context(), &corev1.SetDeviceAccessRequest{
+		TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device"), Access: accessProfileToPB(input),
+	})
+	energyResult(w, nil, err)
+}
+
+func (g *gateway) readDeviceAccess(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	tenant := r.PathValue("tenant")
+	user, secret, ok := r.BasicAuth()
+	if !ok || user != tenant {
+		energyError(w, status.Error(codes.Unauthenticated, "invalid device credential"))
+		return
+	}
+	profile, err := g.energy.ReadDeviceAccess(r.Context(), &corev1.DeviceEnergyCredentials{
+		TenantId: tenant, DeviceId: r.PathValue("device"), Secret: secret,
+	})
+	energyResult(w, accessProfile(profile), err)
 }
 
 func (g *gateway) readShadow(w http.ResponseWriter, r *http.Request) {
-	item, err := g.energy.EnergyShadow(r.Context(), r.PathValue("tenant"), r.PathValue("device"))
-	energyResult(w, item, err)
+	item, err := g.energy.GetEnergyShadow(r.Context(), energyDeviceRequest(r))
+	if err != nil {
+		energyError(w, err)
+		return
+	}
+	reply(w, shadowView(item))
 }
 
-func (g *gateway) writeShadow(w http.ResponseWriter, r *http.Request) { g.saveShadow(w, r, false) }
-
-func (g *gateway) saveShadow(w http.ResponseWriter, r *http.Request, reported bool) {
+func (g *gateway) writeShadow(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Version  *int64                  `json:"version"`
-		Settings platform.ShadowSettings `json:"settings"`
+		Version  *int64               `json:"version"`
+		Settings energyShadowSettings `json:"settings"`
 	}
 	if !decodeEnergy(w, r, &input) {
 		return
 	}
-	if input.Version == nil {
-		energyError(w, platform.ErrEnergyInput)
-		return
-	}
-	energyResult(w, nil, g.energy.SaveEnergyShadow(r.Context(), r.PathValue("tenant"), r.PathValue("device"), *input.Version, input.Settings, reported))
+	_, err := g.energy.SetDesiredEnergyShadow(r.Context(), &corev1.SetDesiredEnergyShadowRequest{
+		TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device"), Version: input.Version,
+		Settings: &corev1.EnergyShadowSettings{ReportIntervalSeconds: input.Settings.ReportIntervalSeconds},
+	})
+	energyResult(w, nil, err)
 }
 
 func (g *gateway) energyHistory(w http.ResponseWriter, r *http.Request) {
@@ -182,14 +220,19 @@ func (g *gateway) energyHistory(w http.ResponseWriter, r *http.Request) {
 	format := q.Get("format")
 	clock := q.Get("clock")
 	if err != nil || endErr != nil || (format != "" && format != "csv") || (clock != "" && clock != "received") {
-		energyError(w, platform.ErrEnergyInput)
+		energyInputError(w)
 		return
 	}
-	points, metric, err := g.energy.EnergyHistory(r.Context(), r.PathValue("tenant"), r.PathValue("device"), q.Get("metric"), from, to, clock == "received")
+	response, err := g.energy.GetEnergyHistory(r.Context(), &corev1.GetEnergyHistoryRequest{
+		TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device"), Metric: q.Get("metric"),
+		From: timestamppb.New(from), To: timestamppb.New(to), Received: clock == "received",
+	})
 	if err != nil {
 		energyError(w, err)
 		return
 	}
+	metric := energyMetric(response.GetMetric())
+	points := mapEnergy(response.GetPoints(), energyPoint)
 	if format == "csv" {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="energy-history.csv"`)
@@ -205,56 +248,64 @@ func (g *gateway) energyHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *gateway) energySites(w http.ResponseWriter, r *http.Request) {
-	items, err := g.energy.EnergySites(r.Context(), r.PathValue("tenant"))
-	energyResult(w, items, err)
+	response, err := g.energy.ListEnergySites(r.Context(), energyTenant(r))
+	energyResult(w, mapEnergy(response.GetSites(), energySite), err)
 }
+
 func (g *gateway) energyRules(w http.ResponseWriter, r *http.Request) {
-	items, err := g.energy.EnergyRules(r.Context(), r.PathValue("tenant"))
-	energyResult(w, items, err)
+	response, err := g.energy.ListEnergyRules(r.Context(), energyTenant(r))
+	energyResult(w, mapEnergy(response.GetRules(), energyRule), err)
 }
+
 func (g *gateway) addEnergyRule(w http.ResponseWriter, r *http.Request) {
-	var item platform.EnergyRule
-	if decodeEnergy(w, r, &item) {
-		energyResult(w, nil, g.energy.SaveEnergyRule(r.Context(), r.PathValue("tenant"), item))
+	var rule platform.EnergyRule
+	if decodeEnergy(w, r, &rule) {
+		_, err := g.energy.CreateEnergyRule(r.Context(), &corev1.CreateEnergyRuleRequest{
+			TenantId: r.PathValue("tenant"),
+			Rule: &corev1.EnergyRule{
+				ProductId: rule.ProductID, Metric: rule.Metric, Threshold: rule.Threshold,
+				Direction: rule.Direction, DurationSeconds: int64(rule.DurationSec),
+			},
+		})
+		energyResult(w, nil, err)
 	}
 }
+
 func (g *gateway) energyAlarms(w http.ResponseWriter, r *http.Request) {
 	before := int64(0)
 	if raw := r.URL.Query().Get("before"); raw != "" {
 		value, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || value < 1 {
-			energyError(w, platform.ErrEnergyInput)
+			energyInputError(w)
 			return
 		}
 		before = value
 	}
-	items, err := g.energy.EnergyAlarms(r.Context(), r.PathValue("tenant"), 0, before)
-	next := int64(0)
-	if len(items) > 50 {
-		items = items[:50]
-		next = items[49].ID
-	}
-	energyResult(w, map[string]any{"items": items, "next": next}, err)
+	response, err := g.energy.ListEnergyAlarms(r.Context(), &corev1.ListEnergyAlarmsRequest{TenantId: r.PathValue("tenant"), BeforeId: before})
+	energyResult(w, map[string]any{"items": mapEnergy(response.GetAlarms(), energyAlarm), "next": response.GetNextId()}, err)
 }
 
 func (g *gateway) confirmEnergyAlarm(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("alarm"), 10, 64)
 	if err != nil || id <= 0 {
-		energyError(w, platform.ErrEnergyInput)
+		energyInputError(w)
 		return
 	}
 	var input struct {
 		Note string `json:"note"`
 	}
 	if decodeEnergy(w, r, &input) {
-		energyResult(w, nil, g.energy.ConfirmEnergyAlarm(r.Context(), r.PathValue("tenant"), id, current(r).name, strings.TrimSpace(input.Note)))
+		_, err := g.energy.ConfirmEnergyAlarm(r.Context(), &corev1.ConfirmEnergyAlarmRequest{
+			TenantId: r.PathValue("tenant"), Id: id, Actor: current(r).name, Note: input.Note,
+		})
+		energyResult(w, nil, err)
 	}
 }
 
 func (g *gateway) analyzeEnergyAlarm(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("alarm"), 10, 64)
 	if err != nil || id <= 0 {
-		energyError(w, platform.ErrEnergyInput)
+		energyInputError(w)
 		return
 	}
 	if len(g.AlertToken) < 32 || g.agent == "" {
@@ -268,29 +319,29 @@ func (g *gateway) analyzeEnergyAlarm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(input.Question) > 1200 {
-		energyError(w, platform.ErrEnergyInput)
+		energyInputError(w)
 		return
 	}
 	tenant := r.PathValue("tenant")
-	items, err := g.energy.EnergyAlarms(r.Context(), tenant, id, 0)
+	record, err := g.energy.GetEnergyAlarm(r.Context(), &corev1.EnergyAlarmRequest{TenantId: tenant, Id: id})
 	if err != nil {
 		energyError(w, err)
 		return
 	}
-	if len(items) == 0 {
-		energyError(w, platform.ErrNotFound)
-		return
-	}
-	alarm := items[0]
+	alarm := energyAlarm(record)
 	// Send numeric evidence for this alarm, never full device payloads or operator notes.
 	alarm.Note, alarm.ConfirmedBy = "", ""
 	var points []platform.EnergyPoint
 	if alarm.Rule.Metric != "offline" {
-		points, _, err = g.energy.EnergyHistory(r.Context(), tenant, alarm.DeviceID, alarm.Rule.Metric, alarm.Opened.Add(-15*time.Minute), alarm.Opened.Add(15*time.Minute), true)
+		response, err := g.energy.GetEnergyHistory(r.Context(), &corev1.GetEnergyHistoryRequest{
+			TenantId: tenant, DeviceId: alarm.DeviceID, Metric: alarm.Rule.Metric, Received: true,
+			From: timestamppb.New(alarm.Opened.Add(-15 * time.Minute)), To: timestamppb.New(alarm.Opened.Add(15 * time.Minute)),
+		})
 		if err != nil {
 			energyError(w, err)
 			return
 		}
+		points = mapEnergy(response.GetPoints(), energyPoint)
 	}
 	body, _ := json.Marshal(map[string]any{"question": strings.TrimSpace(input.Question), "alarm": alarm, "measurements": points})
 	request, err := http.NewRequestWithContext(r.Context(), http.MethodPost, g.agent+"/api/v1/energy/analyses", bytes.NewReader(body))

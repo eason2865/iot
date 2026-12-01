@@ -28,6 +28,9 @@ func TestRPCClientConfUsesDirectEndpoints(t *testing.T) {
 	if len(conf.Endpoints) != 2 || conf.Endpoints[0] != "iot-core:9001" || conf.Endpoints[1] != "iot-core-2:9001" {
 		t.Fatalf("direct endpoints = %v", conf.Endpoints)
 	}
+	if conf.Middlewares.Duration {
+		t.Fatal("duration logging can expose device credentials")
+	}
 }
 
 // TestHTTPStatusFromGRPC pins the code-to-status mapping that replaced message

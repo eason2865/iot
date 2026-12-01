@@ -1,0 +1,96 @@
+package platform
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"iot/internal/contracts"
+)
+
+var ErrReadOnlyProtocol = errors.New("device protocol supports telemetry only")
+
+func (s *PostgresStore) DeviceAccess(ctx context.Context, tenant, device string) (contracts.AccessProfile, error) {
+	var p contracts.AccessProfile
+	var registers []byte
+	err := s.db.QueryRowContext(ctx, `SELECT d.product_id,COALESCE(a.unit_id,0),a.registers
+		FROM devices d LEFT JOIN device_modbus_access a USING (tenant_id,device_id)
+		WHERE d.tenant_id=$1 AND d.device_id=$2`, tenant, device).Scan(&p.ProductID, &p.UnitID, &registers)
+	if errors.Is(err, sql.ErrNoRows) {
+		return p, ErrNotFound
+	}
+	if err != nil {
+		return p, err
+	}
+	p.Protocol = contracts.ProtocolMQTT
+	if p.UnitID != 0 {
+		p.Protocol = contracts.ProtocolModbusTCP
+		err = json.Unmarshal(registers, &p.Registers)
+	}
+	return p, err
+}
+
+func (s *PostgresStore) SetDeviceAccess(ctx context.Context, tenant, device string, p contracts.AccessProfile) error {
+	if err := p.Validate(); err != nil {
+		return ErrEnergyInput
+	}
+	for _, reg := range p.Registers {
+		if _, ok := energyMetric(p.ProductID, reg.Metric); !ok {
+			return ErrEnergyInput
+		}
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var product string
+	err = tx.QueryRowContext(ctx, `SELECT product_id FROM devices WHERE tenant_id=$1 AND device_id=$2 AND lifecycle <> 'retired' FOR UPDATE`, tenant, device).Scan(&product)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if p.ProductID != product {
+		return ErrEnergyInput
+	}
+	if p.Protocol == contracts.ProtocolMQTT {
+		_, err = tx.ExecContext(ctx, `DELETE FROM device_modbus_access WHERE tenant_id=$1 AND device_id=$2`, tenant, device)
+	} else {
+		var pending bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM commands WHERE tenant_id=$1 AND device_id=$2 AND status IN ('created','published','sent'))`, tenant, device).Scan(&pending)
+		if err != nil {
+			return err
+		}
+		if pending {
+			return ErrEnergyVersion
+		}
+		var registers []byte
+		registers, err = json.Marshal(p.Registers)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO device_modbus_access(tenant_id,device_id,unit_id,registers)
+			VALUES($1,$2,$3,$4) ON CONFLICT (tenant_id,device_id)
+			DO UPDATE SET unit_id=EXCLUDED.unit_id,registers=EXCLUDED.registers`, tenant, device, p.UnitID, registers)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Serialize capability checks with SetDeviceAccess before creating downlink work.
+func requireDownlink(ctx context.Context, tx *sql.Tx, tenant, device string) error {
+	if _, err := requireDevice(ctx, tx, tenant, device); err != nil {
+		return err
+	}
+	var readOnly bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM device_modbus_access WHERE tenant_id=$1 AND device_id=$2)`, tenant, device).Scan(&readOnly)
+	if err == nil && readOnly {
+		return ErrReadOnlyProtocol
+	}
+	return err
+}

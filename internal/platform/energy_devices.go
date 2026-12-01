@@ -5,94 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"math"
 	"strings"
 	"time"
 
 	"iot/internal/contracts"
 )
-
-const StorageProduct = "energy-storage"
-const VPPProduct = "virtual-power-plant"
-
-type EnergyMetric struct {
-	Key   string  `json:"key"`
-	Label string  `json:"label"`
-	Unit  string  `json:"unit"`
-	Min   float64 `json:"min"`
-	Max   float64 `json:"max"`
-}
-
-type EnergyModel struct {
-	ID      string         `json:"id"`
-	Label   string         `json:"label"`
-	Version int            `json:"version"`
-	Metrics []EnergyMetric `json:"metrics"`
-}
-
-func EnergyModels() []EnergyModel {
-	return []EnergyModel{
-		{StorageProduct, "储能系统", 1, []EnergyMetric{
-			{"soc", "荷电状态", "%", 0, 100}, {"soh", "健康状态", "%", 0, 100},
-			{"activePowerKw", "有功功率", "kW", -1e7, 1e7},
-			{"batteryTemperatureC", "电池温度", "°C", -60, 180},
-			{"availableEnergyKwh", "可用能量", "kWh", 0, 1e8},
-		}},
-		{VPPProduct, "虚拟电厂聚合资源", 1, []EnergyMetric{
-			{"activePowerKw", "有功功率", "kW", -1e7, 1e7},
-			{"availableUpKw", "可上调容量", "kW", 0, 1e7},
-			{"availableDownKw", "可下调容量", "kW", 0, 1e7},
-			{"baselinePowerKw", "基线功率", "kW", -1e7, 1e7},
-		}},
-	}
-}
-
-func energyModel(id string) (EnergyModel, bool) {
-	for _, model := range EnergyModels() {
-		if model.ID == id {
-			return model, true
-		}
-	}
-	return EnergyModel{}, false
-}
-
-func energyMetric(product, key string) (EnergyMetric, bool) {
-	model, _ := energyModel(product)
-	for _, metric := range model.Metrics {
-		if metric.Key == key {
-			return metric, true
-		}
-	}
-	return EnergyMetric{}, false
-}
-
-var ErrEnergyInput = errors.New("invalid energy input")
-var ErrEnergyVersion = errors.New("configuration version conflict")
-
-func energyMeasurements(product string, payload json.RawMessage) (map[string]float64, error) {
-	model, ok := energyModel(product)
-	if !ok {
-		return nil, nil
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(payload, &fields); err != nil {
-		return nil, ErrEnergyInput
-	}
-	values := make(map[string]float64, len(model.Metrics))
-	for _, metric := range model.Metrics {
-		raw, exists := fields[metric.Key]
-		if !exists {
-			continue
-		}
-		var value *float64
-		if err := json.Unmarshal(raw, &value); err != nil || value == nil || *value < metric.Min || *value > metric.Max {
-			return nil, fmt.Errorf("%w: %s", ErrEnergyInput, metric.Key)
-		}
-		values[metric.Key] = *value
-	}
-	return values, nil
-}
 
 type EnergyDevice struct {
 	DeviceID  string     `json:"deviceId"`
@@ -248,10 +165,20 @@ type EnergyShadow struct {
 }
 
 func (s *PostgresStore) EnergyShadow(ctx context.Context, tenant, device string) (EnergyShadow, error) {
+	return s.readShadow(ctx, tenant, device, false)
+}
+
+func (s *PostgresStore) DeviceShadow(ctx context.Context, tenant, device string) (EnergyShadow, error) {
+	return s.readShadow(ctx, tenant, device, true)
+}
+
+func (s *PostgresStore) readShadow(ctx context.Context, tenant, device string, deviceAccess bool) (EnergyShadow, error) {
 	var value EnergyShadow
 	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(sh.version,0),COALESCE(sh.desired,'{}'),COALESCE(sh.reported_version,0),
 		COALESCE(sh.reported,'{}'),COALESCE(sh.version>0 AND sh.version=sh.reported_version AND sh.desired=sh.reported,false)
-		FROM devices d LEFT JOIN device_shadows sh USING (tenant_id,device_id) WHERE d.tenant_id=$1 AND d.device_id=$2`, tenant, device).
+		FROM devices d LEFT JOIN device_shadows sh USING (tenant_id,device_id) WHERE d.tenant_id=$1 AND d.device_id=$2
+		AND (NOT $3 OR (d.lifecycle='active' AND d.secret_hash<>'' AND NOT EXISTS (
+			SELECT 1 FROM device_modbus_access a WHERE a.tenant_id=d.tenant_id AND a.device_id=d.device_id)))`, tenant, device, deviceAccess).
 		Scan(&value.Version, &value.Desired, &value.ReportedVersion, &value.Reported, &value.InSync)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrNotFound
@@ -269,7 +196,7 @@ func (s *PostgresStore) SaveEnergyShadow(ctx context.Context, tenant, device str
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := requireDevice(ctx, tx, tenant, device); err != nil {
+	if err := requireDownlink(ctx, tx, tenant, device); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO device_shadows(tenant_id,device_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, tenant, device); err != nil {
@@ -292,10 +219,6 @@ func (s *PostgresStore) SaveEnergyShadow(ctx context.Context, tenant, device str
 		return ErrEnergyVersion
 	}
 	return tx.Commit()
-}
-
-func validEnergyThreshold(value float64, metric EnergyMetric) bool {
-	return !math.IsNaN(value) && value >= metric.Min && value <= metric.Max
 }
 
 func ValidEnergyFilter(filter string) bool {

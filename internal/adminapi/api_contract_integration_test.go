@@ -28,6 +28,11 @@ func contractIntegrationServer(t *testing.T) (http.Handler, *sql.DB, string) {
 
 func contractServerWithGateway(t *testing.T, server *rest.Server) (http.Handler, *sql.DB, string) {
 	t.Helper()
+	return contractServerWithEnergyGateway(t, func(corev1.EnergyServiceClient) *rest.Server { return server })
+}
+
+func contractServerWithEnergyGateway(t *testing.T, newGateway func(corev1.EnergyServiceClient) *rest.Server) (http.Handler, *sql.DB, string) {
+	t.Helper()
 	dsn := os.Getenv("IOT_POSTGRES_TEST_DSN")
 	if dsn == "" {
 		t.Skip("set IOT_POSTGRES_TEST_DSN")
@@ -59,6 +64,7 @@ func contractServerWithGateway(t *testing.T, server *rest.Server) (http.Handler,
 	}
 	rpc := grpc.NewServer()
 	corev1.RegisterCoreServiceServer(rpc, core.NewService(store, nil))
+	corev1.RegisterEnergyServiceServer(rpc, core.NewEnergyService(store))
 	go func() { _ = rpc.Serve(listener) }()
 	t.Cleanup(rpc.Stop)
 	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -66,6 +72,7 @@ func contractServerWithGateway(t *testing.T, server *rest.Server) (http.Handler,
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+	server := newGateway(corev1.NewEnergyServiceClient(conn))
 	api := &Server{rpc: corev1.NewCoreServiceClient(conn)}
 	server.Use(rest.ToMiddleware(limitRequestBodyMiddleware))
 	server.Use(rest.ToMiddleware(platform.BearerTokenMiddlewareWithTenants("admin", map[string]string{"tenant-t": "t"}, nil)))

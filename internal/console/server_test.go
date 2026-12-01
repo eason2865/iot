@@ -38,7 +38,7 @@ func TestConsoleTenantSession(t *testing.T) {
 		}
 		w.WriteHeader(200)
 	}))
-	gateway, err := Wrap(upstream, string(raw), "", map[string]string{"api-only": "factory"}, nil)
+	gateway, err := Wrap(upstream, string(raw), "", map[string]string{"api-only": "factory"}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestAlertReplyOutlivesDefaultWriteDeadline(t *testing.T) {
 		io.WriteString(w, response)
 	}))
 	defer agent.Close()
-	h, err := Wrap(router.NewRouter(), "", agent.URL, nil, nil)
+	h, err := Wrap(router.NewRouter(), "", agent.URL, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,6 +17,7 @@ export const actions: Record<string, string> = {
   "alert.question": "告警追问",
   "device.register": "注册设备",
   "energy.import": "批量导入能源设备",
+  "energy.access.update": "更新设备接入配置",
   "energy.device.update": "更新设备台账",
   "energy.shadow.update": "更新期望配置",
   "energy.rule.create": "创建业务告警规则",

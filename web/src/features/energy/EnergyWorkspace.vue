@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { Activity, BellRing, Cpu, Download, Layers3 } from "@lucide/vue";
+import DeviceAccess from "./DeviceAccess.vue";
 import EnergyHistory from "./EnergyHistory.vue";
-import type { Alarm, Device, EnergyPoint, Metric, Model, Rule, Shadow, Site } from "./types";
+import type { AccessProfile, Alarm, Device, EnergyPoint, Metric, Model, Rule, Shadow, Site } from "./types";
 import EnergySites from "./EnergySites.vue";
 import type { Grant } from "../../workspace";
 import type { Request } from "../../access";
@@ -13,6 +14,7 @@ const tab = ref<"sites"|"devices"|"alarms">("sites");
 const models = ref<Model[]>([]), sites = ref<Site[]>([]), devices = ref<Device[]>([]), alarms = ref<Alarm[]>([]), rules = ref<Rule[]>([]);
 const message = ref(""), failure = ref(""), busy = ref(false), analyzing = ref(false);
 const site = ref(""), product = ref(""), nextDevice = ref(""), nextAlarm = ref(0);
+const access = ref<AccessProfile>();
 const selected = ref<Device>(), shadow = ref<Shadow>(), desiredSeconds = ref(60), siteEdit = ref(""), nextSecret = ref("");
 const csv = ref<File>(), csvInput = ref<HTMLInputElement>();
 const metric = ref(""), interval = ref(24), window = ref({ from: "", to: "" });
@@ -67,7 +69,7 @@ onMounted(() => run(async () => {
 watch(()=>props.refreshKey,()=>run(async()=>{
   await openTab(tab.value);
   if(tab.value==="devices" && selected.value){
-    shadow.value=await request<Shadow>(devicePath(selected.value.deviceId,"/shadow"));
+    await loadDeviceConfig(selected.value.deviceId);
     await readHistory();
   }
   if(tab.value==="alarms" && openedAlarm.value) {
@@ -90,15 +92,27 @@ async function selectDevice(device: Device, alarm?: Alarm) {
   selected.value=device;
   siteEdit.value=device.siteId;
   nextSecret.value="";
+  access.value=undefined;
   shadow.value=undefined;
   history.value=undefined;
   metric.value = alarm && alarm.rule.metric !== "offline"
     ? alarm.rule.metric
     : deviceModel.value?.metrics[0]?.key ?? "";
   alarmFocus.value = alarm ? Date.parse(alarm.openedAt) : undefined;
-  shadow.value=await request<Shadow>(devicePath(device.deviceId,"/shadow"));
-  desiredSeconds.value=shadow.value.desired.reportIntervalSeconds ?? 60;
+  await loadDeviceConfig(device.deviceId);
   await readHistory();
+}
+async function loadDeviceConfig(id: string) {
+  access.value = await request<AccessProfile>(devicePath(id, "/access"));
+  shadow.value = access.value.protocol === "mqtt" ? await request<Shadow>(devicePath(id, "/shadow")) : undefined;
+  desiredSeconds.value = shadow.value?.desired.reportIntervalSeconds ?? 60;
+}
+async function saveAccess(profile: AccessProfile) {
+  if (!selected.value) return;
+  const id = selected.value.deviceId;
+  await request(devicePath(id, "/access"), "PUT", profile);
+  await loadDeviceConfig(id);
+  message.value = "接入配置已保存";
 }
 async function updateDevice(change: Record<string,unknown>) {
   if(!selected.value)return;
@@ -227,7 +241,10 @@ async function analyze() {
           <button type="button" :disabled="busy || selected.revoked" @click="confirm('确认吊销此设备的凭据？') && run(()=>updateDevice({revoke:true}))">吊销凭据</button>
         </form>
       </template>
-      <h3>设备影子</h3>
+      <DeviceAccess v-if="access" :profile="access" :metrics="deviceModel?.metrics ?? []"
+        :editable="!!(grant.registerDevices && selected.lifecycle && selected.lifecycle !== 'retired')" :busy="busy"
+        @save="profile => run(() => saveAccess(profile))" />
+      <h3 v-if="shadow">设备影子</h3>
       <dl v-if="shadow">
         <dt>期望配置</dt><dd>v{{ shadow.version }} · {{ shadow.desired.reportIntervalSeconds ?? '未配置' }}{{ shadow.desired.reportIntervalSeconds ? ' 秒' : '' }}</dd>
         <dt>设备回报</dt><dd>v{{ shadow.reportedVersion }} · {{ shadow.reported.reportIntervalSeconds ?? '暂无' }}{{ shadow.reported.reportIntervalSeconds ? ' 秒' : '' }}</dd>

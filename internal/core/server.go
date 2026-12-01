@@ -62,6 +62,7 @@ func Run() error {
 
 	server := zrpc.MustNewServer(rpcServerConf(), func(grpcServer *grpc.Server) {
 		corev1.RegisterCoreServiceServer(grpcServer, NewService(store, publisher))
+		corev1.RegisterEnergyServiceServer(grpcServer, NewEnergyService(store))
 	})
 	server.AddUnaryInterceptors(platform.UnaryServerRequestIDInterceptor(), metrics.UnaryServerInterceptor())
 	tlsCreds, err := platform.GRPCServerTLSCredentials()
@@ -199,9 +200,11 @@ func mqttAuthMux(authenticator platform.DeviceAuthenticator, internalPassword, c
 }
 
 func rpcServerConf() zrpc.RpcServerConf {
-	ignored := make([]string, 0, len(corev1.CoreService_ServiceDesc.Methods))
-	for _, method := range corev1.CoreService_ServiceDesc.Methods {
-		ignored = append(ignored, "/"+corev1.CoreService_ServiceDesc.ServiceName+"/"+method.MethodName)
+	var ignored []string
+	for _, desc := range []*grpc.ServiceDesc{&corev1.CoreService_ServiceDesc, &corev1.EnergyService_ServiceDesc} {
+		for _, method := range desc.Methods {
+			ignored = append(ignored, "/"+desc.ServiceName+"/"+method.MethodName)
+		}
 	}
 	return zrpc.RpcServerConf{
 		ServiceConf: service.ServiceConf{

@@ -39,35 +39,40 @@ func (w *Worker) failAck(err error) {
 	}
 }
 
-func (w *Worker) subscribeAckTopics(client mqtt.Client, topics []string) {
+func (w *Worker) subscribeDeviceTopics(client mqtt.Client, topics []string) {
 	generation := w.readiness.reset()
 	ctx, cancel := context.WithTimeout(w.acks.ctx, 5*time.Second)
 	defer cancel()
-	for _, topic := range topics {
+	shadowTopics := w.shadowSubscriptions()
+	for i, topic := range append(topics, shadowTopics...) {
+		handler := w.handleAckMessage
+		if i >= len(topics) {
+			handler = w.handleShadowMessage
+		}
 		// SubscribeMultiple keeps the wire filter as the SUBACK result key;
 		// Paho Subscribe strips $share/<group>/ from that key.
-		token := client.SubscribeMultiple(map[string]byte{topic: 1}, w.handleAckMessage)
+		token := client.SubscribeMultiple(map[string]byte{topic: 1}, handler)
 		select {
 		case <-ctx.Done():
 			if w.acks.ctx.Err() != nil {
 				return
 			} // Normal worker shutdown.
-			w.failAck(fmt.Errorf("command ACK subscription incomplete: topic=%s: %w", topic, ctx.Err()))
+			w.failAck(fmt.Errorf("MQTT subscription incomplete: topic=%s: %w", topic, ctx.Err()))
 			return
 		case <-token.Done():
 		}
 		if err := token.Error(); err != nil {
-			w.failAck(fmt.Errorf("command ACK subscribe: topic=%s: %w", topic, err))
+			w.failAck(fmt.Errorf("MQTT subscribe: topic=%s: %w", topic, err))
 			return
 		}
 		sub, ok := token.(*mqtt.SubscribeToken)
 		if !ok {
-			w.failAck(fmt.Errorf("command ACK subscribe: topic=%s: missing SUBACK result", topic))
+			w.failAck(fmt.Errorf("MQTT subscribe: topic=%s: missing SUBACK result", topic))
 			return
 		}
 		granted, ok := sub.Result()[topic]
 		if !ok || granted != 1 {
-			w.failAck(fmt.Errorf("command ACK subscribe: topic=%s: expected QoS 1, SUBACK=%#x present=%t", topic, granted, ok))
+			w.failAck(fmt.Errorf("MQTT subscribe: topic=%s: expected QoS 1, SUBACK=%#x present=%t", topic, granted, ok))
 			return
 		}
 	}
@@ -76,14 +81,21 @@ func (w *Worker) subscribeAckTopics(client mqtt.Client, topics []string) {
 	}
 }
 
-func (w *Worker) handleAckMessage(_ mqtt.Client, msg mqtt.Message) {
+func (w *Worker) admitMQTTMessage() bool {
 	w.acks.mu.Lock()
 	if w.acks.stopping {
 		w.acks.mu.Unlock()
-		return
+		return false
 	}
 	w.acks.pending.Add(1)
 	w.acks.mu.Unlock()
+	return true
+}
+
+func (w *Worker) handleAckMessage(_ mqtt.Client, msg mqtt.Message) {
+	if !w.admitMQTTMessage() {
+		return
+	}
 	defer w.acks.pending.Done()
 	var ack CommandAckMessage
 	if err := contracts.DecodeRequestJSON(bytes.NewReader(msg.Payload()), &ack); err != nil {

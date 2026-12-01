@@ -1,6 +1,6 @@
 .PHONY: web-build all test fmt fmt-check build clean helm-local proto
 
-BINS := ops-agent management-api iot-core demo telemetry-ingestor device-worker dlq-replay migrate
+BINS := ops-agent management-api iot-core demo telemetry-ingestor device-worker dlq-replay migrate modbus-edge
 GOOS ?= linux
 GOARCH ?= arm64
 CGO_ENABLED ?= 0
@@ -38,7 +38,7 @@ helm-local:
 	scripts/helm-deploy-local.sh
 
 proto:
-	protoc --go_out=. --go_opt=module=iot --go-grpc_out=. --go-grpc_opt=module=iot proto/core/v1/core.proto
+	protoc --go_out=. --go_opt=module=iot --go-grpc_out=. --go-grpc_opt=module=iot proto/core/v1/*.proto
 
 proto-tools:
 	go install google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO_VERSION)

@@ -99,22 +99,15 @@ aggregate-01,virtual-power-plant,north-station,<独立设备密钥>
 
 设备详情按测点查询历史，曲线和 CSV 展示同一时间桶内的平均值与样本数。常规查询使用设备事件时间，告警详情跳转的前后 15 分钟使用服务端接收时间。
 
-### 设备影子
+### 接入协议与设备影子
 
-管理员保存期望采样周期（1～3600 秒）。设备在启动和每次 MQTT 重连后，通过 HTTPS 调用下列路径读取期望配置，应用后以相同版本回报实际配置。在线期间也可周期查询。
+在「设备与影子」中选择设备即可查看接入配置。具备设备注册权限的人员可以为储能或虚拟电厂设备选择 Modbus TCP，设置单元 ID，并将寄存器映射到产品测点。例如保持寄存器地址 0 的无符号值 815，倍率 0.1，对应 `soc = 81.5 %`。现场采集进程读取映射，使用该设备的 MQTT 身份上传样本。两种协议共用物模型、曲线和业务告警。现场地址与凭据在采集进程上配置。[边缘采集部署](modbus-edge.md)
 
-```text
-GET /device-api/v1/tenants/{tenant}/devices/{device}/shadow
-PUT /device-api/v1/tenants/{tenant}/devices/{device}/shadow
-```
+原生 MQTT 设备支持命令和采样周期影子。管理员保存期望采样周期（1～3600 秒）后，设备按以下步骤同步。主题前缀为 `tenant/{tenant}/device/{device}/`，使用 QoS 1。
 
-使用 HTTP Basic，用户名是租户 ID，密码是路径所指设备的注册密钥。GET 响应中的 `version`、`desired` 为最新期望配置。PUT 请求示例如下。
-
-```json
-{"version":1,"settings":{"reportIntervalSeconds":30}}
-```
-
-设备收到 409 时重新读取最新版本。控制台保存期望配置同样比较版本，只有版本号和配置内容都与设备回报匹配时显示已同步。
+1. 启动或重连时先订阅 `shadow-state`，再向 `shadow-get` 发布 `{}`。在线时按需重复拉取。
+2. 从返回快照读取 `version` 和 `desired`。应用配置后向 `shadow-report` 发布例如 `{"version":1,"settings":{"reportIntervalSeconds":30}}`。
+3. 从 `shadow-state` 接收结果。收到较新的版本时按其期望值重新同步。版本与配置内容一致后，工作台显示「已同步」。
 
 ### 业务告警和 Webhook
 
@@ -124,7 +117,7 @@ PUT /device-api/v1/tenants/{tenant}/devices/{device}/shadow
 
 为 device-worker 配置 `ENERGY_WEBHOOK_TENANT`、`ENERGY_WEBHOOK_URL`、`ENERGY_WEBHOOK_SECRET` 可把指定租户的触发与恢复事件推送到一个 HTTPS 地址。签名密钥至少 32 字节，通过现有应用 Secret 注入。接收端使用请求正文和 HMAC-SHA256 核对 `X-IoT-Signature`（`sha256=<十六进制>`），使用 `Idempotency-Key` 去重。2xx 表示已接收，失败最多尝试 8 次，发件记录保留 7 天。
 
-升级先运行 `migrate`。启用控制台后，为网关显式设置业务库的 `POSTGRES_DSN`，能源工作台随之启用。能源数据写入业务 PostgreSQL 的设备台账及新增表。网关与 device-worker 的数据库账号需要访问相关表，告警证据与设备数据按当前租户读取。
+部署前运行 `migrate` 初始化业务库。网关经 Core gRPC 操作能源台账、影子、接入配置和告警，人员授权与审计使用独立的控制台数据库。
 
 ## 初始账号与服务凭据
 
@@ -168,7 +161,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.18 .
+docker build -t iot-app:3.20 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 

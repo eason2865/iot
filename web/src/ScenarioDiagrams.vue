@@ -9,6 +9,9 @@ import { computed, ref, useId } from "vue";
 type Lane = { title: string; steps: [name: keyof typeof nodes, detail: string][] };
 const diagrams = {
   上行遥测: [
+    { title: "Modbus 现场采集", steps: [
+      ["设备", "储能或虚拟电厂寄存器"], ["modbus-edge", "按 Core 配置读取并换算测点"], ["EMQX", "以设备身份发布遥测"],
+    ] },
     { title: "设备接入", steps: [
       ["设备", "发布租户遥测"], ["EMQX", "MQTT 消息"],
       ["telemetry-ingestor", "校验身份与消息"], ["PostgreSQL", "记录遥测收件"],
@@ -47,12 +50,12 @@ const diagrams = {
 type Scenario = keyof typeof diagrams;
 const scenarioIcons = { 上行遥测: Radio, 下行命令: Send, 告警分析: BellRing };
 const laneIcons: Record<string, typeof Network> = {
-  设备接入: Cable, 异步写入: Database, 创建与派发: GitBranch,
+  "Modbus 现场采集": Cable, 设备接入: Cable, 异步写入: Database, 创建与派发: GitBranch,
   设备执行: Cpu, 设备回执: CheckCheck, 原始通知: BellRing,
   异步取证: Activity, 分析报告: FileChartColumn,
 };
 const nodes = {
-  设备: [Cpu, "device"], EMQX: [Radio, "transport"], Kafka: [Layers3, "transport"],
+  "modbus-edge": [Router, "service"], 设备: [Cpu, "device"], EMQX: [Radio, "transport"], Kafka: [Layers3, "transport"],
   "telemetry-ingestor": [Router, "service"], "device-worker": [Server, "service"],
   "management-api": [Network, "service"], "iot-core": [Cpu, "service"],
   PostgreSQL: [Database, "storage"], "PostgreSQL / TDengine": [Database, "storage"],

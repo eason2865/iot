@@ -59,7 +59,7 @@ func TestManagedConsole(t *testing.T) {
 		r := router.NewRouter()
 		r.Handle("POST", "/api/v1/tenants/t/devices", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(201) }))
 		r.Handle("POST", "/api/v1/tenants/t/devices/d/commands", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(201); fmt.Fprint(w, `{"id":"cmd-1"}`) }))
-		g, err := Wrap(r, string(raw), "", map[string]string{"tenant-credential": "t"}, db)
+		g, err := Wrap(r, string(raw), "", map[string]string{"tenant-credential": "t"}, db, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -66,3 +66,14 @@ CREATE TABLE IF NOT EXISTS energy_webhook_outbox (
   UNIQUE (alarm_id,event)
 );
 CREATE INDEX IF NOT EXISTS idx_energy_webhook_pending ON energy_webhook_outbox(tenant_id,available_at,id) WHERE sent_at IS NULL AND attempts < 8;
+
+-- MQTT devices need no fieldbus configuration. Only an explicitly bound device
+-- can be polled by the Modbus adapter.
+CREATE TABLE IF NOT EXISTS device_modbus_access (
+  tenant_id text NOT NULL,
+  device_id text NOT NULL,
+  unit_id integer NOT NULL CHECK (unit_id BETWEEN 1 AND 247),
+  registers jsonb NOT NULL CHECK (jsonb_typeof(registers)='array' AND jsonb_array_length(registers) BETWEEN 1 AND 64),
+  PRIMARY KEY (tenant_id,device_id),
+  FOREIGN KEY (tenant_id,device_id) REFERENCES devices ON DELETE CASCADE
+);

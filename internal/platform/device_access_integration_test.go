@@ -1,0 +1,55 @@
+package platform
+
+import (
+	"errors"
+	"reflect"
+	"testing"
+
+	"iot/internal/contracts"
+)
+
+func TestAccessProfileOwnsDeviceCapabilities(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	const device = "battery"
+	if err := s.ImportEnergyDevices(ctx, "t", []EnergyRegistration{{device, StorageProduct, "site", "test-device-secret"}}); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := s.DeviceAccess(ctx, "t", device)
+	if err != nil || profile.Protocol != contracts.ProtocolMQTT || profile.ProductID != StorageProduct {
+		t.Fatalf("initial profile: %+v %v", profile, err)
+	}
+	profile.Protocol = contracts.ProtocolModbusTCP
+	profile.UnitID = 1
+	profile.Registers = []contracts.RegisterMapping{{Metric: "soc", Address: 0, Table: "input", Encoding: "uint16", Scale: 0.1}}
+	if err := s.SetDeviceAccess(ctx, "other", device, profile); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-tenant update: %v", err)
+	}
+	invalid := profile
+	invalid.ProductID = VPPProduct
+	if err := s.SetDeviceAccess(ctx, "t", device, invalid); !errors.Is(err, ErrEnergyInput) {
+		t.Fatalf("wrong model: %v", err)
+	}
+	if err := s.SetDeviceAccess(ctx, "t", device, profile); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := s.DeviceAccess(ctx, "t", device)
+	if err != nil || !reflect.DeepEqual(profile, stored) {
+		t.Fatalf("stored profile: %+v %v", stored, err)
+	}
+	if _, err := s.CreateCommandWithKey(ctx, "t", device, "", nil); !errors.Is(err, ErrReadOnlyProtocol) {
+		t.Fatalf("read-only command: %v", err)
+	}
+	if err := s.SaveEnergyShadow(ctx, "t", device, 0, ShadowSettings{ReportIntervalSeconds: 10}, false); !errors.Is(err, ErrReadOnlyProtocol) {
+		t.Fatalf("read-only shadow: %v", err)
+	}
+	if err := s.SetDeviceAccess(ctx, "t", device, contracts.AccessProfile{ProductID: StorageProduct, Protocol: contracts.ProtocolMQTT}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateCommandWithKey(ctx, "t", device, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDeviceAccess(ctx, "t", device, profile); !errors.Is(err, ErrEnergyVersion) {
+		t.Fatalf("pending command lost downlink: %v", err)
+	}
+}

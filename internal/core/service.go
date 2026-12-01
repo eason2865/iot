@@ -408,7 +408,7 @@ func mapRepoError(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, platform.ErrListItemTooLarge):
+	case errors.Is(err, platform.ErrReadOnlyProtocol), errors.Is(err, platform.ErrListItemTooLarge):
 		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, platform.ErrInvalidPage):
 		return status.Error(codes.InvalidArgument, err.Error())

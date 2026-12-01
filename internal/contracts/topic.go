@@ -9,9 +9,12 @@ import (
 var ErrInvalidTopicPart = errors.New("invalid topic part")
 
 const (
-	TopicSuffixTelemetry = "telemetry"
-	TopicSuffixCommand   = "command"
-	TopicSuffixAck       = "ack"
+	TopicSuffixTelemetry    = "telemetry"
+	TopicSuffixCommand      = "command"
+	TopicSuffixAck          = "ack"
+	TopicSuffixShadowGet    = "shadow-get"
+	TopicSuffixShadowReport = "shadow-report"
+	TopicSuffixShadowState  = "shadow-state"
 
 	TelemetryTopicFilter = "tenant/+/device/+/telemetry"
 	AckTopicFilter       = "tenant/+/device/+/ack"

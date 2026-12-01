@@ -78,10 +78,16 @@ spec:
           envFrom:
             - configMapRef:
                 name: iot-common-config
-            - secretRef:
-                name: {{ .Values.security.existingSecret }}
-          {{- if or .Values.grpcTLS.enabled (.Values.console | default dict).existingSecret }}
           env:
+            {{- $secret := .Values.security.existingSecret }}
+            {{- range $key := list "MANAGEMENT_API_TOKEN" "MANAGEMENT_API_TOKENS" "MANAGEMENT_COMMAND_READ_TOKENS" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret | quote }}
+                  key: {{ $key }}
+                  optional: {{ ne $key "MANAGEMENT_API_TOKEN" }}
+            {{- end }}
             {{- if (.Values.console | default dict).existingSecret }}
             - name: CONSOLE_CONFIG
               valueFrom:
@@ -106,7 +112,6 @@ spec:
             - name: IOT_CORE_TLS_SERVER_NAME
               value: iot-core
             {{- end }}
-          {{- end }}
           ports:
             - name: http
               containerPort: 8080

@@ -15,14 +15,16 @@ IoT Platform 是一个面向多租户的开源物联网平台，提供设备接�
 
 ## 架构速览
 
-![IoT 平台架构，展示设备接入、命令回执、租户管理和运维链路](docs/images/architecture.zh-CN.svg)
+平台通过 Helm 部署四个常驻应用服务，可按需启用独立的运维 Agent。Vue 控制台随管理网关发布，Modbus 采集器运行在现场。
+
+![服务架构总图，展示现场设备、平台服务、消息与存储组件、监控及外部集成](docs/images/architecture.zh-CN.svg)
 
 - **上行遥测。** 设备通过 EMQX 上报。接入服务校验消息，先尝试写入 PostgreSQL 收件记录，再发布 Kafka 事件。Worker 消费遥测并写入 TDengine，也会扫描未完成的收件记录补写。
 - **下行命令与回执。** 网关通过 gRPC 调用 iot-core。Core 在 PostgreSQL 领取派发租约，再将命令发布到 Kafka。Worker 经 EMQX 下发并保存设备回执。超过回执截止时间的命令由 Core 标记为超时。
 - **租户控制台。** 浏览器从 management-api 的 `/console/` 进入，按人员账号的租户授权访问设备和命令。启用持久化人员目录后，人员和操作审计存入独立的 PostgreSQL 库。
 - **运维与告警分析。** 可选的 ops-agent 经管理网关读取命令状态，查询 Prometheus 和 Tempo 获取证据。Grafana 可将告警发送至 Agent 专用队列。值班人员可在 AI 告警助手查看报告并追问，也可配置钉钉补充通知。
 
-[查看命令下发、设备回执和运维诊断时序](docs/images/command-cycle.zh-CN.svg)
+[业务链路图（遥测、命令、控制台与告警）](docs/images/platform-flows.zh-CN.svg) · [命令下发与回执时序图](docs/images/command-cycle.zh-CN.svg)
 
 ## 核心特性
 

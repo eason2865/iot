@@ -15,14 +15,16 @@ The **energy workspace** includes energy-storage and virtual power plant models,
 
 ## Architecture at a Glance
 
-![IoT platform architecture showing device ingress, command acknowledgements, tenant management, and operations](docs/images/architecture.svg)
+The Helm chart deploys four application services and an optional operations agent. The gateway serves the Vue console. The Modbus collector runs at the device site.
+
+![Service architecture showing field devices, platform deployments, messaging, storage, observability, and external integrations](docs/images/architecture.svg)
 
 - **Telemetry ingress.** Devices publish through EMQX. The ingestor validates telemetry and attempts to record it in the PostgreSQL inbox before publishing to Kafka. The worker consumes telemetry, writes to TDengine and retries unfinished writes from the inbox.
 - **Commands and acknowledgements.** The gateway calls iot-core over gRPC. Core claims dispatch leases in PostgreSQL and publishes to Kafka. The worker delivers commands through EMQX and persists device acknowledgements. Core marks commands that pass the acknowledgement deadline as timed out.
 - **Tenant console.** The browser accesses `/console/` on management-api. Tenant grants govern device and command access. Managed access can store personnel and audit events in a dedicated PostgreSQL database.
 - **Operations and alert analysis.** The optional ops-agent looks up command state through management-api and queries Prometheus and Tempo for evidence. Grafana can send alerts to the agent’s dedicated queue. Operators can review reports and ask follow-up questions in the AI Alert Assistant, with optional supplemental notifications to DingTalk.
 
-[View the command delivery, acknowledgement, and diagnostics sequence](docs/images/command-cycle.svg)
+[Runtime flows for telemetry, commands, console access, and alerts](docs/images/platform-flows.svg) · [Command delivery and acknowledgement sequence](docs/images/command-cycle.svg)
 
 ## Features
 

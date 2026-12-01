@@ -1,6 +1,6 @@
 # IoT Platform Context
 
-## Release 3.13
+## Release 3.14
 
 The [architecture](docs/images/architecture.svg) and [command lifecycle](docs/images/command-cycle.svg) show the device and operations paths. The Vue console is served by management-api at `/console/`. Managed access optionally stores personnel, tenant grants and console audit events in a dedicated PostgreSQL database. Authorization changes invalidate previous sessions on every gateway replica. The landing page reads tenant-wide 24-hour aggregates from Core and uses a separately authorized Agent query for service target counts. Operator sessions authorize tenant-scoped reads, command creation and diagnostics. The optional `ops-agent` is an independent Helm Deployment and ClusterIP service. A command diagnosis combines tenant-authorized command state, worker scrape health and sampled command spans; model advice is optional. Grafana can also send service alerts to the agent. A dedicated PostgreSQL queue drives time-window evidence collection and a supplementary DingTalk notification. Platform operators can open queue reports from the console sidebar and ask the agent follow-up questions. This requires a global permission and a separate service credential. The queue can also publish reports to the console alone. Grafana sends the original notification independently. Prometheus, Tempo and inference run outside the application release.
 

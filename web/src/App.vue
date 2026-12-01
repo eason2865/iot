@@ -125,7 +125,7 @@ const nav = [
   },
   {
     key: "alerts",
-    label: "告警会话",
+    label: "AI 告警助手",
     icon: BellRing,
     group: "平台运维",
     platform: true,

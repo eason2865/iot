@@ -10,7 +10,7 @@
 | 设备管理 | 设备 ID 定位、注册、在线状态、最近上报、遥测和下发命令 | 注册需该租户的 `registerDevices`，下发需 `write` |
 | 命令中心 | 按设备与状态筛选、查询回执、追踪和诊断 | 当前租户，诊断需 `diagnose` |
 | 平台监控 | 四项服务的成功抓取目标数与已发现目标数，Grafana 深入分析入口 | `platformAlerts`；Grafana 独立鉴权 |
-| 告警会话 | 搜索告警、筛选触发或恢复事件、打开报告并追问 | `platformAlerts` |
+| AI 告警助手 | 搜索告警、筛选触发或恢复事件、打开报告并追问 | `platformAlerts` |
 | 操作审计 | 按时间倒序查询操作人、租户、对象、结果和授权变化 | 跨租户审计员 `audit` |
 | 人员与角色 | 开通、停用、轮换访问密钥、分配平台角色和租户权限 | 人员管理员 `manageUsers` |
 | 租户与权限 | 查看本人获授权的租户和操作权限，切换工作台 | 当前账号 |
@@ -65,7 +65,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.13 .
+docker build -t iot-app:3.14 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 
@@ -73,9 +73,9 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 
 本地网关转发到 18080 后，在浏览器打开 `http://localhost:18080/console/`。使用配置中的人员账号和个人访问密钥登录。前端开发可在 `web/` 执行 `pnpm install --frozen-lockfile` 和 `pnpm dev`，打开 Vite 输出的地址加 `/console/`；开发服务器将控制台 API 请求转发至本机 18080。
 
-## 平台告警会话
+## AI 告警助手
 
-获授权的人员登录后可从左侧「告警会话」查看最近 50 条平台告警事件。点击告警标题打开该事件的会话面板。顶部保留事件上下文，首条摘要可展开原始证据与待核实的模型建议。追问携带本次会话最近四轮问答，关闭后清空。模型不可用时仍可查看已有报告。
+获授权的人员登录后可从左侧「AI 告警助手」查看最近 50 条平台告警事件。点击告警标题打开该事件的会话面板。顶部保留事件上下文，首条摘要可展开原始证据与待核实的模型建议。追问携带本次会话最近四轮问答，关闭后清空。模型不可用时仍可查看已有报告。
 
 告警来自 Grafana 的服务级规则，覆盖整个平台。静态账号模式下，在 `CONSOLE_CONFIG.users.<账号>` 设置 `"platformAlerts": true`。启用持久化人员目录后，由人员管理员在「人员与角色」授予「平台值班员」。租户的 `diagnose` 权限仅用于命令诊断。
 

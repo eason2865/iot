@@ -1,58 +1,24 @@
-# IoT Platform 3.15
+# IoT Platform
 
 [English](README.md) | 简体中文
 
-设备运维控制台由 management-api 在 `/console/` 提供，提供租户数据看板、设备注册与遥测查询、命令筛选、回执及 AI 诊断。平台监控展示四项服务的 Prometheus 抓取状态。平台值班人员可从侧栏「AI 告警助手」查看取证报告并追问。启用人员目录后可在页面开通账号、调整授权并查询操作审计。构建需要 Node 24 和 pnpm 11.25。[人员账号与部署](docs/console.md)
-
-<p align="center">
-  <img src="docs/images/architecture.zh-CN.svg" alt="IoT 平台架构：设备链路、控制台和告警分析" />
-</p>
+IoT Platform 是一个面向多租户的开源物联网平台，提供设备接入、遥测采集、设备状态查询和命令下发。设备通过 MQTT 接入 EMQX，服务通过 Kafka 异步处理遥测和命令，PostgreSQL 保存设备与命令状态，TDengine 保存时序数据。管理 API 和控制台提供设备管理、监控与运维诊断。
 
 <p align="center">
   <img alt="Go version" src="https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go&logoColor=white" />
   <img alt="License" src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" />
 </p>
 
-Go-zero + gRPC + protobuf + EMQX + Kafka + TDengine + PostgreSQL 的物联网平台骨架，面向设备接入、遥测采集、命令下发、状态查询和多租户管理。
+## 架构速览
 
-这是一套已经把物联网关键闭环打通的开源基础设施，重点能力包括：
+![IoT 平台架构，展示设备接入、命令回执、租户管理和运维链路](docs/images/architecture.zh-CN.svg)
 
-- 核心业务微服务 `iot-core`
-- `management-api` 作为 go-zero REST 网关，统一对外提供 API
-- `iot-core` 通过 gRPC + protobuf 暴露核心业务，`management-api` 通过固定 gRPC endpoint 访问
-- `telemetry-ingestor` 负责 MQTT 接入、标准化和事件解耦
-- `device-worker` 负责时序落库、业务状态更新和命令投递
-- `demo` 负责多租户多设备造流和 ACK 回执，适合联调和压测
+- **上行遥测。** 设备通过 EMQX 上报。接入服务校验消息，先尝试写入 PostgreSQL 收件记录，再发布 Kafka 事件。Worker 消费遥测并写入 TDengine，也会扫描未完成的收件记录补写。
+- **下行命令与回执。** 网关通过 gRPC 调用 iot-core。Core 在 PostgreSQL 领取派发租约，再将命令发布到 Kafka。Worker 经 EMQX 下发并保存设备回执。超过回执截止时间的命令由 Core 标记为超时。
+- **租户控制台。** 浏览器从 management-api 的 `/console/` 进入，按人员账号的租户授权访问设备和命令。启用持久化人员目录后，人员和操作审计存入独立的 PostgreSQL 库。
+- **运维与告警分析。** 可选的 ops-agent 经管理网关读取命令状态，查询 Prometheus 和 Tempo 获取证据。Grafana 可将告警发送至 Agent 专用队列。值班人员可在 AI 告警助手查看报告并追问，也可配置钉钉补充通知。
 
-## 运维诊断
-
-诊断已超时的命令时，如果首次搜索只返回早期阶段，Agent 会按命令 ID 单独查询 `command.timeout`。若仍查不到超时阶段，接口保留已采样的阶段，并将追踪状态标为 `partial`。
-
-3.1 支持 Grafana 告警自动分析。触发或恢复时，Agent 按服务和时间窗查询指标及错误链路，异步发送钉钉补充通知；原始告警继续由 Grafana 直接发送。[启用与验证](docs/production-deployment.zh-CN.md#grafana-自动告警分析)
-
-3.0 新增独立的 `ops-agent`。运维人员提交租户、命令 ID 和可选问题，Agent 通过 management-api 查询持久化状态，通过 Prometheus 查询命令最后更新时间的 worker 抓取状态，并通过 Tempo 查询同一命令的阶段与耗时。接口分别返回已确认事实、来源状态和可选的模型建议。开启诊断无需修改设备固件。
-
-```bash
-kubectl -n iot port-forward svc/ops-agent 18085:8084
-# 在另一个终端中，使用属于该租户的运维令牌
-curl -fsS -X POST "http://localhost:18085/api/v1/tenants/$TENANT_ID/commands/$COMMAND_ID/diagnoses" \
-  -H "Authorization: Bearer $OPS_OPERATOR_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"question":"命令在哪一步超时？"}'
-```
-
-`opsAgent.enabled` 默认关闭。启用步骤、独立 Secret、模型连接和 Tempo 配置见[生产部署指南](docs/production-deployment.zh-CN.md#运维-agent-30)。本地部署脚本接受 `IOT_VALUES_FILE`。本地 Tempo 可通过 `docker compose -f monitoring/docker-compose.yml --profile tracing up -d tempo` 启动，默认只向本机开放 3200（查询）和 4317（OTLP/gRPC）。[接口契约](docs/api-contract.md#ops-agent-30)
-
-## 一图看懂
-
-<p align="center">
-  <img src="docs/images/command-cycle.zh-CN.svg" alt="命令下发、回执和运维诊断时序" />
-</p>
-
-## 控制台预览
-
-![工作台总览，展示租户设备、遥测趋势、命令和服务抓取状态](docs/images/console/overview.webp)
-
-[查看关键页面截图](docs/console.md#控制台截图) · [查看三种场景链路图](docs/console.md#场景链路图)
+[查看命令下发、设备回执和运维诊断时序](docs/images/command-cycle.zh-CN.svg)
 
 ## 核心特性
 
@@ -79,26 +45,6 @@ curl -fsS -X POST "http://localhost:18085/api/v1/tenants/$TENANT_ID/commands/$CO
 - PostgreSQL 新库初始化脚本为 `migrations/001_init.sql`。
 - 1 份 MQTT 消息 Schema：`docs/mqtt-envelope.schema.json`
 - 已包含基础测试，`go test ./...` 可直接运行
-
-## 观测
-
-- 四个业务服务和 demo 暴露 `/metrics`
-- `management-api` 的访问日志仅记录方法、路由模板、状态码、耗时和请求 ID，不记录请求/响应正文、请求头、查询参数或任意 panic 内容；核心 RPC 统计日志也不记录请求正文。
-- 业务服务启动时开启 OpenTelemetry trace agent，默认写到 `/tmp/<service>-traces.log`。单文件最多 8 MiB，保留 `.1`/`.2` 两个备份，每个服务合计最多 24 MiB；启用轮转时丢弃这些路径中原有的超限文件。轮转失败或单条 trace 超限时导出失败，不继续追加突破上限。Helm 保留可写的 128Mi 临时卷，Pod 重建后本地 trace 丢失；长期保留请配置外部 OTLP exporter。根 span 默认采样率为 0.1，子 span 保留父级采样决定；`/healthz`、`/readyz`、`/metrics` 及就绪检查到核心的 RPC 不产生 trace。
-- HTTP 请求会自动补 `X-Request-Id`，并透传到 `management-api -> iot-core` 的 gRPC 调用
-- `demo` 发往 `management-api` 的请求会带上 request id 和 trace 上下文，便于串联压测/联调链路
-- 标准输出日志已切换为结构化 JSON，便于在容器和本地直接检索
-- 可通过以下环境变量调整 tracing：
-  - `OTEL_DISABLED=true`
-  - `OTEL_BATCHER=file|jaeger|zipkin|otlpgrpc|otlphttp`
-  - `OTEL_ENDPOINT=/tmp/iot-traces.log`
-  - `OTEL_SAMPLER=0.1`（默认，设为 `1.0` 全量采样根 span，合法范围 0–1）
-
-命令追踪使用 span 属性 `iot.command.id` 关联采样到的命令。创建事务保存 W3C `traceparent`，dispatcher 领取命令后继续该 trace，并通过 Kafka 消息头传给 worker。设备按照原协议回传 `commandId`，服务端从 PostgreSQL 恢复创建时的上下文，所以不同副本处理下发、ACK 或超时也能关联。设备命令内容与 ACK payload 均不写入 span。
-
-查询一条命令时，`command.dispatch` 的 `iot.command.age_at_dispatch_ms` 为创建到本次派发的总时间（重试时包含此前尝试），`command.kafka.consume` 的 `iot.command.kafka_age_ms` 为消息时间戳到消费的时长。`command.mqtt.publish` 衡量发布至 broker 确认的耗时。对于已进入 sent 的命令，`command.ack` 或 `command.timeout` 的 `iot.command.ack_wait_ms` 表示从服务端记录已发送到收到回执或判定超时的时长。设备在 sent 写入前回执时只记录 ACK。早期故障恢复会产生 `command.requeued` 或 `command.failed`。
-
-四个业务 Deployment 共用 Helm 的 `tracing.batcher`、`tracing.endpoint`、`tracing.sampler` 和 `tracing.httpSecure`。已有 OTLP 接收端时把 batcher 设为 `otlphttp`，endpoint 填 `主机:端口`，HTTPS 设 `httpSecure=true`。更新配置后滚动重启 Pod。默认仍写本地文件，根采样率为 10%；联调时可临时将 sampler 设为 1。使用独立迁移角色的部署需在更新服务前运行本版本的 `cmd/migrate`。
 
 ## 快速开始
 
@@ -211,12 +157,43 @@ ACK Body 为 `{ "status": "failed", "errorCode": "MOTOR_BLOCKED", "payload": {"r
 
 完整路由、JSON字段、限制、时间边界和部署说明见 [API契约](docs/api-contract.md)。REST以`internal/adminapi`为准，不单独维护OpenAPI。
 
-## 架构速览
+## 观测
 
-- **上行遥测。** 设备通过 EMQX 上报。接入服务校验消息，先尝试写入 PostgreSQL 收件记录，再发布 Kafka 事件。Worker 消费遥测并写入 TDengine，也会扫描未完成的收件记录补写。
-- **下行命令与回执。** 网关通过 gRPC 调用 iot-core。Core 在 PostgreSQL 领取派发租约，再将命令发布到 Kafka。Worker 经 EMQX 下发并保存设备回执。超过回执截止时间的命令由 Core 标记为超时。
-- **租户控制台。** 浏览器从 management-api 的 `/console/` 进入，按人员账号的租户授权访问设备和命令。启用持久化人员目录后，人员和操作审计存入独立的 PostgreSQL 库。
-- **运维与告警分析。** 可选的 ops-agent 经管理网关读取命令状态，查询 Prometheus 和 Tempo 获取证据。Grafana 可将告警发送至 Agent 专用队列。值班人员可在 AI 告警助手查看报告并追问，也可配置钉钉补充通知。
+- 四个业务服务和 demo 暴露 `/metrics`
+- `management-api` 的访问日志仅记录方法、路由模板、状态码、耗时和请求 ID，不记录请求/响应正文、请求头、查询参数或任意 panic 内容；核心 RPC 统计日志也不记录请求正文。
+- 业务服务启动时开启 OpenTelemetry trace agent，默认写到 `/tmp/<service>-traces.log`。单文件最多 8 MiB，保留 `.1`/`.2` 两个备份，每个服务合计最多 24 MiB；启用轮转时丢弃这些路径中原有的超限文件。轮转失败或单条 trace 超限时导出失败，不继续追加突破上限。Helm 保留可写的 128Mi 临时卷，Pod 重建后本地 trace 丢失；长期保留请配置外部 OTLP exporter。根 span 默认采样率为 0.1，子 span 保留父级采样决定；`/healthz`、`/readyz`、`/metrics` 及就绪检查到核心的 RPC 不产生 trace。
+- HTTP 请求会自动补 `X-Request-Id`，并透传到 `management-api -> iot-core` 的 gRPC 调用
+- `demo` 发往 `management-api` 的请求会带上 request id 和 trace 上下文，便于串联压测/联调链路
+- 标准输出日志已切换为结构化 JSON，便于在容器和本地直接检索
+- 可通过以下环境变量调整 tracing：
+  - `OTEL_DISABLED=true`
+  - `OTEL_BATCHER=file|jaeger|zipkin|otlpgrpc|otlphttp`
+  - `OTEL_ENDPOINT=/tmp/iot-traces.log`
+  - `OTEL_SAMPLER=0.1`（默认，设为 `1.0` 全量采样根 span，合法范围 0–1）
+
+命令追踪使用 span 属性 `iot.command.id` 关联采样到的命令。创建事务保存 W3C `traceparent`，dispatcher 领取命令后继续该 trace，并通过 Kafka 消息头传给 worker。设备按照原协议回传 `commandId`，服务端从 PostgreSQL 恢复创建时的上下文，所以不同副本处理下发、ACK 或超时也能关联。设备命令内容与 ACK payload 均不写入 span。
+
+查询一条命令时，`command.dispatch` 的 `iot.command.age_at_dispatch_ms` 为创建到本次派发的总时间（重试时包含此前尝试），`command.kafka.consume` 的 `iot.command.kafka_age_ms` 为消息时间戳到消费的时长。`command.mqtt.publish` 衡量发布至 broker 确认的耗时。对于已进入 sent 的命令，`command.ack` 或 `command.timeout` 的 `iot.command.ack_wait_ms` 表示从服务端记录已发送到收到回执或判定超时的时长。设备在 sent 写入前回执时只记录 ACK。早期故障恢复会产生 `command.requeued` 或 `command.failed`。
+
+四个业务 Deployment 共用 Helm 的 `tracing.batcher`、`tracing.endpoint`、`tracing.sampler` 和 `tracing.httpSecure`。已有 OTLP 接收端时把 batcher 设为 `otlphttp`，endpoint 填 `主机:端口`，HTTPS 设 `httpSecure=true`。更新配置后滚动重启 Pod。默认仍写本地文件，根采样率为 10%；联调时可临时将 sampler 设为 1。使用独立迁移角色的部署需在更新服务前运行本版本的 `cmd/migrate`。
+
+## 运维诊断
+
+诊断已超时的命令时，如果首次搜索只返回早期阶段，Agent 会按命令 ID 单独查询 `command.timeout`。若仍查不到超时阶段，接口保留已采样的阶段，并将追踪状态标为 `partial`。
+
+Grafana 可将告警事件发送给 Agent 自动分析。触发或恢复时，Agent 按服务和时间窗查询指标及错误链路，异步发送钉钉补充通知；原始告警继续由 Grafana 直接发送。[启用与验证](docs/production-deployment.zh-CN.md#grafana-自动告警分析)
+
+`ops-agent` 可独立部署。运维人员提交租户、命令 ID 和可选问题，Agent 通过 management-api 查询持久化状态，通过 Prometheus 查询命令最后更新时间的 worker 抓取状态，并通过 Tempo 查询同一命令的阶段与耗时。接口分别返回已确认事实、来源状态和可选的模型建议。开启诊断无需修改设备固件。
+
+```bash
+kubectl -n iot port-forward svc/ops-agent 18085:8084
+# 在另一个终端中，使用属于该租户的运维令牌
+curl -fsS -X POST "http://localhost:18085/api/v1/tenants/$TENANT_ID/commands/$COMMAND_ID/diagnoses" \
+  -H "Authorization: Bearer $OPS_OPERATOR_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"question":"命令在哪一步超时？"}'
+```
+
+`opsAgent.enabled` 默认关闭。启用步骤、独立 Secret、模型连接和 Tempo 配置见[生产部署指南](docs/production-deployment.zh-CN.md#运维-agent-30)。本地部署脚本接受 `IOT_VALUES_FILE`。本地 Tempo 可通过 `docker compose -f monitoring/docker-compose.yml --profile tracing up -d tempo` 启动，默认只向本机开放 3200（查询）和 4317（OTLP/gRPC）。[接口契约](docs/api-contract.md#ops-agent-30)
 
 ## Demo 模拟器
 
@@ -341,6 +318,7 @@ iot/
 - [MQTT Envelope Schema](docs/mqtt-envelope.schema.json)：MQTT 消息机器契约
 - [架构决策记录](docs/adr/)：关键架构决策，不重复编写完整方案
 - [初始化迁移](migrations/001_init.sql)：PostgreSQL 初始化结构
+- [控制台使用指南](docs/console.md) · 人员权限、核心页面截图和场景链路图
 
 ## 本地 Helm + Docker 部署
 
@@ -585,21 +563,7 @@ DLQ writer 的 batch 上限为 2 MiB，为现有约 1 MiB 业务消息预留 Bas
 - 保持逻辑多租户隔离，避免过早引入复杂分库分表
 - Demo 模拟器当前作为外部造流服务运行，不进入业务 Helm release
 
-## 贡献
-
-欢迎提交 Issue 和 Pull Request。开始前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
-
-建议在提交前先运行：
-
-```bash
-go test ./...
-```
-
-安全问题请参考 [SECURITY.md](SECURITY.md)，不要在公开 Issue 中披露漏洞细节。
-
-## 许可证
-
-本项目使用 [Apache License 2.0](LICENSE)。
+## 运行与输入约束
 
 TDengine 初始化和单次写入由 `TDENGINE_WRITE_TIMEOUT` 限时（默认 `5s`，
 Helm 为 `tdengine.writeTimeout`），消费/补偿任务取消会中断在途 HTTP 请求，未完成记录保留待补偿标记。
@@ -638,3 +602,29 @@ TDengine 数据库必须使用 `ms` 精度。启动时检查已有数据库，�
 结构化时间范围拒绝，同时在 PostgreSQL 保留原文和未完成标记供修复及后续扫描，
 避免保留范围外记录阻塞后面的健康数据。HTTP trace 对 401/404 同样仅记录方法、
 路由模板和状态，所有 exporter 都不采集原始查询、路径标识和请求头。
+
+## 变更记录
+
+| 版本系列 | 主要功能、模块与特点 |
+| --- | --- |
+| **1.x** | 建立设备接入与命令回执链路。由 `admin`、`ingress`、`worker` 和 `demo` 提供多租户 REST API、MQTT 遥测接入、Kafka 异步处理、PostgreSQL 状态存储、TDengine 时序写入和设备模拟。 |
+| **2.x** | 拆分管理网关 `management-api` 与 `iot-core`，通过 gRPC 和 Kubernetes Service DNS 通信。完善 Helm 部署、租户授权与设备 ACL，增加持久化收件、命令幂等与重试、死信告警和重放，以及命令链路追踪。 |
+| **3.x** | 新增独立的 `ops-agent`，结合命令状态、Prometheus 指标和 Tempo 链路做只读诊断。支持 Grafana 告警自动取证与可选 AI 分析、钉钉补充通知，以及带租户权限和操作审计的运维控制台。 |
+
+[查看完整版本标签](https://github.com/eason2865/iot/tags)
+
+## 贡献
+
+欢迎提交 Issue 和 Pull Request。开始前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
+
+建议在提交前先运行：
+
+```bash
+go test ./...
+```
+
+安全问题请参考 [SECURITY.md](SECURITY.md)，不要在公开 Issue 中披露漏洞细节。
+
+## 许可证
+
+本项目使用 [Apache License 2.0](LICENSE)。

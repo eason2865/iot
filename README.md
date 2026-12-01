@@ -1,56 +1,24 @@
-# IoT Platform 3.15
+# IoT Platform
 
 English | [简体中文](README.zh-CN.md)
 
-The device operations console is served by management-api at `/console/`. The tenant workspace includes a rolling 24-hour dashboard, device registration and filtered commands. Platform operators can inspect Prometheus scrape health, open the AI Alert Assistant from the sidebar to review reports and ask follow-up questions. Managed access adds a shared personnel directory, revocable roles and a searchable operations audit. Build with Node 24, pnpm 11.25 and `make build`. [Console setup](docs/console.md)
-
-<p align="center">
-  <img src="docs/images/architecture.svg" alt="IoT platform architecture" />
-</p>
+IoT Platform is an open-source, multi-tenant platform for connecting devices, ingesting telemetry, querying device state, and delivering commands. Devices connect to EMQX over MQTT. Kafka carries telemetry and commands asynchronously, PostgreSQL stores device and command state, and TDengine stores time-series data. The management API and console provide device administration, monitoring, and diagnostics.
 
 <p align="center">
   <img alt="Go version" src="https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go&logoColor=white" />
   <img alt="License" src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" />
 </p>
 
-An IoT platform skeleton built with go-zero + gRPC + protobuf + EMQX + Kafka + TDengine + PostgreSQL, covering device connectivity, telemetry ingestion, command delivery, status queries, and multi-tenant management.
+## Architecture at a Glance
 
-This is open-source infrastructure with the key IoT loops already wired end to end. Highlights:
+![IoT platform architecture showing device ingress, command acknowledgements, tenant management, and operations](docs/images/architecture.svg)
 
-- `iot-core`: the core business microservice
-- `management-api`: a go-zero REST gateway exposing the unified external API
-- `iot-core` exposes core business over gRPC + protobuf; `management-api` reaches it through a fixed gRPC endpoint
-- `telemetry-ingestor`: MQTT ingestion, normalization, and event decoupling
-- `device-worker`: time-series persistence, business state updates, and command delivery
-- `demo`: multi-tenant, multi-device traffic generation with ACK receipts, ideal for integration testing and load testing
+- **Telemetry ingress.** Devices publish through EMQX. The ingestor validates telemetry and attempts to record it in the PostgreSQL inbox before publishing to Kafka. The worker consumes telemetry, writes to TDengine and retries unfinished writes from the inbox.
+- **Commands and acknowledgements.** The gateway calls iot-core over gRPC. Core claims dispatch leases in PostgreSQL and publishes to Kafka. The worker delivers commands through EMQX and persists device acknowledgements. Core marks commands that pass the acknowledgement deadline as timed out.
+- **Tenant console.** The browser accesses `/console/` on management-api. Tenant grants govern device and command access. Managed access can store personnel and audit events in a dedicated PostgreSQL database.
+- **Operations and alert analysis.** The optional ops-agent looks up command state through management-api and queries Prometheus and Tempo for evidence. Grafana can send alerts to the agent’s dedicated queue. Operators can review reports and ask follow-up questions in the AI Alert Assistant, with optional supplemental notifications to DingTalk.
 
-## Operations agent
-
-3.1 adds automatic Grafana alert analysis. On firing or recovery, the agent queries service metrics and error traces and sends a separate DingTalk supplement. Grafana sends the original notification directly. [Setup and verification](docs/production-deployment.md#automatic-grafana-alert-analysis)
-
-Version 3.0 adds an independently deployed `ops-agent`. An operator supplies a tenant, command ID and optional question. The agent reads persisted command state from management-api, checks worker scrape health in Prometheus at the last status update, and searches Tempo for that command’s stages and timings. Verified findings, source availability and optional model advice are separate response fields.
-
-```bash
-kubectl -n iot port-forward svc/ops-agent 18085:8084
-# In another terminal, use the operator token for this tenant.
-curl -fsS -X POST "http://localhost:18085/api/v1/tenants/$TENANT_ID/commands/$COMMAND_ID/diagnoses" \
-  -H "Authorization: Bearer $OPS_OPERATOR_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"question":"Which stages completed before timeout?"}'
-```
-
-The Helm setting `opsAgent.enabled` defaults to false. The [deployment guide](docs/production-deployment.md#operations-agent-30) covers credentials, external tools and model configuration. The local deployment script accepts `IOT_VALUES_FILE`. Start a local Tempo with `docker compose -f monitoring/docker-compose.yml --profile tracing up -d tempo`. It binds port 3200 for queries and 4317 for OTLP/gRPC on loopback by default. [API contract](docs/api-contract.md#ops-agent-30)
-
-## At a Glance
-
-<p align="center">
-  <img src="docs/images/command-cycle.svg" alt="IoT platform command lifecycle" />
-</p>
-
-## Console Preview
-
-![Tenant workspace with registered devices, telemetry, commands and service scrape health](docs/images/console/overview.webp)
-
-[View the console screenshots](docs/console.md#控制台截图) · [View all three flow diagrams](docs/console.md#场景链路图)
+[View the command delivery, acknowledgement, and diagnostics sequence](docs/images/command-cycle.svg)
 
 ## Features
 
@@ -77,26 +45,6 @@ The Helm setting `opsAgent.enabled` defaults to false. The [deployment guide](do
 - PostgreSQL schema for new installations: `migrations/001_init.sql`
 - 1 MQTT message schema: `docs/mqtt-envelope.schema.json`
 - Basic tests included; `go test ./...` runs directly
-
-## Observability
-
-- The four business services and demo expose `/metrics`
-- `management-api` uses access logs with an explicit field allowlist (method, route template, status, duration and request ID). Request/response bodies, headers, query strings and arbitrary panic values are excluded. Core RPC statistics also exclude request content.
-- Each business service starts an OpenTelemetry trace agent. Default file traces use `/tmp/<service>-traces.log`, an 8 MiB active file and at most two 8 MiB backups (`.1`/`.2`), for at most 24 MiB per service. Existing oversized files at these paths are discarded when this retention policy starts. Rotation failures or individual records above the limit fail export instead of growing the file. Helm retains the writable 128Mi temporary volume; traces are lost when the Pod is replaced. Use an external OTLP exporter for retained traces. Root sampling defaults to 0.1; valid parent sampling decisions are preserved. `/healthz`, `/readyz` and `/metrics` are excluded, including the readiness RPC into core.
-- HTTP requests automatically get an `X-Request-Id`, propagated through the `management-api -> iot-core` gRPC call
-- `demo` requests to `management-api` carry a request id and trace context, making load-test/integration chains easy to follow
-- stdout logs are structured JSON, easy to search in containers and locally
-- Tracing can be tuned via environment variables:
-  - `OTEL_DISABLED=true`
-  - `OTEL_BATCHER=file|jaeger|zipkin|otlpgrpc|otlphttp`
-  - `OTEL_ENDPOINT=/tmp/iot-traces.log`
-  - `OTEL_SAMPLER=0.1` (default; use `1.0` for full root sampling, range 0–1)
-
-Sampled command traces carry the span attribute `iot.command.id`. The creation transaction persists a W3C `traceparent`, dispatch resumes it, and the worker extracts the parent from Kafka headers. Devices return the existing `commandId`. An ACK or timeout handler on any replica can recover the creation context from PostgreSQL. Command and ACK payloads stay out of span attributes.
-
-On `command.dispatch`, `iot.command.age_at_dispatch_ms` measures age since creation, including earlier attempts. On `command.kafka.consume`, `iot.command.kafka_age_ms` measures age since the Kafka message timestamp. `command.mqtt.publish` measures the wait for the broker acknowledgement. Once the sent transition is recorded, `command.ack` or `command.timeout` reports `iot.command.ack_wait_ms`. An ACK racing ahead of the sent transition records the ACK alone. Recovery emits `command.requeued` or `command.failed`.
-
-The Helm values `tracing.batcher`, `tracing.endpoint`, `tracing.sampler` and `tracing.httpSecure` apply to the four business deployments. To export to an existing OTLP/HTTP receiver set the batcher to `otlphttp`, the endpoint to `host:port` and `httpSecure=true` for HTTPS. Roll the pods after changing the configuration. The defaults use local files and 10% root sampling. Set the sampler to 1 for a focused test. For installations using a migration role, run the current `cmd/migrate` before rolling out the applications.
 
 ## Quick Start
 
@@ -209,12 +157,41 @@ Acknowledgements carry `{ "status": "failed", "errorCode": "MOTOR_BLOCKED", "pay
 
 See the [API contract](docs/api-contract.md) for all fields, limits, boundaries and deployment instructions. Management REST routes are owned by `internal/adminapi`, without a separate OpenAPI document.
 
-## Architecture at a Glance
+## Observability
 
-- **Telemetry ingress.** Devices publish through EMQX. The ingestor validates telemetry and attempts to record it in the PostgreSQL inbox before publishing to Kafka. The worker consumes telemetry, writes to TDengine and retries unfinished writes from the inbox.
-- **Commands and acknowledgements.** The gateway calls iot-core over gRPC. Core claims dispatch leases in PostgreSQL and publishes to Kafka. The worker delivers commands through EMQX and persists device acknowledgements. Core marks commands that pass the acknowledgement deadline as timed out.
-- **Tenant console.** The browser accesses `/console/` on management-api. Tenant grants govern device and command access. Managed access can store personnel and audit events in a dedicated PostgreSQL database.
-- **Operations and alert analysis.** The optional ops-agent looks up command state through management-api and queries Prometheus and Tempo for evidence. Grafana can send alerts to the agent’s dedicated queue. Operators can review reports and ask follow-up questions in the AI Alert Assistant, with optional supplemental notifications to DingTalk.
+- The four business services and demo expose `/metrics`
+- `management-api` uses access logs with an explicit field allowlist (method, route template, status, duration and request ID). Request/response bodies, headers, query strings and arbitrary panic values are excluded. Core RPC statistics also exclude request content.
+- Each business service starts an OpenTelemetry trace agent. Default file traces use `/tmp/<service>-traces.log`, an 8 MiB active file and at most two 8 MiB backups (`.1`/`.2`), for at most 24 MiB per service. Existing oversized files at these paths are discarded when this retention policy starts. Rotation failures or individual records above the limit fail export instead of growing the file. Helm retains the writable 128Mi temporary volume; traces are lost when the Pod is replaced. Use an external OTLP exporter for retained traces. Root sampling defaults to 0.1; valid parent sampling decisions are preserved. `/healthz`, `/readyz` and `/metrics` are excluded, including the readiness RPC into core.
+- HTTP requests automatically get an `X-Request-Id`, propagated through the `management-api -> iot-core` gRPC call
+- `demo` requests to `management-api` carry a request id and trace context, making load-test/integration chains easy to follow
+- stdout logs are structured JSON, easy to search in containers and locally
+- Tracing can be tuned via environment variables:
+  - `OTEL_DISABLED=true`
+  - `OTEL_BATCHER=file|jaeger|zipkin|otlpgrpc|otlphttp`
+  - `OTEL_ENDPOINT=/tmp/iot-traces.log`
+  - `OTEL_SAMPLER=0.1` (default; use `1.0` for full root sampling, range 0–1)
+
+Sampled command traces carry the span attribute `iot.command.id`. The creation transaction persists a W3C `traceparent`, dispatch resumes it, and the worker extracts the parent from Kafka headers. Devices return the existing `commandId`. An ACK or timeout handler on any replica can recover the creation context from PostgreSQL. Command and ACK payloads stay out of span attributes.
+
+On `command.dispatch`, `iot.command.age_at_dispatch_ms` measures age since creation, including earlier attempts. On `command.kafka.consume`, `iot.command.kafka_age_ms` measures age since the Kafka message timestamp. `command.mqtt.publish` measures the wait for the broker acknowledgement. Once the sent transition is recorded, `command.ack` or `command.timeout` reports `iot.command.ack_wait_ms`. An ACK racing ahead of the sent transition records the ACK alone. Recovery emits `command.requeued` or `command.failed`.
+
+The Helm values `tracing.batcher`, `tracing.endpoint`, `tracing.sampler` and `tracing.httpSecure` apply to the four business deployments. To export to an existing OTLP/HTTP receiver set the batcher to `otlphttp`, the endpoint to `host:port` and `httpSecure=true` for HTTPS. Roll the pods after changing the configuration. The defaults use local files and 10% root sampling. Set the sampler to 1 for a focused test. For installations using a migration role, run the current `cmd/migrate` before rolling out the applications.
+
+## Operations agent
+
+Grafana can send alert events to the agent for automatic analysis. On firing or recovery, the agent queries service metrics and error traces and sends a separate DingTalk supplement. Grafana sends the original notification directly. [Setup and verification](docs/production-deployment.md#automatic-grafana-alert-analysis)
+
+The `ops-agent` can run as a separate deployment. An operator supplies a tenant, command ID and optional question. The agent reads persisted command state from management-api, checks worker scrape health in Prometheus at the last status update, and searches Tempo for that command’s stages and timings. Verified findings, source availability and optional model advice are separate response fields.
+
+```bash
+kubectl -n iot port-forward svc/ops-agent 18085:8084
+# In another terminal, use the operator token for this tenant.
+curl -fsS -X POST "http://localhost:18085/api/v1/tenants/$TENANT_ID/commands/$COMMAND_ID/diagnoses" \
+  -H "Authorization: Bearer $OPS_OPERATOR_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"question":"Which stages completed before timeout?"}'
+```
+
+The Helm setting `opsAgent.enabled` defaults to false. The [deployment guide](docs/production-deployment.md#operations-agent-30) covers credentials, external tools and model configuration. The local deployment script accepts `IOT_VALUES_FILE`. Start a local Tempo with `docker compose -f monitoring/docker-compose.yml --profile tracing up -d tempo`. It binds port 3200 for queries and 4317 for OTLP/gRPC on loopback by default. [API contract](docs/api-contract.md#ops-agent-30)
 
 ## Demo Simulator
 
@@ -339,6 +316,7 @@ Docs are layered by purpose to avoid maintaining duplicate architecture descript
 - [MQTT Envelope Schema](docs/mqtt-envelope.schema.json): machine contract for MQTT messages
 - [Architecture Decision Records](docs/adr/): key architecture decisions, without duplicating full design docs
 - [Initial migration](migrations/001_init.sql): PostgreSQL initial schema
+- [Console guide](docs/console.md) for personnel permissions, screenshots, and scenario diagrams
 
 ## Local Helm + Docker Deployment
 
@@ -602,21 +580,7 @@ Ingress stamps the server receive time. Kafka telemetry consumers and manual rep
 - Keep logical multi-tenant isolation; avoid premature sharding
 - The demo simulator currently runs as an external traffic generator and is not part of the business Helm release
 
-## Contributing
-
-Issues and Pull Requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before getting started.
-
-We recommend running before submitting:
-
-```bash
-go test ./...
-```
-
-For security issues, see [SECURITY.md](SECURITY.md); do not disclose vulnerability details in public Issues.
-
-## License
-
-This project is licensed under the [Apache License 2.0](LICENSE).
+## Runtime and input constraints
 
 TDengine initialization and individual writes are bounded by `TDENGINE_WRITE_TIMEOUT`
 (default `5s`, Helm `tdengine.writeTimeout`). Consumer/compensation cancellation
@@ -665,3 +629,29 @@ timestamp-range rejections while retaining the PostgreSQL row pending for repair
 and later sweeps, so an out-of-retention record cannot starve healthy later rows.
 HTTP traces record only method, route template and status, including 401/404;
 raw queries, identifiers and headers are excluded for every exporter.
+
+## Change history
+
+| Series | Main capabilities and modules |
+| --- | --- |
+| **1.x** | Established device connectivity and command acknowledgements. The `admin`, `ingress`, `worker`, and `demo` modules provided a multi-tenant REST API, MQTT telemetry ingestion, Kafka processing, PostgreSQL state, TDengine time-series writes, and device simulation. |
+| **2.x** | Split `management-api` from `iot-core`, with gRPC and Kubernetes Service DNS. Expanded Helm deployment, tenant authorization, and device ACLs. Added a durable telemetry inbox, command idempotency and retries, dead-letter alerts and replay, and command tracing. |
+| **3.x** | Introduced the independent `ops-agent` for read-only diagnosis using command state, Prometheus metrics, and Tempo traces. Added automatic evidence collection for Grafana alerts, optional AI analysis and supplemental DingTalk notifications, and an operations console with tenant grants and auditing. |
+
+[View all version tags](https://github.com/eason2865/iot/tags)
+
+## Contributing
+
+Issues and Pull Requests are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before getting started.
+
+We recommend running before submitting:
+
+```bash
+go test ./...
+```
+
+For security issues, see [SECURITY.md](SECURITY.md); do not disclose vulnerability details in public Issues.
+
+## License
+
+This project is licensed under the [Apache License 2.0](LICENSE).

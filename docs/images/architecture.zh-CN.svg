@@ -99,7 +99,7 @@
   <text x="41" y="1016" font-size="18" font-weight="650" fill="#eff6fc">Grafana 通知渠道</text>
   <text x="41" y="1037" font-size="15" font-weight="450" fill="#bcd0df">钉钉、企业微信、邮件、Slack 等</text>
   <rect x="28" y="1055" width="250" height="48" rx="10" fill="#28273d" stroke="#716585" stroke-dasharray="5 4"/>
-  <text x="41" y="1085" font-size="18" font-weight="650" fill="#eff6fc">钉钉机器人（补充报告）</text>
+  <text x="41" y="1085" font-size="18" font-weight="650" fill="#eff6fc">钉钉 / HTTPS Webhook</text>
   <rect x="400" y="812" width="256" height="70" rx="10" fill="#172f43" stroke="#436780" stroke-dasharray="5 4"/>
   <text x="413" y="840" font-size="19" font-weight="660" fill="#eff6fc">ops-agent</text>
   <text x="413" y="865" font-size="15" font-weight="450" fill="#bcd0df">只读取证与告警分析</text>

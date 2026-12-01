@@ -130,7 +130,7 @@ alone does not supply broker persistence.
 
 ## Operations agent 3.0
 
-Build the current application image with `make build && docker build -t iot-app:3.30 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
+Build the current application image with `make build && docker build -t iot-app:3.32 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
 
 1. Generate separate operator and command-reader credentials for each tenant. Add `MANAGEMENT_COMMAND_READ_TOKENS` with value `{"<read-token>":"factory"}` to the management-api runtime Secret and roll management-api. The local deployment script accepts `IOT_MANAGEMENT_COMMAND_READ_TOKENS`. A reader can only GET an individual command in its tenant.
 2. Create a dedicated Secret named `iot-ops-agent` in the release namespace. Set `OPS_TENANTS` to `{"factory":{"operatorToken":"<operator-token>","managementToken":"<read-token>"}}`. Add `OPS_MODEL_KEY` if the model requires authentication. Roll the consuming Deployments after rotating credentials.
@@ -156,14 +156,33 @@ The model receives the operator’s question as written, the verified finding, s
 
 ## Automatic Grafana alert analysis
 
-Platform operators can open reports and ask follow-up questions from the console sidebar. Configure the dedicated console credential and account permission as described in [console setup](console.md). A console-only deployment can omit the robot URL and signing secret.
+Platform operators can open reports and ask follow-up questions from the console sidebar. Configure the dedicated console credential and account permission as described in [console setup](console.md). A console-only deployment can omit both external destinations.
 
-Grafana delivers the original alert to the integrations in the selected contact point. A contact point can combine DingTalk, WeCom, email, Slack, Microsoft Teams and webhooks. Configure SMTP for email on self-hosted Grafana. Add a webhook to the same contact point to send supported alerts to the Agent. The resulting report is available in the console or through the optional DingTalk robot. [Grafana contact points](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/)
+Grafana delivers the original alert to the integrations in the selected contact point. A contact point can combine DingTalk, WeCom, email, Slack, Microsoft Teams and webhooks. Configure SMTP for email on self-hosted Grafana. Add a webhook to the same contact point to send supported alerts to the Agent. The resulting report is available in the console or through DingTalk and/or an HTTPS notification gateway. [Grafana contact points](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/)
 
-1. Install [the queue schema](../deploy/ops-agent/alert-queue.sql) as the owner of a dedicated PostgreSQL database. Give the runtime role CONNECT, schema USAGE and SELECT, INSERT, UPDATE, DELETE on `ops_alert_jobs`. It needs no business database access.
-2. Add `OPS_ALERT_DSN` and `OPS_GRAFANA_TOKEN` (dedicated bearer credential) to the agent Secret. Set `OPS_DINGTALK_URL` to the complete robot webhook URL to enable DingTalk reports. Add `OPS_DINGTALK_SECRET` for a signed robot. If keyword filtering is active, allow “IoT 告警补充分析”. Roll the agent after rotating credentials.
+1. Install [the queue schema](../deploy/ops-agent/alert-queue.sql) in an empty dedicated database as its owner. When replacing a pre-3.32 queue, drain pending jobs before switching the DSN. Give the runtime role CONNECT, schema USAGE and SELECT, INSERT, UPDATE, DELETE on `ops_alert_jobs`. It needs no business database access.
+2. Add `OPS_ALERT_DSN` and `OPS_GRAFANA_TOKEN` (dedicated bearer credential) to the agent Secret. Set `OPS_DINGTALK_URL` to the complete robot webhook URL to enable DingTalk reports. Add `OPS_DINGTALK_SECRET` for a signed robot. If keyword filtering is active, allow “IoT 告警补充分析”. For a notification gateway, set `OPS_REPORT_WEBHOOK_URL` to its HTTPS endpoint and optionally set `OPS_REPORT_WEBHOOK_TOKEN` to a dedicated bearer credential. Both destinations can be enabled together. Roll the agent after rotating credentials.
 3. Enable `opsAgent.enabled` and `opsAgent.alerts.enabled`, configure `opsAgent.prometheusURL`, and optionally configure Tempo and a model. An alert-only deployment can omit `OPS_TENANTS`.
 4. Add a Webhook integration to the existing Grafana contact point. Keep the existing notification integrations. Use POST, the default Grafana payload, Bearer authentication, and send resolved notifications. In-cluster URL: `http://ops-agent.iot.svc:8084/api/v1/webhooks/grafana`. For local Compose, run `docker compose -f monitoring/docker-compose.yml --profile ops-alerts up -d k8s-forward-ops-agent`. The [contact point example](../monitoring/grafana/notifications/ops-agent-contact.json) uses its internal address. Set the example’s `name` to the contact point used by the alert rule and supply `settings.authorization_credentials` securely. Use TLS across trust boundaries. Set Max Alerts to zero and group alerts into batches of at most 128.
 5. Exercise the shipped healthz QPS rule with test traffic. Verify the direct notification and a separately labeled supplement. A generic Grafana TestAlert is ignored. The four shipped rule UIDs are recognized via `rule_uid`; existing rules with their original titles also work.
 
-The agent queries five-minute Prometheus rates and up to five sampled error traces for the service at firing or recovery time. Missing observations remain distinct from a measured zero. Each replica shares the durable queue. Events are deduplicated by rule, fingerprint, start time and status for seven days after completion. Delivery retries reuse the saved summary, up to six attempts. An accepted message whose acknowledgement was lost may be delivered again. Inspect `finished_at IS NOT NULL AND NOT delivered` for exhausted jobs.
+The agent queries five-minute Prometheus rates and up to five sampled error traces for the service at firing or recovery time. Missing observations remain distinct from a measured zero. Each replica shares the durable queue. Events are deduplicated by rule, fingerprint, start time and status for seven days after completion. The queue records the enabled destinations at intake. Delivery retries reuse the saved report, up to six attempts, skipping channels that have already acknowledged it. An accepted message whose acknowledgement was lost may be delivered again. Inspect `finished_at IS NOT NULL AND cardinality(pending_channels) > 0` for exhausted jobs.
+
+### Report webhook
+
+The Agent posts JSON to the configured URL. Any HTTP 2xx response acknowledges delivery, including an empty 204. Redirects are not followed. Deduplicate on `eventId` before forwarding. Firing and resolution have distinct IDs. The optional `stage` is omitted when unknown. The `analysis` field contains the saved evidence and any model advice.
+
+```json
+{
+  "eventId": "2ef6953021bd2a1d3a04f1a215cf49fdd6501e1a2a7eeb080f18e943e96191db",
+  "alert": {
+    "rule": "iot-dlq-writes",
+    "service": "device-worker",
+    "stage": "telemetry.decode",
+    "status": "firing",
+    "at": "2026-12-01T02:00:00Z"
+  },
+  "summary": "DLQ 正在产生死信",
+  "analysis": "IoT 告警补充分析 · 触发\n…"
+}
+```

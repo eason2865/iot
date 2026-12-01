@@ -125,6 +125,31 @@ func TestGrafanaSupplement(t *testing.T) {
 		}
 	}))
 	defer up.Close()
+	var callbacks atomic.Int32
+	var recoveryBody string
+	gateway := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := callbacks.Add(1)
+		body, _ := io.ReadAll(r.Body)
+		var report alertReport
+		if err := json.Unmarshal(body, &report); err != nil || len(report.EventID) != 64 || report.Alert.Service != "device-worker" || report.Summary != alertRules["iot-dlq-write-failures"].title || !strings.Contains(report.Analysis, "2.5 次/秒") || strings.Contains(string(body), "private-label") {
+			t.Errorf("invalid report: %s", body)
+		}
+		if r.Method != "POST" || r.URL.Path != "/reports/" || r.Header.Get("Authorization") != "Bearer gateway-key" || r.Header.Get("Content-Type") != "application/json" {
+			t.Error("invalid webhook request")
+		}
+		if n == 2 {
+			recoveryBody = string(body)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if n == 3 && (recoveryBody != string(body) || report.Alert.Status != "resolved") {
+			t.Error("recovery report changed on retry")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer gateway.Close()
+	t.Setenv("OPS_REPORT_WEBHOOK_URL", gateway.URL+"/reports/")
+	t.Setenv("OPS_REPORT_WEBHOOK_TOKEN", "gateway-key")
 	for k, v := range map[string]string{"OPS_TENANTS": "", "OPS_ALERT_DSN": dsn, "OPS_GRAFANA_TOKEN": "grafana-test", "OPS_DINGTALK_URL": up.URL + "/robot?access_token=secret-access", "OPS_DINGTALK_SECRET": "sign-key", "OPS_PROMETHEUS_URL": up.URL, "OPS_TEMPO_URL": up.URL, "OPS_MODEL_URL": up.URL, "OPS_MODEL": "test"} {
 		t.Setenv(k, v)
 	}
@@ -133,6 +158,7 @@ func TestGrafanaSupplement(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		s.client.Transport = gateway.Client().Transport
 		t.Cleanup(func() { s.alerts.db.Close() })
 		return s
 	}
@@ -181,7 +207,7 @@ func TestGrafanaSupplement(t *testing.T) {
 	}
 	var delivered bool
 	var attempts int
-	if err = s.alerts.db.QueryRow("SELECT delivered,attempts FROM ops_alert_jobs").Scan(&delivered, &attempts); err != nil || !delivered || attempts != 2 || model.Load() != 1 || notify.Load() != 2 || prom.Load() != 1 || tempo.Load() != 1 {
+	if err = s.alerts.db.QueryRow("SELECT finished_at IS NOT NULL AND cardinality(pending_channels)=0,attempts FROM ops_alert_jobs").Scan(&delivered, &attempts); err != nil || !delivered || attempts != 2 || model.Load() != 1 || notify.Load() != 2 || callbacks.Load() != 1 || prom.Load() != 1 || tempo.Load() != 1 {
 		t.Fatal("delivery state or retry incorrect", err, delivered, attempts)
 	}
 	recovery := strings.Replace(strings.Replace(body, "firing", "resolved", 1), `"fingerprint"`, `"endsAt":"2026-11-27T08:30:00Z","fingerprint"`, 1)
@@ -190,6 +216,12 @@ func TestGrafanaSupplement(t *testing.T) {
 	}
 	if worked, err := peer.processAlert(t.Context()); err != nil || !worked || notify.Load() != 3 {
 		t.Fatal("recovery delivery failed", err)
+	}
+	if _, err := s.alerts.db.Exec("UPDATE ops_alert_jobs SET available_at=now() WHERE finished_at IS NULL"); err != nil {
+		t.Fatal(err)
+	}
+	if worked, err := s.processAlert(t.Context()); err != nil || !worked || notify.Load() != 3 || callbacks.Load() != 3 || model.Load() != 2 {
+		t.Fatal("webhook retry repeated a successful delivery or analysis", err)
 	}
 	s.alerts.db.Close()
 	if postGrafanaAlert(s, "grafana-test", body) != 503 {
@@ -247,8 +279,9 @@ func TestPlatformAlertConversation(t *testing.T) {
 	if ok, err := server.processAlert(t.Context()); err != nil || !ok {
 		t.Fatal("queue did not process event", err)
 	}
-	var finished, delivered bool
-	if err = server.alerts.db.QueryRow("SELECT finished_at IS NOT NULL,delivered FROM ops_alert_jobs").Scan(&finished, &delivered); err != nil || !finished || delivered {
+	var finished bool
+	var pending int
+	if err = server.alerts.db.QueryRow("SELECT finished_at IS NOT NULL,cardinality(pending_channels) FROM ops_alert_jobs").Scan(&finished, &pending); err != nil || !finished || pending != 0 {
 		t.Fatal("incorrect console-only completion", err)
 	}
 	call := func(method, path, cred, body string, want int) *httptest.ResponseRecorder {
@@ -272,4 +305,36 @@ func TestPlatformAlertConversation(t *testing.T) {
 	valid := `{"messages":[{"role":"user","content":"why?"}]}`
 	call("POST", "/"+strings.Repeat("0", 64)+"/messages", token, valid, 404)
 	call("POST", path, token, valid, 200)
+}
+
+func TestReportWebhookConfiguration(t *testing.T) {
+	for _, tc := range []struct {
+		endpoint, token string
+		valid           bool
+	}{
+		{"https://gateway.example/reports", "", true},
+		{"https://gateway.example/reports", "secret", true},
+		{"http://gateway.example/reports", "", false},
+		{"https://user:pass@gateway.example/reports", "", false},
+		{"https://gateway.example/#ignored", "", false},
+		{"", "orphan", false},
+		{"https://gateway.example", "invalid\nvalue", false},
+	} {
+		t.Run(tc.endpoint, func(t *testing.T) {
+			t.Setenv("OPS_REPORT_WEBHOOK_URL", tc.endpoint)
+			t.Setenv("OPS_REPORT_WEBHOOK_TOKEN", tc.token)
+			t.Setenv("OPS_ALERT_DSN", "postgres://localhost/test")
+			t.Setenv("OPS_GRAFANA_TOKEN", "grafana")
+			t.Setenv("OPS_PROMETHEUS_URL", "http://prometheus")
+			t.Setenv("OPS_DINGTALK_URL", "")
+			t.Setenv("OPS_ALERT_CONSOLE_TOKEN", "")
+			s, err := FromEnv()
+			if err == nil {
+				defer s.alerts.db.Close()
+			}
+			if (err == nil) != tc.valid {
+				t.Fatalf("valid=%v, err=%v", tc.valid, err)
+			}
+		})
+	}
 }

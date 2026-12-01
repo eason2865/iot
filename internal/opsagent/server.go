@@ -192,7 +192,11 @@ var findings = map[contracts.CommandStatus]string{
 func (s *Server) fetch(ctx context.Context, method, base, path, token string, body []byte, dest any, timeout time.Duration) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(base, "/")+path, bytes.NewReader(body))
+	target := base
+	if path != "" {
+		target = strings.TrimRight(base, "/") + path
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
 	if err != nil {
 		return 0, err
 	}
@@ -208,6 +212,9 @@ func (s *Server) fetch(ctx context.Context, method, base, path, token string, bo
 		return 0, err
 	}
 	defer res.Body.Close()
+	if dest == nil && res.StatusCode >= 200 && res.StatusCode < 300 {
+		return res.StatusCode, nil
+	}
 	if res.StatusCode != http.StatusOK {
 		return res.StatusCode, errors.New("upstream request failed")
 	}

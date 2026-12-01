@@ -15,7 +15,7 @@ Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, P
    ```sh
    docker compose -f monitoring/docker-compose.yml up -d --wait postgres kafka tdengine
    make build
-   docker build -t iot-app:3.30 .
+   docker build -t iot-app:3.32 .
    ```
 
    Use the same image tag for Compose demo traffic. To deploy a different application tag, set `APP_IMAGE` when running the Helm script.

@@ -126,7 +126,7 @@
   <text x="484.0" y="1077" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">AI Alert Assistant</text>
   <text x="484.0" y="1097" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Reports and follow-ups via gateway</text>
   <rect x="696" y="1051" width="252" height="70" rx="10" fill="#183338" stroke="#397a7d"/>
-  <text x="822.0" y="1077" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">DingTalk</text>
+  <text x="822.0" y="1077" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">DingTalk / HTTPS webhook</text>
   <text x="822.0" y="1097" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Optional supplemental report</text>
   <path d="M157 1015 L157 1046" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
   <path d="M484 1015 L484 1046" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>

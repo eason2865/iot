@@ -2,51 +2,45 @@ package opsagent
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 type alertQueue struct {
-	db                                        *sql.DB
-	token, robotURL, signingKey, consoleToken string
-	wake                                      chan struct{}
+	db                  *sql.DB
+	token, consoleToken string
+	outputs             reportOutputs
+	wake                chan struct{}
 }
 
 func newAlertQueue(s *Server) (*alertQueue, error) {
-	dsn, token, robot, sign := os.Getenv("OPS_ALERT_DSN"), os.Getenv("OPS_GRAFANA_TOKEN"), os.Getenv("OPS_DINGTALK_URL"), os.Getenv("OPS_DINGTALK_SECRET")
+	dsn, token := os.Getenv("OPS_ALERT_DSN"), os.Getenv("OPS_GRAFANA_TOKEN")
 	consoleToken := os.Getenv("OPS_ALERT_CONSOLE_TOKEN")
-	if dsn == "" && token == "" && robot == "" && sign == "" && consoleToken == "" {
+	outputs, err := reportOutputsFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	if dsn == "" && token == "" && consoleToken == "" && len(outputs.channels()) == 0 {
 		return nil, nil
 	}
 	if dsn == "" || token == "" || strings.ContainsAny(token, " \t\r\n") || s.prometheus == "" {
 		return nil, errors.New("alert analysis requires a queue DSN, Grafana bearer token and Prometheus URL")
 	}
-	if robot == "" {
-		if sign != "" || consoleToken == "" {
-			return nil, errors.New("configure a robot URL or platform alert access")
-		}
-	} else {
-		u, err := url.Parse(robot)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
-			return nil, errors.New("invalid alert robot URL")
-		}
+	if consoleToken == "" && len(outputs.channels()) == 0 {
+		return nil, errors.New("configure a report destination or platform alert access")
 	}
 	if consoleToken != "" && (len(consoleToken) < 32 || strings.ContainsAny(consoleToken, " \t\r\n") || consoleToken == token) {
 		return nil, errors.New("invalid platform alert credential")
@@ -61,7 +55,7 @@ func newAlertQueue(s *Server) (*alertQueue, error) {
 		return nil, errors.New("invalid alert queue connection settings")
 	}
 	db.SetMaxOpenConns(5)
-	return &alertQueue{db: db, token: token, consoleToken: consoleToken, robotURL: robot, signingKey: sign, wake: make(chan struct{}, 1)}, nil
+	return &alertQueue{db: db, token: token, consoleToken: consoleToken, outputs: outputs, wake: make(chan struct{}, 1)}, nil
 }
 
 type grafanaAlert struct {
@@ -145,12 +139,13 @@ func (q *alertQueue) enqueue(ctx context.Context, events []queuedEvent) error {
 		return err
 	}
 	defer tx.Rollback()
+	channels := q.outputs.channels()
 	for _, j := range events {
 		data, err := json.Marshal(j.event)
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO ops_alert_jobs(event_id,event) VALUES ($1,$2) ON CONFLICT DO NOTHING", j.id, data); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO ops_alert_jobs(event_id,event,pending_channels) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING", j.id, data, channels); err != nil {
 			return err
 		}
 	}
@@ -201,23 +196,24 @@ func (s *Server) processAlert(parent context.Context) (bool, error) {
 	q := s.alerts
 	var id, message string
 	var raw []byte
+	var pending []string
 	var attempt int
 	err := q.db.QueryRowContext(ctx, `WITH picked AS (
  SELECT event_id FROM ops_alert_jobs WHERE finished_at IS NULL AND available_at<=now()
  ORDER BY available_at,event_id LIMIT 1 FOR UPDATE SKIP LOCKED)
  UPDATE ops_alert_jobs j SET attempts=j.attempts+1,available_at=now()+interval '90 seconds'
- FROM picked WHERE j.event_id=picked.event_id RETURNING j.event_id,j.event,j.message,j.attempts`).Scan(&id, &raw, &message, &attempt)
+ FROM picked WHERE j.event_id=picked.event_id RETURNING j.event_id,j.event,j.message,j.attempts,j.pending_channels`).Scan(&id, &raw, &message, &attempt, pgtype.NewMap().SQLScanner(&pending))
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
+	var event alertEvent
+	if err = json.Unmarshal(raw, &event); err != nil {
+		return true, err
+	}
 	if message == "" {
-		var event alertEvent
-		if err = json.Unmarshal(raw, &event); err != nil {
-			return true, err
-		}
 		message = s.alertMessage(ctx, event)
 		result, err := q.db.ExecContext(ctx, "UPDATE ops_alert_jobs SET message=$3 WHERE event_id=$1 AND attempts=$2", id, attempt, message)
 		if err != nil {
@@ -227,40 +223,27 @@ func (s *Server) processAlert(parent context.Context) (bool, error) {
 			return true, nil
 		}
 	}
-	delivered := q.robotURL != "" && q.notify(ctx, s, message) == nil
-	if ctx.Err() != nil {
-		return true, ctx.Err()
+	report := alertReport{EventID: id, Alert: event, Summary: alertRules[event.Rule].title, Analysis: message}
+	for _, channel := range pending {
+		if err := q.outputs.send(ctx, s, channel, report); err != nil {
+			if ctx.Err() != nil {
+				return true, ctx.Err()
+			}
+			log.Printf("alert supplement delivery failed: event=%s channel=%s attempt=%d", id, channel, attempt)
+			continue
+		}
+		// Persist each acknowledgement before starting the next channel.
+		result, err := q.db.ExecContext(ctx, `UPDATE ops_alert_jobs SET pending_channels=array_remove(pending_channels,$3)
+ WHERE event_id=$1 AND attempts=$2`, id, attempt, channel)
+		if err != nil {
+			return true, err
+		}
+		if n, _ := result.RowsAffected(); n != 1 {
+			return true, nil
+		}
 	}
-	// A remote acceptance followed by a lost response can result in a duplicate.
-	_, err = q.db.ExecContext(ctx, `UPDATE ops_alert_jobs SET delivered=$3,
- finished_at=CASE WHEN $3 OR $5 OR attempts>=6 THEN now() END,
- available_at=now()+$4 * interval '1 second' WHERE event_id=$1 AND attempts=$2`, id, attempt, delivered, 10<<min(attempt-1, 5), q.robotURL == "")
-	if q.robotURL != "" && !delivered {
-		log.Printf("alert supplement delivery failed: event=%s attempt=%d", id, attempt)
-	}
+	_, err = q.db.ExecContext(ctx, `UPDATE ops_alert_jobs SET
+ finished_at=CASE WHEN cardinality(pending_channels)=0 OR attempts>=6 THEN now() END,
+ available_at=now()+$3 * interval '1 second' WHERE event_id=$1 AND attempts=$2`, id, attempt, 10<<min(attempt-1, 5))
 	return true, err
-}
-func (q *alertQueue) notify(ctx context.Context, s *Server, message string) error {
-	target, err := url.Parse(q.robotURL)
-	if err != nil {
-		return err
-	}
-	if q.signingKey != "" {
-		stamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
-		mac := hmac.New(sha256.New, []byte(q.signingKey))
-		fmt.Fprint(mac, stamp+"\n"+q.signingKey)
-		v := target.Query()
-		v.Set("timestamp", stamp)
-		v.Set("sign", base64.StdEncoding.EncodeToString(mac.Sum(nil)))
-		target.RawQuery = v.Encode()
-	}
-	body, _ := json.Marshal(map[string]any{"msgtype": "text", "text": map[string]string{"content": message}})
-	var reply struct {
-		Code *int `json:"errcode"`
-	}
-	_, err = s.fetch(ctx, http.MethodPost, target.String(), "", "", body, &reply, 5*time.Second)
-	if err != nil || reply.Code == nil || *reply.Code != 0 {
-		return errors.New("robot did not confirm delivery")
-	}
-	return nil
 }

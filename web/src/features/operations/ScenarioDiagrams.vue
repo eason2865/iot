@@ -42,7 +42,7 @@ const diagrams = {
     ] },
     { title: "分析报告", steps: [
       ["ops-agent", "领取队列任务"], ["指标与链路", "查询 Prometheus、Tempo"],
-      ["告警报告", "保存证据，可选模型建议"], ["控制台 / 钉钉", "按配置查看或接收补充分析"],
+      ["告警报告", "保存证据，可选模型建议"], ["报告渠道", "控制台、钉钉、HTTPS Webhook"],
     ] },
   ],
 } satisfies Record<string, Lane[]>;
@@ -61,7 +61,7 @@ const nodes = {
   PostgreSQL: [Database, "storage"], "PostgreSQL / TDengine": [Database, "storage"],
   Grafana: [ChartNoAxesCombined, "observe"], "ops-agent": [Workflow, "service"],
   指标与链路: [Activity, "observe"], 告警报告: [FileChartColumn, "observe"],
-  "Grafana 通知渠道": [Send, "channel"], "控制台 / 钉钉": [PanelsTopLeft, "channel"],
+  "Grafana 通知渠道": [Send, "channel"], "报告渠道": [PanelsTopLeft, "channel"],
 } as const;
 const active = ref<Scenario>("上行遥测");
 const lanes = computed(() => diagrams[active.value]);

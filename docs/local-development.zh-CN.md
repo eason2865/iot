@@ -15,7 +15,7 @@
    ```sh
    docker compose -f monitoring/docker-compose.yml up -d --wait postgres kafka tdengine
    make build
-   docker build -t iot-app:3.35 .
+   docker build -t iot-app:3.38 .
    ```
 
    Compose 的模拟器使用同一镜像标签。部署其他标签时，通过 `APP_IMAGE` 传给 Helm 脚本。
@@ -58,7 +58,7 @@ curl -fsS http://127.0.0.1:18084/healthz
 
 模拟器会创建租户与设备、发布 MQTT 遥测、创建命令并回 ACK。[Compose](../monitoring/docker-compose.yml) 默认创建五个租户，每个十台设备。给控制台账号授予相应租户权限后即可查看记录。如果覆盖了本地 API 令牌和 MQTT 服务密码，部署脚本和 Compose 使用同一份凭据。
 
-Prometheus 通过只读 ServiceAccount 逐 Pod 抓取指标，访问地址为 `http://127.0.0.1:9090`。Grafana 地址为 `http://127.0.0.1:3000`，本地初始账号和密码均为 `admin`，预置了总览、管理 API、数据链路和 Core 看板。使用 Compose 的 `tracing` profile 启动 Tempo 后，将 `tracing.endpoint` 指向 Pod 可达的 OTLP 入口。[链路追踪与运维 Agent 配置](production-deployment.zh-CN.md#运维-agent-30)
+Prometheus 通过只读 ServiceAccount 逐 Pod 抓取指标，访问地址为 `http://127.0.0.1:9090`。Grafana 地址为 `http://127.0.0.1:3000`，本地初始账号和密码均为 `admin`，预置了总览、管理 API、数据链路和 Core 看板。使用 Compose 的 `tracing` profile 启动 Tempo 后，将 `tracing.endpoint` 指向 Pod 可达的 OTLP 入口。[链路追踪与运维 Agent 配置](production-deployment.zh-CN.md#运维-agent)
 
 导入[告警规则模板](../monitoring/grafana/alerts/)后，看板中的规则链接才可打开。示例的联系人名为「钉钉」。导入前将 `notification_settings.receiver` 设为实际联系人名称，可选择钉钉、企业微信、邮件、Slack、Microsoft Teams 或 Webhook。在终端中设置 `GRAFANA_ADMIN_PASSWORD`，以下命令导入 HTTP 5xx 规则。替换文件名可继续导入健康检查请求速率和死信告警规则。
 
@@ -98,6 +98,13 @@ AI 告警助手需单独联调。用 Grafana 测试规则触发并恢复一次�
 
 ## 从源码运行单个服务
 
-启动所需依赖后，参照 [`.env.example`](../.env.example) 设置连接地址、凭据与开发参数。需要控制台时先执行 `make web-build`。在不同终端执行 `go run ./cmd/iot-core`、`go run ./cmd/management-api`、`go run ./cmd/telemetry-ingestor` 和 `go run ./cmd/device-worker`。
+启动所需依赖后，参照 [`.env.example`](../.env.example) 设置连接地址、凭据与开发参数。需要控制台时先执行 `make web-build`。在每个终端导出已配置的环境变量，每个终端执行下面的一行。同一主机上的 HTTP 服务使用独立端口。
+
+```sh
+go run ./cmd/iot-core
+LISTEN_ADDR=127.0.0.1:8080 go run ./cmd/management-api
+LISTEN_ADDR=127.0.0.1:8081 go run ./cmd/telemetry-ingestor
+LISTEN_ADDR=127.0.0.1:8082 go run ./cmd/device-worker
+```
 
 使用 `make fmt-check` 和 `make test` 运行开发检查。将 `IOT_POSTGRES_TEST_DSN` 指向独立测试数据库可启用 PostgreSQL 集成测试，测试自行创建和清理 schema。

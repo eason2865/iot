@@ -15,7 +15,7 @@ Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, P
    ```sh
    docker compose -f monitoring/docker-compose.yml up -d --wait postgres kafka tdengine
    make build
-   docker build -t iot-app:3.35 .
+   docker build -t iot-app:3.38 .
    ```
 
    Use the same image tag for Compose demo traffic. To deploy a different application tag, set `APP_IMAGE` when running the Helm script.
@@ -58,7 +58,7 @@ curl -fsS http://127.0.0.1:18084/healthz
 
 The simulator creates tenants and devices, sends MQTT telemetry and acknowledges commands. Its defaults in [Compose](../monitoring/docker-compose.yml) create five tenants with ten devices each. Grant the console account access to a demo tenant to see the generated records. Use the same local API token and MQTT service password for the deployment script and Compose if you override their defaults.
 
-Prometheus at `http://127.0.0.1:9090` discovers and scrapes individual Pods through the Kubernetes API with a read-only ServiceAccount. Grafana at `http://127.0.0.1:3000` starts with local credentials `admin` / `admin` and includes the IoT overview, management API, data pipeline and core dashboards. To collect command traces in Tempo, start the Compose `tracing` profile and point `tracing.endpoint` at an OTLP receiver reachable from the Pods. [Tracing and Ops Agent setup](production-deployment.md#operations-agent-30)
+Prometheus at `http://127.0.0.1:9090` discovers and scrapes individual Pods through the Kubernetes API with a read-only ServiceAccount. Grafana at `http://127.0.0.1:3000` starts with local credentials `admin` / `admin` and includes the IoT overview, management API, data pipeline and core dashboards. To collect command traces in Tempo, start the Compose `tracing` profile and point `tracing.endpoint` at an OTLP receiver reachable from the Pods. [Tracing and Ops Agent setup](production-deployment.md#operations-agent)
 
 Grafana dashboard links to alert rules start working after you import the [rule templates](../monitoring/grafana/alerts/). The examples use a contact point named `钉钉`. Set `notification_settings.receiver` to your actual contact point before importing. It can deliver to DingTalk, WeCom, email, Slack, Microsoft Teams or a webhook. With `GRAFANA_ADMIN_PASSWORD` set in the shell, import the HTTP 5xx rule as follows. Reuse the request with the other files to import the health-check rate and dead-letter rules.
 
@@ -98,6 +98,13 @@ Verify the AI Alert Assistant separately. Fire and resolve a Grafana test rule, 
 
 ## Run individual services from source
 
-Start the same dependencies, then set connection URLs, credentials, and development settings using [`.env.example`](../.env.example). Run `make web-build` before starting the gateway if you need the console. In separate terminals, run `go run ./cmd/iot-core`, `go run ./cmd/management-api`, `go run ./cmd/telemetry-ingestor`, and `go run ./cmd/device-worker`.
+Start the same dependencies, then set connection URLs, credentials, and development settings using [`.env.example`](../.env.example). Run `make web-build` before starting the gateway if you need the console. Export the configured variables in each terminal and run one line per service. The HTTP listeners need distinct ports on a shared host.
+
+```sh
+go run ./cmd/iot-core
+LISTEN_ADDR=127.0.0.1:8080 go run ./cmd/management-api
+LISTEN_ADDR=127.0.0.1:8081 go run ./cmd/telemetry-ingestor
+LISTEN_ADDR=127.0.0.1:8082 go run ./cmd/device-worker
+```
 
 Run `make fmt-check` and `make test` for developer checks. Set `IOT_POSTGRES_TEST_DSN` to a dedicated PostgreSQL database to enable the integration tests. Test schemas are created and removed by the tests.

@@ -1,5 +1,5 @@
-// Command e2espoof tests P0: publish a telemetry whose envelope deviceId does
-// NOT match the MQTT topic device. The worker must reject it (DLQ), not ingest.
+// Command e2espoof checks mismatched telemetry identity on a local test broker.
+// The ingestor routes the mismatch to the dead-letter topic before recording telemetry.
 package main
 
 import (

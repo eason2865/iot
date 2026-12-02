@@ -22,7 +22,9 @@
       "$ref": "#/$defs/identifier"
     },
     "ts": {
-      "type": "integer"
+      "type": "integer",
+      "minimum": 946684800000,
+      "description": "Unix milliseconds. At ingestion, the server accepts timestamps up to five minutes ahead of its clock."
     },
     "type": {
       "$ref": "#/$defs/label64"

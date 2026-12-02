@@ -41,7 +41,7 @@
 | 服务 | 职责 | 推荐部署位置 | 推荐方式 |
 | --- | --- | --- | --- |
 | API Gateway / Ingress | TLS 终止、认证、限流和对外 API 入口 | 平台网关命名空间 | 由平台统一部署高可用 Gateway 或 Ingress Controller；仅将 `management-api` 暴露为 HTTP API。当前 Chart 不安装网关。 |
-| `ops-agent` | 租户命令只读诊断 | `iot`，按需启用 | 独立 Deployment/ClusterIP、专用 Secret；可连接外部模型。 |
+| `ops-agent` | 租户命令诊断、Grafana 告警分析和报告投递 | `iot`，按需启用 | 独立 Deployment/ClusterIP、专用 Secret；可连接外部模型。 |
 | Tempo | 采样链路导入与查询 | 可观测平台 | OTLP 写入、HTTP 查询；按容量设计保留期。 |
 | `management-api` | REST API、鉴权边界、调用核心服务 | `iot` | Kubernetes Deployment；生产至少 2 副本、HPA、PDB、滚动更新和拓扑分散。通过 `iot-core:9001` Service DNS 调用核心服务。 |
 | `iot-core` | 租户、设备、命令、状态等核心 gRPC 业务 | `iot` | Kubernetes Deployment；生产至少 2 副本、HPA、PDB、滚动更新和拓扑分散。仅用 ClusterIP Service 暴露 gRPC 与指标端口。 |
@@ -72,8 +72,8 @@
 
 ## 安全、可靠性与数据模型基线
 
-- MQTT 认证统一回调 `iot-core` 内部认证端点，设备用户名为 `tenantId:deviceId`，密码只在注册时出现，数据库保存 bcrypt 哈希；EMQX `authorization.no_match=deny`，由认证响应下发精确租户/设备 ACL。生产环境应再通过 NetworkPolicy、服务身份认证和 TLS 保护回调端点。
-- `management-api` 免鉴权只开放 `/healthz`、`/readyz` 和 MQTT Schema（kubelet 探针不携带凭证）；所有业务 REST 请求要求 Bearer Token，令牌通过 Secret Manager 注入，不写入镜像和 Git。可选配置 `MANAGEMENT_API_TOKENS` 将令牌绑定到指定租户，单个租户令牌泄露时无法访问其他租户数据。
+- MQTT 认证统一回调 `iot-core` 内部认证端点，设备用户名为 `tenantId:deviceId`，设备密钥在注册或轮换时提供，数据库保存 bcrypt 哈希；EMQX `authorization.no_match=deny`，由认证响应下发精确租户/设备 ACL。生产环境应再通过 NetworkPolicy、服务身份认证和 TLS 保护回调端点。
+- 健康探针 `/healthz`、`/readyz` 和 MQTT Schema 可公开访问。`/api/v1/tenants` 下的管理接口使用运行时 Secret 提供的 Bearer 令牌。人员在 `/console/` 登录，边缘采集器使用设备凭据访问 `/device-api/`。可选配置 `MANAGEMENT_API_TOKENS` 将令牌绑定到指定租户，单个租户令牌泄露时无法访问其他租户数据。
 - 命令创建先写 PostgreSQL `created` 状态；`iot-core` 多副本通过 `FOR UPDATE SKIP LOCKED` 领取租约，发布到 Kafka 成功后变为 `published`，worker 投递到设备（MQTT）成功后变为 `sent` 并写入 deadline，达到 deadline 未 ACK 变为 `timeout`，ACK 写入 `command_ack` 和 `command_events`。命令 ID 使用 UUIDv7，便于排序和跨副本唯一。
 - JSON 解码、PostgreSQL、TDengine、MQTT 投递失败的 Kafka 消息先写入 `iot.dlq`，成功后才提交原消费位点。人工检查 `stage/error` 后使用 `dlq-replay --limit N` 重放，禁止自动无限重试造成毒丸消息循环。
 - 租户和命令列表使用 keyset cursor 分页，单页上限 100；禁止在 REST 层一次性拉取全表。
@@ -88,9 +88,9 @@
 
 ## 已实现的可靠性与监控基线
 
-四个业务 Deployment 均已有 PDB。management-api readiness 验证核心 gRPC 与 PostgreSQL，ingestor/worker readiness 验证 PostgreSQL；存活检查独立。本地 Prometheus 使用命名空间级 Role 经 apiserver proxy 抓取每个 Pod，并校验 CA、保留服务 job 标签；生产由可观测平台直接抓取 Pod。
+四个业务 Deployment 均已有 PDB。management-api readiness 验证核心 gRPC 与 PostgreSQL，ingestor/worker readiness 验证 PostgreSQL 和 MQTT 订阅就绪状态；存活检查独立。本地 Prometheus 使用命名空间级 Role 经 apiserver proxy 抓取每个 Pod，并校验 CA、保留服务 job 标签；生产由可观测平台直接抓取 Pod。
 
-可选租户 Token 使用 Secret 中的 JSON token→tenant 映射，全局列表仍要求管理 Token。Kafka 新 topic 的分区数可配；现存分区及副本变更由运维执行，动态配置在启动时对账。命令重投跳过已 sent/终态，ACK 有限重试与人工重放保留终态语义；PostgreSQL 遥测完成标记支持后台补偿。重复投递和双依赖同时故障的边界见 ADR 0007。
+可选租户 Token 使用 Secret 中的 JSON token→tenant 映射，列出租户需要全局管理 Token。Kafka 新 topic 的分区数可配；现存分区及副本变更由运维执行，动态配置在启动时对账。命令重投跳过已 sent/终态，ACK 有限重试与人工重放保留终态语义；PostgreSQL 遥测完成标记支持后台补偿。投递租约过期后，设备可能再次收到相同命令 ID，需要在设备端去重。[命令执行与恢复](api-contract.md#execution-results)
 
 ## 生产配置与数据库发布
 
@@ -98,16 +98,16 @@
 
 先以迁移角色注入 POSTGRES_DSN 执行镜像中的 `/usr/local/bin/migrate`，然后发布配置 `postgres.autoMigrate=false` 的业务服务；业务数据库角色不需 DDL 权限。迁移与启动使用同一份嵌入 SQL，并以事务锁串行执行。迁移前按数据平台要求完成备份。
 
-命令重试使用 Idempotency-Key，遥测使用 PostgreSQL inbox 后确认 MQTT。完整语义和 broker 离线投递边界见 ADR 0008；TDengine 数值列、同时间戳冲突、数据生命周期与外部 HA 容量仍需按业务规划。
+命令重试使用 Idempotency-Key，遥测使用 PostgreSQL inbox 后确认 MQTT。断线后能否补投取决于 Broker 的会话持久化和消息保留策略。TDengine 数值列、同时间戳冲突、数据生命周期与外部 HA 容量仍需按业务规划。
 
 使用仅具备业务读写权限的账号实际重放 `command.ack` 时，需同时注入
 `POSTGRES_AUTO_MIGRATE=false` 和 `POSTGRES_DSN`；CLI 为兼容本地环境默认开启迁移。
 worker 对合法 ACK 仅在 PostgreSQL 或 DLQ 保存成功后确认，双失败时保留未确认状态并报错退出。
 断连或副本替换后的重投依赖 EMQX 会话及共享订阅投递策略，应用手动确认本身不提供 broker 持久化。
 
-## 运维 Agent 3.0
+## 运维 Agent
 
-构建当前版本（`make build && docker build -t iot-app:3.35 .`），生产环境将镜像推送到集群可用的仓库并设置 `images.app`。Agent 使用独立 ClusterIP 服务，端口 8084。四个业务服务可独立部署。
+构建当前版本（`make build && docker build -t iot-app:3.38 .`），生产环境将镜像推送到集群可用的仓库并设置 `images.app`。Agent 使用独立 ClusterIP 服务，端口 8084。四个业务服务可独立部署。
 
 1. 为每个租户分别生成运维令牌和命令只读令牌。在 management-api 使用的现有 Secret 中添加 `MANAGEMENT_COMMAND_READ_TOKENS`，值为 `{"<只读令牌>":"factory"}`，并滚动更新 management-api。本地脚本接受 `IOT_MANAGEMENT_COMMAND_READ_TOKENS`。只读凭据仅能 GET 该租户的一条命令。
 2. 在同一命名空间创建专用 Secret `iot-ops-agent`。键 `OPS_TENANTS` 的值为 `{"factory":{"operatorToken":"<运维令牌>","managementToken":"<只读令牌>"}}`。模型要求鉴权时增加键 `OPS_MODEL_KEY`。轮换 Secret 后滚动更新使用它的 Deployment。
@@ -139,7 +139,7 @@ tracing:
 
 原始告警由 Grafana 联系人直接发送。一个联系人可组合钉钉、企业微信、邮件、Slack、Microsoft Teams 和通用 Webhook。自建 Grafana 使用邮件时先配置 SMTP。另加一个指向 Agent 的 Webhook，即可按服务和时间窗生成补充报告。报告可在控制台查看，也可由 Agent 同时投递到钉钉机器人和 HTTPS 通知网关。[Grafana 联系人配置](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/)
 
-1. 给告警队列准备独立的空 PostgreSQL 数据库。如果正在使用 3.32 之前的队列，先处理完待投递任务，再切换队列 DSN。库所有者运行 `psql "$QUEUE_OWNER_DSN" -v ON_ERROR_STOP=1 -f deploy/ops-agent/alert-queue.sql`。给运行账号授予连接数据库、使用对应 schema 以及对 `ops_alert_jobs` 的 SELECT、INSERT、UPDATE、DELETE 权限。运行账号仅访问队列，不需要业务表权限。
+1. 给告警队列准备独立的空 PostgreSQL 数据库。库所有者运行 `psql "$QUEUE_OWNER_DSN" -v ON_ERROR_STOP=1 -f deploy/ops-agent/alert-queue.sql`。给运行账号授予连接数据库、使用对应 schema 以及对 `ops_alert_jobs` 的 SELECT、INSERT、UPDATE、DELETE 权限。运行账号仅访问队列，不需要业务表权限。
 2. 在 Agent 专用 Secret（默认 `iot-ops-agent`）中增加 `OPS_ALERT_DSN`（运行账号 DSN）、`OPS_GRAFANA_TOKEN`（独立随机 Bearer 凭据）。启用钉钉补充通知时设置 `OPS_DINGTALK_URL`（包含机器人 access_token 的完整 URL）。加签机器人另外设置 `OPS_DINGTALK_SECRET`。若启用关键词校验，放行「IoT 告警补充分析」。接入通知网关时设置 `OPS_REPORT_WEBHOOK_URL` 为 HTTPS 端点，按需设置独立 Bearer 凭据 `OPS_REPORT_WEBHOOK_TOKEN`。两种渠道可以同时启用。通过 Secret 管理工具写入这些值；轮换后滚动更新 Agent。
 3. 设置 `opsAgent.enabled=true`、`opsAgent.alerts.enabled=true` 和 Pod 可访问的 `opsAgent.prometheusURL`。沿用可选的 `opsAgent.tempoURL`、`modelURL`、`model` 和模型凭据。仅启用告警时可省略 `OPS_TENANTS`。使用当前环境的 Helm values 发布。
 4. 在 Grafana 的「告警 → 联系人」中打开规则使用的联系人，保留已有通知渠道，再添加指向 Agent 的 Webhook 集成。使用默认 Grafana JSON、POST、Bearer，凭据填 `OPS_GRAFANA_TOKEN`，启用恢复通知。集群内地址为 `http://ops-agent.iot.svc:8084/api/v1/webhooks/grafana`。本地 Compose 的 Grafana 可先启动 `docker compose -f monitoring/docker-compose.yml --profile ops-alerts up -d k8s-forward-ops-agent`，地址见[联系人样例](../monitoring/grafana/notifications/ops-agent-contact.json)。使用样例时，将 `name` 设为告警规则实际使用的联系人名称。通过 API 配置时，在内存中补入 `settings.authorization_credentials`。跨信任边界使用 HTTPS 或服务网格。保留 Max Alerts 为 0，按告警规则分组，每组最多 128 个实例。

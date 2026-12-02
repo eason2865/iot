@@ -30,7 +30,7 @@ The fleet workspace offers device shadows, numeric history, and tenant business 
 ## Module Ownership
 
 - `internal/contracts`: 外部契约和领域约束，包括 topic、Envelope、命令状态机、REST 响应形状（`CommandResponse`）和 MQTT Schema。
-- `internal/productmodel`: 通用数值物模型、测点校验和预置行业模板。
+- `internal/productmodel`: 通用数值物模型、测点与指令参数校验、预置行业模板。
 - `internal/core`: IoT Core 服务实现，承载核心业务用例。
 - `internal/opsagent`: 租户鉴权、固定只读诊断工具、证据汇总、可选模型建议，以及 Grafana 告警队列和钉钉与 HTTPS Webhook 报告投递。
 - `internal/adminapi`: Management API 的 REST 网关，负责 HTTP 到 IoT Core 的协议转换。

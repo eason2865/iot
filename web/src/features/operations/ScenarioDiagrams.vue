@@ -10,7 +10,7 @@ type Lane = { title: string; steps: [name: keyof typeof nodes, detail: string][]
 const diagrams = {
   上行遥测: [
     { title: "Modbus 现场采集", steps: [
-      ["设备", "储能或虚拟电厂寄存器"], ["modbus-edge", "按 Core 配置读取并换算测点"], ["EMQX", "以设备身份发布遥测"],
+      ["设备", "现场设备的测点寄存器"], ["modbus-edge", "按 Core 配置读取并换算测点"], ["EMQX", "以设备身份发布遥测"],
     ] },
     { title: "设备接入", steps: [
       ["设备", "发布租户遥测"], ["EMQX", "MQTT 消息"],

@@ -42,6 +42,8 @@
 <text x="537.0" y="393" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">记录 published</text>
 <path d="M808 438 L987 438" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
 <text x="897.5" y="432" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">消费命令</text>
+<path d="M987 453 L626 453" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+<text x="738" y="448" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">领取设备投递租约</text>
 <path d="M987 473 L1162 473" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
 <text x="1074.5" y="467" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">MQTT QoS 1 下发</text>
 <path d="M1162 509 L987 509" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4" marker-end="url(#arrow)"/>

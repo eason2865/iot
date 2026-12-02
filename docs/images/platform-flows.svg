@@ -91,7 +91,7 @@
   <text x="635" y="624" font-size="12" font-weight="450" fill="#cedae7" text-anchor="middle">gRPC</text>
   <rect x="320" y="732" width="309" height="70" rx="10" fill="#382f28" stroke="#846445"/>
   <text x="474.5" y="758" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">PostgreSQL</text>
-  <text x="474.5" y="778" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Optional personnel directory and audit</text>
+  <text x="474.5" y="778" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Optional accounts, audit and replay records</text>
   <rect x="675" y="732" width="242" height="70" rx="10" fill="#172d40" stroke="#3f6b89"/>
   <text x="796.0" y="758" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">ops-agent</text>
   <text x="796.0" y="778" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Optional · diagnoses and alert replies</text>
@@ -104,7 +104,7 @@
   <text x="47" y="711" font-size="14" font-weight="450" fill="#cedae7">Console requests use the</text>
   <text x="47" y="733" font-size="14" font-weight="450" fill="#cedae7">personnel session and current grants.</text>
   <text x="47" y="831" font-size="14" font-weight="450" fill="#cedae7">The agent reads command state back through the tenant REST API. Business services expose Prometheus metrics and can export OpenTelemetry traces to Tempo.</text>
-  <text x="47" y="853" font-size="14" font-weight="450" fill="#cedae7">An optional model receives filtered evidence from the agent.</text>
+  <text x="47" y="853" font-size="14" font-weight="450" fill="#cedae7">With tenant write access and operator confirmation, the gateway issues model commands, updates sampling intervals or replays one dead letter.</text>
   <rect x="24" y="892" width="1232" height="340" rx="14" fill="#111d2b" stroke="#2a4255"/>
   <text x="47" y="924" font-size="21" font-weight="650" fill="#83e2d3">Grafana alert analysis and notifications</text>
   <rect x="47" y="943" width="221" height="70" rx="10" fill="#262c3f" stroke="#56658c"/>

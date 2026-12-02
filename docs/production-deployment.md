@@ -41,7 +41,7 @@ Local is not a production substitute, but it mirrors production deployment bound
 | Service | Responsibility | Recommended location | Recommended approach |
 | --- | --- | --- | --- |
 | API Gateway / Ingress | TLS termination, authentication, rate limiting, public API entrypoint | Platform gateway namespace | A highly available Gateway or Ingress Controller deployed uniformly by the platform; expose only `management-api` as the HTTP API. The current chart does not install a gateway. |
-| `ops-agent` | Tenant-scoped command diagnosis | `iot`, optional | Separate Deployment, ClusterIP and credentials. Optionally connects to an inference endpoint. |
+| `ops-agent` | Tenant command diagnosis, Grafana alert analysis and report delivery | `iot`, optional | Separate Deployment, ClusterIP and credentials. Optionally connects to an inference endpoint. |
 | Tempo | Ingest and query sampled traces | Observability platform | Expose OTLP ingestion and HTTP query endpoints; size retention for the site. |
 | `management-api` | REST API, auth boundary, calls the core service | `iot` | Kubernetes Deployment; in production at least 2 replicas with HPA, PDB, rolling updates, and topology spread. Calls the core via the `iot-core:9001` Service DNS. |
 | `iot-core` | Core gRPC business: tenants, devices, commands, status | `iot` | Kubernetes Deployment; in production at least 2 replicas with HPA, PDB, rolling updates, and topology spread. Expose gRPC and metrics ports via ClusterIP Services only. |
@@ -72,8 +72,8 @@ Local is not a production substitute, but it mirrors production deployment bound
 
 ## Security, Reliability, and Data-Model Baselines
 
-- MQTT authentication uniformly calls back into `iot-core`'s internal auth endpoint; the device username is `tenantId:deviceId`, passwords appear only at registration time, and the database stores bcrypt hashes. EMQX runs with `authorization.no_match=deny`, and precise tenant/device ACLs are issued by the auth response. In production, additionally protect the callback endpoint with NetworkPolicy, service-identity authentication, and TLS.
-- `management-api` exposes only `/healthz`, `/readyz`, and the MQTT schema without a token (kubelet probes carry no credentials); all business REST requests require a Bearer Token injected via a Secret Manager — never baked into images or Git. Optionally, `MANAGEMENT_API_TOKENS` binds tokens to specific tenants so a leaked tenant token cannot reach other tenants' data.
+- MQTT authentication uniformly calls back into `iot-core`'s internal auth endpoint; the device username is `tenantId:deviceId`, device secrets are supplied at registration or rotation, and the database stores bcrypt hashes. EMQX runs with `authorization.no_match=deny`, and precise tenant/device ACLs are issued by the auth response. In production, additionally protect the callback endpoint with NetworkPolicy, service-identity authentication, and TLS.
+- `/healthz`, `/readyz`, and the MQTT schema are public. Tenant management endpoints under `/api/v1/tenants` require a bearer token from the runtime Secret. Browser operators sign in at `/console/`; edge collectors authenticate to `/device-api/` with device credentials. Optionally, `MANAGEMENT_API_TOKENS` binds tokens to specific tenants so a leaked tenant token cannot reach other tenants' data.
 - Command creation first writes the `created` state to PostgreSQL; `iot-core` replicas claim leases via `FOR UPDATE SKIP LOCKED`, transition to `published` after a successful Kafka publish, then to `sent` (with a deadline) once the worker delivers to the device over MQTT, to `timeout` if the deadline passes without an ACK, and ACKs write `command_ack` and `command_events`. Command IDs use UUIDv7 for sortability and cross-replica uniqueness.
 - Kafka messages that fail JSON decoding, PostgreSQL, TDengine, or MQTT delivery are first written to `iot.dlq`; the original consumer offset is committed only after success. After manually inspecting `stage/error`, replay with `dlq-replay --limit N`; never auto-retry indefinitely and create poison-message loops.
 - Tenant and command lists use keyset cursor pagination with a page-size cap of 100; never pull entire tables through the REST layer.
@@ -89,18 +89,18 @@ Before going to production, build these platform services separately per this gu
 ## Implemented reliability and monitoring baseline
 
 All four application Deployments now have a PDB. Gateway readiness checks the
-core/SQL path; ingestor and worker readiness checks PostgreSQL, while liveness
+core/SQL path; the ingestor and worker check PostgreSQL connectivity and MQTT subscriptions, while liveness
 remains separate. Local Prometheus discovers and scrapes all Pods through a
 namespace-scoped apiserver proxy role with CA verification, retaining service job
 labels. Production should use direct Pod scraping through its observability stack.
 
 Optional tenant tokens are a JSON token-to-tenant map in the runtime Secret.
-Global lists require the operator token. Kafka partition count is configurable
+Listing tenants requires the global management token. Kafka partition count is configurable
 for newly created topics; live partition/replica changes remain operator actions,
 while managed dynamic config entries are reconciled at startup. Command publishing
 skips delivered/terminal states; bounded ACK retries and manual ACK replay preserve
 existing terminal semantics. Telemetry compensation uses the PostgreSQL completion
-marker. See ADR 0007 for duplicate delivery and simultaneous-outage limitations.
+marker. A device can receive the same command ID after a delivery lease expires. Deduplicate it on the device. [Command execution and recovery](api-contract.md#execution-results)
 
 ## Production overlay and database releases
 
@@ -116,8 +116,7 @@ DML-only role. Both paths use the same embedded SQL and serialize migration in a
 transaction. Follow the data platform's backup policy before migrating.
 
 Use Idempotency-Key for command retries. MQTT telemetry acknowledges after a
-PostgreSQL inbox write. ADR 0008 describes guarantees and broker offline-delivery
-boundaries. TDengine measurement columns, timestamp collisions, lifecycle and
+PostgreSQL inbox write. Broker session persistence and message retention determine what can be delivered after a disconnect. TDengine measurement columns, timestamp collisions, lifecycle and
 external HA capacity remain business planning decisions.
 
 For actual `command.ack` DLQ replay with a DML-only account, inject
@@ -128,9 +127,9 @@ them unacknowledged and fail the worker. Configure EMQX session/shared-delivery
 policy for redelivery after disconnect or replacement; application manual ACK
 alone does not supply broker persistence.
 
-## Operations agent 3.0
+## Operations agent
 
-Build the current application image with `make build && docker build -t iot-app:3.35 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
+Build the current application image with `make build && docker build -t iot-app:3.38 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
 
 1. Generate separate operator and command-reader credentials for each tenant. Add `MANAGEMENT_COMMAND_READ_TOKENS` with value `{"<read-token>":"factory"}` to the management-api runtime Secret and roll management-api. The local deployment script accepts `IOT_MANAGEMENT_COMMAND_READ_TOKENS`. A reader can only GET an individual command in its tenant.
 2. Create a dedicated Secret named `iot-ops-agent` in the release namespace. Set `OPS_TENANTS` to `{"factory":{"operatorToken":"<operator-token>","managementToken":"<read-token>"}}`. Add `OPS_MODEL_KEY` if the model requires authentication. Roll the consuming Deployments after rotating credentials.
@@ -162,7 +161,7 @@ Alert chat uses Chat Completions JSON object output to select from a fixed set o
 
 Grafana delivers the original alert to the integrations in the selected contact point. A contact point can combine DingTalk, WeCom, email, Slack, Microsoft Teams and webhooks. Configure SMTP for email on self-hosted Grafana. Add a webhook to the same contact point to send supported alerts to the Agent. The resulting report is available in the console or through DingTalk and/or an HTTPS notification gateway. [Grafana contact points](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/)
 
-1. Install [the queue schema](../deploy/ops-agent/alert-queue.sql) in an empty dedicated database as its owner. When replacing a pre-3.32 queue, drain pending jobs before switching the DSN. Give the runtime role CONNECT, schema USAGE and SELECT, INSERT, UPDATE, DELETE on `ops_alert_jobs`. It needs no business database access.
+1. Install [the queue schema](../deploy/ops-agent/alert-queue.sql) in an empty dedicated database as its owner. Give the runtime role CONNECT, schema USAGE and SELECT, INSERT, UPDATE, DELETE on `ops_alert_jobs`. It needs no business database access.
 2. Add `OPS_ALERT_DSN` and `OPS_GRAFANA_TOKEN` (dedicated bearer credential) to the agent Secret. Set `OPS_DINGTALK_URL` to the complete robot webhook URL to enable DingTalk reports. Add `OPS_DINGTALK_SECRET` for a signed robot. If keyword filtering is active, allow “IoT 告警补充分析”. For a notification gateway, set `OPS_REPORT_WEBHOOK_URL` to its HTTPS endpoint and optionally set `OPS_REPORT_WEBHOOK_TOKEN` to a dedicated bearer credential. Both destinations can be enabled together. Roll the agent after rotating credentials.
 3. Enable `opsAgent.enabled` and `opsAgent.alerts.enabled`, configure `opsAgent.prometheusURL`, and optionally configure Tempo and a model. An alert-only deployment can omit `OPS_TENANTS`.
 4. Add a Webhook integration to the existing Grafana contact point. Keep the existing notification integrations. Use POST, the default Grafana payload, Bearer authentication, and send resolved notifications. In-cluster URL: `http://ops-agent.iot.svc:8084/api/v1/webhooks/grafana`. For local Compose, run `docker compose -f monitoring/docker-compose.yml --profile ops-alerts up -d k8s-forward-ops-agent`. The [contact point example](../monitoring/grafana/notifications/ops-agent-contact.json) uses its internal address. Set the example’s `name` to the contact point used by the alert rule and supply `settings.authorization_credentials` securely. Use TLS across trust boundaries. Set Max Alerts to zero and group alerts into batches of at most 128.

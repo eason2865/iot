@@ -6,11 +6,11 @@ Security updates are provided for the latest released version.
 
 | Version | Supported |
 | --- | --- |
-| 3.35 | Yes |
+| 3.38 | Yes |
 
 ## Operations agent credentials
 
-Issue a separate operator token and single-command read credential for each tenant. Store model credentials in the dedicated agent Secret. A configured model receives the operator’s question and sanitized evidence. Treat its output as advice. Grafana authenticates using a separate webhook token. Grant the alert worker access only to its dedicated queue and store the DingTalk robot credentials and optional report webhook bearer token in the agent Secret. Alert analysis sends the model allowlisted service and time-window evidence. Platform alert conversations span all services. Grant the account-level `platformAlerts` permission only to platform operators, and use a separate `OPS_ALERT_CONSOLE_TOKEN` for the console gateway. The console validates the user’s current grant again before applying a signed sampling interval proposal. The model has no execution credential. Report cross-tenant access, evidence leaks or any ability to bypass confirmation through the channel below.
+Issue a separate operator token and single-command read credential for each tenant. Store model credentials in the dedicated agent Secret. A configured model receives the operator’s question and sanitized evidence. Treat its output as advice. Grafana authenticates using a separate webhook token. Grant the alert worker access only to its dedicated queue and store the DingTalk robot credentials and optional report webhook bearer token in the agent Secret. Alert analysis sends the model allowlisted service and time-window evidence. Platform alert conversations span all services. Grant the account-level `platformAlerts` permission only to platform operators, and use a separate `OPS_ALERT_CONSOLE_TOKEN` for the console gateway. Before changing a sampling interval, issuing a model-defined command or replaying one dead letter, the console gateway verifies the signed preview and the operator’s current tenant write grant. Pod logs require a namespace-scoped role on the gateway. The console database records the selected Kafka position before replay. The model has no execution credential. Report cross-tenant access, evidence leaks or any ability to bypass confirmation through the channel below.
 
 ## Console access management
 

@@ -22,11 +22,11 @@
 
 平台监控下方的「查看场景链路图」可放大查看上行遥测、下行命令与告警分析三种架构示意，按 Esc 返回实时监控。
 
-首页遥测支持 6、12、24 小时视图。租户汇总采用同一个数据库快照。服务监控读取 Prometheus 的即时查询，未发现目标显示「暂无样本」。已有数据库升级时运行项目迁移，以安装租户遥测接收时间索引。
+首页遥测支持 6、12、24 小时视图。租户汇总采用同一个数据库快照。服务监控读取 Prometheus 的即时查询，未发现目标显示「暂无样本」。
 
 ## 控制台截图
 
-以下截图使用 3.35 版控制台和演示数据。
+以下截图使用控制台和演示数据。
 
 ### 工作台总览
 
@@ -109,7 +109,7 @@ aggregate-01,virtual-power-plant,north-station,<独立设备密钥>
 
 在「设备管理」的设备详情中展开「接入配置」即可查看协议。具备设备注册权限的人员可以为普通仪表配置自定义测点、Modbus 单元 ID 和寄存器。「设备与影子」可按设备绑定的物模型选择测点。例如保持寄存器地址 0 的无符号值 815，倍率 0.1，对应 `soc = 81.5 %`。现场采集进程读取映射，使用该设备的 MQTT 身份上传样本。两种协议共用物模型、曲线和业务告警。现场地址与凭据在采集进程上配置。[边缘采集部署](modbus-edge.md)
 
-原生 MQTT 设备支持命令和采样周期影子。管理员保存期望采样周期（1～3600 秒）后，设备按以下步骤同步。主题前缀为 `tenant/{tenant}/device/{device}/`，使用 QoS 1。
+原生 MQTT 设备支持命令和采样周期影子。具有当前租户写权限的人员保存期望采样周期（1～3600 秒）后，设备按以下步骤同步。主题前缀为 `tenant/{tenant}/device/{device}/`，使用 QoS 1。
 
 1. 启动或重连时先订阅 `shadow-state`，再向 `shadow-get` 发布 `{}`。在线时按需重复拉取。
 2. 从返回快照读取 `version` 和 `desired`。应用配置后向 `shadow-report` 发布例如 `{"version":1,"settings":{"reportIntervalSeconds":30}}`。
@@ -157,7 +157,7 @@ openssl rand -hex 32  # sessionKey
 ```
 
 - 在 management-api 的 `MANAGEMENT_API_TOKENS` 中登记 `{"<租户令牌>":"factory"}`。维护已有映射时合并新条目。控制台会在启动时检查令牌所属租户。
-- 用户被授予某租户即有查看权限。`write` 控制下发命令，`diagnose` 控制调用诊断。只读账号可将两项设为 false。仅启用设备查询时可省略 `operator`。`grafanaURL` 可省略；配置后侧栏提供链接，Grafana 自行鉴权。
+- 用户被授予某租户即有查看权限。`write` 控制下发命令，`diagnose` 控制调用诊断。只读账号可将两项设为 false。仅启用设备查询时可省略 `operator`。`grafanaURL` 可省略；配置后，平台值班员从「平台监控」进入 Grafana，其他用户从侧栏进入；Grafana 自行鉴权。
 - 启用诊断时配置已有的 ops-agent 和 management-api 单命令读取凭据。网关默认访问 `http://ops-agent:8084`，也可通过 `CONSOLE_AGENT_URL` 指定。模型、Prometheus 或 Tempo 的可用性在诊断页分别显示。
 - 会话有效期八小时，通过 HttpOnly、SameSite=Strict Cookie 传递。对外发布时使用 HTTPS；本机环回地址可用 HTTP。修改 Secret 后滚动更新全部网关副本。移除账号、轮换个人密钥摘要或会话签名密钥，会使对应旧会话失效。静态模式的下发操作记录在网关日志中。启用持久化人员目录后，人员权限和密钥轮换由数据库管理。
 
@@ -167,7 +167,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.35 .
+docker build -t iot-app:3.38 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 
@@ -179,7 +179,7 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 
 获授权的人员登录后可从左侧「AI 告警助手」查看最近 50 条平台告警事件。点击告警标题打开该事件的会话面板。顶部保留事件上下文，首条摘要可展开原始证据与待核实的模型建议。追问携带本次会话最近四轮问答，关闭后清空。模型不可用时仍可查看已有报告。
 
-告警来自 Grafana 的服务级规则，覆盖整个平台。静态账号模式下，在 `CONSOLE_CONFIG.users.<账号>` 设置 `"platformAlerts": true`。启用持久化人员目录后，由人员管理员在「人员与角色」授予「平台值班员」。租户的 `diagnose` 权限仅用于命令诊断。
+告警来自 Grafana 的服务级规则，覆盖整个平台。静态账号模式下，在 `CONSOLE_CONFIG.users.<账号>` 设置 `"platformAlerts": true`。启用持久化人员目录后，由人员管理员在「人员与角色」授予「平台值班员」。租户的 `diagnose` 权限用于命令诊断和本租户的设备业务告警分析。
 
 沿用 Grafana Webhook 和独立告警队列，启用 `opsAgent.alerts.enabled`。生成独立的至少 32 字节随机凭据，在 Agent Secret 的 `OPS_ALERT_CONSOLE_TOKEN` 和 `CONSOLE_CONFIG` 的顶层 `alertToken` 配置同一值。轮换后滚动更新两个服务。仅使用控制台接收报告时可以省略两种外部投递渠道的配置。追问使用 Agent 已配置的模型。会话工具选择使用 Chat Completions 的 JSON 对象输出模式；供应商拒绝该参数时，仍可继续文字问答。
 

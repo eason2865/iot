@@ -4,7 +4,7 @@ Thanks for taking the time to improve IoT Platform.
 
 ## Development Setup
 
-Install the Go toolchain specified in `go.mod`, then verify the repository:
+Install the Go toolchain specified in `go.mod`. Use Node.js 24 and the pnpm version in [the frontend manifest](web/package.json) for console and binary builds. To run the Go tests:
 
 ```bash
 go test ./...
@@ -22,7 +22,7 @@ The opt-in MQTT end-to-end tests use a running four-service deployment. Set
 `IOT_E2E_API_URL` (default `http://127.0.0.1:8080`) and `MANAGEMENT_API_TOKEN`
 for its management gateway, and point `EMQX_URL`, `KAFKA_BROKERS`, `POSTGRES_DSN`,
 and `TDENGINE_DSN` at the same test stack. Use `IOT_E2E=1` for the single-device
-flow or `IOT_E2E_LOAD=1` for five tenants and fifty devices.
+flow and recovery tests, or `IOT_E2E_LOAD=1` for five tenants and fifty devices. [Run all four checks](docs/local-development.md#end-to-end-verification)
 
 Local validation artifacts belong in `outputs/`. Its nested Go module keeps
 archived runners out of the project's package scan. To rebuild a standalone

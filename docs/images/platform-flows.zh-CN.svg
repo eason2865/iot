@@ -91,7 +91,7 @@
   <text x="635" y="624" font-size="12" font-weight="450" fill="#cedae7" text-anchor="middle">gRPC</text>
   <rect x="320" y="732" width="309" height="70" rx="10" fill="#382f28" stroke="#846445"/>
   <text x="474.5" y="758" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">PostgreSQL</text>
-  <text x="474.5" y="778" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">可选的人员目录与操作审计库</text>
+  <text x="474.5" y="778" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">可选的人员目录、审计与重放记录</text>
   <rect x="675" y="732" width="242" height="70" rx="10" fill="#172d40" stroke="#3f6b89"/>
   <text x="796.0" y="758" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">ops-agent</text>
   <text x="796.0" y="778" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">可选服务 · 命令诊断与告警追问</text>
@@ -104,7 +104,7 @@
   <text x="47" y="711" font-size="14" font-weight="450" fill="#cedae7">控制台请求经人员会话认证，</text>
   <text x="47" y="733" font-size="14" font-weight="450" fill="#cedae7">并按当前授权访问数据。</text>
   <text x="47" y="831" font-size="14" font-weight="450" fill="#cedae7">Agent 通过租户 REST API 回读命令状态。业务服务暴露 Prometheus 指标，可配置 OpenTelemetry 导出链路到 Tempo。</text>
-  <text x="47" y="853" font-size="14" font-weight="450" fill="#cedae7">Agent 可将筛选后的证据发送给独立配置的模型。</text>
+  <text x="47" y="853" font-size="14" font-weight="450" fill="#cedae7">值班人员确认后，网关校验租户写权限，再下发物模型指令、修改采样周期或重放单条死信。</text>
   <rect x="24" y="892" width="1232" height="340" rx="14" fill="#111d2b" stroke="#2a4255"/>
   <text x="47" y="924" font-size="21" font-weight="650" fill="#83e2d3">Grafana 告警分析与通知</text>
   <rect x="47" y="943" width="221" height="70" rx="10" fill="#262c3f" stroke="#56658c"/>

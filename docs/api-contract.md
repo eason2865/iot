@@ -2,8 +2,7 @@
 
 ## Resources and identity
 
-All requests use `Authorization: Bearer <token>` except `/healthz`, `/readyz` and
-`/schemas/mqtt-envelope.json`. A tenant token must match the tenant in the path;
+Management REST resources under `/api/v1/tenants` require `Authorization: Bearer <token>`. The gateway serves `/healthz`, `/readyz` and `/schemas/mqtt-envelope.json` publicly. The browser console uses a session cookie. Field collectors use device credentials for the separate profile API. A tenant token must match the tenant in the path;
 the global administration token can access every tenant. Path identities are
 parsed once for authorization and reused by the handlers. `tenantId` is never
 accepted in a query or write body. For an existing device, `deviceId` is also
@@ -18,7 +17,7 @@ in the path; creating a device takes its new `deviceId` in the body.
 | GET | `/api/v1/tenants/{tenantId}/devices` | `pageSize`, `cursor`; tenant-scoped |
 | GET | `/api/v1/tenants/{tenantId}/devices/{deviceId}` | None |
 | GET | `/api/v1/tenants/{tenantId}/devices/{deviceId}/status` | None |
-| POST | `/api/v1/tenants/{tenantId}/devices/{deviceId}/telemetry` | `msgId`, `ts`, `type`, `version`, object `payload` |
+| POST | `/api/v1/tenants/{tenantId}/devices/{deviceId}/telemetry` | `msgId`, Unix milliseconds `ts`, `type`, `version`, object `payload` |
 | GET | `/api/v1/tenants/{tenantId}/devices/{deviceId}/telemetry` | `pageSize`, `cursor`, `startTime`, `endTime`, `type`, `sort` |
 | POST | `/api/v1/tenants/{tenantId}/devices/{deviceId}/commands` | `{ "payload": { "switch": "on" } }`; optional `Idempotency-Key` header |
 | GET | `/api/v1/tenants/{tenantId}/commands` | `pageSize`, `cursor`, `deviceId`, `status`, `startTime`, `endTime`, `sort` |
@@ -45,8 +44,7 @@ in the path; creating a device takes its new `deviceId` in the body.
   it is not rewritten or deleted.
 - Telemetry `payload` must be an object. Command `payload` must be an object
   when supplied; omission explicitly means `{}`. `null`, arrays and scalars
-  are rejected. Product-specific argument semantics still belong to the device
-  protocol; this release does not introduce an inferred product schema.
+  are rejected. The raw command API accepts device-specific JSON. In alert chat, the gateway validates the command and its parameters against the device’s published model version.
 - Command creation returns 201; telemetry acceptance returns 202. Request keys
   retain tenant-scoped JSONB equality and conflict semantics. Creation does not
   imply device execution has succeeded.
@@ -157,9 +155,9 @@ version selects the latest. Rules evaluate only devices bound to that version.
 ## Deployment
 
 Initialize an empty PostgreSQL database with the migrate binary before starting
-services with `POSTGRES_AUTO_MIGRATE=false`. The migrator applies both embedded SQL files. The core and fleet SQL files define the current schema. Deploy this schema into an empty business database before starting the services.
+services with `POSTGRES_AUTO_MIGRATE=false`. The migrator applies [the core schema](../migrations/001_init.sql) and [the fleet schema](../migrations/002_fleet.sql) in one transaction.
 
-## Ops Agent 3.0
+## Ops Agent
 
 The optional `ops-agent` serves its own HTTP API on port 8084. The operator credential is bound to one tenant in `OPS_TENANTS`. Its separate management credential is registered in `MANAGEMENT_COMMAND_READ_TOKENS` on the gateway. This credential permits only the single-command GET for that tenant. The agent verifies the returned tenant and command before querying any other service.
 

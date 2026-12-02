@@ -38,7 +38,7 @@
   <text x="808" y="167" font-size="18" font-weight="650" fill="#eff6fc">PostgreSQL 实例</text>
   <rect x="808" y="178" width="278" height="65" rx="10" fill="#302b29" stroke="#aa8661" stroke-dasharray="5 4"/>
   <text x="821" y="203" font-size="18" font-weight="650" fill="#eff6fc">控制台库（可选）</text>
-  <text x="821" y="226" font-size="15" font-weight="450" fill="#bcd0df">人员目录与操作审计</text>
+  <text x="821" y="226" font-size="15" font-weight="450" fill="#bcd0df">人员目录、审计与死信重放登记</text>
   <rect x="808" y="264" width="278" height="76" rx="10" fill="#302b29" stroke="#aa8661"/>
   <text x="821" y="293" font-size="18" font-weight="650" fill="#eff6fc">业务库</text>
   <text x="821" y="318" font-size="15" font-weight="450" fill="#bcd0df">业务状态与遥测收件记录</text>
@@ -69,6 +69,7 @@
   <path d="M494 228V267" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
   <path d="M494 228V267" fill="none" stroke="#70dbcb" stroke-width="2" stroke-linejoin="round" marker-end="url(#msg)"/>
   <text x="506" y="252" font-size="14" font-weight="450" fill="#bcd0df">gRPC</text>
+  <path d="M647 215H780V427H806" fill="none" stroke="#70dbcb" stroke-width="2" stroke-dasharray="5 4" stroke-linejoin="round" marker-start="url(#msg)" marker-end="url(#msg)"/>
   <path d="M647 192H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
   <path d="M647 192H806" fill="none" stroke="#f2be86" stroke-width="2" stroke-linejoin="round" marker-end="url(#db)"/>
   <path d="M647 289H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
@@ -89,7 +90,8 @@
   <text x="41" y="577" font-size="17" font-weight="650" fill="#eff6fc">租户告警接收端</text>
   <text x="41" y="602" font-size="14" font-weight="450" fill="#bcd0df">阈值与离线 · 签名 Webhook</text>
   <path d="M345 551H288V582H244" fill="none" stroke="#70dbcb" stroke-width="2" stroke-linejoin="round" marker-end="url(#msg)"/>
-  <text x="346" y="616" font-size="15" font-weight="450" fill="#bcd0df">modbus-edge 在现场缓存寄存器映射，断网期间继续采样。</text>
+  <text x="346" y="616" font-size="15" font-weight="450" fill="#bcd0df">网关与 Kafka 的虚线路径用于查询死信，并在人工确认后重放所选记录。</text>
+  <text x="346" y="635" font-size="15" font-weight="450" fill="#bcd0df">modbus-edge 在现场缓存寄存器映射，断网期间继续采样。</text>
   <path d="M28 641H1090" stroke="#37495d"/>
   <text x="28" y="682" font-size="26" font-weight="680" fill="#e9e5ff">可观测与告警处理</text>
   <text x="29" y="711" font-size="16" font-weight="450" fill="#bcd0df">网关与可选的 ops-agent 属于平台应用。监控、模型与通知服务独立部署。</text>

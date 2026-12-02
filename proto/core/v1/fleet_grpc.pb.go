@@ -20,21 +20,23 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	FleetService_ListFleetModels_FullMethodName       = "/core.v1.FleetService/ListFleetModels"
-	FleetService_PublishFleetModel_FullMethodName     = "/core.v1.FleetService/PublishFleetModel"
-	FleetService_ListFleetDevices_FullMethodName      = "/core.v1.FleetService/ListFleetDevices"
-	FleetService_GetFleetDevice_FullMethodName        = "/core.v1.FleetService/GetFleetDevice"
-	FleetService_ImportFleetDevices_FullMethodName    = "/core.v1.FleetService/ImportFleetDevices"
-	FleetService_UpdateFleetDevice_FullMethodName     = "/core.v1.FleetService/UpdateFleetDevice"
-	FleetService_GetFleetShadow_FullMethodName        = "/core.v1.FleetService/GetFleetShadow"
-	FleetService_SetDesiredFleetShadow_FullMethodName = "/core.v1.FleetService/SetDesiredFleetShadow"
-	FleetService_GetFleetHistory_FullMethodName       = "/core.v1.FleetService/GetFleetHistory"
-	FleetService_ListEnergySites_FullMethodName       = "/core.v1.FleetService/ListEnergySites"
-	FleetService_ListFleetRules_FullMethodName        = "/core.v1.FleetService/ListFleetRules"
-	FleetService_CreateFleetRule_FullMethodName       = "/core.v1.FleetService/CreateFleetRule"
-	FleetService_ListFleetAlarms_FullMethodName       = "/core.v1.FleetService/ListFleetAlarms"
-	FleetService_GetFleetAlarm_FullMethodName         = "/core.v1.FleetService/GetFleetAlarm"
-	FleetService_ConfirmFleetAlarm_FullMethodName     = "/core.v1.FleetService/ConfirmFleetAlarm"
+	FleetService_ListFleetModels_FullMethodName             = "/core.v1.FleetService/ListFleetModels"
+	FleetService_PublishFleetModel_FullMethodName           = "/core.v1.FleetService/PublishFleetModel"
+	FleetService_ListFleetDevices_FullMethodName            = "/core.v1.FleetService/ListFleetDevices"
+	FleetService_GetFleetDevice_FullMethodName              = "/core.v1.FleetService/GetFleetDevice"
+	FleetService_ImportFleetDevices_FullMethodName          = "/core.v1.FleetService/ImportFleetDevices"
+	FleetService_UpdateFleetDevice_FullMethodName           = "/core.v1.FleetService/UpdateFleetDevice"
+	FleetService_GetFleetShadow_FullMethodName              = "/core.v1.FleetService/GetFleetShadow"
+	FleetService_SetDesiredFleetShadow_FullMethodName       = "/core.v1.FleetService/SetDesiredFleetShadow"
+	FleetService_GetFleetHistory_FullMethodName             = "/core.v1.FleetService/GetFleetHistory"
+	FleetService_ListEnergySites_FullMethodName             = "/core.v1.FleetService/ListEnergySites"
+	FleetService_ListFleetRules_FullMethodName              = "/core.v1.FleetService/ListFleetRules"
+	FleetService_CreateFleetRule_FullMethodName             = "/core.v1.FleetService/CreateFleetRule"
+	FleetService_ListFleetAlarms_FullMethodName             = "/core.v1.FleetService/ListFleetAlarms"
+	FleetService_GetFleetAlarm_FullMethodName               = "/core.v1.FleetService/GetFleetAlarm"
+	FleetService_ListFailedWebhookDeliveries_FullMethodName = "/core.v1.FleetService/ListFailedWebhookDeliveries"
+	FleetService_RetryWebhookDelivery_FullMethodName        = "/core.v1.FleetService/RetryWebhookDelivery"
+	FleetService_ConfirmFleetAlarm_FullMethodName           = "/core.v1.FleetService/ConfirmFleetAlarm"
 )
 
 // FleetServiceClient is the client API for FleetService service.
@@ -58,6 +60,8 @@ type FleetServiceClient interface {
 	CreateFleetRule(ctx context.Context, in *CreateFleetRuleRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	ListFleetAlarms(ctx context.Context, in *ListFleetAlarmsRequest, opts ...grpc.CallOption) (*ListFleetAlarmsResponse, error)
 	GetFleetAlarm(ctx context.Context, in *FleetAlarmRequest, opts ...grpc.CallOption) (*FleetAlarm, error)
+	ListFailedWebhookDeliveries(ctx context.Context, in *ListFailedWebhookDeliveriesRequest, opts ...grpc.CallOption) (*ListFailedWebhookDeliveriesResponse, error)
+	RetryWebhookDelivery(ctx context.Context, in *RetryWebhookDeliveryRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	ConfirmFleetAlarm(ctx context.Context, in *ConfirmFleetAlarmRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 }
 
@@ -209,6 +213,26 @@ func (c *fleetServiceClient) GetFleetAlarm(ctx context.Context, in *FleetAlarmRe
 	return out, nil
 }
 
+func (c *fleetServiceClient) ListFailedWebhookDeliveries(ctx context.Context, in *ListFailedWebhookDeliveriesRequest, opts ...grpc.CallOption) (*ListFailedWebhookDeliveriesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListFailedWebhookDeliveriesResponse)
+	err := c.cc.Invoke(ctx, FleetService_ListFailedWebhookDeliveries_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *fleetServiceClient) RetryWebhookDelivery(ctx context.Context, in *RetryWebhookDeliveryRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(emptypb.Empty)
+	err := c.cc.Invoke(ctx, FleetService_RetryWebhookDelivery_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *fleetServiceClient) ConfirmFleetAlarm(ctx context.Context, in *ConfirmFleetAlarmRequest, opts ...grpc.CallOption) (*emptypb.Empty, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(emptypb.Empty)
@@ -240,6 +264,8 @@ type FleetServiceServer interface {
 	CreateFleetRule(context.Context, *CreateFleetRuleRequest) (*emptypb.Empty, error)
 	ListFleetAlarms(context.Context, *ListFleetAlarmsRequest) (*ListFleetAlarmsResponse, error)
 	GetFleetAlarm(context.Context, *FleetAlarmRequest) (*FleetAlarm, error)
+	ListFailedWebhookDeliveries(context.Context, *ListFailedWebhookDeliveriesRequest) (*ListFailedWebhookDeliveriesResponse, error)
+	RetryWebhookDelivery(context.Context, *RetryWebhookDeliveryRequest) (*emptypb.Empty, error)
 	ConfirmFleetAlarm(context.Context, *ConfirmFleetAlarmRequest) (*emptypb.Empty, error)
 	mustEmbedUnimplementedFleetServiceServer()
 }
@@ -292,6 +318,12 @@ func (UnimplementedFleetServiceServer) ListFleetAlarms(context.Context, *ListFle
 }
 func (UnimplementedFleetServiceServer) GetFleetAlarm(context.Context, *FleetAlarmRequest) (*FleetAlarm, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetFleetAlarm not implemented")
+}
+func (UnimplementedFleetServiceServer) ListFailedWebhookDeliveries(context.Context, *ListFailedWebhookDeliveriesRequest) (*ListFailedWebhookDeliveriesResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListFailedWebhookDeliveries not implemented")
+}
+func (UnimplementedFleetServiceServer) RetryWebhookDelivery(context.Context, *RetryWebhookDeliveryRequest) (*emptypb.Empty, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RetryWebhookDelivery not implemented")
 }
 func (UnimplementedFleetServiceServer) ConfirmFleetAlarm(context.Context, *ConfirmFleetAlarmRequest) (*emptypb.Empty, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ConfirmFleetAlarm not implemented")
@@ -569,6 +601,42 @@ func _FleetService_GetFleetAlarm_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _FleetService_ListFailedWebhookDeliveries_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListFailedWebhookDeliveriesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FleetServiceServer).ListFailedWebhookDeliveries(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FleetService_ListFailedWebhookDeliveries_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FleetServiceServer).ListFailedWebhookDeliveries(ctx, req.(*ListFailedWebhookDeliveriesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _FleetService_RetryWebhookDelivery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RetryWebhookDeliveryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FleetServiceServer).RetryWebhookDelivery(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FleetService_RetryWebhookDelivery_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FleetServiceServer).RetryWebhookDelivery(ctx, req.(*RetryWebhookDeliveryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _FleetService_ConfirmFleetAlarm_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ConfirmFleetAlarmRequest)
 	if err := dec(in); err != nil {
@@ -649,6 +717,14 @@ var FleetService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetFleetAlarm",
 			Handler:    _FleetService_GetFleetAlarm_Handler,
+		},
+		{
+			MethodName: "ListFailedWebhookDeliveries",
+			Handler:    _FleetService_ListFailedWebhookDeliveries_Handler,
+		},
+		{
+			MethodName: "RetryWebhookDelivery",
+			Handler:    _FleetService_RetryWebhookDelivery_Handler,
 		},
 		{
 			MethodName: "ConfirmFleetAlarm",

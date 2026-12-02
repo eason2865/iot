@@ -121,7 +121,11 @@ aggregate-01,virtual-power-plant,north-station,<独立设备密钥>
 
 命中业务告警后可从详情查看曲线。启用现有 AI 告警助手后，具备诊断权限的人员可分析该告警的结构化信息与附近的数值证据。
 
-为 device-worker 配置 `FLEET_WEBHOOK_TENANT`、`FLEET_WEBHOOK_URL`、`FLEET_WEBHOOK_SECRET` 可把指定租户的触发与恢复事件推送到一个 HTTPS 地址。签名密钥至少 32 字节，通过现有应用 Secret 注入。接收端使用请求正文和 HMAC-SHA256 核对 `X-IoT-Signature`（`sha256=<十六进制>`），使用 `Idempotency-Key` 去重。2xx 表示已接收，失败最多尝试 8 次，发件记录保留 7 天。 每个 Worker 独立轮询待发通知，每轮最多处理 32 条。同一告警的恢复通知等待触发通知送达或耗尽重试。
+为 device-worker 配置 `FLEET_WEBHOOK_TENANT`、`FLEET_WEBHOOK_URL`、`FLEET_WEBHOOK_SECRET` 可把指定租户的触发与恢复事件推送到一个 HTTPS 地址。签名密钥至少 32 字节，通过现有应用 Secret 注入。接收端使用请求正文和 HMAC-SHA256 核对 `X-IoT-Signature`（`sha256=<十六进制>`），使用 `Idempotency-Key` 去重。2xx 表示接收端已受理。每轮最多尝试 8 次，同一告警的恢复通知等待触发通知送达或耗尽重试。每个 Worker 每次轮询最多领取 32 条。
+
+在「设备工作台 → 设备告警 → 通知投递失败」查看当前租户重试耗尽的触发和恢复事件。接收端恢复后，具有租户写权限的人员可按事件点击「补发通知」。补发沿用原事件 ID、正文和幂等键，并开启新一轮投递。对于已恢复的告警，补发的触发通知可能晚于恢复通知到达，接收端可按事件 ID 判断先后。启用操作审计时可按人员和租户查询补发记录。
+
+已送达记录自接收端确认起保留 7 天。已尝试但未送达或手动补发的事件保留到送达。当前未配置投递的租户，其从未尝试过的事件自创建起保留 7 天。
 
 部署前运行 `migrate` 初始化业务库。网关经 Core gRPC 操作产品物模型、设备台账、影子、接入配置和告警，人员授权与审计使用独立的控制台数据库。
 
@@ -167,7 +171,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.38 .
+docker build -t iot-app:3.39 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 

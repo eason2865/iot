@@ -1,0 +1,11 @@
+import { defineConfig } from "@playwright/test";
+
+const baseURL = "http://127.0.0.1:4179/console/";
+export default defineConfig({
+  testDir: "./test/browser",
+  use: { baseURL, channel: process.env.PLAYWRIGHT_CHANNEL || undefined },
+  webServer: {
+    command: "pnpm exec vite preview --host 127.0.0.1 --port 4179 --strictPort",
+    url: baseURL,
+  },
+});

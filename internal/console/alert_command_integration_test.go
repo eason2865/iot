@@ -30,21 +30,7 @@ func TestConfirmedModelCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := grpc.NewServer()
-	pb.RegisterCoreServiceServer(server, core.NewService(store, nil))
-	pb.RegisterFleetServiceServer(server, core.NewFleetService(store))
-	pb.RegisterDeviceAccessServiceServer(server, core.NewDeviceAccessService(store))
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	go server.Serve(l)
-	defer server.Stop()
-	conn, err := grpc.NewClient(l.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
+	conn := testCoreConnection(t, store)
 	g := gateway{core: pb.NewCoreServiceClient(conn), fleet: pb.NewFleetServiceClient(conn), access: pb.NewDeviceAccessServiceClient(conn), db: db, config: config{SessionKey: strings.Repeat("x", 32)}}
 	actor := person{name: "operator", account: account{Access: Access{PlatformAlerts: true, Tenants: map[string]Grant{"field": {Write: true}}}}}
 	r := httptest.NewRequest("POST", "/", strings.NewReader(`{"id":"meter","label":"Meter","version":1,"metrics":[{"key":"x","label":"x","min":0,"max":10}],"commands":[{"name":"capture","parameters":[{"key":"samples","min":1,"max":4}]}]}`))
@@ -93,4 +79,24 @@ func TestConfirmedModelCommand(t *testing.T) {
 	if err = db.QueryRow("SELECT count(*) FROM commands WHERE tenant_id='field' AND payload=$1::jsonb", `{"action":"capture","parameters":{"samples":3}}`).Scan(&count); err != nil || count != 1 {
 		t.Fatal("expected one exact command", count, err)
 	}
+}
+
+func testCoreConnection(t testing.TB, store *platform.PostgresStore) *grpc.ClientConn {
+	t.Helper()
+	server := grpc.NewServer()
+	pb.RegisterCoreServiceServer(server, core.NewService(store, nil))
+	pb.RegisterFleetServiceServer(server, core.NewFleetService(store))
+	pb.RegisterDeviceAccessServiceServer(server, core.NewDeviceAccessService(store))
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go server.Serve(l)
+	t.Cleanup(server.Stop)
+	conn, err := grpc.NewClient(l.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
 }

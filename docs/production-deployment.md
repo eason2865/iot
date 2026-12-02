@@ -115,9 +115,15 @@ then release application services with `postgres.autoMigrate=false` and a
 DML-only role. Both paths use the same embedded SQL and serialize migration in a
 transaction. Follow the data platform's backup policy before migrating.
 
-Use Idempotency-Key for command retries. MQTT telemetry acknowledges after a
-PostgreSQL inbox write. Broker session persistence and message retention determine what can be delivered after a disconnect. TDengine measurement columns, timestamp collisions, lifecycle and
-external HA capacity remain business planning decisions.
+Use Idempotency-Key for command retries. To trace a delayed or missing telemetry sample, follow the same `tenant_id`, `device_id` and `msg_id` across three checkpoints.
+
+| Checkpoint | Evidence | Where to look next |
+|---|---|---|
+| The publisher receives a QoS 1 PUBACK from EMQX | The broker accepted the publish. The edge collector can remove the sample from its local queue. | If the PostgreSQL row is missing, inspect broker sessions and subscriptions, ingestor logs and ingress dead letters. Delivery after a disconnect depends on session persistence and message retention. |
+| A matching row exists in PostgreSQL `telemetry_records` | The platform persisted the sample and history queries can read it. On the normal inbox path the ingestor acknowledges its subscription after commit or recognition of an already persisted duplicate. | Check the row’s `tdengine_written` flag, Kafka telemetry consumption and worker compensation. |
+| The row has `tdengine_written=true` | The worker completed the TDengine write and recorded its completion. | If the flag stays false, inspect worker writes, completion updates and compensation logs. A failed marker update can leave the flag false after a successful time-series write. |
+
+TDengine measurement columns, timestamp collisions, lifecycle and external HA capacity remain business planning decisions.
 
 For actual `command.ack` DLQ replay with a DML-only account, inject
 `POSTGRES_AUTO_MIGRATE=false` together with `POSTGRES_DSN`. The CLI defaults to
@@ -129,7 +135,7 @@ alone does not supply broker persistence.
 
 ## Operations agent
 
-Build the current application image with `make build && docker build -t iot-app:3.38 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
+Build the current application image with `make build && docker build -t iot-app:3.39 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
 
 1. Generate separate operator and command-reader credentials for each tenant. Add `MANAGEMENT_COMMAND_READ_TOKENS` with value `{"<read-token>":"factory"}` to the management-api runtime Secret and roll management-api. The local deployment script accepts `IOT_MANAGEMENT_COMMAND_READ_TOKENS`. A reader can only GET an individual command in its tenant.
 2. Create a dedicated Secret named `iot-ops-agent` in the release namespace. Set `OPS_TENANTS` to `{"factory":{"operatorToken":"<operator-token>","managementToken":"<read-token>"}}`. Add `OPS_MODEL_KEY` if the model requires authentication. Roll the consuming Deployments after rotating credentials.

@@ -98,6 +98,13 @@ jobs:
       - name: Build binaries
         run: make build
 
+      - name: Test console workflows in Chromium
+        if: matrix.kafka-bootstrap == 'localhost:9092'
+        working-directory: web
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm run test:browser
+
       - name: Setup protoc
         uses: arduino/setup-protoc@v3
         with:

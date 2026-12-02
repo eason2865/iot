@@ -17,7 +17,7 @@ import (
 	"github.com/zeromicro/go-zero/rest/router"
 )
 
-func isolatedConsoleDB(t *testing.T) (*sql.DB, string) {
+func isolatedConsoleDB(t testing.TB) (*sql.DB, string) {
 	t.Helper()
 	dsn := os.Getenv("IOT_POSTGRES_TEST_DSN")
 	if dsn == "" {

@@ -40,7 +40,11 @@ func NewFleetWebhook(tenant, destination, secret string) (*FleetWebhook, error) 
 	}}, nil
 }
 
-func (s *PostgresStore) RunFleetMaintenance(ctx context.Context) {
+func (s *PostgresStore) RunFleetMaintenance(ctx context.Context, hook *FleetWebhook) {
+	var tenant string
+	if hook != nil {
+		tenant = hook.tenant
+	}
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	var cycle int
@@ -55,8 +59,7 @@ func (s *PostgresStore) RunFleetMaintenance(ctx context.Context) {
 				log.Printf("fleet offline evaluation failed: %v", err)
 			}
 			if cycle%12 == 0 {
-				if _, err := s.db.ExecContext(op, `DELETE FROM fleet_webhook_outbox WHERE id IN (
-				    SELECT id FROM fleet_webhook_outbox WHERE created_at<now()-interval '7 days' ORDER BY id LIMIT 1000)`); err != nil && ctx.Err() == nil {
+				if err := s.cleanupFleetWebhook(op, tenant); err != nil && ctx.Err() == nil {
 					log.Printf("fleet webhook cleanup failed: %v", err)
 				}
 			}
@@ -142,4 +145,53 @@ func (s *PostgresStore) deliverFleetWebhook(ctx context.Context, hook *FleetWebh
 	}
 	_, err = s.db.ExecContext(ctx, `UPDATE fleet_webhook_outbox SET sent_at=now() WHERE id=$1`, id)
 	return true, err
+}
+
+func (s *PostgresStore) cleanupFleetWebhook(ctx context.Context, configuredTenant string) error {
+	// No destination is configured for most tenants. Expire their untouched events,
+	// but preserve any failed delivery or manual retry until acknowledged.
+	_, err := s.db.ExecContext(ctx, `DELETE FROM fleet_webhook_outbox WHERE id IN (
+		SELECT id FROM fleet_webhook_outbox
+		WHERE sent_at < now()-interval '7 days'
+		   OR (tenant_id <> $1 AND attempts=0 AND requeued_at IS NULL AND sent_at IS NULL AND created_at < now()-interval '7 days')
+		ORDER BY id LIMIT 1000 FOR UPDATE SKIP LOCKED)`, configuredTenant)
+	return err
+}
+
+type FailedWebhookDelivery struct {
+	ID, AlarmID int64
+	Event       string
+	CreatedAt   time.Time
+}
+
+func (s *PostgresStore) FailedWebhookDeliveries(ctx context.Context, tenant string, before int64) ([]FailedWebhookDelivery, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,alarm_id,event,created_at FROM fleet_webhook_outbox
+		WHERE tenant_id=$1 AND ($2::bigint=0 OR id<$2) AND attempts=8 AND sent_at IS NULL AND available_at<=now()
+		ORDER BY id DESC LIMIT 51`, tenant, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FailedWebhookDelivery
+	for rows.Next() {
+		var d FailedWebhookDelivery
+		if err := rows.Scan(&d.ID, &d.AlarmID, &d.Event, &d.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, d)
+	}
+	return items, rows.Err()
+}
+
+func (s *PostgresStore) RetryWebhookDelivery(ctx context.Context, tenant string, id int64) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE fleet_webhook_outbox SET attempts=0,available_at=now(),requeued_at=now()
+		WHERE tenant_id=$1 AND id=$2 AND attempts=8 AND sent_at IS NULL AND available_at<=now()`, tenant, id)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return ErrConfigConflict
+	}
+	return err
 }

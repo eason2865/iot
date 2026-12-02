@@ -1,0 +1,196 @@
+package console
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"fmt"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"testing"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"iot/internal/contracts"
+	"iot/internal/platform"
+	pb "iot/proto/core/v1"
+)
+
+const capacityDevices = 50
+const perDevice = 30 * 24 * 60
+
+func seedCapacityBenchmark(b *testing.B) (*platform.PostgresStore, *sql.DB, time.Time, time.Time) {
+	b.Helper()
+	db, dsn := isolatedConsoleDB(b)
+	store, err := platform.OpenPostgresStore(dsn, time.Minute, true)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { store.Close() })
+	ctx := b.Context()
+	if _, err := store.CreateTenantContext(ctx, platform.Tenant{ID: "t", Name: "benchmark"}); err != nil {
+		b.Fatal(err)
+	}
+	from := time.Now().Add(-30 * 24 * time.Hour).UTC().Truncate(time.Second)
+	to := from.Add(30 * 24 * time.Hour)
+	_, err = db.ExecContext(ctx, `INSERT INTO devices (tenant_id,device_id,product_id,secret_hash,model_version)
+		SELECT 't', 'battery-' || n, 'energy-storage', 'benchmark-only', 1 FROM generate_series(1,$1::int) n`, capacityDevices)
+	if err != nil {
+		b.Fatal(err)
+	}
+	// Insert in time order across devices, as a fleet reporting concurrently would.
+	_, err = db.ExecContext(ctx, `INSERT INTO telemetry_records
+		(tenant_id,device_id,msg_id,ts,type,version,payload,received_at,tdengine_written)
+		SELECT 't', 'battery-' || (n % $1::int + 1), n::text, $3::bigint + (n/$1::int)*60000::bigint, 'telemetry','v1',
+		jsonb_build_object('soc', n % 101, 'activePowerKw', n % 2000), $4::timestamptz + (n/$1::int)*interval '1 minute', true
+		FROM generate_series(0,$2::int-1) n`, capacityDevices, capacityDevices*perDevice, from.UnixMilli(), from)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, "ANALYZE telemetry_records"); err != nil {
+		b.Fatal(err)
+	}
+	var disk int64
+	if err := db.QueryRowContext(ctx, "SELECT pg_total_relation_size('telemetry_records')").Scan(&disk); err != nil {
+		b.Fatal(err)
+	}
+	b.Logf("%d rows including indexes: %.1f MiB", capacityDevices*perDevice, float64(disk)/(1<<20))
+	return store, db, from, to
+}
+
+func BenchmarkFleetHistory30Days(b *testing.B) {
+	store, _, from, to := seedCapacityBenchmark(b)
+	ctx := b.Context()
+	for _, clock := range []string{"event", "received"} {
+		b.Run(clock, func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				points, _, err := store.FleetHistory(ctx, "t", fmt.Sprintf("battery-%d", i%capacityDevices+1), "soc", from, to, clock == "received")
+				if err != nil {
+					b.Fatal(err)
+				}
+				count := 0
+				for _, p := range points {
+					count += p.Count
+				}
+				if count != perDevice || len(points) > 240 {
+					b.Fatalf("got %d samples in %d buckets", count, len(points))
+				}
+			}
+		})
+	}
+}
+
+// Each round overlaps the three independent reads. A separate producer admits a
+// sample on each tick and checks visibility by identity from a second connection.
+func BenchmarkFleetMixedLoad(b *testing.B) {
+	store, db, _, _ := seedCapacityBenchmark(b)
+	conn := testCoreConnection(b, store)
+	g := gateway{fleet: pb.NewFleetServiceClient(conn), core: pb.NewCoreServiceClient(conn)}
+	size := func() (table, indexes int64) {
+		b.Helper()
+		if err := db.QueryRow("SELECT pg_table_size('telemetry_records'),pg_indexes_size('telemetry_records')").Scan(&table, &indexes); err != nil {
+			b.Fatal(err)
+		}
+		return
+	}
+	table, indexes := size()
+	var overview, chart, csv, admission, visibility []time.Duration
+	readHistory := func(i int, format string) error {
+		end := time.Now().UTC()
+		span := 24 * time.Hour
+		if format == "csv" {
+			span = 30 * 24 * time.Hour
+		}
+		q := url.Values{"metric": {"soc"}, "from": {end.Add(-span).Format(time.RFC3339Nano)}, "to": {end.Format(time.RFC3339Nano)}, "format": {format}}
+		r := httptest.NewRequestWithContext(b.Context(), "GET", "/history?"+q.Encode(), nil)
+		r.SetPathValue("tenant", "t")
+		r.SetPathValue("device", fmt.Sprintf("battery-%d", i%capacityDevices+1))
+		w := httptest.NewRecorder()
+		g.fleetHistory(w, r)
+		if w.Code != 200 {
+			return fmt.Errorf("history %s: %d %s", format, w.Code, w.Body)
+		}
+		if format == "csv" && !bytes.HasPrefix(w.Body.Bytes(), []byte("timestamp_utc,metric,unit,average,samples\n")) {
+			return fmt.Errorf("missing CSV header")
+		}
+		return nil
+	}
+	measure := func(samples *[]time.Duration, work func() error) error {
+		start := time.Now()
+		if err := work(); err != nil {
+			return err
+		}
+		*samples = append(*samples, time.Since(start))
+		return nil
+	}
+	ctx, stop := context.WithCancel(b.Context())
+	defer stop()
+	var writer errgroup.Group
+	b.ResetTimer()
+	writer.Go(func() error {
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for i := 0; ; i++ {
+			at := time.Now()
+			env := contracts.Envelope{TenantID: "t", DeviceID: fmt.Sprintf("battery-%d", i%capacityDevices+1), MsgID: fmt.Sprintf("live-%d", i), Ts: at.UnixMilli(), Type: "telemetry", Version: "v1", Payload: []byte(`{"soc":50}`)}
+			if _, err := store.RecordTelemetryContext(b.Context(), env); err != nil {
+				return err
+			}
+			admission = append(admission, time.Since(at))
+			var found bool
+			if err := db.QueryRowContext(b.Context(), `SELECT EXISTS(SELECT 1 FROM telemetry_records WHERE tenant_id=$1 AND device_id=$2 AND msg_id=$3)`, env.TenantID, env.DeviceID, env.MsgID).Scan(&found); err != nil {
+				return err
+			}
+			if !found {
+				return fmt.Errorf("missing committed sample %s", env.MsgID)
+			}
+			visibility = append(visibility, time.Since(at))
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-tick.C:
+			}
+		}
+	})
+	for i := 0; i < b.N; i++ {
+		var round errgroup.Group
+		round.Go(func() error {
+			return measure(&overview, func() error {
+				o, err := g.core.GetTenantOverview(ctx, &pb.TenantOverviewRequest{TenantId: "t"})
+				if err == nil && o.GetDeviceCount() != capacityDevices {
+					return fmt.Errorf("unexpected device count %d", o.GetDeviceCount())
+				}
+				return err
+			})
+		})
+		round.Go(func() error { return measure(&chart, func() error { return readHistory(i, "") }) })
+		round.Go(func() error { return measure(&csv, func() error { return readHistory(i, "csv") }) })
+		if err := round.Wait(); err != nil {
+			stop()
+			_ = writer.Wait()
+			b.Fatal(err)
+		}
+	}
+	stop()
+	if err := writer.Wait(); err != nil {
+		b.Fatal(err)
+	}
+	b.StopTimer()
+	report := func(name string, durations []time.Duration) {
+		slices.Sort(durations)
+		rank := (95*len(durations) + 99) / 100
+		p95 := durations[rank-1]
+		b.ReportMetric(float64(p95)/float64(time.Millisecond), name+"-p95-ms")
+	}
+	report("overview", overview)
+	report("chart", chart)
+	report("csv", csv)
+	report("visible", visibility)
+	report("admission", admission)
+	endTable, endIndexes := size()
+	b.ReportMetric(float64(endTable-table), "table-growth-B")
+	b.ReportMetric(float64(endIndexes-indexes), "index-growth-B")
+	b.ReportMetric(float64(len(visibility)), "samples-written")
+}

@@ -98,7 +98,15 @@
 
 先以迁移角色注入 POSTGRES_DSN 执行镜像中的 `/usr/local/bin/migrate`，然后发布配置 `postgres.autoMigrate=false` 的业务服务；业务数据库角色不需 DDL 权限。迁移与启动使用同一份嵌入 SQL，并以事务锁串行执行。迁移前按数据平台要求完成备份。
 
-命令重试使用 Idempotency-Key，遥测使用 PostgreSQL inbox 后确认 MQTT。断线后能否补投取决于 Broker 的会话持久化和消息保留策略。TDengine 数值列、同时间戳冲突、数据生命周期与外部 HA 容量仍需按业务规划。
+命令重试使用 Idempotency-Key。排查遥测延迟或丢失时，用同一组 `tenant_id`、`device_id`、`msg_id` 核对三个位置。
+
+| 确认点 | 能确认什么 | 下一步排查 |
+|---|---|---|
+| 发布端收到 EMQX 的 QoS 1 PUBACK | Broker 已接收该次发布，边缘采集器可从本地队列删除该样本。 | PostgreSQL 中找不到这条消息时，查 Broker 会话和订阅、接入服务日志、接入死信。断线期间的补投取决于会话持久化和消息保留。 |
+| PostgreSQL 的 `telemetry_records` 有对应行 | 平台已持久化样本，历史查询可以读到它。正常接入路径在 inbox 提交或识别到已入库的重复消息后向 Broker 确认。 | 看该行的 `tdengine_written`，再查 Kafka 遥测消费和 Worker 后台补偿。 |
+| 对应行的 `tdengine_written=true` | Worker 已完成 TDengine 写入并记录完成标记。 | 若标记持续为 false，同时核对 Worker 写入、标记更新和补偿日志。时序写入成功但回写标记失败时也会出现 false。 |
+
+TDengine 数值列、同时间戳冲突、数据生命周期与外部 HA 容量仍需按业务规划。
 
 使用仅具备业务读写权限的账号实际重放 `command.ack` 时，需同时注入
 `POSTGRES_AUTO_MIGRATE=false` 和 `POSTGRES_DSN`；CLI 为兼容本地环境默认开启迁移。
@@ -107,7 +115,7 @@ worker 对合法 ACK 仅在 PostgreSQL 或 DLQ 保存成功后确认，双失败
 
 ## 运维 Agent
 
-构建当前版本（`make build && docker build -t iot-app:3.38 .`），生产环境将镜像推送到集群可用的仓库并设置 `images.app`。Agent 使用独立 ClusterIP 服务，端口 8084。四个业务服务可独立部署。
+构建当前版本（`make build && docker build -t iot-app:3.39 .`），生产环境将镜像推送到集群可用的仓库并设置 `images.app`。Agent 使用独立 ClusterIP 服务，端口 8084。四个业务服务可独立部署。
 
 1. 为每个租户分别生成运维令牌和命令只读令牌。在 management-api 使用的现有 Secret 中添加 `MANAGEMENT_COMMAND_READ_TOKENS`，值为 `{"<只读令牌>":"factory"}`，并滚动更新 management-api。本地脚本接受 `IOT_MANAGEMENT_COMMAND_READ_TOKENS`。只读凭据仅能 GET 该租户的一条命令。
 2. 在同一命名空间创建专用 Secret `iot-ops-agent`。键 `OPS_TENANTS` 的值为 `{"factory":{"operatorToken":"<运维令牌>","managementToken":"<只读令牌>"}}`。模型要求鉴权时增加键 `OPS_MODEL_KEY`。轮换 Secret 后滚动更新使用它的 Deployment。

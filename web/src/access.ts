@@ -19,6 +19,7 @@ export const actions: Record<string, string> = {
   "fleet.device.update": "更新设备台账",
   "fleet.shadow.update": "更新期望配置",
   "fleet.rule.create": "创建业务告警规则",
+  "fleet.webhook.retry": "补发告警通知",
   "fleet.alarm.confirm": "确认设备告警",
   "fleet.alarm.analysis": "分析设备告警",
   "command.create": "下发命令",

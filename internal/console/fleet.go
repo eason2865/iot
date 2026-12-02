@@ -41,6 +41,8 @@ func (g *gateway) registerFleet() {
 	g.fleetRoute("GET", "/sites", "", read, g.energySites)
 	g.fleetRoute("GET", "/rules", "", read, g.fleetRules)
 	g.fleetRoute("POST", "/rules", "fleet.rule.create", write, g.addFleetRule)
+	g.fleetRoute("GET", "/webhook-failures", "", read, g.failedWebhookDeliveries)
+	g.fleetRoute("POST", "/webhook-failures/{delivery}/retries", "fleet.webhook.retry", write, g.retryWebhookDelivery)
 	g.fleetRoute("GET", "/alarms", "", read, g.fleetAlarms)
 	g.fleetRoute("POST", "/alarms/{alarm}/confirmation", "fleet.alarm.confirm", write, g.confirmFleetAlarm)
 	g.fleetRoute("POST", "/alarms/{alarm}/analysis", "fleet.alarm.analysis", diagnose, g.analyzeFleetAlarm)
@@ -295,4 +297,35 @@ func (g *gateway) analyzeFleetAlarm(w http.ResponseWriter, r *http.Request) {
 	request.Header.Set("Authorization", "Bearer "+g.AlertToken)
 	request.Header.Set("Content-Type", "application/json")
 	g.forwardAgent(w, request)
+}
+
+func (g *gateway) failedWebhookDeliveries(w http.ResponseWriter, r *http.Request) {
+	var before int64
+	if raw := r.URL.Query().Get("before"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			invalidTenantRequest(w)
+			return
+		}
+		before = id
+	}
+	page, err := g.fleet.ListFailedWebhookDeliveries(r.Context(), &corev1.ListFailedWebhookDeliveriesRequest{TenantId: r.PathValue("tenant"), BeforeId: before})
+	items := mapItems(page.GetItems(), func(d *corev1.FailedWebhookDelivery) map[string]any {
+		return map[string]any{"id": strconv.FormatInt(d.GetId(), 10), "alarmId": strconv.FormatInt(d.GetAlarmId(), 10), "event": d.GetEvent(), "createdAt": d.GetCreatedAt().AsTime()}
+	})
+	var next string
+	if page.GetNextId() > 0 {
+		next = strconv.FormatInt(page.GetNextId(), 10)
+	}
+	tenantResult(w, map[string]any{"items": items, "next": next}, err)
+}
+
+func (g *gateway) retryWebhookDelivery(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("delivery"), 10, 64)
+	if err != nil || id <= 0 {
+		invalidTenantRequest(w)
+		return
+	}
+	_, err = g.fleet.RetryWebhookDelivery(r.Context(), &corev1.RetryWebhookDeliveryRequest{TenantId: r.PathValue("tenant"), Id: id})
+	tenantResult(w, nil, err)
 }

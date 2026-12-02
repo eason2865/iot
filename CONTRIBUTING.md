@@ -28,6 +28,26 @@ Local validation artifacts belong in `outputs/`. Its nested Go module keeps
 archived runners out of the project's package scan. To rebuild a standalone
 runner with the project dependencies, run `go build -o /tmp/runner ./outputs/<case>/main.go` from the repository root.
 
+## Console and database regression tests
+
+Run the production console in Chromium after building the frontend:
+
+```bash
+cd web
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm exec playwright install chromium
+pnpm run test:browser
+```
+
+To measure mixed PostgreSQL load, set `IOT_POSTGRES_TEST_DSN` to a disposable PostgreSQL test database with permission to create schemas. Run from the repository root:
+
+```bash
+go test ./internal/console -run '^$' -bench '^BenchmarkFleetMixedLoad$' -benchtime=100x -count=1 -timeout=12m -v
+```
+
+The benchmark seeds 2.16 million samples across 50 devices for 30 days. Each round overlaps a 24-hour tenant overview, a 24-hour device chart and a 30-day CSV export, while a separate producer offers one new sample every 10 ms. It reports P95 for each read, PostgreSQL admission, and visibility from another connection, plus the actual write count and table/index growth in bytes. Read timings include Core gRPC, with the console handler also formatting chart and CSV responses. Admission starts at the ingestor’s storage call. To include MQTT, Kafka and TDengine, run the deployment checks above.
+
 ## Testing operations diagnostics
 
 Run `go test -race ./internal/opsagent` and `go test ./internal/platform -run TestCommandReadCredential` when changing a diagnostic tool or credential boundary. Exercise the opt-in deployment with `helm template iot charts/iot --set opsAgent.enabled=true`. Update both language editions of the architecture and command lifecycle diagrams when a flow changes.

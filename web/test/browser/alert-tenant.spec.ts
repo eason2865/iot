@@ -1,0 +1,56 @@
+import { test, expect } from "@playwright/test";
+
+test("a tenant change discards visible and in-flight alert previews", async ({ page }) => {
+  const alert = { id: "unit", service: "device-worker", title: "设备消息异常", status: "firing", at: "2026-01-01T00:00:00Z", report: "发现错误" };
+  const confirmations: string[] = [];
+  let calls = 0;
+  const delayed = Promise.withResolvers<void>();
+  await page.route("**/console/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session"))
+      return route.fulfill({ json: { user: "operator", platformAlerts: true, tenants: { a: { write: true }, b: { write: true } } } });
+    if (path.endsWith("/alerts")) return route.fulfill({ json: { items: [alert] } });
+    if (path.endsWith("/messages")) {
+      const tenant = path.includes("/tenants/a/") ? "a" : "b";
+      if (++calls === 2) await delayed.promise;
+      return route.fulfill({ json: { answer: "请确认", preview: {
+        kind: "replay", device: "meter-" + tenant, tenant, token: "preview-" + tenant,
+        operationId: "op", expires: Math.floor(Date.now()/1000) + 300,
+      } } });
+    }
+    if (path.endsWith("/confirmations")) {
+      confirmations.push(path + " " + route.request().postDataJSON().token);
+      return route.fulfill({ json: { message: "已受理" } });
+    }
+    throw new Error("Unexpected request " + path);
+  });
+  const open = () => page.getByRole("button", { name: alert.title }).click();
+  const ask = async () => {
+    const question = page.getByRole("textbox", { name: "就这条告警追问" });
+    await question.fill("检查事件");
+    await question.press("Enter");
+  };
+  const confirm = page.getByRole("button", { name: "确认执行" });
+  // History navigation can change the tenant even while the modal is open.
+  await page.goto("./#/b/alerts");
+  await page.getByRole("button", { name: alert.title }).waitFor();
+  await page.goto("./#/a/alerts");
+  await open();
+  await ask();
+  await expect(confirm).toBeVisible();
+  const started = page.waitForRequest("**/tenants/a/alerts/unit/messages");
+  await ask();
+  await started;
+  await page.goBack();
+  await expect(page.getByRole("combobox", { name: "当前租户" })).toHaveValue("b");
+  await open();
+  const finished = page.waitForEvent("requestfinished", r => r.url().endsWith("/tenants/a/alerts/unit/messages"));
+  delayed.resolve();
+  await finished;
+  await expect(confirm).toHaveCount(0);
+  await ask();
+  await expect(page.getByText("b / meter-b")).toBeVisible();
+  await confirm.click();
+  await expect(page.getByText("已受理", { exact: true })).toBeVisible();
+  expect(confirmations).toEqual(["/console/api/tenants/b/alerts/unit/confirmations preview-b"]);
+});

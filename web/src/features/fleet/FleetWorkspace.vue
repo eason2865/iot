@@ -14,6 +14,9 @@ const props = defineProps<{ tenant: string; deviceId: string; grant: Grant; api:
 const root = computed(() => "/tenants/" + encodeURIComponent(props.tenant) + "/fleet");
 const tab = ref<"sites"|"models"|"devices"|"alarms">("devices");
 const models = ref<Model[]>([]), sites = ref<Site[]>([]), devices = ref<Device[]>([]), alarms = ref<Alarm[]>([]), rules = ref<Rule[]>([]);
+type FailedDelivery = { id: string; alarmId: string; event: string; createdAt: string };
+const failedDeliveries = ref<FailedDelivery[]>([]);
+const nextFailure = ref("");
 const message = ref(""), failure = ref(""), busy = ref(false), analyzing = ref(false);
 const site = ref(""), product = ref(""), nextDevice = ref(""), nextAlarm = ref(0);
 const access = ref<AccessProfile>();
@@ -60,12 +63,24 @@ async function loadAlarms(more = false) {
   alarms.value=more?[...alarms.value,...page.items]:page.items;
   nextAlarm.value=page.next;
 }
+async function loadFailures(more = false) {
+  const path = "/webhook-failures" + (more ? "?before=" + nextFailure.value : "");
+  const page = await request<{ items: FailedDelivery[]; next: string }>(path);
+  failedDeliveries.value = more ? [...failedDeliveries.value, ...page.items] : page.items;
+  nextFailure.value = page.next;
+}
+async function retryDelivery(item: FailedDelivery) {
+  if (!confirm(`补发告警 #${item.alarmId} 的${item.event === "opened" ? "触发" : "恢复"}通知？`)) return;
+  await request(`/webhook-failures/${item.id}/retries`, "POST");
+  message.value = "已加入补发队列，等待接收端确认";
+  await loadFailures();
+}
 async function openTab(next: typeof tab.value) {
   tab.value=next;
   if(next==="models") await loadModels();
   if(next==="sites") sites.value=await request<Site[]>("/sites");
   if(next==="devices") await loadDevices();
-  if(next==="alarms") [rules.value]=await Promise.all([request<Rule[]>("/rules"),loadAlarms()]);
+  if(next==="alarms") [rules.value]=await Promise.all([request<Rule[]>("/rules"),loadAlarms(),loadFailures()]);
 }
 async function loadModels() {
   models.value = await request<Model[]>("/models");
@@ -314,6 +329,19 @@ async function analyze() {
       </table>
       <p v-else class="empty">暂无设备告警</p>
       <button v-if="nextAlarm" :disabled="busy" @click="run(()=>loadAlarms(true))">加载更多</button>
+    </section>
+    <section class="grid">
+      <h2 class="padded">通知投递失败</h2>
+      <table v-if="failedDeliveries.length">
+        <thead><tr><th>事件 ID</th><th>设备告警</th><th>事件时间</th><th v-if="grant.write">操作</th></tr></thead>
+        <tbody><tr v-for="item in failedDeliveries" :key="item.id">
+          <td>{{ item.id }}</td><td>#{{ item.alarmId }} · {{ item.event === "opened" ? "触发" : "恢复" }}</td>
+          <td>{{ date(item.createdAt) }}</td>
+          <td v-if="grant.write"><button :disabled="busy" @click="run(() => retryDelivery(item))">补发通知</button></td>
+        </tr></tbody>
+      </table>
+      <p v-else class="empty">暂无重试耗尽的通知</p>
+      <button v-if="nextFailure" :disabled="busy" @click="run(() => loadFailures(true))">加载更多通知</button>
     </section>
     <section v-if="openedAlarm">
       <h2>{{ openedAlarm.deviceId }} · {{ metricLabel(openedAlarm.rule) }}</h2>

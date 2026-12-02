@@ -15,3 +15,5 @@ charts/
 
 web/node_modules/
 **/edge-data/
+
+web/test-results/

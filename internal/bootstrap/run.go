@@ -63,7 +63,7 @@ func Run(serviceName string) error {
 		}()
 	}
 	if resources.worker != nil {
-		background.Go(func() { resources.store.RunFleetMaintenance(ctx) })
+		background.Go(func() { resources.store.RunFleetMaintenance(ctx, resources.fleetWebhook) })
 		if resources.fleetWebhook != nil {
 			background.Go(func() { resources.store.RunFleetWebhook(ctx, resources.fleetWebhook) })
 		}

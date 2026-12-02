@@ -38,6 +38,9 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 		if action == "fleet.alarm.confirm" || action == "fleet.alarm.analysis" {
 			target = r.PathValue("alarm")
 		}
+		if action == "fleet.webhook.retry" {
+			target = r.PathValue("delivery")
+		}
 		if action == "account.update" {
 			target = r.PathValue("user")
 		}

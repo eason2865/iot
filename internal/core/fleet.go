@@ -32,6 +32,8 @@ type FleetRepository interface {
 	FleetRules(context.Context, string) ([]platform.FleetRule, error)
 	SaveFleetRule(context.Context, string, platform.FleetRule) error
 	FleetAlarms(context.Context, string, int64, int64) ([]platform.FleetAlarm, error)
+	FailedWebhookDeliveries(context.Context, string, int64) ([]platform.FailedWebhookDelivery, error)
+	RetryWebhookDelivery(context.Context, string, int64) error
 	ConfirmFleetAlarm(context.Context, string, int64, string, string) error
 }
 
@@ -291,4 +293,30 @@ func fleetTimestamp(t *time.Time) *timestamppb.Timestamp {
 		return nil
 	}
 	return timestamppb.New(*t)
+}
+
+func (s *FleetService) ListFailedWebhookDeliveries(ctx context.Context, req *corev1.ListFailedWebhookDeliveriesRequest) (*corev1.ListFailedWebhookDeliveriesResponse, error) {
+	if !contracts.IsValidTenantID(req.GetTenantId()) || req.GetBeforeId() < 0 {
+		return nil, fleetRPCError(productmodel.ErrInvalidInput)
+	}
+	items, err := s.repo.FailedWebhookDeliveries(ctx, req.GetTenantId(), req.GetBeforeId())
+	if err != nil {
+		return nil, fleetRPCError(err)
+	}
+	out := &corev1.ListFailedWebhookDeliveriesResponse{}
+	if len(items) > 50 {
+		items = items[:50]
+		out.NextId = items[49].ID
+	}
+	for _, d := range items {
+		out.Items = append(out.Items, &corev1.FailedWebhookDelivery{Id: d.ID, AlarmId: d.AlarmID, Event: d.Event, CreatedAt: timestamppb.New(d.CreatedAt)})
+	}
+	return out, nil
+}
+
+func (s *FleetService) RetryWebhookDelivery(ctx context.Context, req *corev1.RetryWebhookDeliveryRequest) (*emptypb.Empty, error) {
+	if !contracts.IsValidTenantID(req.GetTenantId()) || req.GetId() <= 0 {
+		return nil, fleetRPCError(productmodel.ErrInvalidInput)
+	}
+	return &emptypb.Empty{}, fleetRPCError(s.repo.RetryWebhookDelivery(ctx, req.GetTenantId(), req.GetId()))
 }

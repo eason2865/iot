@@ -26,7 +26,7 @@
 
 ## 控制台截图
 
-截图来自当前控制台，使用演示数据。
+以下截图使用 3.35 版控制台和演示数据。
 
 ### 工作台总览
 
@@ -34,7 +34,7 @@
 
 ### 设备详情
 
-![设备详情，显示在线状态、最近上报时间和遥测记录](images/console/device.webp)
+![设备详情中的 MQTT 接入配置、测点历史与影子入口及最近遥测](images/console/device.webp)
 
 ### 命令诊断
 
@@ -42,7 +42,7 @@
 
 ### AI 告警助手会话
 
-![告警列表右侧展开单条告警的摘要、追问和模型回复](images/console/alert-assistant.webp)
+![告警助手展开一条遥测死信，显示来源、分区、偏移和单条重放预览入口](images/console/alert-assistant.webp)
 
 ### 平台监控
 
@@ -60,7 +60,7 @@
 
 设备通过 EMQX 上报。接入服务先尝试持久化收件，再向 Kafka 发布遥测事件。Worker 消费事件并写入业务库和时序库。
 
-![上行遥测场景图，展示设备接入和异步写入](images/console/flow-telemetry.webp)
+![上行遥测场景图，展示 Modbus 现场采集、MQTT 设备接入和异步写入](images/console/flow-telemetry.webp)
 
 ### 下行命令
 
@@ -196,6 +196,8 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 | 给设备 meter-07 下发 capture 指令，参数 samples 为 3 | 设备绑定的物模型版本需声明 capture。核对目标设备和完整 JSON 后确认，会话显示命令 ID 并刷新设备回执状态。 |
 
 在「产品物模型」发布新版本时可添加设备固件支持的指令，指定每个必填参数的整数范围或枚举选项。设备收到的命令载荷形如 `{"action":"capture","parameters":{"samples":3}}`。平台预置模板没有假定设备支持任何指令。
+
+![值班人员确认向演示设备下发 capture 指令后，会话显示参数、命令 ID 和设备回执](images/console/alert-command.webp)
 
 针对死信先修复故障，再展开选中的记录，点击「预览单条重放」核对来源、目标和可能影响。遥测会重新投递到业务主题，命令通知可能触发设备下发，设备 ACK 用于恢复原命令结果。损坏的载荷及无法归属租户的记录仅供查看。网关持久登记 Kafka 集群、主题、分区和偏移；不同会话同时确认同一条记录也只发起一次。若网关中断或未收到投递确认，会话提示核实结果，此时应检查下游记录和重放登记。批量 CLI 使用独立的消费进度，请避免对同一行同时进行人工 CLI 重放。
 

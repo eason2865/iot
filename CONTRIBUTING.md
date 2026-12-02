@@ -30,7 +30,9 @@ runner with the project dependencies, run `go build -o /tmp/runner ./outputs/<ca
 
 ## Console and database regression tests
 
-Run the production console in Chromium after building the frontend:
+PostgreSQL regressions use `IOT_POSTGRES_TEST_DSN` and create their own schemas. The Kafka integration tests use `IOT_KAFKA_TEST_BROKERS`. Run `go test -race ./internal/...` locally when changing concurrent code. CI supplies both services, runs the Go suite, race detector and vet, builds the console and binaries, runs the Chromium regressions, renders the Helm profiles, and checks generated protobuf files. [CI workflow](.github/workflows/ci.yml)
+
+Run the browser checks against the production console build. They cover a tenant switch with a pending action preview, plus cancellation and submission of a device alarm webhook retry.
 
 ```bash
 cd web
@@ -76,9 +78,3 @@ When filing an issue, include:
 - Relevant logs, configuration, and component names.
 
 For security-sensitive reports, follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
-
-Database regressions run when `IOT_POSTGRES_TEST_DSN` is set. Use a dedicated test
-PostgreSQL database with permission to create schemas; every test creates and
-drops its own schema. CI supplies PostgreSQL 16 and also runs race, vet, Helm
-profiles and protobuf generation checks. Run `go test -race ./internal/...` locally
-when changing concurrent code. `make build` stops immediately on a failed binary.

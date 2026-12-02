@@ -50,7 +50,7 @@ The business database and the optional console database can share one PostgreSQL
 | --- | --- | --- |
 | A platform alert, such as sustained management API 5xx responses | Grafana sends firing and resolved notifications to operators | [Grafana contact point](docs/production-deployment.md#automatic-grafana-alert-analysis) for DingTalk, WeCom, email, Slack, Teams or a webhook |
 | An analysis report with metrics and sampled error traces for that alert | The Agent saves the report for the console and can deliver it to both DingTalk and an HTTPS gateway | [Agent report delivery](docs/production-deployment.md#report-webhook). Configure downstream destinations such as Feishu in the receiving gateway |
-| A device alarm, such as a meter exceeding its flow threshold or going offline | The device worker publishes opening and recovery events to the configured tenant’s receiver | [Device alarm webhook](docs/console.md#业务告警和-webhook) using signed HTTPS requests |
+| A device alarm, such as a meter exceeding its flow threshold or going offline | The worker sends opening and recovery events. Tenant writers can requeue exhausted deliveries from the console with the original event ID. | [Device alarm webhook](docs/console.md#业务告警和-webhook) using signed HTTPS requests |
 
 ### Command delivery and acknowledgement
 

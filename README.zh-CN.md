@@ -50,7 +50,7 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 | --- | --- | --- |
 | 平台原始告警，例如管理 API 持续返回 5xx | Grafana 在规则触发或恢复时通知值班人员 | [Grafana 联系人](docs/production-deployment.zh-CN.md#grafana-自动告警分析)，可选钉钉、企业微信、邮件、Slack、Teams 或 Webhook |
 | AI 分析报告，例如上述 5xx 对应的服务指标和错误链路 | Agent 保存报告供控制台查看，可同时直发钉钉和投递 HTTPS 通知网关 | [Agent 报告投递](docs/production-deployment.zh-CN.md#报告-webhook)，飞书等目的地由接收网关配置 |
-| 设备业务告警，例如某块水表流量超限或设备离线 | device-worker 向指定租户的接收端推送触发与恢复事件 | [设备告警 Webhook](docs/console.md#业务告警和-webhook)，使用签名 HTTPS 请求 |
+| 设备业务告警，例如某块水表流量超限或设备离线 | Worker 推送触发与恢复事件。租户值班人员可在控制台查看投递失败的事件，有写权限时可按原事件 ID 补发 | [设备告警 Webhook](docs/console.md#业务告警和-webhook)，使用签名 HTTPS 请求 |
 
 ### 命令下发与回执时序图
 

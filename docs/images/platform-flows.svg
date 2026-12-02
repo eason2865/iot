@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1416" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, PingFang SC, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1520" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, PingFang SC, sans-serif">
   <title id="title">IoT Platform Runtime Flows</title>
   <desc id="desc">Telemetry, commands, console diagnostics, Grafana notifications, Agent report delivery and tenant device alarms.</desc>
   <defs>
@@ -6,7 +6,7 @@
       <path d="M0 0L8 4L0 8Z" fill="#6dc5c0"/>
     </marker>
   </defs>
-  <rect width="1280" height="1416" rx="18" fill="#0d1520"/>
+  <rect width="1280" height="1520" rx="18" fill="#0d1520"/>
   <text x="26" y="47" font-size="31" font-weight="700" fill="#f1f6fb">IoT Platform Runtime Flows</text>
   <text x="27" y="70" font-size="15" font-weight="450" fill="#a5b9cd">Device data, tenant control, and operational evidence</text>
   <rect x="24" y="88" width="1232" height="208" rx="14" fill="#111d2b" stroke="#2a4255"/>
@@ -28,7 +28,7 @@
   <text x="916.0" y="183" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Consume and persist</text>
   <rect x="1027" y="137" width="205" height="70" rx="10" fill="#382f28" stroke="#846445"/>
   <text x="1129.5" y="163" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">PostgreSQL / TDengine</text>
-  <text x="1129.5" y="183" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Business records / time series</text>
+  <text x="1129.5" y="183" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">Inbox state / message metadata</text>
   <path d="M219 172 L238 172" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
   <path d="M415 172 L434 172" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
   <path d="M611 172 L630 172" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
@@ -141,7 +141,7 @@
   <path d="M655 1086V1175H692" fill="none" stroke="#6dc5c0" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
   <text x="47" y="1161" font-size="15" font-weight="450" fill="#cedae7">The Agent saves the report before delivery.</text>
   <text x="47" y="1187" font-size="15" font-weight="450" fill="#cedae7">Retries skip destinations that have acknowledged the report.</text>
-  <rect x="24" y="1252" width="1232" height="140" rx="14" fill="#111d2b" stroke="#2a4255"/>
+  <rect x="24" y="1252" width="1232" height="244" rx="14" fill="#111d2b" stroke="#2a4255"/>
   <text x="47" y="1285" font-size="21" font-weight="650" fill="#83e2d3">Tenant device alarms</text>
   <rect x="47" y="1303" width="221" height="70" rx="10" fill="#183338" stroke="#397a7d"/>
   <text x="157.5" y="1331" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">Device rules</text>
@@ -158,4 +158,9 @@
   <path d="M270 1338H357" fill="none" stroke="#6dc5c0" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
   <path d="M609 1338H692" fill="none" stroke="#6dc5c0" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
   <path d="M950 1338H988" fill="none" stroke="#6dc5c0" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <rect x="47" y="1401" width="256" height="68" rx="10" fill="#172d40" stroke="#3f6b89"/>
+  <text x="175" y="1428" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">Console → gateway → Core</text>
+  <text x="175" y="1451" font-size="13" font-weight="450" fill="#becddd" text-anchor="middle">Requeue the original event</text>
+  <path d="M305 1435H484V1377" fill="none" stroke="#6dc5c0" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  <text x="528" y="1441" font-size="15" font-weight="450" fill="#cedae7">After eight attempts, a tenant writer can requeue the event with its original ID.</text>
 </svg>

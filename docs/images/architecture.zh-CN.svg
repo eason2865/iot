@@ -41,13 +41,13 @@
   <text x="821" y="226" font-size="15" font-weight="450" fill="#bcd0df">人员目录、审计与死信重放登记</text>
   <rect x="808" y="264" width="278" height="76" rx="10" fill="#302b29" stroke="#aa8661"/>
   <text x="821" y="293" font-size="18" font-weight="650" fill="#eff6fc">业务库</text>
-  <text x="821" y="318" font-size="15" font-weight="450" fill="#bcd0df">业务状态与遥测收件记录</text>
+  <text x="821" y="318" font-size="15" font-weight="450" fill="#bcd0df">业务状态、遥测收件与告警发件记录</text>
   <rect x="808" y="381" width="282" height="70" rx="10" fill="#302b29" stroke="#81684e"/>
   <text x="821" y="409" font-size="19" font-weight="660" fill="#eff6fc">Kafka</text>
   <text x="821" y="434" font-size="15" font-weight="450" fill="#bcd0df">命令、遥测与死信主题</text>
   <rect x="808" y="493" width="282" height="70" rx="10" fill="#302b29" stroke="#81684e"/>
   <text x="821" y="521" font-size="19" font-weight="660" fill="#eff6fc">TDengine</text>
-  <text x="821" y="546" font-size="15" font-weight="450" fill="#bcd0df">遥测时序数据</text>
+  <text x="821" y="546" font-size="15" font-weight="450" fill="#bcd0df">遥测时间戳、消息标识与载荷摘要</text>
   <path d="M243 181H344" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
   <path d="M243 181H344" fill="none" stroke="#70dbcb" stroke-width="2" stroke-linejoin="round" marker-end="url(#msg)"/>
   <text x="259" y="171" font-size="13" font-weight="450" fill="#bcd0df">HTTPS</text>

@@ -55,7 +55,7 @@ kafka:
   # reconciled for existing topics on startup.
   dlqRetentionMs: 604800000
 
-# Set an OTLP receiver address (host:port) for cross-pod trace searches.
+# For Tempo export, set batcher to otlpgrpc and endpoint to a Pod-reachable host:port.
 tracing:
   batcher: file
   endpoint: ""

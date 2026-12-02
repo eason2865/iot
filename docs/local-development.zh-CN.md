@@ -58,7 +58,7 @@ curl -fsS http://127.0.0.1:18084/healthz
 
 模拟器会创建租户与设备、发布 MQTT 遥测、创建命令并回 ACK。[Compose](../monitoring/docker-compose.yml) 默认创建五个租户，每个十台设备。给控制台账号授予相应租户权限后即可查看记录。如果覆盖了本地 API 令牌和 MQTT 服务密码，部署脚本和 Compose 使用同一份凭据。
 
-Prometheus 通过只读 ServiceAccount 逐 Pod 抓取指标，访问地址为 `http://127.0.0.1:9090`。Grafana 地址为 `http://127.0.0.1:3000`，本地初始账号和密码均为 `admin`，预置了总览、管理 API、数据链路和 Core 看板。使用 Compose 的 `tracing` profile 启动 Tempo 后，将 `tracing.endpoint` 指向 Pod 可达的 OTLP 入口。[链路追踪与运维 Agent 配置](production-deployment.zh-CN.md#运维-agent)
+Prometheus 通过只读 ServiceAccount 逐 Pod 抓取指标，访问地址为 `http://127.0.0.1:9090`。Grafana 地址为 `http://127.0.0.1:3000`，本地初始账号和密码均为 `admin`，预置了总览、管理 API、数据链路和 Core 看板。用 `docker compose -f monitoring/docker-compose.yml --profile tracing up -d tempo` 启动 Tempo。在 Helm overlay 中设置 `tracing.batcher: otlpgrpc`，并将 `tracing.endpoint` 指向 Pod 可达的 OTLP gRPC 地址（4317 端口）。Compose 默认仅绑定回环地址，可通过 `TEMPO_BIND_IP` 指定集群可达的本机接口，再用该 overlay 滚动更新业务 Pod。[链路追踪与运维 Agent 配置](production-deployment.zh-CN.md#运维-agent)
 
 导入[告警规则模板](../monitoring/grafana/alerts/)后，看板中的规则链接才可打开。示例的联系人名为「钉钉」。导入前将 `notification_settings.receiver` 设为实际联系人名称，可选择钉钉、企业微信、邮件、Slack、Microsoft Teams 或 Webhook。在终端中设置 `GRAFANA_ADMIN_PASSWORD`，以下命令导入 HTTP 5xx 规则。替换文件名可继续导入健康检查请求速率和死信告警规则。
 

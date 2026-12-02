@@ -27,7 +27,7 @@
 | PostgreSQL、Kafka、TDengine | 优先托管数据/消息/时序服务 | Docker Compose 容器模拟私网托管端点 |
 | 跨集群注册与配置 | 托管注册配置中心，按需启用 | 当前单集群不启用注册中心；跨集群方案确定后再接入 |
 | 指标、看板与告警 | 优先托管可观测服务 | Docker Compose 的 Prometheus 与 Grafana；配置通过 Git/Provisioning 管理 |
-| API 与 MQTT 对外入口 | 托管 L4/L7 负载均衡、网关和 TLS | `kubectl port-forward` 转发到本地端口；不等价于公网负载均衡 |
+| API 与 MQTT 对外入口 | 托管 L4/L7 负载均衡、网关和 TLS | 管理 API 经 Compose 转发到宿主机 18080；Docker Desktop 通过 EMQX LoadBalancer 暴露 MQTT 1883 |
 
 ## 跨集群原则
 
@@ -45,12 +45,12 @@
 | Tempo | 采样链路导入与查询 | 可观测平台 | OTLP 写入、HTTP 查询；按容量设计保留期。 |
 | `management-api` | REST API、鉴权边界、调用核心服务 | `iot` | Kubernetes Deployment；生产至少 2 副本、HPA、PDB、滚动更新和拓扑分散。通过 `iot-core:9001` Service DNS 调用核心服务。 |
 | `iot-core` | 租户、设备、命令、状态等核心 gRPC 业务 | `iot` | Kubernetes Deployment；生产至少 2 副本、HPA、PDB、滚动更新和拓扑分散。仅用 ClusterIP Service 暴露 gRPC 与指标端口。 |
-| `telemetry-ingestor` | MQTT 上行消息解析并写入 Kafka | `iot` | Kubernetes Deployment。通过 EMQX 共享订阅扩容，并为每个 Pod 注入唯一 MQTT Client ID；当前 Chart 默认 2 副本，已具备这两项配置。Chart 已有 PDB、可选 HPA 和拓扑分散，生产应通过 overlay 启用并压测调优。 |
-| `device-worker` | Kafka 消费、状态/时序落库、命令投递、ACK 更新 | `iot` | Kubernetes Deployment。通过 Kafka 分区和消费者组扩容；ACK MQTT 订阅使用共享订阅且 Client ID 由 Pod 名唯一化。当前 Chart 默认 2 副本；worker 在投递前做命令终态预检（`sent/acked/timeout/failed` 直接跳过并提交位点），ACK 落库失败重试后转入 DLQ，具备多副本下的幂等语义。进一步扩容前仍需增加 Kafka 分区（`kafka.topicPartitions`，仅在 topic 创建时生效）。 |
+| `telemetry-ingestor` | 校验 MQTT 遥测，写入 PostgreSQL 收件记录并向 Kafka 发布事件 | `iot` | Kubernetes Deployment。通过 EMQX 共享订阅扩容，并为每个 Pod 注入唯一 MQTT Client ID；当前 Chart 默认 2 副本，已具备这两项配置。Chart 已有 PDB、可选 HPA 和拓扑分散，生产应通过 overlay 启用并压测调优。 |
+| `device-worker` | Kafka 消费、状态/时序落库、命令投递、ACK 更新 | `iot` | Kubernetes Deployment。通过 Kafka 分区和消费者组扩容；ACK MQTT 订阅使用共享订阅且 Client ID 由 Pod 名唯一化。当前 Chart 默认 2 副本；Worker 投递前在 PostgreSQL 校验设备下行权限并原子领取投递租约。租约过期后可能再次投递，设备须按命令 ID 去重。进一步扩容前仍需增加 Kafka 分区（`kafka.topicPartitions`，仅在 topic 创建时生效）。 |
 | EMQX | MQTT 接入、会话、订阅和设备长连接 | `emqx` | 独立 EMQX 集群，由 EMQX Operator 管理；至少多节点、反亲和、PDB、滚动升级和 TCP 负载均衡。设备长连接通过 L4 负载均衡进入 EMQX，而不是进入业务 Pod。EMQX 5.9+ 的集群必须配置许可证 Secret。仓库清单见 [`deploy/emqx/cluster.yaml`](../deploy/emqx/cluster.yaml)。 |
-| PostgreSQL | 租户、设备、命令、当前状态等事务数据 | 独立数据平台 | 优先使用托管高可用 PostgreSQL；自建时使用受支持的 PostgreSQL Operator，配置主备、备份、PITR、监控和定期恢复演练。 |
+| PostgreSQL | 业务状态、遥测原文与数值曲线查询、设备告警及 Webhook 发件记录 | 独立数据平台 | 优先使用托管高可用 PostgreSQL；自建时使用受支持的 PostgreSQL Operator，配置主备、备份、PITR、监控和定期恢复演练。 |
 | Kafka | 遥测、命令等异步事件流 | 独立消息平台 | 优先使用托管 Kafka；自建时使用 Kafka Operator，至少 3 broker、跨故障域、副本因子、幂等生产和消费者 lag 监控。业务消费者必须保持幂等。 |
-| TDengine | 遥测时序数据写入与查询 | 独立时序数据平台 | 采用托管服务或独立 TDengine 集群；自建时使用受支持的 Operator/Helm、持久卷、备份、版本固定和恢复演练。不能与 `device-worker` 部署在同一生命周期中。 |
+| TDengine | 按设备写入遥测时间戳、消息标识和载荷摘要 | 独立时序数据平台 | 采用托管服务或独立 TDengine 集群；自建时使用受支持的 Operator/Helm、持久卷、备份、版本固定和恢复演练。不能与 `device-worker` 部署在同一生命周期中。 |
 | Prometheus | 指标抓取、规则评估和短期指标存储 | 托管可观测平台优先 | 优先托管指标服务；需要私有化时在 `observability` 命名空间使用 Prometheus Operator，配置 ServiceMonitor/PodMonitor、持久卷、告警规则与容量保留策略。 |
 | Grafana | 看板、告警规则、联系人和通知策略 | 托管可观测平台优先 | 优先托管看板与告警服务；需要私有化时独立于业务 Release 部署，使用 Provisioning/Git 管理数据源、看板和告警模板。高可用时使用外部共享数据库，不能依赖容器内 SQLite。 |
 | Alertmanager | Prometheus 告警去重、分组、静默和路由 | `observability`，按需 | 当告警规则由 Prometheus 统一评估时部署为高可用集群，并按团队、值班和升级策略路由。当前项目告警由 Grafana Alerting 管理，不应对同一规则同时使用两套通知链路。 |
@@ -74,7 +74,7 @@
 
 - MQTT 认证统一回调 `iot-core` 内部认证端点，设备用户名为 `tenantId:deviceId`，设备密钥在注册或轮换时提供，数据库保存 bcrypt 哈希；EMQX `authorization.no_match=deny`，由认证响应下发精确租户/设备 ACL。生产环境应再通过 NetworkPolicy、服务身份认证和 TLS 保护回调端点。
 - 健康探针 `/healthz`、`/readyz` 和 MQTT Schema 可公开访问。`/api/v1/tenants` 下的管理接口使用运行时 Secret 提供的 Bearer 令牌。人员在 `/console/` 登录，边缘采集器使用设备凭据访问 `/device-api/`。可选配置 `MANAGEMENT_API_TOKENS` 将令牌绑定到指定租户，单个租户令牌泄露时无法访问其他租户数据。
-- 命令创建先写 PostgreSQL `created` 状态；`iot-core` 多副本通过 `FOR UPDATE SKIP LOCKED` 领取租约，发布到 Kafka 成功后变为 `published`，worker 投递到设备（MQTT）成功后变为 `sent` 并写入 deadline，达到 deadline 未 ACK 变为 `timeout`，ACK 写入 `command_ack` 和 `command_events`。命令 ID 使用 UUIDv7，便于排序和跨副本唯一。
+- 命令创建先写 PostgreSQL `created` 状态；`iot-core` 多副本通过 `FOR UPDATE SKIP LOCKED` 领取租约，发布到 Kafka 成功后变为 `published`，Worker 收到 Broker 的 QoS 1 PUBACK 后记录 `sent` 和设备回执截止时间，达到 deadline 未 ACK 变为 `timeout`，ACK 写入 `command_ack` 和 `command_events`。命令 ID 使用 UUIDv7，便于排序和跨副本唯一。
 - JSON 解码、PostgreSQL、TDengine、MQTT 投递失败的 Kafka 消息先写入 `iot.dlq`，成功后才提交原消费位点。人工检查 `stage/error` 后使用 `dlq-replay --limit N` 重放，禁止自动无限重试造成毒丸消息循环。
 - 租户和命令列表使用 keyset cursor 分页，单页上限 100；禁止在 REST 层一次性拉取全表。
 - TDengine 使用 `telemetry_v2` 超级表和每设备子表，`tenant_id/device_id` 为 Tags，保存 `msg_id/type/version/payload_hash/payload_bytes`；完整 payload 的权威副本为 PostgreSQL JSONB，避免 4096 字符限制和时序库字符串截断。
@@ -82,7 +82,7 @@
 
 ## 当前 Chart 与生产差异
 
-当前 `charts/iot` 是本地可运行的 applications-only Chart，默认将 `management-api`、`iot-core`、`telemetry-ingestor`、`device-worker` 四个服务各部署 2 副本，且每个服务均带 PDB（`minAvailable: 1`），并连接外部依赖。它不包含网关、EMQX、PostgreSQL、Kafka、TDengine、Prometheus、Grafana、Alertmanager 或 demo。
+当前 `charts/iot` 是本地可运行的 applications-only Chart，默认将 `management-api`、`iot-core`、`telemetry-ingestor`、`device-worker` 四个服务各部署 2 副本，且每个服务均带 PDB（`minAvailable: 1`），并连接外部依赖。外部 Ingress 或 L7 网关、EMQX、PostgreSQL、Kafka、TDengine、Prometheus、Grafana、Alertmanager 和 demo 均单独部署。
 
 投入生产前，应按本指南分别建设这些平台服务，并启用生产 overlay 的 HPA/拓扑分散，配置 TLS/Secret、容量基线与灾备演练（Chart 已为四个业务服务内置 PDB）；`device-worker` 扩容前还必须完成 Kafka 分区规划（`kafka.topicPartitions`）。
 
@@ -107,6 +107,8 @@
 | 对应行的 `tdengine_written=true` | Worker 已完成 TDengine 写入并记录完成标记。 | 若标记持续为 false，同时核对 Worker 写入、标记更新和补偿日志。时序写入成功但回写标记失败时也会出现 false。 |
 
 TDengine 数值列、同时间戳冲突、数据生命周期与外部 HA 容量仍需按业务规划。
+
+容量验收时，在持续写入的同时查询租户总览、设备曲线并导出 CSV，记录各自的 P95 以及遥测表和索引的增长量。[混合负载测试步骤](../CONTRIBUTING.md#console-and-database-regression-tests)
 
 使用仅具备业务读写权限的账号实际重放 `command.ack` 时，需同时注入
 `POSTGRES_AUTO_MIGRATE=false` 和 `POSTGRES_DSN`；CLI 为兼容本地环境默认开启迁移。

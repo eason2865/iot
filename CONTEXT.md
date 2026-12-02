@@ -6,19 +6,19 @@ The [service architecture](docs/images/architecture.svg) shows deployment bounda
 
 Core owns product measurements, tenant-scoped device identities, and per-device access profiles. The gateway calls DeviceAccessService for protocol configuration and FleetService for device operations, product models, history, and rules on the same Core gRPC connection. Devices bind the latest published model at registration. Device and rule versions stay pinned. The built-in storage and VPP templates are available alongside tenant-defined products. The edge collector persists its last validated profile and unacknowledged telemetry per device. Historical uploads populate history without changing current state. A site-local `modbus-edge` process reads its authenticated register mapping, polls the configured TCP endpoint and sends model measurements to the existing MQTT ingress. Native MQTT devices also support command results and versioned shadow synchronization.
 
-The fleet workspace offers device shadows, numeric history, and tenant business alarms. The energy site view uses the built-in storage and VPP templates. Site totals use the latest received value of each measurement and expose fresh and stale device counts. Device charts and CSV exports share the [numeric history query](docs/console.md#设备台账与历史曲线). The device worker evaluates offline rules and delivers optional signed alarm webhooks. See the [fleet workspace guide](docs/console.md#设备工作台).
+The fleet workspace offers device shadows, numeric history, and tenant business alarms. The energy site view uses the built-in storage and VPP templates. Site totals use the latest received value of each measurement and expose fresh and stale device counts. Device charts and CSV exports share the [numeric history query](docs/console.md#设备台账与历史曲线). The device worker evaluates offline rules and delivers signed alarm webhooks from the business database outbox. A tenant writer can requeue an exhausted event through the console and Core. The worker uses the original event ID when sending it again. See the [fleet workspace guide](docs/console.md#设备工作台).
 
 ## Domain Terms
 
 - Tenant: 逻辑租户，是设备、遥测、命令和 topic 的隔离维度。
 - Device: 租户下的设备，用 `tenantId` + `deviceId` 唯一标识。
-- Telemetry: 设备上行遥测，先进入 MQTT，再进入 Kafka，最终写入业务状态和 TDengine。
+- Telemetry: 设备通过 MQTT 上报的测点数据。接入服务写入 PostgreSQL 收件记录并发布 Kafka 事件，Worker 完成 TDengine 写入并回写完成标记。
 - Command: 平台下行命令，先写入 PostgreSQL 状态，再通过 Kafka/device-worker 投递到 MQTT。
 - ACK: 设备对命令的执行结果（acked/failed、errorCode、payload），状态、结果和审计原子持久化，运行时 topic 为 `tenant/{tenantId}/device/{deviceId}/ack`。
 - Envelope: MQTT 上行消息的 JSON 外壳，包含 `msgId`、`tenantId`、`deviceId`、`ts`、`type`、`version` 和 `payload`。
 - IoT Core: 核心业务 gRPC 服务，负责租户、设备、遥测、命令和 ACK 的业务行为。
 - Management API: 对外 REST 网关，通过固定 gRPC endpoint 调用 IoT Core；在 Kubernetes 内使用 `iot-core` Service DNS。
-- Telemetry Ingestor: MQTT telemetry 接入模块，负责解析 Envelope 并写入 Kafka telemetry topic。
+- Telemetry Ingestor: MQTT 遥测接入服务，校验信封与设备标识，持久化收件记录并向 Kafka 发布事件。
 - Device Worker: Kafka 消费和下行处理模块，负责遥测落库、TDengine 写入、命令投递和 ACK 更新。
 - Demo: 本地造流模拟器，负责创建多租户多设备拓扑、发布 telemetry、创建 command 并回 ACK。
 
@@ -35,6 +35,6 @@ The fleet workspace offers device shadows, numeric history, and tenant business 
 - `internal/opsagent`: 租户鉴权、固定只读诊断工具、证据汇总、可选模型建议，以及 Grafana 告警队列和钉钉与 HTTPS Webhook 报告投递。
 - `internal/adminapi`: Management API 的 REST 网关，负责 HTTP 到 IoT Core 的协议转换。
 - `internal/platform`: 运行时适配和平台能力，包含仓储、消息、指标、device-worker、MQTT bridge、TDengine writer 等实现。PostgreSQL methods are grouped by tenants and devices, telemetry, and commands inside the package.
-- `internal/console` provides authenticated console routes and serves the Vue console. Vue pages live under `web/src/features/` by workspace, including devices, commands and energy.
+- `internal/console` provides authenticated console routes and serves the Vue console. Vue pages live under `web/src/features/` by workspace, including devices, commands, fleet operations, access management and platform monitoring.
 - `internal/bootstrap`: `telemetry-ingestor` 和 `device-worker` 的运行时装配。
 - `internal/demo`: Demo 造流运行时和模拟业务。

@@ -20,7 +20,7 @@ Use it to collect readings from connected equipment, track device health, and se
 | **Versioned product models** | Tenants can publish numeric measurements, units, valid ranges, and device commands with typed parameters. Modeled devices share history, CSV exports, and threshold and offline alarms. Native MQTT devices also support a reporting-interval shadow. |
 | **Built-in energy examples** | Storage and virtual power plant templates include an energy site view that aggregates power, available energy, and dispatch capacity. |
 
-For example, publish a water-meter model and configure its flow measurement. MQTT and Modbus meters can then use the same charts and rules. Alarm events can also be delivered through a signed webhook. [Product models and device profiles](docs/api-contract.md#product-models-and-fleet-operations)
+Register a device with the built-in `connected-vehicle` model to review daily mileage, speed, battery or fuel levels and alarms. Enter the next trip distance to estimate the remaining battery charge. The vehicle assistant uses the shared language model to answer questions about the readings and estimate. [Vehicle report and questions](docs/api-contract.md#vehicle-report-and-questions)
 
 ## Console
 
@@ -50,7 +50,7 @@ The business database and the optional console database can share one PostgreSQL
 | --- | --- | --- |
 | A platform alert, such as sustained management API 5xx responses | Grafana sends firing and resolved notifications to operators | [Grafana contact point](docs/production-deployment.md#automatic-grafana-alert-analysis) for DingTalk, WeCom, email, Slack, Teams or a webhook |
 | An analysis report with metrics and sampled error traces for that alert | The Agent saves the report for the console and can deliver it to both DingTalk and an HTTPS gateway | [Agent report delivery](docs/production-deployment.md#report-webhook). Configure downstream destinations such as Feishu in the receiving gateway |
-| A device alarm, such as a meter exceeding its flow threshold or going offline | The worker sends opening and recovery events. Tenant writers can requeue exhausted deliveries from the console with the original event ID. | [Device alarm webhook](docs/console.md#业务告警和-webhook) using signed HTTPS requests |
+| A device alarm, such as a vehicle exceeding its speed threshold or going offline | The worker sends opening and recovery events. Tenant writers can requeue exhausted deliveries from the console with the original event ID. | [Device alarm webhook](docs/console.md#业务告警和-webhook) using signed HTTPS requests |
 
 ### Command delivery and acknowledgement
 

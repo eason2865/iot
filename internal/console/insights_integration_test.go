@@ -62,7 +62,7 @@ func TestInsightWorkspace(t *testing.T) {
 	if _, err = store.CreateTenantContext(ctx, platform.Tenant{ID: "t", Name: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	model := productmodel.Model{ID: "custom-meter", Label: "Water and energy", Version: 1, Metrics: []productmodel.Metric{{Key: "flow", Label: "流量", Unit: "m³/h", Min: 0, Max: 1000}, {Key: "importKw", Label: "净购电", Unit: "kW", Min: -1000, Max: 1000}}}
+	model := productmodel.Model{ID: "custom-meter", Label: "Energy monitor", Version: 1, Metrics: []productmodel.Metric{{Key: "temperatureC", Label: "温度", Unit: "°C", Min: 0, Max: 1000}, {Key: "importKw", Label: "净购电", Unit: "kW", Min: -1000, Max: 1000}}}
 	if err = store.PublishProductModel(ctx, "t", model); err != nil {
 		t.Fatal(err)
 	}
@@ -71,12 +71,12 @@ func TestInsightWorkspace(t *testing.T) {
 	}
 	// A consistently positive discharge contributes to underlying demand.
 	_, err = db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at)
- SELECT 't',d,t::text,extract(epoch FROM t)*1000,'telemetry','1',CASE WHEN d='bat' THEN '{"activePowerKw":5}'::jsonb ELSE '{"flow":3,"importKw":15}'::jsonb END,t
+ SELECT 't',d,t::text,extract(epoch FROM t)*1000,'telemetry','1',CASE WHEN d='bat' THEN '{"activePowerKw":5}'::jsonb ELSE '{"temperatureC":3,"importKw":15}'::jsonb END,t
  FROM generate_series('2025-05-01'::timestamptz,'2025-05-16'::timestamptz,'15 minutes') t CROSS JOIN (VALUES ('meter'),('bat')) dev(d)`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at) VALUES('t','meter','late',1747260000000,'telemetry','1','{"flow":999,"importKw":999}','2025-06-01')`)
+	_, err = db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at) VALUES('t','meter','late',1747260000000,'telemetry','1','{"temperatureC":999,"importKw":999}','2025-06-01')`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,11 +94,11 @@ func TestInsightWorkspace(t *testing.T) {
 	}
 	const root = "t/fleet/devices/meter/insights/"
 	const local = `{"intervalMinutes":15,"utcOffsetMinutes":0,"provider":"local"}`
-	call("GET", root+"flow", "", 200)
-	call("PUT", root+"flow", local, 403)
+	call("GET", root+"temperatureC", "", 200)
+	call("PUT", root+"temperatureC", local, 403)
 	grants["t"] = Grant{Write: true}
-	call("PUT", root+"flow", local, 200)
-	call("PUT", root+"flow", local, 409)
+	call("PUT", root+"temperatureC", local, 200)
+	call("PUT", root+"temperatureC", local, 409)
 	prices := make([]float64, 24)
 	for i := range prices {
 		prices[i] = 0.3
@@ -109,7 +109,7 @@ func TestInsightWorkspace(t *testing.T) {
 	s := &pb.StorageSettings{BatteryDevice: "bat", BatteryPowerMetric: "activePowerKw", CapacityKwh: 100, InitialPct: 50, ReservePct: 20, MaxPct: 90, ChargeKw: 40, DischargeKw: 40, ChargeEfficiency: .95, DischargeEfficiency: .95, HourlyPrices: prices}
 	profile, _ := protojson.Marshal(&pb.InsightProfile{IntervalMinutes: 15, Provider: "external", Storage: s})
 	call("PUT", root+"importKw", string(profile), 200)
-	for _, metric := range []string{"flow", "importKw"} {
+	for _, metric := range []string{"temperatureC", "importKw"} {
 		id := uuid.NewString()
 		body := fmt.Sprintf(`{"revision":1,"id":%q,"date":"2025-05-15"}`, id)
 		path := root + metric + "/runs"
@@ -132,34 +132,34 @@ func TestInsightWorkspace(t *testing.T) {
 			}
 			call("POST", path+"/"+id+"/suggestions", `{"question":"明天保留30%"}`, 200)
 		} else if run.Forecast[0] != 3 || len(run.PowerKw) != 0 {
-			t.Fatal("invalid water forecast")
+			t.Fatal("invalid temperature forecast")
 		}
 		call("GET", "another"+strings.TrimPrefix(path, "t")+"/"+id, "", 403)
 	}
 	// A second site publishes a different product and measurement key without a catalog change.
-	model.ID = "water-b"
-	model.Label = "另一厂商水表"
-	model.Metrics = []productmodel.Metric{{Key: "instantRate", Label: "瞬时流量", Unit: "L/min", Min: 0, Max: 100}}
+	model.ID = "terminal-b"
+	model.Label = "另一厂商车载终端"
+	model.Metrics = []productmodel.Metric{{Key: "vehicleSpeed", Label: "车速", Unit: "km/h", Min: 0, Max: 100}}
 	if err = store.PublishProductModel(ctx, "t", model); err != nil {
 		t.Fatal(err)
 	}
-	if err = store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{{DeviceID: "water-b", ProductID: model.ID, SiteID: "west", Secret: "another-test-only-secret"}}); err != nil {
+	if err = store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{{DeviceID: "terminal-b", ProductID: model.ID, SiteID: "west", Secret: "another-test-only-secret"}}); err != nil {
 		t.Fatal(err)
 	}
-	const second = "t/fleet/devices/water-b/insights/instantRate"
+	const second = "t/fleet/devices/terminal-b/insights/vehicleSpeed"
 	call("PUT", second, local, 200)
 	newRun := fmt.Sprintf(`{"revision":1,"id":%q,"date":"2025-05-15"}`, uuid.NewString())
 	call("POST", second+"/runs", newRun, 422)
 	_, err = db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at)
- SELECT 't','water-b',t::text,extract(epoch FROM t)*1000,'telemetry','1','{"instantRate":12.5}'::jsonb,t
+ SELECT 't','terminal-b',t::text,extract(epoch FROM t)*1000,'telemetry','1','{"vehicleSpeed":12.5}'::jsonb,t
  FROM generate_series('2025-05-01'::timestamptz,'2025-05-16'::timestamptz,'15 minutes') t`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	secondRun := new(pb.InsightRun)
-	if err := protojson.Unmarshal(call("POST", second+"/runs", newRun, 200), secondRun); err != nil || len(secondRun.Forecast) != 96 || secondRun.Forecast[95] != 12.5 || secondRun.Unit != "L/min" {
+	if err := protojson.Unmarshal(call("POST", second+"/runs", newRun, 200), secondRun); err != nil || len(secondRun.Forecast) != 96 || secondRun.Forecast[95] != 12.5 || secondRun.Unit != "km/h" {
 		t.Fatal("second site failed", err)
 	}
-	call("GET", root+"flow/runs/"+secondRun.Summary.Id, "", 404)
+	call("GET", root+"temperatureC/runs/"+secondRun.Summary.Id, "", 404)
 
 }

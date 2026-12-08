@@ -60,7 +60,7 @@ func TestBackfillKeepsHistoryWithoutChangingCurrentState(t *testing.T) {
 func TestAccessProfileForNonEnergyProduct(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
-	p := contracts.AccessProfile{ProductID: "p", Protocol: contracts.ProtocolModbusTCP, UnitID: 1, Registers: []contracts.RegisterMapping{{Metric: "flowLpm", Table: "input", Encoding: "uint16", Scale: 0.01}}}
+	p := contracts.AccessProfile{ProductID: "p", Protocol: contracts.ProtocolModbusTCP, UnitID: 1, Registers: []contracts.RegisterMapping{{Metric: "speedKmh", Table: "input", Encoding: "uint16", Scale: 0.01}}}
 	if err := s.SetDeviceAccess(ctx, "t", "d", p); err != nil {
 		t.Fatal(err)
 	}

@@ -970,6 +970,550 @@ func (x *ScenarioSuggestion) GetScenario() *Scenario {
 	return nil
 }
 
+type VehicleReportRequest struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Tenant           string                 `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	Device           string                 `protobuf:"bytes,2,opt,name=device,proto3" json:"device,omitempty"`
+	Date             string                 `protobuf:"bytes,3,opt,name=date,proto3" json:"date,omitempty"`
+	UtcOffsetMinutes int32                  `protobuf:"varint,4,opt,name=utc_offset_minutes,json=utcOffsetMinutes,proto3" json:"utc_offset_minutes,omitempty"`
+	ReservePct       *float64               `protobuf:"fixed64,5,opt,name=reserve_pct,json=reservePct,proto3,oneof" json:"reserve_pct,omitempty"`
+	PlannedKm        *float64               `protobuf:"fixed64,6,opt,name=planned_km,json=plannedKm,proto3,oneof" json:"planned_km,omitempty"`
+	Question         string                 `protobuf:"bytes,7,opt,name=question,proto3" json:"question,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *VehicleReportRequest) Reset() {
+	*x = VehicleReportRequest{}
+	mi := &file_proto_core_v1_insights_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VehicleReportRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VehicleReportRequest) ProtoMessage() {}
+
+func (x *VehicleReportRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_core_v1_insights_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VehicleReportRequest.ProtoReflect.Descriptor instead.
+func (*VehicleReportRequest) Descriptor() ([]byte, []int) {
+	return file_proto_core_v1_insights_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *VehicleReportRequest) GetTenant() string {
+	if x != nil {
+		return x.Tenant
+	}
+	return ""
+}
+
+func (x *VehicleReportRequest) GetDevice() string {
+	if x != nil {
+		return x.Device
+	}
+	return ""
+}
+
+func (x *VehicleReportRequest) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *VehicleReportRequest) GetUtcOffsetMinutes() int32 {
+	if x != nil {
+		return x.UtcOffsetMinutes
+	}
+	return 0
+}
+
+func (x *VehicleReportRequest) GetReservePct() float64 {
+	if x != nil && x.ReservePct != nil {
+		return *x.ReservePct
+	}
+	return 0
+}
+
+func (x *VehicleReportRequest) GetPlannedKm() float64 {
+	if x != nil && x.PlannedKm != nil {
+		return *x.PlannedKm
+	}
+	return 0
+}
+
+func (x *VehicleReportRequest) GetQuestion() string {
+	if x != nil {
+		return x.Question
+	}
+	return ""
+}
+
+type VehicleMetricSummary struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Samples       int32                  `protobuf:"varint,1,opt,name=samples,proto3" json:"samples,omitempty"`
+	Minimum       float64                `protobuf:"fixed64,2,opt,name=minimum,proto3" json:"minimum,omitempty"`
+	Maximum       float64                `protobuf:"fixed64,3,opt,name=maximum,proto3" json:"maximum,omitempty"`
+	Last          float64                `protobuf:"fixed64,4,opt,name=last,proto3" json:"last,omitempty"`
+	FirstAt       string                 `protobuf:"bytes,5,opt,name=first_at,json=firstAt,proto3" json:"first_at,omitempty"`
+	LastAt        string                 `protobuf:"bytes,6,opt,name=last_at,json=lastAt,proto3" json:"last_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VehicleMetricSummary) Reset() {
+	*x = VehicleMetricSummary{}
+	mi := &file_proto_core_v1_insights_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VehicleMetricSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VehicleMetricSummary) ProtoMessage() {}
+
+func (x *VehicleMetricSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_core_v1_insights_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VehicleMetricSummary.ProtoReflect.Descriptor instead.
+func (*VehicleMetricSummary) Descriptor() ([]byte, []int) {
+	return file_proto_core_v1_insights_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *VehicleMetricSummary) GetSamples() int32 {
+	if x != nil {
+		return x.Samples
+	}
+	return 0
+}
+
+func (x *VehicleMetricSummary) GetMinimum() float64 {
+	if x != nil {
+		return x.Minimum
+	}
+	return 0
+}
+
+func (x *VehicleMetricSummary) GetMaximum() float64 {
+	if x != nil {
+		return x.Maximum
+	}
+	return 0
+}
+
+func (x *VehicleMetricSummary) GetLast() float64 {
+	if x != nil {
+		return x.Last
+	}
+	return 0
+}
+
+func (x *VehicleMetricSummary) GetFirstAt() string {
+	if x != nil {
+		return x.FirstAt
+	}
+	return ""
+}
+
+func (x *VehicleMetricSummary) GetLastAt() string {
+	if x != nil {
+		return x.LastAt
+	}
+	return ""
+}
+
+type VehicleAlarmEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Metric        string                 `protobuf:"bytes,1,opt,name=metric,proto3" json:"metric,omitempty"`
+	Opened        string                 `protobuf:"bytes,2,opt,name=opened,proto3" json:"opened,omitempty"`
+	Recovered     string                 `protobuf:"bytes,3,opt,name=recovered,proto3" json:"recovered,omitempty"`
+	Direction     string                 `protobuf:"bytes,4,opt,name=direction,proto3" json:"direction,omitempty"`
+	Threshold     float64                `protobuf:"fixed64,5,opt,name=threshold,proto3" json:"threshold,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VehicleAlarmEvent) Reset() {
+	*x = VehicleAlarmEvent{}
+	mi := &file_proto_core_v1_insights_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VehicleAlarmEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VehicleAlarmEvent) ProtoMessage() {}
+
+func (x *VehicleAlarmEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_core_v1_insights_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VehicleAlarmEvent.ProtoReflect.Descriptor instead.
+func (*VehicleAlarmEvent) Descriptor() ([]byte, []int) {
+	return file_proto_core_v1_insights_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *VehicleAlarmEvent) GetMetric() string {
+	if x != nil {
+		return x.Metric
+	}
+	return ""
+}
+
+func (x *VehicleAlarmEvent) GetOpened() string {
+	if x != nil {
+		return x.Opened
+	}
+	return ""
+}
+
+func (x *VehicleAlarmEvent) GetRecovered() string {
+	if x != nil {
+		return x.Recovered
+	}
+	return ""
+}
+
+func (x *VehicleAlarmEvent) GetDirection() string {
+	if x != nil {
+		return x.Direction
+	}
+	return ""
+}
+
+func (x *VehicleAlarmEvent) GetThreshold() float64 {
+	if x != nil {
+		return x.Threshold
+	}
+	return 0
+}
+
+type VehicleReportResult struct {
+	state             protoimpl.MessageState           `protogen:"open.v1"`
+	Date              string                           `protobuf:"bytes,1,opt,name=date,proto3" json:"date,omitempty"`
+	Metrics           map[string]*VehicleMetricSummary `protobuf:"bytes,2,rep,name=metrics,proto3" json:"metrics,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	ObservedKm        *float64                         `protobuf:"fixed64,3,opt,name=observed_km,json=observedKm,proto3,oneof" json:"observed_km,omitempty"`
+	OdometerResets    int32                            `protobuf:"varint,4,opt,name=odometer_resets,json=odometerResets,proto3" json:"odometer_resets,omitempty"`
+	OdometerGaps      int32                            `protobuf:"varint,5,opt,name=odometer_gaps,json=odometerGaps,proto3" json:"odometer_gaps,omitempty"`
+	LowSocMinutes     float64                          `protobuf:"fixed64,6,opt,name=low_soc_minutes,json=lowSocMinutes,proto3" json:"low_soc_minutes,omitempty"`
+	SocGaps           int32                            `protobuf:"varint,7,opt,name=soc_gaps,json=socGaps,proto3" json:"soc_gaps,omitempty"`
+	ReservePct        float64                          `protobuf:"fixed64,8,opt,name=reserve_pct,json=reservePct,proto3" json:"reserve_pct,omitempty"`
+	Alarms            []*VehicleAlarmEvent             `protobuf:"bytes,9,rep,name=alarms,proto3" json:"alarms,omitempty"`
+	MoreAlarms        bool                             `protobuf:"varint,10,opt,name=more_alarms,json=moreAlarms,proto3" json:"more_alarms,omitempty"`
+	ChatEnabled       bool                             `protobuf:"varint,11,opt,name=chat_enabled,json=chatEnabled,proto3" json:"chat_enabled,omitempty"`
+	Estimate          *VehicleChargeEstimate           `protobuf:"bytes,12,opt,name=estimate,proto3" json:"estimate,omitempty"`
+	SocCoveredMinutes float64                          `protobuf:"fixed64,13,opt,name=soc_covered_minutes,json=socCoveredMinutes,proto3" json:"soc_covered_minutes,omitempty"`
+	LowSocEpisodes    int32                            `protobuf:"varint,14,opt,name=low_soc_episodes,json=lowSocEpisodes,proto3" json:"low_soc_episodes,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *VehicleReportResult) Reset() {
+	*x = VehicleReportResult{}
+	mi := &file_proto_core_v1_insights_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VehicleReportResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VehicleReportResult) ProtoMessage() {}
+
+func (x *VehicleReportResult) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_core_v1_insights_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VehicleReportResult.ProtoReflect.Descriptor instead.
+func (*VehicleReportResult) Descriptor() ([]byte, []int) {
+	return file_proto_core_v1_insights_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *VehicleReportResult) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *VehicleReportResult) GetMetrics() map[string]*VehicleMetricSummary {
+	if x != nil {
+		return x.Metrics
+	}
+	return nil
+}
+
+func (x *VehicleReportResult) GetObservedKm() float64 {
+	if x != nil && x.ObservedKm != nil {
+		return *x.ObservedKm
+	}
+	return 0
+}
+
+func (x *VehicleReportResult) GetOdometerResets() int32 {
+	if x != nil {
+		return x.OdometerResets
+	}
+	return 0
+}
+
+func (x *VehicleReportResult) GetOdometerGaps() int32 {
+	if x != nil {
+		return x.OdometerGaps
+	}
+	return 0
+}
+
+func (x *VehicleReportResult) GetLowSocMinutes() float64 {
+	if x != nil {
+		return x.LowSocMinutes
+	}
+	return 0
+}
+
+func (x *VehicleReportResult) GetSocGaps() int32 {
+	if x != nil {
+		return x.SocGaps
+	}
+	return 0
+}
+
+func (x *VehicleReportResult) GetReservePct() float64 {
+	if x != nil {
+		return x.ReservePct
+	}
+	return 0
+}
+
+func (x *VehicleReportResult) GetAlarms() []*VehicleAlarmEvent {
+	if x != nil {
+		return x.Alarms
+	}
+	return nil
+}
+
+func (x *VehicleReportResult) GetMoreAlarms() bool {
+	if x != nil {
+		return x.MoreAlarms
+	}
+	return false
+}
+
+func (x *VehicleReportResult) GetChatEnabled() bool {
+	if x != nil {
+		return x.ChatEnabled
+	}
+	return false
+}
+
+func (x *VehicleReportResult) GetEstimate() *VehicleChargeEstimate {
+	if x != nil {
+		return x.Estimate
+	}
+	return nil
+}
+
+func (x *VehicleReportResult) GetSocCoveredMinutes() float64 {
+	if x != nil {
+		return x.SocCoveredMinutes
+	}
+	return 0
+}
+
+func (x *VehicleReportResult) GetLowSocEpisodes() int32 {
+	if x != nil {
+		return x.LowSocEpisodes
+	}
+	return 0
+}
+
+type VehicleChargeEstimate struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PlannedKm     float64                `protobuf:"fixed64,1,opt,name=planned_km,json=plannedKm,proto3" json:"planned_km,omitempty"`
+	StartingSoc   *float64               `protobuf:"fixed64,2,opt,name=starting_soc,json=startingSoc,proto3,oneof" json:"starting_soc,omitempty"`
+	StartingAt    string                 `protobuf:"bytes,3,opt,name=starting_at,json=startingAt,proto3" json:"starting_at,omitempty"`
+	HistoryKm     float64                `protobuf:"fixed64,4,opt,name=history_km,json=historyKm,proto3" json:"history_km,omitempty"`
+	FinishPct     *float64               `protobuf:"fixed64,5,opt,name=finish_pct,json=finishPct,proto3,oneof" json:"finish_pct,omitempty"`
+	BelowReserve  bool                   `protobuf:"varint,6,opt,name=below_reserve,json=belowReserve,proto3" json:"below_reserve,omitempty"`
+	Reason        string                 `protobuf:"bytes,7,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VehicleChargeEstimate) Reset() {
+	*x = VehicleChargeEstimate{}
+	mi := &file_proto_core_v1_insights_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VehicleChargeEstimate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VehicleChargeEstimate) ProtoMessage() {}
+
+func (x *VehicleChargeEstimate) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_core_v1_insights_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VehicleChargeEstimate.ProtoReflect.Descriptor instead.
+func (*VehicleChargeEstimate) Descriptor() ([]byte, []int) {
+	return file_proto_core_v1_insights_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *VehicleChargeEstimate) GetPlannedKm() float64 {
+	if x != nil {
+		return x.PlannedKm
+	}
+	return 0
+}
+
+func (x *VehicleChargeEstimate) GetStartingSoc() float64 {
+	if x != nil && x.StartingSoc != nil {
+		return *x.StartingSoc
+	}
+	return 0
+}
+
+func (x *VehicleChargeEstimate) GetStartingAt() string {
+	if x != nil {
+		return x.StartingAt
+	}
+	return ""
+}
+
+func (x *VehicleChargeEstimate) GetHistoryKm() float64 {
+	if x != nil {
+		return x.HistoryKm
+	}
+	return 0
+}
+
+func (x *VehicleChargeEstimate) GetFinishPct() float64 {
+	if x != nil && x.FinishPct != nil {
+		return *x.FinishPct
+	}
+	return 0
+}
+
+func (x *VehicleChargeEstimate) GetBelowReserve() bool {
+	if x != nil {
+		return x.BelowReserve
+	}
+	return false
+}
+
+func (x *VehicleChargeEstimate) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type VehicleAnswer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Evidence      *VehicleReportResult   `protobuf:"bytes,1,opt,name=evidence,proto3" json:"evidence,omitempty"`
+	Answer        string                 `protobuf:"bytes,2,opt,name=answer,proto3" json:"answer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VehicleAnswer) Reset() {
+	*x = VehicleAnswer{}
+	mi := &file_proto_core_v1_insights_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VehicleAnswer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VehicleAnswer) ProtoMessage() {}
+
+func (x *VehicleAnswer) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_core_v1_insights_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VehicleAnswer.ProtoReflect.Descriptor instead.
+func (*VehicleAnswer) Descriptor() ([]byte, []int) {
+	return file_proto_core_v1_insights_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *VehicleAnswer) GetEvidence() *VehicleReportResult {
+	if x != nil {
+		return x.Evidence
+	}
+	return nil
+}
+
+func (x *VehicleAnswer) GetAnswer() string {
+	if x != nil {
+		return x.Answer
+	}
+	return ""
+}
+
 var File_proto_core_v1_insights_proto protoreflect.FileDescriptor
 
 const file_proto_core_v1_insights_proto_rawDesc = "" +
@@ -1058,8 +1602,75 @@ const file_proto_core_v1_insights_proto_rawDesc = "" +
 	"\bquestion\x18\x03 \x01(\tR\bquestion\"e\n" +
 	"\x12ScenarioSuggestion\x12 \n" +
 	"\vexplanation\x18\x01 \x01(\tR\vexplanation\x12-\n" +
-	"\bscenario\x18\x02 \x01(\v2\x11.core.v1.ScenarioR\bscenario2\x92\x03\n" +
-	"\x0eInsightService\x12<\n" +
+	"\bscenario\x18\x02 \x01(\v2\x11.core.v1.ScenarioR\bscenario\"\x8d\x02\n" +
+	"\x14VehicleReportRequest\x12\x16\n" +
+	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12\x16\n" +
+	"\x06device\x18\x02 \x01(\tR\x06device\x12\x12\n" +
+	"\x04date\x18\x03 \x01(\tR\x04date\x12,\n" +
+	"\x12utc_offset_minutes\x18\x04 \x01(\x05R\x10utcOffsetMinutes\x12$\n" +
+	"\vreserve_pct\x18\x05 \x01(\x01H\x00R\n" +
+	"reservePct\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"planned_km\x18\x06 \x01(\x01H\x01R\tplannedKm\x88\x01\x01\x12\x1a\n" +
+	"\bquestion\x18\a \x01(\tR\bquestionB\x0e\n" +
+	"\f_reserve_pctB\r\n" +
+	"\v_planned_km\"\xac\x01\n" +
+	"\x14VehicleMetricSummary\x12\x18\n" +
+	"\asamples\x18\x01 \x01(\x05R\asamples\x12\x18\n" +
+	"\aminimum\x18\x02 \x01(\x01R\aminimum\x12\x18\n" +
+	"\amaximum\x18\x03 \x01(\x01R\amaximum\x12\x12\n" +
+	"\x04last\x18\x04 \x01(\x01R\x04last\x12\x19\n" +
+	"\bfirst_at\x18\x05 \x01(\tR\afirstAt\x12\x17\n" +
+	"\alast_at\x18\x06 \x01(\tR\x06lastAt\"\x9d\x01\n" +
+	"\x11VehicleAlarmEvent\x12\x16\n" +
+	"\x06metric\x18\x01 \x01(\tR\x06metric\x12\x16\n" +
+	"\x06opened\x18\x02 \x01(\tR\x06opened\x12\x1c\n" +
+	"\trecovered\x18\x03 \x01(\tR\trecovered\x12\x1c\n" +
+	"\tdirection\x18\x04 \x01(\tR\tdirection\x12\x1c\n" +
+	"\tthreshold\x18\x05 \x01(\x01R\tthreshold\"\xbf\x05\n" +
+	"\x13VehicleReportResult\x12\x12\n" +
+	"\x04date\x18\x01 \x01(\tR\x04date\x12C\n" +
+	"\ametrics\x18\x02 \x03(\v2).core.v1.VehicleReportResult.MetricsEntryR\ametrics\x12$\n" +
+	"\vobserved_km\x18\x03 \x01(\x01H\x00R\n" +
+	"observedKm\x88\x01\x01\x12'\n" +
+	"\x0fodometer_resets\x18\x04 \x01(\x05R\x0eodometerResets\x12#\n" +
+	"\rodometer_gaps\x18\x05 \x01(\x05R\fodometerGaps\x12&\n" +
+	"\x0flow_soc_minutes\x18\x06 \x01(\x01R\rlowSocMinutes\x12\x19\n" +
+	"\bsoc_gaps\x18\a \x01(\x05R\asocGaps\x12\x1f\n" +
+	"\vreserve_pct\x18\b \x01(\x01R\n" +
+	"reservePct\x122\n" +
+	"\x06alarms\x18\t \x03(\v2\x1a.core.v1.VehicleAlarmEventR\x06alarms\x12\x1f\n" +
+	"\vmore_alarms\x18\n" +
+	" \x01(\bR\n" +
+	"moreAlarms\x12!\n" +
+	"\fchat_enabled\x18\v \x01(\bR\vchatEnabled\x12:\n" +
+	"\bestimate\x18\f \x01(\v2\x1e.core.v1.VehicleChargeEstimateR\bestimate\x12.\n" +
+	"\x13soc_covered_minutes\x18\r \x01(\x01R\x11socCoveredMinutes\x12(\n" +
+	"\x10low_soc_episodes\x18\x0e \x01(\x05R\x0elowSocEpisodes\x1aY\n" +
+	"\fMetricsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x123\n" +
+	"\x05value\x18\x02 \x01(\v2\x1d.core.v1.VehicleMetricSummaryR\x05value:\x028\x01B\x0e\n" +
+	"\f_observed_km\"\x9f\x02\n" +
+	"\x15VehicleChargeEstimate\x12\x1d\n" +
+	"\n" +
+	"planned_km\x18\x01 \x01(\x01R\tplannedKm\x12&\n" +
+	"\fstarting_soc\x18\x02 \x01(\x01H\x00R\vstartingSoc\x88\x01\x01\x12\x1f\n" +
+	"\vstarting_at\x18\x03 \x01(\tR\n" +
+	"startingAt\x12\x1d\n" +
+	"\n" +
+	"history_km\x18\x04 \x01(\x01R\thistoryKm\x12\"\n" +
+	"\n" +
+	"finish_pct\x18\x05 \x01(\x01H\x01R\tfinishPct\x88\x01\x01\x12#\n" +
+	"\rbelow_reserve\x18\x06 \x01(\bR\fbelowReserve\x12\x16\n" +
+	"\x06reason\x18\a \x01(\tR\x06reasonB\x0f\n" +
+	"\r_starting_socB\r\n" +
+	"\v_finish_pct\"a\n" +
+	"\rVehicleAnswer\x128\n" +
+	"\bevidence\x18\x01 \x01(\v2\x1c.core.v1.VehicleReportResultR\bevidence\x12\x16\n" +
+	"\x06answer\x18\x02 \x01(\tR\x06answer2\xaa\x04\n" +
+	"\x0eInsightService\x12L\n" +
+	"\rVehicleReport\x12\x1d.core.v1.VehicleReportRequest\x1a\x1c.core.v1.VehicleReportResult\x12H\n" +
+	"\x0fVehicleQuestion\x12\x1d.core.v1.VehicleReportRequest\x1a\x16.core.v1.VehicleAnswer\x12<\n" +
 	"\n" +
 	"GetProfile\x12\x13.core.v1.InsightKey\x1a\x19.core.v1.InsightWorkspace\x12C\n" +
 	"\vSaveProfile\x12\x1b.core.v1.SaveInsightProfile\x1a\x17.core.v1.InsightProfile\x12<\n" +
@@ -1080,21 +1691,28 @@ func file_proto_core_v1_insights_proto_rawDescGZIP() []byte {
 	return file_proto_core_v1_insights_proto_rawDescData
 }
 
-var file_proto_core_v1_insights_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_proto_core_v1_insights_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_proto_core_v1_insights_proto_goTypes = []any{
-	(*InsightKey)(nil),         // 0: core.v1.InsightKey
-	(*StorageSettings)(nil),    // 1: core.v1.StorageSettings
-	(*InsightProfile)(nil),     // 2: core.v1.InsightProfile
-	(*SaveInsightProfile)(nil), // 3: core.v1.SaveInsightProfile
-	(*InsightRunSummary)(nil),  // 4: core.v1.InsightRunSummary
-	(*InsightWorkspace)(nil),   // 5: core.v1.InsightWorkspace
-	(*Scenario)(nil),           // 6: core.v1.Scenario
-	(*InsightRunRequest)(nil),  // 7: core.v1.InsightRunRequest
-	(*ReadInsightRun)(nil),     // 8: core.v1.ReadInsightRun
-	(*InsightRun)(nil),         // 9: core.v1.InsightRun
-	(*InsightReview)(nil),      // 10: core.v1.InsightReview
-	(*ScenarioQuestion)(nil),   // 11: core.v1.ScenarioQuestion
-	(*ScenarioSuggestion)(nil), // 12: core.v1.ScenarioSuggestion
+	(*InsightKey)(nil),            // 0: core.v1.InsightKey
+	(*StorageSettings)(nil),       // 1: core.v1.StorageSettings
+	(*InsightProfile)(nil),        // 2: core.v1.InsightProfile
+	(*SaveInsightProfile)(nil),    // 3: core.v1.SaveInsightProfile
+	(*InsightRunSummary)(nil),     // 4: core.v1.InsightRunSummary
+	(*InsightWorkspace)(nil),      // 5: core.v1.InsightWorkspace
+	(*Scenario)(nil),              // 6: core.v1.Scenario
+	(*InsightRunRequest)(nil),     // 7: core.v1.InsightRunRequest
+	(*ReadInsightRun)(nil),        // 8: core.v1.ReadInsightRun
+	(*InsightRun)(nil),            // 9: core.v1.InsightRun
+	(*InsightReview)(nil),         // 10: core.v1.InsightReview
+	(*ScenarioQuestion)(nil),      // 11: core.v1.ScenarioQuestion
+	(*ScenarioSuggestion)(nil),    // 12: core.v1.ScenarioSuggestion
+	(*VehicleReportRequest)(nil),  // 13: core.v1.VehicleReportRequest
+	(*VehicleMetricSummary)(nil),  // 14: core.v1.VehicleMetricSummary
+	(*VehicleAlarmEvent)(nil),     // 15: core.v1.VehicleAlarmEvent
+	(*VehicleReportResult)(nil),   // 16: core.v1.VehicleReportResult
+	(*VehicleChargeEstimate)(nil), // 17: core.v1.VehicleChargeEstimate
+	(*VehicleAnswer)(nil),         // 18: core.v1.VehicleAnswer
+	nil,                           // 19: core.v1.VehicleReportResult.MetricsEntry
 }
 var file_proto_core_v1_insights_proto_depIdxs = []int32{
 	1,  // 0: core.v1.InsightProfile.storage:type_name -> core.v1.StorageSettings
@@ -1110,23 +1728,32 @@ var file_proto_core_v1_insights_proto_depIdxs = []int32{
 	6,  // 10: core.v1.InsightRun.scenario:type_name -> core.v1.Scenario
 	0,  // 11: core.v1.ScenarioQuestion.key:type_name -> core.v1.InsightKey
 	6,  // 12: core.v1.ScenarioSuggestion.scenario:type_name -> core.v1.Scenario
-	0,  // 13: core.v1.InsightService.GetProfile:input_type -> core.v1.InsightKey
-	3,  // 14: core.v1.InsightService.SaveProfile:input_type -> core.v1.SaveInsightProfile
-	7,  // 15: core.v1.InsightService.CreateRun:input_type -> core.v1.InsightRunRequest
-	8,  // 16: core.v1.InsightService.GetRun:input_type -> core.v1.ReadInsightRun
-	8,  // 17: core.v1.InsightService.ReviewRun:input_type -> core.v1.ReadInsightRun
-	11, // 18: core.v1.InsightService.SuggestScenario:input_type -> core.v1.ScenarioQuestion
-	5,  // 19: core.v1.InsightService.GetProfile:output_type -> core.v1.InsightWorkspace
-	2,  // 20: core.v1.InsightService.SaveProfile:output_type -> core.v1.InsightProfile
-	9,  // 21: core.v1.InsightService.CreateRun:output_type -> core.v1.InsightRun
-	9,  // 22: core.v1.InsightService.GetRun:output_type -> core.v1.InsightRun
-	10, // 23: core.v1.InsightService.ReviewRun:output_type -> core.v1.InsightReview
-	12, // 24: core.v1.InsightService.SuggestScenario:output_type -> core.v1.ScenarioSuggestion
-	19, // [19:25] is the sub-list for method output_type
-	13, // [13:19] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	19, // 13: core.v1.VehicleReportResult.metrics:type_name -> core.v1.VehicleReportResult.MetricsEntry
+	15, // 14: core.v1.VehicleReportResult.alarms:type_name -> core.v1.VehicleAlarmEvent
+	17, // 15: core.v1.VehicleReportResult.estimate:type_name -> core.v1.VehicleChargeEstimate
+	16, // 16: core.v1.VehicleAnswer.evidence:type_name -> core.v1.VehicleReportResult
+	14, // 17: core.v1.VehicleReportResult.MetricsEntry.value:type_name -> core.v1.VehicleMetricSummary
+	13, // 18: core.v1.InsightService.VehicleReport:input_type -> core.v1.VehicleReportRequest
+	13, // 19: core.v1.InsightService.VehicleQuestion:input_type -> core.v1.VehicleReportRequest
+	0,  // 20: core.v1.InsightService.GetProfile:input_type -> core.v1.InsightKey
+	3,  // 21: core.v1.InsightService.SaveProfile:input_type -> core.v1.SaveInsightProfile
+	7,  // 22: core.v1.InsightService.CreateRun:input_type -> core.v1.InsightRunRequest
+	8,  // 23: core.v1.InsightService.GetRun:input_type -> core.v1.ReadInsightRun
+	8,  // 24: core.v1.InsightService.ReviewRun:input_type -> core.v1.ReadInsightRun
+	11, // 25: core.v1.InsightService.SuggestScenario:input_type -> core.v1.ScenarioQuestion
+	16, // 26: core.v1.InsightService.VehicleReport:output_type -> core.v1.VehicleReportResult
+	18, // 27: core.v1.InsightService.VehicleQuestion:output_type -> core.v1.VehicleAnswer
+	5,  // 28: core.v1.InsightService.GetProfile:output_type -> core.v1.InsightWorkspace
+	2,  // 29: core.v1.InsightService.SaveProfile:output_type -> core.v1.InsightProfile
+	9,  // 30: core.v1.InsightService.CreateRun:output_type -> core.v1.InsightRun
+	9,  // 31: core.v1.InsightService.GetRun:output_type -> core.v1.InsightRun
+	10, // 32: core.v1.InsightService.ReviewRun:output_type -> core.v1.InsightReview
+	12, // 33: core.v1.InsightService.SuggestScenario:output_type -> core.v1.ScenarioSuggestion
+	26, // [26:34] is the sub-list for method output_type
+	18, // [18:26] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_proto_core_v1_insights_proto_init() }
@@ -1135,13 +1762,16 @@ func file_proto_core_v1_insights_proto_init() {
 		return
 	}
 	file_proto_core_v1_insights_proto_msgTypes[6].OneofWrappers = []any{}
+	file_proto_core_v1_insights_proto_msgTypes[13].OneofWrappers = []any{}
+	file_proto_core_v1_insights_proto_msgTypes[16].OneofWrappers = []any{}
+	file_proto_core_v1_insights_proto_msgTypes[17].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_core_v1_insights_proto_rawDesc), len(file_proto_core_v1_insights_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

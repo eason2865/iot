@@ -131,7 +131,7 @@ A console session can list its tenant's model versions at
 `registerDevices` grant can publish a model to the same resource with POST.
 
 ```json
-{"id":"water-meter","label":"Water meter","version":1,"metrics":[{"key":"flowLpm","label":"Flow","unit":"L/min","min":0,"max":120}],"commands":[{"name":"capture","parameters":[{"key":"samples","min":1,"max":8}]}]}
+{"id":"fleet-terminal","label":"Vehicle terminal","version":1,"metrics":[{"key":"speedKmh","label":"Speed","unit":"km/h","min":0,"max":120}],"commands":[{"name":"capture","parameters":[{"key":"samples","min":1,"max":8}]}]}
 ```
 
 The model list returns `{items, hasMore}` with up to 50 summaries (id, label, version and metric display names), ordered by product ID and descending version. Continue with the last item's `afterProduct` and `afterVersion`. Read a full definition at `GET /console/api/tenants/{tenant}/fleet/models/{product}/versions/{version}`.
@@ -139,7 +139,7 @@ The energy sites endpoint (`GET .../fleet/sites`) uses the same page envelope, u
 
 Published definitions are immutable. Versions start at 1 and increment per
 tenant and product. Publishing a duplicate or skipping a version returns 409.
-The built-in energy product IDs are reserved. The tenant catalog can store up
+The built-in product IDs `connected-vehicle`, `energy-storage` and `virtual-power-plant` are reserved. The tenant catalog can store up
 to 100 published versions with up to 32 numeric measurements each.
 
 Single and bulk registration bind the latest available version to the device.
@@ -210,3 +210,10 @@ Under the same tenant and alert path, GET `logs` returns bounded, sanitized pod 
 The console lists exhausted device alarm deliveries at `GET /console/api/tenants/{tenant}/fleet/webhook-failures`. The response contains up to 50 `items` ordered by descending event ID. Each item has string `id` and `alarmId`, `event` (`opened` or `recovered`) and `createdAt`. Pass the nonempty string cursor as `?before={next}` for the next page. Keep IDs as decimal strings in browser clients. A tenant writer can queue another delivery cycle with `POST /console/api/tenants/{tenant}/fleet/webhook-failures/{id}/retries`. A 204 response means queued. A 409 means there is no eligible exhausted event for that tenant and ID. Redelivery uses the original ID and signed body. The receiver can use event IDs to order late retries of earlier alarm transitions.
 
 Measurement forecasts, immutable storage plans, review and optional model APIs are documented in [Measurement insights](measurement-insights.md).
+
+
+### Vehicle report and questions
+
+Under `/console/api/tenants/{tenant}/fleet/devices/{device}/vehicle`, POST to `/report` with a local calendar date and fixed UTC offset, for example `{"date":"2026-12-07","utcOffsetMinutes":480,"plannedKm":100,"reservePct":20}`. Omit planned distance to skip the trip estimate. The report includes daily readings, observed distance, gaps, low-charge coverage and overlapping alarms. The optional estimate uses the most recent charge from the last 15 minutes and seven days of paired odometer and charge readings, independent of the report date. Missing optional measurements and distance estimates are omitted. An unavailable estimate includes a reason.
+
+POST to `/questions` with the same body and a `question` of 1–500 characters to return `{answer,evidence}`. Reading the report requires tenant access. Questions require tenant write access and the shared language model. [Vehicle workspace](console.md#车辆助手)

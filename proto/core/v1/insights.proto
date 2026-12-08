@@ -3,6 +3,8 @@ package core.v1;
 option go_package = "iot/proto/core/v1;corev1";
 
 service InsightService {
+  rpc VehicleReport(VehicleReportRequest) returns (VehicleReportResult);
+  rpc VehicleQuestion(VehicleReportRequest) returns (VehicleAnswer);
   rpc GetProfile(InsightKey) returns (InsightWorkspace);
   rpc SaveProfile(SaveInsightProfile) returns (InsightProfile);
   rpc CreateRun(InsightRunRequest) returns (InsightRun);
@@ -76,3 +78,54 @@ message InsightReview {
 }
 message ScenarioQuestion { InsightKey key = 1; string id = 2; string question = 3; }
 message ScenarioSuggestion { string explanation = 1; Scenario scenario = 2; }
+
+message VehicleReportRequest {
+  string tenant = 1;
+  string device = 2;
+  string date = 3;
+  int32 utc_offset_minutes = 4;
+  optional double reserve_pct = 5;
+  optional double planned_km = 6;
+  string question = 7;
+}
+message VehicleMetricSummary {
+  int32 samples = 1;
+  double minimum = 2;
+  double maximum = 3;
+  double last = 4;
+  string first_at = 5;
+  string last_at = 6;
+}
+message VehicleAlarmEvent {
+  string metric = 1;
+  string opened = 2;
+  string recovered = 3;
+  string direction = 4;
+  double threshold = 5;
+}
+message VehicleReportResult {
+  string date = 1;
+  map<string,VehicleMetricSummary> metrics = 2;
+  optional double observed_km = 3;
+  int32 odometer_resets = 4;
+  int32 odometer_gaps = 5;
+  double low_soc_minutes = 6;
+  int32 soc_gaps = 7;
+  double reserve_pct = 8;
+  repeated VehicleAlarmEvent alarms = 9;
+  bool more_alarms = 10;
+  bool chat_enabled = 11;
+  VehicleChargeEstimate estimate = 12;
+  double soc_covered_minutes = 13;
+  int32 low_soc_episodes = 14;
+}
+message VehicleChargeEstimate {
+  double planned_km = 1;
+  optional double starting_soc = 2;
+  string starting_at = 3;
+  double history_km = 4;
+  optional double finish_pct = 5;
+  bool below_reserve = 6;
+  string reason = 7;
+}
+message VehicleAnswer { VehicleReportResult evidence = 1; string answer = 2; }

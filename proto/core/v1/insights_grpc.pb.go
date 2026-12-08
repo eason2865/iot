@@ -19,6 +19,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	InsightService_VehicleReport_FullMethodName   = "/core.v1.InsightService/VehicleReport"
+	InsightService_VehicleQuestion_FullMethodName = "/core.v1.InsightService/VehicleQuestion"
 	InsightService_GetProfile_FullMethodName      = "/core.v1.InsightService/GetProfile"
 	InsightService_SaveProfile_FullMethodName     = "/core.v1.InsightService/SaveProfile"
 	InsightService_CreateRun_FullMethodName       = "/core.v1.InsightService/CreateRun"
@@ -31,6 +33,8 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type InsightServiceClient interface {
+	VehicleReport(ctx context.Context, in *VehicleReportRequest, opts ...grpc.CallOption) (*VehicleReportResult, error)
+	VehicleQuestion(ctx context.Context, in *VehicleReportRequest, opts ...grpc.CallOption) (*VehicleAnswer, error)
 	GetProfile(ctx context.Context, in *InsightKey, opts ...grpc.CallOption) (*InsightWorkspace, error)
 	SaveProfile(ctx context.Context, in *SaveInsightProfile, opts ...grpc.CallOption) (*InsightProfile, error)
 	CreateRun(ctx context.Context, in *InsightRunRequest, opts ...grpc.CallOption) (*InsightRun, error)
@@ -45,6 +49,26 @@ type insightServiceClient struct {
 
 func NewInsightServiceClient(cc grpc.ClientConnInterface) InsightServiceClient {
 	return &insightServiceClient{cc}
+}
+
+func (c *insightServiceClient) VehicleReport(ctx context.Context, in *VehicleReportRequest, opts ...grpc.CallOption) (*VehicleReportResult, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VehicleReportResult)
+	err := c.cc.Invoke(ctx, InsightService_VehicleReport_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *insightServiceClient) VehicleQuestion(ctx context.Context, in *VehicleReportRequest, opts ...grpc.CallOption) (*VehicleAnswer, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(VehicleAnswer)
+	err := c.cc.Invoke(ctx, InsightService_VehicleQuestion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *insightServiceClient) GetProfile(ctx context.Context, in *InsightKey, opts ...grpc.CallOption) (*InsightWorkspace, error) {
@@ -111,6 +135,8 @@ func (c *insightServiceClient) SuggestScenario(ctx context.Context, in *Scenario
 // All implementations must embed UnimplementedInsightServiceServer
 // for forward compatibility.
 type InsightServiceServer interface {
+	VehicleReport(context.Context, *VehicleReportRequest) (*VehicleReportResult, error)
+	VehicleQuestion(context.Context, *VehicleReportRequest) (*VehicleAnswer, error)
 	GetProfile(context.Context, *InsightKey) (*InsightWorkspace, error)
 	SaveProfile(context.Context, *SaveInsightProfile) (*InsightProfile, error)
 	CreateRun(context.Context, *InsightRunRequest) (*InsightRun, error)
@@ -127,6 +153,12 @@ type InsightServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedInsightServiceServer struct{}
 
+func (UnimplementedInsightServiceServer) VehicleReport(context.Context, *VehicleReportRequest) (*VehicleReportResult, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method VehicleReport not implemented")
+}
+func (UnimplementedInsightServiceServer) VehicleQuestion(context.Context, *VehicleReportRequest) (*VehicleAnswer, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method VehicleQuestion not implemented")
+}
 func (UnimplementedInsightServiceServer) GetProfile(context.Context, *InsightKey) (*InsightWorkspace, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetProfile not implemented")
 }
@@ -164,6 +196,42 @@ func RegisterInsightServiceServer(s grpc.ServiceRegistrar, srv InsightServiceSer
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&InsightService_ServiceDesc, srv)
+}
+
+func _InsightService_VehicleReport_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VehicleReportRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InsightServiceServer).VehicleReport(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InsightService_VehicleReport_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InsightServiceServer).VehicleReport(ctx, req.(*VehicleReportRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _InsightService_VehicleQuestion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(VehicleReportRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InsightServiceServer).VehicleQuestion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InsightService_VehicleQuestion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InsightServiceServer).VehicleQuestion(ctx, req.(*VehicleReportRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _InsightService_GetProfile_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -281,6 +349,14 @@ var InsightService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "core.v1.InsightService",
 	HandlerType: (*InsightServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "VehicleReport",
+			Handler:    _InsightService_VehicleReport_Handler,
+		},
+		{
+			MethodName: "VehicleQuestion",
+			Handler:    _InsightService_VehicleQuestion_Handler,
+		},
 		{
 			MethodName: "GetProfile",
 			Handler:    _InsightService_GetProfile_Handler,

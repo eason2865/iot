@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { Activity, BellRing, Cpu, Download, Layers3 } from "@lucide/vue";
 import DeviceAccess from "../devices/DeviceAccess.vue";
+import VehicleAssistant from "./VehicleAssistant.vue";
 import InsightPanel from "./InsightPanel.vue";
 import MeasurementHistory from "./MeasurementHistory.vue";
 import type { AccessProfile } from "../devices/accessProfile";
@@ -38,6 +39,8 @@ const rule = ref<Rule>({ productId: "", modelVersion: 0, metric: "offline", thre
 const ruleModelKey = ref("");
 const ruleModel = computed(() => definitions.value[ruleModelKey.value]);
 const deviceModel = ref<Model>();
+const supportsVehicle = computed(() => deviceModel.value?.metrics.some(m => m.key === "speedKmh" && m.unit === "km/h")
+  && deviceModel.value.metrics.some(m => m.key === "odometerKm" && m.unit === "km"));
 const alarmFocus = ref<number>();
 const confirm = (text: string) => globalThis.confirm(text);
 const labels: Record<string,string> = { active:"启用", disabled:"停用", retired:"退役" };
@@ -319,6 +322,8 @@ async function analyze() {
       </form>
 
       <template v-if="deviceModel">
+        <VehicleAssistant v-if="supportsVehicle" :key="root+selected.deviceId" :api="api"
+          :base="root+devicePath(selected.deviceId)+'/vehicle'" :metrics="deviceModel.metrics" :writable="!!grant.write" />
         <h3><Activity aria-hidden="true"/> 测点历史</h3>
         <form class="filterbar lookup" @submit.prevent="alarmFocus=undefined; run(readHistory)">
           <label>测点<select v-model="metric"><option v-for="m in deviceModel.metrics" :key="m.key" :value="m.key">{{ m.label }}</option></select></label>

@@ -1,26 +1,26 @@
 import { expect, test } from "@playwright/test";
 import type { Profile, Run } from "../../src/features/fleet/insights";
 
-test("a new water meter can be configured, forecast and reviewed from its bound model", async ({
+test("a new vehicle terminal can be configured, forecast and reviewed from its bound model", async ({
   page,
 }) => {
   const field = {
-    key: "rate",
-    label: "瞬时流量",
-    unit: "m³/h",
+    key: "speedKmh",
+    label: "车速",
+    unit: "km/h",
     min: 0,
     max: 300,
   };
-  const meter = {
-    deviceId: "water-b",
+  const terminal = {
+    deviceId: "terminal-b",
     siteId: "site-b",
-    productId: "custom-water",
+    productId: "custom-terminal",
     modelVersion: 1,
     lifecycle: "active",
   };
   const model = {
-    id: meter.productId,
-    label: "新款水表",
+    id: terminal.productId,
+    label: "车载终端",
     version: 1,
     metrics: [field],
   };
@@ -47,18 +47,18 @@ test("a new water meter can be configured, forecast and reviewed from its bound 
         json: { productId: model.id, protocol: "modbus-tcp" },
       });
     if (path === "devices")
-      return route.fulfill({ json: { items: [meter], next: "" } });
+      return route.fulfill({ json: { items: [terminal], next: "" } });
     if (path === "models")
       return route.fulfill({
         json: {
-          items: [{ ...model, metricLabels: { rate: field.label } }],
+          items: [{ ...model, metricLabels: { speedKmh: field.label } }],
           hasMore: false,
         },
       });
     if (path.endsWith("/versions/1")) return route.fulfill({ json: model });
     if (path.endsWith("/history"))
       return route.fulfill({ json: { metric: field, points: [] } });
-    if (path.endsWith("/insights/rate")) {
+    if (path.endsWith("/insights/speedKmh")) {
       if (route.request().method() === "PUT") {
         profile = { ...route.request().postDataJSON(), revision: 1 };
         return route.fulfill({ json: profile });
@@ -86,7 +86,7 @@ test("a new water meter can be configured, forecast and reviewed from its bound 
         start: "2025-05-15T00:00:00+08:00",
         model: "local-daytype-v1",
         profile,
-        unit: "m³/h",
+        unit: "km/h",
         forecast: values,
         baselineForecast: values,
         scenario: {},
@@ -110,14 +110,14 @@ test("a new water meter can be configured, forecast and reviewed from its bound 
     throw Error("unexpected route " + path);
   });
   await page.goto("./#/field/fleet");
-  await page.getByRole("button", { name: "water-b", exact: true }).click();
-  await page.getByText("测点预测 · 瞬时流量").click();
+  await page.getByRole("button", { name: "terminal-b", exact: true }).click();
+  await page.getByText("测点预测 · 车速").click();
   await page.getByLabel("时段长度").selectOption("60");
   await page.getByRole("button", { name: "保存配置" }).click();
   await page.getByLabel("站点目标日期").fill("2025-05-15");
   await page.getByRole("button", { name: "生成预测" }).click();
   await expect(
-    page.getByRole("heading", { name: "2025-05-15 · 瞬时流量预测" }),
+    page.getByRole("heading", { name: "2025-05-15 · 车速预测" }),
   ).toBeVisible();
   await expect(page.getByText("启用储能计划")).toHaveCount(0);
   await page.getByRole("button", { name: "按目标日实测复盘" }).click();

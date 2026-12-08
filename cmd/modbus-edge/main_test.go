@@ -139,7 +139,7 @@ func TestGenericMeterOfflineRestartAndReplay(t *testing.T) {
 			w.WriteHeader(int(code))
 			return
 		}
-		io.WriteString(w, `{"productId":"water-meter","protocol":"modbus-tcp","unitId":17,"registers":[{"metric":"flowLpm","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`)
+		io.WriteString(w, `{"productId":"fleet-terminal","protocol":"modbus-tcp","unitId":17,"registers":[{"metric":"speedKmh","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`)
 	}))
 	defer api.Close()
 	reads := setupFieldDevice(t, api.URL)
@@ -163,7 +163,7 @@ func TestGenericMeterOfflineRestartAndReplay(t *testing.T) {
 		t.Fatal("expected ambiguous publish")
 	}
 	original := broker.messages[0]
-	if original.Backfill || !strings.Contains(string(original.Payload), "flowLpm") {
+	if original.Backfill || !strings.Contains(string(original.Payload), "speedKmh") {
 		t.Fatal(original)
 	}
 	if err := c.store.Close(); err != nil {

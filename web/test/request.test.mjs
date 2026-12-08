@@ -4,7 +4,7 @@ import { createConsoleRequest } from "../src/request.ts";
 
 test("expired CSV import sends the original bytes and clears the active session", async (t) => {
   const session = { value: { user: "operator" } };
-  const csv = "deviceId,productId,siteId,secret\nmeter,water,s1,example\n";
+  const csv = "deviceId,productId,siteId,secret\nvehicle,fleet-terminal,s1,example\n";
   t.mock.method(globalThis, "fetch", async (url, init) => {
     assert.equal(url, "/console/api/tenants/t/fleet/devices/import");
     assert.equal(init.method, "POST");

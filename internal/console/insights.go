@@ -50,6 +50,28 @@ func (g *gateway) registerInsights() {
 	const base = "/devices/{device}/insights/{metric}"
 	read := func(Grant) bool { return true }
 	write := func(grant Grant) bool { return grant.Write }
+	const vehicle = fleetPrefix + "/devices/{device}/vehicle"
+	vehicleInput := func(w http.ResponseWriter, r *http.Request) *pb.VehicleReportRequest {
+		in := new(pb.VehicleReportRequest)
+		if !insightBody(w, r, in) {
+			return nil
+		}
+		in.Tenant = r.PathValue("tenant")
+		in.Device = r.PathValue("device")
+		return in
+	}
+	g.tenantRoute("POST", vehicle+"/report", "", read, func(w http.ResponseWriter, r *http.Request) {
+		if in := vehicleInput(w, r); in != nil {
+			out, err := g.insights.VehicleReport(r.Context(), in, zrpc.WithCallTimeout(20*time.Second))
+			insightResult(w, out, err)
+		}
+	}, 25*time.Second)
+	g.tenantRoute("POST", vehicle+"/questions", "insight.vehicle.question", write, func(w http.ResponseWriter, r *http.Request) {
+		if in := vehicleInput(w, r); in != nil {
+			out, err := g.insights.VehicleQuestion(r.Context(), in, zrpc.WithCallTimeout(55*time.Second))
+			insightResult(w, out, err)
+		}
+	}, 60*time.Second)
 	g.fleetRoute("GET", base, "", read, func(w http.ResponseWriter, r *http.Request) {
 		out, err := g.insights.GetProfile(r.Context(), insightKey(r))
 		insightResult(w, out, err)

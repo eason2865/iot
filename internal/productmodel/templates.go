@@ -2,6 +2,7 @@ package productmodel
 
 import "slices"
 
+const VehicleProduct = "connected-vehicle"
 const StorageProduct = "energy-storage"
 const VPPProduct = "virtual-power-plant"
 
@@ -17,6 +18,12 @@ var catalog = []Model{
 		{"availableUpKw", "可上调容量", "kW", 0, 1e7},
 		{"availableDownKw", "可下调容量", "kW", 0, 1e7},
 		{"baselinePowerKw", "基线功率", "kW", -1e7, 1e7},
+	}},
+	{ID: VehicleProduct, Label: "车联网终端", Version: 1, Metrics: []Metric{
+		{"speedKmh", "车速", "km/h", 0, 400},
+		{"odometerKm", "累计里程", "km", 0, 1e8},
+		{"tractionBatterySocPct", "动力电池电量", "%", 0, 100},
+		{"fuelLevelPct", "燃油余量", "%", 0, 100},
 	}},
 }
 

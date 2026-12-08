@@ -74,30 +74,30 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 	const base = "/console/api/tenants/t/fleet"
 	const secret = "example-local-device-secret"
 	const registration = "deviceId,productId,siteId,secret\nbattery,energy-storage,station-1," + secret
-	const meterModel = `{"id":"water-meter","label":"Water meter","version":1,"metrics":[{"key":"flowLpm","label":"Flow","unit":"L/min","min":0,"max":100}]}`
+	const terminalModel = `{"id":"fleet-terminal","label":"Vehicle terminal","version":1,"metrics":[{"key":"speedKmh","label":"Speed","unit":"km/h","min":0,"max":100}]}`
 	const shadow = `{"version":0,"settings":{"reportIntervalSeconds":30}}`
 	const profile = `{"productId":"energy-storage","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"soc","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`
 
 	request("GET", base+"/models", "", 401)
 	login("reader")
 	request("GET", base+"/models", "", 200)
-	request("POST", base+"/models", meterModel, 403)
+	request("POST", base+"/models", terminalModel, 403)
 	request("GET", "/console/api/tenants/other/fleet/models", "", 403)
 	request("POST", base+"/devices/import", registration, 403)
 	request("PUT", "/console/api/tenants/t/devices/battery/access", profile, 403)
 
 	login("operator")
-	request("POST", base+"/models", strings.Replace(meterModel, `"version":1`, `"version":2`, 1), 409)
-	request("POST", base+"/models", meterModel, 204)
-	request("POST", base+"/models", meterModel, 409)
-	request("POST", base+"/models", strings.Replace(meterModel, "water-meter", "energy-storage", 1), 409)
-	request("POST", "/console/api/tenants/t/devices", `{"deviceId":"meter","productId":"water-meter","secret":"example-local-device-secret"}`, 201)
-	const meterProfile = `{"productId":"water-meter","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"flowLpm","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`
-	request("PUT", "/console/api/tenants/t/devices/meter/access", strings.Replace(meterProfile, "flowLpm", "unknown", 1), 400)
-	request("PUT", "/console/api/tenants/t/devices/meter/access", meterProfile, 204)
-	gotMeter := request("GET", "/console/api/tenants/t/devices/meter/access", "", 200)
-	if !strings.Contains(gotMeter.Body.String(), `"metric":"flowLpm"`) {
-		t.Fatal(gotMeter.Body.String())
+	request("POST", base+"/models", strings.Replace(terminalModel, `"version":1`, `"version":2`, 1), 409)
+	request("POST", base+"/models", terminalModel, 204)
+	request("POST", base+"/models", terminalModel, 409)
+	request("POST", base+"/models", strings.Replace(terminalModel, "fleet-terminal", "energy-storage", 1), 409)
+	request("POST", "/console/api/tenants/t/devices", `{"deviceId":"terminal","productId":"fleet-terminal","secret":"example-local-device-secret"}`, 201)
+	const terminalProfile = `{"productId":"fleet-terminal","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"speedKmh","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`
+	request("PUT", "/console/api/tenants/t/devices/terminal/access", strings.Replace(terminalProfile, "speedKmh", "unknown", 1), 400)
+	request("PUT", "/console/api/tenants/t/devices/terminal/access", terminalProfile, 204)
+	gotTerminal := request("GET", "/console/api/tenants/t/devices/terminal/access", "", 200)
+	if !strings.Contains(gotTerminal.Body.String(), `"metric":"speedKmh"`) {
+		t.Fatal(gotTerminal.Body.String())
 	}
 	request("POST", base+"/devices/import", registration, 204)
 	request("POST", base+"/devices/import", registration, 409)
@@ -142,20 +142,20 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 	}
 	request("PUT", base+"/devices/battery/shadow", `{"version":1,"settings":{"reportIntervalSeconds":60}}`, 400)
 
-	request("POST", base+"/models", strings.NewReplacer(`"version":1`, `"version":2`, "flowLpm", "totalLiters").Replace(meterModel), 204)
-	if got := request("GET", base+"/devices/meter", "", 200); !strings.Contains(got.Body.String(), `"modelVersion":1`) {
+	request("POST", base+"/models", strings.NewReplacer(`"version":1`, `"version":2`, "speedKmh", "odometerKm", "Speed", "Odometer", "km/h", "km").Replace(terminalModel), 204)
+	if got := request("GET", base+"/devices/terminal", "", 200); !strings.Contains(got.Body.String(), `"modelVersion":1`) {
 		t.Fatalf("model version missing in device detail: %s", got.Body.String())
 	}
-	if got := request("GET", base+"/models/water-meter/versions/1", "", 200); !strings.Contains(got.Body.String(), "flowLpm") {
+	if got := request("GET", base+"/models/fleet-terminal/versions/1", "", 200); !strings.Contains(got.Body.String(), "speedKmh") {
 		t.Fatalf("wrong bound version: %s", got.Body)
 	}
-	request("POST", base+"/rules", `{"productId":"water-meter","modelVersion":2,"metric":"flowLpm","threshold":15,"direction":"above","durationSeconds":1}`, 400)
-	request("POST", base+"/rules", `{"productId":"water-meter","modelVersion":1,"metric":"flowLpm","threshold":15,"direction":"above","durationSeconds":1}`, 204)
+	request("POST", base+"/rules", `{"productId":"fleet-terminal","modelVersion":2,"metric":"speedKmh","threshold":15,"direction":"above","durationSeconds":1}`, 400)
+	request("POST", base+"/rules", `{"productId":"fleet-terminal","modelVersion":1,"metric":"speedKmh","threshold":15,"direction":"above","durationSeconds":1}`, 204)
 	readingAt := time.Now().UTC()
-	sample := fmt.Sprintf(`{"msgId":"meter-1","ts":%d,"type":"telemetry","version":"v1","payload":{"flowLpm":23}}`, readingAt.UnixMilli())
-	contractRequest(t, h, "POST", "/api/v1/tenants/t/devices/meter/telemetry", "tenant-t", sample, 202)
-	meterQuery := url.Values{"from": {readingAt.Add(-time.Minute).Format(time.RFC3339Nano)}, "to": {readingAt.Add(time.Minute).Format(time.RFC3339Nano)}, "metric": {"flowLpm"}}
-	if got := request("GET", base+"/devices/meter/history?"+meterQuery.Encode(), "", 200); !strings.Contains(got.Body.String(), `"value":23`) {
+	sample := fmt.Sprintf(`{"msgId":"terminal-1","ts":%d,"type":"telemetry","version":"v1","payload":{"speedKmh":23}}`, readingAt.UnixMilli())
+	contractRequest(t, h, "POST", "/api/v1/tenants/t/devices/terminal/telemetry", "tenant-t", sample, 202)
+	terminalQuery := url.Values{"from": {readingAt.Add(-time.Minute).Format(time.RFC3339Nano)}, "to": {readingAt.Add(time.Minute).Format(time.RFC3339Nano)}, "metric": {"speedKmh"}}
+	if got := request("GET", base+"/devices/terminal/history?"+terminalQuery.Encode(), "", 200); !strings.Contains(got.Body.String(), `"value":23`) {
 		t.Fatalf("first model version no longer available: %s", got.Body.String())
 	}
 	request("POST", base+"/rules", `{"productId":"energy-storage","metric":"soc","threshold":50,"direction":"above","durationSeconds":3}`, 204)

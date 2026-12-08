@@ -86,25 +86,34 @@ func (p Providers) suggest(ctx context.Context, run *pb.InsightRun, question str
 	if err != nil {
 		return nil, err
 	}
-	body := map[string]any{"model": p.chat.Name, "stream": false, "response_format": map[string]string{"type": "json_object"}, "messages": []map[string]string{
-		{"role": "system", "content": "解释给定测点的预测。仅对有储能参数的计划，解释调度结果，或提出用户明确要求的调整。只输出 JSON 对象，explanation 为中文说明，可选 reservePct 为最低备用百分比，shutdownHour 为停产开始的当地整点(0到23)。只列出用户明确改变的字段，不能执行操作或编造调整后的收益。"},
-		{"role": "user", "content": string(data)}}}
-	var out struct {
-		Choices []struct{ Message struct{ Content string } }
-	}
-	if err := p.post(ctx, p.chat, "/chat/completions", body, &out); err != nil {
+	content, err := p.chatText(ctx, "解释给定测点的预测。仅对有储能参数的计划，解释调度结果，或提出用户明确要求的调整。只输出 JSON 对象，explanation 为中文说明，可选 reservePct 为最低备用百分比，shutdownHour 为停产开始的当地整点(0到23)。只列出用户明确改变的字段，不能执行操作或编造调整后的收益。", string(data), true)
+	if err != nil {
 		return nil, err
-	}
-	if len(out.Choices) == 0 {
-		return nil, errors.New("empty chat response")
 	}
 	var parsed struct {
 		Explanation string   `json:"explanation"`
 		Reserve     *float64 `json:"reservePct"`
 		Shutdown    *int32   `json:"shutdownHour"`
 	}
-	if err := contracts.DecodeRequestJSON(strings.NewReader(out.Choices[0].Message.Content), &parsed); err != nil || strings.TrimSpace(parsed.Explanation) == "" || len(parsed.Explanation) > 8192 {
+	if err := contracts.DecodeRequestJSON(strings.NewReader(content), &parsed); err != nil || strings.TrimSpace(parsed.Explanation) == "" || len(parsed.Explanation) > 8192 {
 		return nil, errors.New("invalid suggestion")
 	}
 	return &pb.ScenarioSuggestion{Explanation: parsed.Explanation, Scenario: &pb.Scenario{ReservePct: parsed.Reserve, ShutdownHour: parsed.Shutdown}}, nil
+}
+
+func (p Providers) chatText(ctx context.Context, system, user string, object bool) (string, error) {
+	body := map[string]any{"model": p.chat.Name, "stream": false, "messages": []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}}}
+	if object {
+		body["response_format"] = map[string]string{"type": "json_object"}
+	}
+	var out struct {
+		Choices []struct{ Message struct{ Content string } }
+	}
+	if err := p.post(ctx, p.chat, "/chat/completions", body, &out); err != nil {
+		return "", err
+	}
+	if len(out.Choices) == 0 || strings.TrimSpace(out.Choices[0].Message.Content) == "" || len(out.Choices[0].Message.Content) > 16384 {
+		return "", errors.New("invalid chat response")
+	}
+	return out.Choices[0].Message.Content, nil
 }

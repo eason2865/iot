@@ -18,6 +18,8 @@ import (
 )
 
 type Repository interface {
+	ReadVehicleSamples(context.Context, string, string, time.Time, time.Time, func(platform.VehicleSample)) error
+	VehicleAlarmWindow(context.Context, string, string, time.Time, time.Time) ([]*pb.VehicleAlarmEvent, bool, error)
 	FleetDevice(context.Context, string, string) (platform.FleetDevice, error)
 	ProductModel(context.Context, string, string, int) (productmodel.Model, error)
 	InsightProfile(context.Context, *pb.InsightKey) (*pb.InsightProfile, error)

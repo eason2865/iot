@@ -19,7 +19,7 @@ func TestPublishedProductModelDrivesTelemetryAndAlarms(t *testing.T) {
 	store := isolatedPostgresStore(t)
 	ctx := t.Context()
 	const tenant = "t"
-	const product = "field-water-meter"
+	const product = "field-fleet-terminal"
 
 	must := func(err error) {
 		t.Helper()
@@ -27,8 +27,8 @@ func TestPublishedProductModelDrivesTelemetryAndAlarms(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	model := productmodel.Model{ID: product, Label: "Water meter", Version: 1, Metrics: []productmodel.Metric{
-		{Key: "flowLpm", Label: "Flow", Unit: "L/min", Min: 0, Max: 100},
+	model := productmodel.Model{ID: product, Label: "Vehicle terminal", Version: 1, Metrics: []productmodel.Metric{
+		{Key: "speedKmh", Label: "Speed", Unit: "km/h", Min: 0, Max: 100},
 	}}
 	must(store.PublishProductModel(ctx, tenant, model))
 	_, err := store.CreateTenantContext(ctx, Tenant{ID: "other", Name: "Other tenant"})
@@ -41,24 +41,24 @@ func TestPublishedProductModelDrivesTelemetryAndAlarms(t *testing.T) {
 		}
 	}
 	must(store.ImportFleetDevices(ctx, tenant, []FleetRegistration{
-		{DeviceID: "meter-mqtt", ProductID: product, SiteID: "water", Secret: "local-example-secret"},
-		{DeviceID: "meter-edge", ProductID: product, SiteID: "water", Secret: "local-example-secret"},
+		{DeviceID: "terminal-mqtt", ProductID: product, SiteID: "depot", Secret: "local-example-secret"},
+		{DeviceID: "terminal-edge", ProductID: product, SiteID: "depot", Secret: "local-example-secret"},
 	}))
-	must(store.SetDeviceAccess(ctx, tenant, "meter-edge", contracts.AccessProfile{
+	must(store.SetDeviceAccess(ctx, tenant, "terminal-edge", contracts.AccessProfile{
 		ProductID: product, Protocol: contracts.ProtocolModbusTCP, UnitID: 1,
-		Registers: []contracts.RegisterMapping{{Metric: "flowLpm", Table: "input", Encoding: "uint16", Scale: 0.1}},
+		Registers: []contracts.RegisterMapping{{Metric: "speedKmh", Table: "input", Encoding: "uint16", Scale: 0.1}},
 	}))
-	_, err = store.FleetShadow(ctx, tenant, "meter-mqtt")
+	_, err = store.FleetShadow(ctx, tenant, "terminal-mqtt")
 	must(err)
-	err = store.SetDesiredShadow(ctx, tenant, "meter-edge", 0, contracts.ShadowSettings{ReportIntervalSeconds: new(int64(30))})
+	err = store.SetDesiredShadow(ctx, tenant, "terminal-edge", 0, contracts.ShadowSettings{ReportIntervalSeconds: new(int64(30))})
 	if !errors.Is(err, ErrReadOnlyProtocol) {
 		t.Fatalf("Modbus shadow should be read-only, got %v", err)
 	}
 	must(store.SaveFleetRule(ctx, tenant, FleetRule{
-		ProductID: product, ModelVersion: 1, Metric: "flowLpm", Threshold: 20, Direction: "above", DurationSec: 2,
+		ProductID: product, ModelVersion: 1, Metric: "speedKmh", Threshold: 20, Direction: "above", DurationSec: 2,
 	}))
 	model.Version = 2
-	model.Metrics = []productmodel.Metric{{Key: "volumeLiters", Label: "Volume", Unit: "L", Min: 0, Max: 50000}}
+	model.Metrics = []productmodel.Metric{{Key: "odometerKm", Label: "Odometer", Unit: "km", Min: 0, Max: 50000}}
 	must(store.PublishProductModel(ctx, tenant, model))
 	_, err = store.CreateDeviceContext(ctx, Device{TenantID: tenant, DeviceID: "next", ProductID: product, Secret: "next-secret"})
 	must(err)
@@ -72,31 +72,31 @@ func TestPublishedProductModelDrivesTelemetryAndAlarms(t *testing.T) {
 	put := func(device, id string, value int, at time.Time, backfill bool) error {
 		_, err := store.RestoreTelemetryContext(ctx, TelemetryRecord{
 			MsgID: id, TenantID: tenant, DeviceID: device, Ts: at.UnixMilli(), ReceivedAt: at,
-			Type: "telemetry", Version: "v1", Payload: []byte(fmt.Sprintf(`{"flowLpm":%d}`, value)), Backfill: backfill,
+			Type: "telemetry", Version: "v1", Payload: []byte(fmt.Sprintf(`{"speedKmh":%d}`, value)), Backfill: backfill,
 		})
 		return err
 	}
-	must(put("meter-edge", "offline-1", 30, start.Add(time.Second), true))
-	state, err := store.GetDeviceStatusContext(ctx, tenant, "meter-edge")
+	must(put("terminal-edge", "offline-1", 30, start.Add(time.Second), true))
+	state, err := store.GetDeviceStatusContext(ctx, tenant, "terminal-edge")
 	must(err)
 	if state.Online {
 		t.Fatal("backfill changed current device status")
 	}
-	must(put("meter-mqtt", "open-1", 30, start.Add(time.Second), false))
-	must(put("meter-mqtt", "open-2", 35, start.Add(3*time.Second), false))
-	if err := put("meter-mqtt", "open-2", 35, start.Add(4*time.Second), false); !errors.Is(err, ErrDuplicateTelemetry) {
+	must(put("terminal-mqtt", "open-1", 30, start.Add(time.Second), false))
+	must(put("terminal-mqtt", "open-2", 35, start.Add(3*time.Second), false))
+	if err := put("terminal-mqtt", "open-2", 35, start.Add(4*time.Second), false); !errors.Is(err, ErrDuplicateTelemetry) {
 		t.Fatalf("duplicate sample: %v", err)
 	}
-	must(put("meter-mqtt", "recover", 11, start.Add(5*time.Second), false))
+	must(put("terminal-mqtt", "recover", 11, start.Add(5*time.Second), false))
 	alarms, err := store.FleetAlarms(ctx, tenant, 0, 0)
 	must(err)
-	if len(alarms) != 1 || alarms[0].Recovered == nil || alarms[0].Rule.ModelVersion != 1 || alarms[0].DeviceID != "meter-mqtt" {
+	if len(alarms) != 1 || alarms[0].Recovered == nil || alarms[0].Rule.ModelVersion != 1 || alarms[0].DeviceID != "terminal-mqtt" {
 		t.Fatalf("custom product alarm lifecycle: %+v", alarms)
 	}
-	for id, count := range map[string]int{"meter-mqtt": 3, "meter-edge": 1} {
-		points, field, err := store.FleetHistory(ctx, tenant, id, "flowLpm", start, start.Add(time.Minute), false)
+	for id, count := range map[string]int{"terminal-mqtt": 3, "terminal-edge": 1} {
+		points, field, err := store.FleetHistory(ctx, tenant, id, "speedKmh", start, start.Add(time.Minute), false)
 		must(err)
-		if field.Unit != "L/min" || len(points) != 1 || points[0].Count != count {
+		if field.Unit != "km/h" || len(points) != 1 || points[0].Count != count {
 			t.Fatalf("%s measurement history: %+v, %+v", id, field, points)
 		}
 	}
@@ -130,7 +130,7 @@ func TestModelSummaryPageBoundary(t *testing.T) {
 		t.Fatalf("first model page: %v %v", page, err)
 	}
 	page, err = s.ListProductModels(ctx, "t", page[49].ID, page[49].Version)
-	if err != nil || len(page) != 42 || page[0].Version != 40 || page[39].Version != 1 {
+	if err != nil || len(page) != 40+len(productmodel.Templates()) || page[0].Version != 40 || page[39].Version != 1 {
 		t.Fatalf("second model page: %v %v", page, err)
 	}
 }

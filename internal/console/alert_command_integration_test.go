@@ -82,9 +82,12 @@ func TestConfirmedModelCommand(t *testing.T) {
 	}
 }
 
-func testCoreConnection(t testing.TB, store *platform.PostgresStore) *grpc.ClientConn {
+func testCoreConnection(t testing.TB, store *platform.PostgresStore, extra ...func(*grpc.Server)) *grpc.ClientConn {
 	t.Helper()
 	server := grpc.NewServer()
+	for _, register := range extra {
+		register(server)
+	}
 	pb.RegisterCoreServiceServer(server, core.NewService(store, nil))
 	pb.RegisterFleetServiceServer(server, core.NewFleetService(store))
 	providers, err := insights.LoadProviders()

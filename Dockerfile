@@ -5,6 +5,7 @@ FROM scratch
 
 COPY --from=trust /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 
+COPY bin/ota-tool /usr/local/bin/ota-tool
 COPY bin/ops-agent /usr/local/bin/ops-agent
 COPY bin/management-api /usr/local/bin/management-api
 COPY bin/iot-core /usr/local/bin/iot-core

@@ -82,6 +82,10 @@ Grafana 按联系人配置将原始告警发到钉钉、企业微信、邮件、
 
 产品物模型页列出已发布版本，点击「查看定义」可读取该版本的测点和指令。产品发布版本从 1 开始递增。新注册设备绑定当时最新的版本。已注册设备继续使用绑定版本，规则也按版本配置。尚未绑定模型的设备可查看原始 JSON 遥测。车联网终端、储能系统与虚拟电厂是预置模型，可载入定义后用新产品 ID 发布。
 
+### 固件升级
+
+在「设备工作台 → 固件升级」为车载终端或储能终端登记固件、选择兼容设备并分批发布。打开任务可查看每台设备的结果，暂停或取消后续发布。[接入与发布步骤](ota.md)
+
 ### 车辆助手
 
 注册设备时选用车联网终端 `connected-vehicle` v1。在「设备工作台 → 设备与影子」点车辆编号即可打开车辆助手。MQTT 设备可在遥测消息的 `payload` 中上报以下字段，Modbus TCP 终端可将寄存器映射到同名测点。
@@ -190,7 +194,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.46 .
+docker build -t iot-app:3.47 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 

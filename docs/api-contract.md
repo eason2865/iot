@@ -158,7 +158,7 @@ version selects the latest. Rules evaluate only devices bound to that version.
 ## Deployment
 
 Initialize an empty PostgreSQL database with the migrate binary before starting
-services with `POSTGRES_AUTO_MIGRATE=false`. The migrator applies [the core schema](../migrations/001_init.sql), [the fleet schema](../migrations/002_fleet.sql), and [the insight schema](../migrations/003_insights.sql) in one transaction.
+services with `POSTGRES_AUTO_MIGRATE=false`. The migrator applies [the core schema](../migrations/001_init.sql), [the fleet schema](../migrations/002_fleet.sql), [the insight schema](../migrations/003_insights.sql), and [the OTA schema](../migrations/004_ota.sql) in one transaction.
 
 ## Ops Agent
 
@@ -217,3 +217,5 @@ Measurement forecasts, immutable storage plans, review and optional model APIs a
 Under `/console/api/tenants/{tenant}/fleet/devices/{device}/vehicle`, POST to `/report` with a local calendar date and fixed UTC offset, for example `{"date":"2026-12-07","utcOffsetMinutes":480,"plannedKm":100,"reservePct":20}`. Omit planned distance to skip the trip estimate. The report includes daily readings, observed distance, gaps, low-charge coverage and overlapping alarms. The optional estimate uses the most recent charge from the last 15 minutes and seven days of paired odometer and charge readings, independent of the report date. Missing optional measurements and distance estimates are omitted. An unavailable estimate includes a reason.
 
 POST to `/questions` with the same body and a `question` of 1–500 characters to return `{answer,evidence}`. The language model selects relevant report topics. Core formats numeric answers and trip advice from the returned evidence, including when a model responds with unstructured text. Reading the report requires tenant access. Questions require tenant write access and the shared language model. [Vehicle workspace](console.md#车辆助手)
+
+See the [OTA API and device integration guide](ota.md) for signed vehicle and storage firmware releases, batched jobs, progress and reboot verification.

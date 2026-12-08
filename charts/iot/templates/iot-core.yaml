@@ -82,6 +82,10 @@ spec:
             - secretRef:
                 name: {{ .Values.security.existingSecret }}
           env:
+            {{- with .Values.ota.signingKeys }}
+            - name: OTA_SIGNING_KEYS
+              value: {{ . | toJson | quote }}
+            {{- end }}
             - name: INSIGHT_FORECAST_URL
               value: {{ .Values.insights.forecastURL | quote }}
             - name: INSIGHT_FORECAST_MODEL

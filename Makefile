@@ -1,6 +1,6 @@
 .PHONY: web-build all test fmt fmt-check build clean helm-local proto
 
-BINS := ops-agent management-api iot-core demo telemetry-ingestor device-worker dlq-replay migrate modbus-edge
+BINS := ota-tool ops-agent management-api iot-core demo telemetry-ingestor device-worker dlq-replay migrate modbus-edge
 GOOS ?= linux
 GOARCH ?= arm64
 CGO_ENABLED ?= 0

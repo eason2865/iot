@@ -1,0 +1,253 @@
+package console
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
+	"iot/internal/ota"
+	"iot/internal/platform"
+	"iot/internal/productmodel"
+	pb "iot/proto/core/v1"
+)
+
+func TestBatchedOTA(t *testing.T) {
+	db, dsn := isolatedConsoleDB(t)
+	store, err := platform.OpenPostgresStore(dsn, time.Minute, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := t.Context()
+	_, err = store.CreateTenantContext(ctx, platform.Tenant{ID: "t", Name: "Tests"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub64 := base64.StdEncoding.EncodeToString(pub)
+	keys, _ := json.Marshal(map[string]map[string]string{"t": {productmodel.VehicleProduct: pub64, productmodel.StorageProduct: pub64}})
+	service, err := store.OTAService(string(keys))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := testCoreConnection(t, store, func(gs *grpc.Server) { pb.RegisterOTAServiceServer(gs, service) })
+	runctx, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); service.Run(runctx) }()
+	defer func() { stop(); <-done }()
+	g := gateway{mux: http.NewServeMux(), deviceMux: http.NewServeMux(), ota: pb.NewOTAServiceClient(conn), db: db}
+	g.registerOTA()
+	g.registerOTADevices()
+	grant := Grant{Write: true, RegisterDevices: true}
+	secret := "test-only-device-secret"
+	call := func(method, path, data string, want int) string {
+		t.Helper()
+		actor := person{name: "tester", account: account{Access: Access{Tenants: map[string]Grant{"t": grant}}}}
+		req := httptest.NewRequestWithContext(context.WithValue(ctx, personKey{}, actor), method, path, strings.NewReader(data))
+		w := httptest.NewRecorder()
+		if strings.HasPrefix(path, "/device-api") {
+			req.SetBasicAuth("t", secret)
+			g.deviceMux.ServeHTTP(w, req)
+		} else {
+			g.mux.ServeHTTP(w, req)
+		}
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d want %d: %s", method, path, w.Code, want, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	const base = "/console/api/tenants/t/fleet/ota"
+	poll := func(d, v string, want int) *pb.OTAAssignment {
+		t.Helper()
+		raw := call("POST", "/device-api/v1/tenants/t/devices/"+d+"/ota/poll", fmt.Sprintf(`{"hardware":"H1","version":%q}`, v), want)
+		a := new(pb.OTAAssignment)
+		if want == 200 {
+			if err := protojson.Unmarshal([]byte(raw), a); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return a
+	}
+	report := func(d, j, body string, want int) {
+		t.Helper()
+		call("POST", "/device-api/v1/tenants/t/devices/"+d+"/ota/jobs/"+j+"/report", body, want)
+	}
+	detail := func(j string) *pb.RolloutDetail {
+		t.Helper()
+		v := new(pb.RolloutDetail)
+		if err := protojson.Unmarshal([]byte(call("GET", base+"/jobs/"+j, "", 200)), v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	release := func(p string) string {
+		t.Helper()
+		sum := sha256.Sum256([]byte("sample"))
+		f := &pb.Firmware{Product: p, Hardware: "H1", FromVersion: "1.0", Version: "2.0", Url: "https://firmware.example/immutable.bin", Size: 6, Sha256: hex.EncodeToString(sum[:])}
+		f.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, ota.SigningBytes("t", f)))
+		b, _ := protojson.Marshal(f)
+		call("POST", base+"/firmware", strings.Replace(string(b), "H1", "H2", 1), 422)
+		call("POST", base+"/firmware", string(b), 204)
+		h := sha256.Sum256(ota.SigningBytes("t", f))
+		return hex.EncodeToString(h[:])
+	}
+	evID, batteryID := release(productmodel.VehicleProduct), release(productmodel.StorageProduct)
+	for _, d := range []string{"car-a", "car-b", "car-c", "battery-a", "battery-b"} {
+		p := productmodel.VehicleProduct
+		if strings.HasPrefix(d, "battery") {
+			p = productmodel.StorageProduct
+		}
+		err = store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{{DeviceID: d, ProductID: p, Secret: secret, SiteID: "depot"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if poll(d, "1.0", 200).JobId != "" {
+			t.Fatal("unexpected assignment")
+		}
+	}
+	secret = "incorrect-secret"
+	poll("car-a", "1.0", 401)
+	secret = "test-only-device-secret"
+	newJob := func(f string, devices []string, size int, want int) string {
+		t.Helper()
+		id := uuid.NewString()
+		b, _ := json.Marshal(map[string]any{"id": id, "firmwareId": f, "devices": devices, "batchSize": size, "failureLimit": 1, "batchTimeoutMinutes": 60})
+		call("POST", base+"/jobs", string(b), want)
+		if want == 204 {
+			call("POST", base+"/jobs", string(b), 204)
+		}
+		return id
+	}
+	grant.RegisterDevices = false
+	newJob(evID, []string{"car-a"}, 1, 403)
+	grant.RegisterDevices = true
+	newJob(evID, []string{"car-a", "battery-a"}, 1, 409)
+	ev := newJob(evID, []string{"car-b", "car-a", "car-c"}, 1, 204)
+	bat := newJob(batteryID, []string{"battery-b", "battery-a"}, 1, 204)
+	newJob(evID, []string{"car-a"}, 1, 409)
+	waitUntil := func(check func() bool) {
+		t.Helper()
+		until := time.Now().Add(15 * time.Second)
+		for time.Now().Before(until) {
+			if check() {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatal("timed out")
+	}
+	waitUntil(func() bool {
+		var n int
+		err := db.QueryRow(`SELECT count(*) FROM commands WHERE payload->>'action'='ota.check'`).Scan(&n)
+		return err == nil && n == 2
+	})
+	if poll("car-a", "1.0", 200).JobId != "" || poll("car-b", "1.0", 200).JobId != ev || poll("car-b", "1.0", 200).JobId != ev || poll("battery-b", "1.0", 200).JobId != bat {
+		t.Fatal("batch/claim mismatch")
+	}
+	report("car-b", ev, `{"status":"failed","detail":"signature rejected"}`, 204)
+	report("car-b", ev, `{"status":"failed","detail":"signature rejected"}`, 204)
+	if detail(ev).Rollout.Status != "paused" || poll("car-a", "1.0", 200).JobId != "" {
+		t.Fatal("failed batch did not pause")
+	}
+	control := func(id, action string, rev int32, want int) {
+		t.Helper()
+		call("POST", base+"/jobs/"+id+"/control", fmt.Sprintf(`{"action":%q,"revision":%d}`, action, rev), want)
+	}
+	control(ev, "resume", 1, 409)
+	control(ev, "resume", detail(ev).Rollout.Revision, 204)
+	if poll("car-a", "1.0", 200).JobId != ev {
+		t.Fatal("second batch not released")
+	}
+	success := func(d, j string) {
+		t.Helper()
+		report(d, j, `{"status":"succeeded","runningVersion":"2.0","selfTestPassed":true}`, 409)
+		report(d, j, `{"status":"installing"}`, 409)
+		report(d, j, `{"status":"installing","installReady":true}`, 204)
+		report(d, j, `{"status":"succeeded","runningVersion":"1.0","selfTestPassed":true}`, 409)
+		report(d, j, `{"status":"succeeded","runningVersion":"2.0","selfTestPassed":true}`, 204)
+		report(d, j, `{"status":"succeeded","runningVersion":"2.0","selfTestPassed":true}`, 204)
+	}
+	success("car-a", ev)
+	if poll("car-c", "1.1", 200).JobId != "" || detail(ev).Rollout.Status != "paused" {
+		t.Fatal("late incompatible source version accepted")
+	}
+	control(ev, "resume", detail(ev).Rollout.Revision, 204)
+	if detail(ev).Rollout.Status != "completed_with_failures" {
+		t.Fatal(detail(ev))
+	}
+	success("battery-b", bat)
+	control(bat, "pause", detail(bat).Rollout.Revision, 204)
+	if poll("battery-a", "1.0", 200).JobId != "" {
+		t.Fatal("paused job claimed")
+	}
+	control(bat, "resume", detail(bat).Rollout.Revision, 204)
+	if poll("battery-a", "1.0", 200).JobId != bat {
+		t.Fatal("missing storage batch")
+	}
+	success("battery-a", bat)
+	if detail(bat).Rollout.Status != "completed" {
+		t.Fatal(detail(bat))
+	}
+	expired := newJob(evID, []string{"car-b"}, 1, 204)
+	_, err = db.Exec(`UPDATE ota_targets SET deadline=now()-interval '1 second' WHERE job=$1`, expired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(func() bool { return detail(expired).Rollout.Status == "paused" })
+	control(expired, "cancel", detail(expired).Rollout.Revision, 204)
+	// Two concurrent operators select the same terminal. Exactly one job can claim it.
+	type attempt struct {
+		id  string
+		err error
+	}
+	start := make(chan struct{})
+	attempts := make(chan attempt, 2)
+	for range 2 {
+		go func() {
+			<-start
+			id := uuid.NewString()
+			_, err := g.ota.CreateRollout(ctx, &pb.CreateRolloutRequest{Tenant: "t", Id: id, FirmwareId: evID, Devices: []string{"car-b"}, BatchSize: 1, FailureLimit: 1, BatchTimeoutMinutes: 60})
+			attempts <- attempt{id, err}
+		}()
+	}
+	close(start)
+	winner := ""
+	conflicts := 0
+	for range 2 {
+		a := <-attempts
+		switch status.Code(a.err) {
+		case codes.OK:
+			winner = a.id
+		case codes.Aborted:
+			conflicts++
+		default:
+			t.Fatal(a.err)
+		}
+	}
+	if conflicts != 1 || winner == "" || poll("car-b", "1.0", 200).JobId != winner {
+		t.Fatal("overlapping concurrent OTA jobs")
+	}
+	control(winner, "cancel", detail(winner).Rollout.Revision, 204)
+	newJob(evID, []string{"car-b"}, 1, 409)
+	report("car-b", winner, `{"status":"failed","detail":"取消后报告现场回滚"}`, 204)
+	newJob(evID, []string{"car-b"}, 1, 204)
+	call("GET", "/console/api/tenants/other/fleet/ota/jobs", "", 403)
+}

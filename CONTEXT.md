@@ -10,6 +10,8 @@ The fleet workspace offers device shadows, numeric history, and tenant business 
 
 Core also owns the InsightService. The insights package forecasts device-bound numeric measurements and optionally schedules storage. PostgreSQL stores version-checked profiles and immutable run snapshots. The console reads and writes these through tenant-authorized routes. Core and the alert assistant share the languageModel endpoint, model name, and credential. The vehicle assistant in Core uses the same language model for single-vehicle questions. Core computes daily telemetry summaries and an optional trip-end charge estimate from observed energy use per kilometre. The time-series forecast provider is configured separately. See [measurement insights](docs/measurement-insights.md).
 
+Core also coordinates vehicle and energy-storage firmware releases. PostgreSQL holds immutable signed manifests, rollout batches and per-device results. The existing command dispatcher notifies eligible devices, which claim work over authenticated HTTPS and report the running version after reboot. [OTA integration](docs/ota.md)
+
 ## Domain Terms
 
 - Tenant: 逻辑租户，是设备、遥测、命令和 topic 的隔离维度。

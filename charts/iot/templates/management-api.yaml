@@ -82,6 +82,8 @@ spec:
             - configMapRef:
                 name: iot-common-config
           env:
+            - name: OTA_UPLOAD_ORIGIN
+              value: {{ .Values.ota.uploadOrigin | quote }}
             {{- if (.Values.console | default dict).podLogs }}
             - name: CONSOLE_POD_LOGS
               value: "true"

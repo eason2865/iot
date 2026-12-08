@@ -22,6 +22,8 @@ Use it to collect readings from connected equipment, track device health, and se
 
 Register a device with the built-in `connected-vehicle` model to review daily mileage, speed, battery or fuel levels and alarms. Enter the next trip distance to estimate the remaining battery charge. The vehicle assistant uses the shared language model to answer questions about the readings and estimate. [Vehicle report and questions](docs/api-contract.md#vehicle-report-and-questions)
 
+Vehicle and energy-storage terminals support signed firmware releases with hardware matching, staged rollout and failure thresholds. [OTA operations](docs/ota.md)
+
 ## Console
 
 The console at `/console/` combines a tenant overview, device details, command diagnostics, service monitoring, and the AI Alert Assistant. The personnel and audit pages are available to authorized operators when persistent access management is enabled.

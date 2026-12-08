@@ -1,0 +1,146 @@
+import { expect, test } from "@playwright/test";
+import { createHash } from "node:crypto";
+
+test("signed firmware selection separates products and preserves batch order", async ({
+  page,
+}) => {
+  const bytes = Buffer.from("test firmware");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const manifest = {
+    product: "connected-vehicle",
+    hardware: "T1",
+    fromVersion: "1",
+    version: "2",
+    size: String(bytes.length),
+    sha256,
+    url: "https://artifacts.test/t1.bin",
+    signature: "fixture",
+  };
+  const releases = [
+    { id: "vehicle", firmware: manifest },
+    { id: "storage", firmware: { ...manifest, product: "energy-storage" } },
+  ];
+  const devices = ["car-a", "car-b", "battery", "other-hardware"].map(
+    (device) => ({
+      device,
+      version: "1",
+      hardware: device === "other-hardware" ? "T2" : "T1",
+      product: device === "battery" ? "energy-storage" : "connected-vehicle",
+    }),
+  );
+  let job = {
+    id: "",
+    product: "connected-vehicle",
+    version: "2",
+    status: "running",
+    batch: 1,
+    revision: 1,
+    createdAt: "2026-12-08T09:00:00Z",
+    firmwareId: "vehicle",
+  };
+  let uploaded = false;
+  await page.route("https://artifacts.test/t1.bin?put=yes", async (route) => {
+    expect(route.request().method()).toBe("PUT");
+    expect(route.request().postDataBuffer()).toEqual(bytes);
+    expect(route.request().headers()["if-none-match"]).toBe("*");
+    expect(route.request().headers()["x-amz-checksum-sha256"]).toBe(
+      Buffer.from(sha256, "hex").toString("base64"),
+    );
+    uploaded = true;
+    return route.fulfill({
+      status: 200,
+      headers: { "Access-Control-Allow-Origin": "*" },
+    });
+  });
+  await page.route("**/console/api/**", async (route) => {
+    const req = route.request(),
+      path = new URL(req.url()).pathname;
+    if (path.endsWith("/session"))
+      return route.fulfill({
+        json: {
+          user: "operator",
+          fleet: true,
+          otaUploadOrigin: "https://artifacts.test",
+          tenants: { field: { write: true, registerDevices: true } },
+        },
+      });
+    if (path.endsWith("/devices") || path.endsWith("/models"))
+      return route.fulfill({ json: { items: [], next: "" } });
+    if (path.endsWith("/firmware") && req.method() === "POST") {
+      expect(uploaded).toBe(true);
+      expect(req.postDataJSON()).toEqual(manifest);
+      return route.fulfill({ status: 204 });
+    }
+    if (path.endsWith("/firmware"))
+      return route.fulfill({ json: { items: releases, next: "" } });
+    if (path.endsWith("/inventory"))
+      return route.fulfill({ json: { items: devices, next: "" } });
+    if (path.endsWith("/jobs") && req.method() === "POST") {
+      const spec = req.postDataJSON();
+      expect(spec).toMatchObject({
+        devices: ["car-b", "car-a"],
+        firmwareId: "vehicle",
+        batchSize: 1,
+        failureLimit: 1,
+      });
+      job.id = spec.id;
+      return route.fulfill({ status: 204 });
+    }
+    if (path.endsWith("/jobs"))
+      return route.fulfill({ json: { items: job.id ? [job] : [], next: "" } });
+    if (path.endsWith("/control")) {
+      expect(req.postDataJSON()).toEqual({ action: "pause", revision: 1 });
+      job = { ...job, status: "paused", revision: 2 };
+      return route.fulfill({ status: 204 });
+    }
+    if (job.id && path.endsWith("/" + job.id))
+      return route.fulfill({
+        json: {
+          rollout: job,
+          targets: [
+            { device: "car-b", batch: 1, status: "ready" },
+            { device: "car-a", batch: 2, status: "queued" },
+          ],
+        },
+      });
+    throw Error("Unexpected " + path);
+  });
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.goto("./#/field/fleet");
+  await page.getByRole("button", { name: "固件升级" }).click();
+  await page
+    .getByLabel("签名固件清单")
+    .setInputFiles({
+      name: "manifest.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(manifest)),
+    });
+  await page.getByLabel("同时上传固件文件").check();
+  await page
+    .getByLabel("固件文件", { exact: true })
+    .setInputFiles({
+      name: "t1.bin",
+      mimeType: "application/octet-stream",
+      buffer: bytes,
+    });
+  await page
+    .getByLabel("对象存储预签名 PUT 地址")
+    .fill("https://artifacts.test/t1.bin?put=yes");
+  await page.getByRole("button", { name: "上传并登记" }).click();
+  await expect(page.getByText("固件清单已验签并登记")).toBeVisible();
+  await page.getByLabel("目标固件").selectOption("storage");
+  await expect(page.getByRole("checkbox", { name: /battery/ })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /car-a/ })).toHaveCount(0);
+  await page.getByLabel("目标固件").selectOption("vehicle");
+  await expect(
+    page.getByRole("checkbox", { name: /battery|other-hardware/ }),
+  ).toHaveCount(0);
+  await page.getByRole("checkbox", { name: /car-b/ }).check();
+  await page.getByRole("checkbox", { name: /car-a/ }).check();
+  await page.getByRole("button", { name: "发布到 2 台设备" }).click();
+  await expect(
+    page.getByRole("row", { name: /car-a.*2.*等待批次/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "暂停发布" }).click();
+  await expect(page.getByRole("button", { name: "继续发布" })).toBeVisible();
+});

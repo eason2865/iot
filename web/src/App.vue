@@ -34,6 +34,7 @@ type Session = {
   grafanaURL?: string;
   platformAlerts: boolean;
   fleet?: boolean;
+  otaUploadOrigin?: string;
   deviceAccess?: boolean;
   user: string;
   tenants: Record<string, Grant>;
@@ -365,6 +366,7 @@ const permissionError = computed(() => {
           :key="pageKey"
           :tenant="tenant"
           :device-id="id"
+          :upload-origin="session.otaUploadOrigin"
           :grant="grant"
           :api="api"
           :refresh-key="refreshKey"

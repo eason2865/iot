@@ -41,10 +41,13 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 		if action == "fleet.webhook.retry" {
 			target = r.PathValue("delivery")
 		}
+		if action == "ota.rollout.control" {
+			target = r.PathValue("job")
+		}
 		if action == "account.update" {
 			target = r.PathValue("user")
 		}
-		if action == "device.register" || action == "account.create" || action == "fleet.model.publish" {
+		if action == "device.register" || action == "account.create" || action == "fleet.model.publish" || action == "ota.rollout.create" || action == "ota.firmware.publish" {
 			limit := int64(1 << 20)
 			if action != "device.register" {
 				limit = 64 << 10
@@ -59,12 +62,15 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 				DeviceID  string `json:"deviceId"`
 				ProductID string `json:"id"`
 				Username  string `json:"username"`
+				Product   string `json:"product"`
 			}
 			if json.Unmarshal(raw, &ids) == nil {
 				switch action {
 				case "device.register":
 					target = ids.DeviceID
-				case "fleet.model.publish":
+				case "ota.firmware.publish":
+					target = ids.Product
+				case "fleet.model.publish", "ota.rollout.create":
 					target = ids.ProductID
 				case "account.create":
 					target = ids.Username

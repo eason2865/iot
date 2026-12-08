@@ -31,17 +31,22 @@ func (g *gateway) setAccessProfile(w http.ResponseWriter, r *http.Request) {
 	tenantResult(w, nil, err)
 }
 
-func (g *gateway) readDeviceAccess(w http.ResponseWriter, r *http.Request) {
+func deviceCredential(w http.ResponseWriter, r *http.Request) *corev1.DeviceCredentials {
 	w.Header().Set("Cache-Control", "no-store")
 	tenant := r.PathValue("tenant")
 	user, secret, ok := r.BasicAuth()
 	if !ok || user != tenant {
 		tenantRPCError(w, status.Error(codes.Unauthenticated, "invalid device credential"))
+		return nil
+	}
+	return &corev1.DeviceCredentials{TenantId: tenant, DeviceId: r.PathValue("device"), Secret: secret}
+}
+func (g *gateway) readDeviceAccess(w http.ResponseWriter, r *http.Request) {
+	credential := deviceCredential(w, r)
+	if credential == nil {
 		return
 	}
-	profile, err := g.access.ReadDeviceAccess(r.Context(), &corev1.DeviceCredentials{
-		TenantId: tenant, DeviceId: r.PathValue("device"), Secret: secret,
-	})
+	profile, err := g.access.ReadDeviceAccess(r.Context(), credential)
 	tenantResult(w, accessProfile(profile), err)
 }
 

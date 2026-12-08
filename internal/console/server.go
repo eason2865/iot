@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -59,6 +60,8 @@ type config struct {
 	Tenants    map[string]credential `json:"tenants"`
 }
 type gateway struct {
+	uploadOrigin string
+	ota          corev1.OTAServiceClient
 	httpx.Router
 	config
 	db        *sql.DB
@@ -78,6 +81,10 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 	g := &gateway{Router: router, db: db, mux: http.NewServeMux(), agent: strings.TrimRight(agent, "/"), client: &http.Client{Timeout: 55 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if raw != "" {
 		var err error
+		g.uploadOrigin, err = otaUploadOrigin(os.Getenv("OTA_UPLOAD_ORIGIN"))
+		if err != nil {
+			return nil, err
+		}
 		g.logs, err = newPodLogs()
 		if err != nil {
 			return nil, err
@@ -144,7 +151,7 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 	g.mux.HandleFunc("GET /console/api/session", func(w http.ResponseWriter, r *http.Request) {
 		a := current(r)
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"user": a.name, "tenants": a.Tenants, "grafanaURL": g.GrafanaURL, "platformAlerts": a.PlatformAlerts, "manageUsers": a.ManageUsers, "audit": a.Audit, "fleet": g.fleet != nil, "deviceAccess": g.access != nil})
+		json.NewEncoder(w).Encode(map[string]any{"user": a.name, "tenants": a.Tenants, "grafanaURL": g.GrafanaURL, "platformAlerts": a.PlatformAlerts, "manageUsers": a.ManageUsers, "audit": a.Audit, "fleet": g.fleet != nil, "deviceAccess": g.access != nil, "otaUploadOrigin": g.uploadOrigin})
 	})
 	g.mux.HandleFunc("GET /console/api/monitoring", g.platformOps)
 	g.mux.HandleFunc("GET /console/api/alerts", g.platformOps)
@@ -180,10 +187,13 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 		g.core = corev1.NewCoreServiceClient(conn)
 		g.access = corev1.NewDeviceAccessServiceClient(conn)
 		g.fleet = corev1.NewFleetServiceClient(conn)
+		g.ota = corev1.NewOTAServiceClient(conn)
 		g.deviceMux = http.NewServeMux()
+		g.registerOTADevices()
 		g.deviceMux.HandleFunc("GET /device-api/v1/tenants/{tenant}/devices/{device}/access", g.readDeviceAccess)
 		if raw != "" {
 			g.insights = corev1.NewInsightServiceClient(conn)
+			g.registerOTA()
 			g.registerInsights()
 			g.registerFleet()
 			g.registerDeviceAccess()
@@ -202,7 +212,11 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+	csp := "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
+	if g.uploadOrigin != "" {
+		csp += "; connect-src 'self' " + g.uploadOrigin
+	}
+	w.Header().Set("Content-Security-Policy", csp)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if r.Method != "GET" && r.Method != "HEAD" && (r.Header.Get("X-Console-Request") != "1" || r.Header.Get("Sec-Fetch-Site") == "cross-site") {
 		http.Error(w, "请求来源无效", 403)

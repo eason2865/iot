@@ -89,3 +89,5 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 | [charts/](charts/) · [deploy/](deploy/) · [monitoring/](monitoring/) | Helm Chart、部署资源和监控配置 |
 
 开发与提交方式见[贡献指南](CONTRIBUTING.md)，漏洞披露见[安全策略](SECURITY.md)，已发布版本见[版本标签](https://github.com/eason2865/iot/tags)。项目采用 [Apache 2.0 许可证](LICENSE)。
+
+[测点预测、储能建议与模型 API 配置](docs/measurement-insights.md)

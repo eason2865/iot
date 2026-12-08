@@ -1,0 +1,78 @@
+syntax = "proto3";
+package core.v1;
+option go_package = "iot/proto/core/v1;corev1";
+
+service InsightService {
+  rpc GetProfile(InsightKey) returns (InsightWorkspace);
+  rpc SaveProfile(SaveInsightProfile) returns (InsightProfile);
+  rpc CreateRun(InsightRunRequest) returns (InsightRun);
+  rpc GetRun(ReadInsightRun) returns (InsightRun);
+  rpc ReviewRun(ReadInsightRun) returns (InsightReview);
+  rpc SuggestScenario(ScenarioQuestion) returns (ScenarioSuggestion);
+}
+message InsightKey { string tenant = 1; string device = 2; string metric = 3; }
+message StorageSettings {
+  string battery_device = 1;
+  // Required only for a net-import meter. Positive canonical power is discharge.
+  string battery_power_metric = 2;
+  bool discharge_negative = 3;
+  double capacity_kwh = 4;
+  double initial_pct = 5;
+  double reserve_pct = 6;
+  double max_pct = 7;
+  double charge_kw = 8;
+  double discharge_kw = 9;
+  double charge_efficiency = 10;
+  double discharge_efficiency = 11;
+  repeated double hourly_prices = 12;
+}
+message InsightProfile {
+  int32 revision = 1;
+  int32 interval_minutes = 2;
+  int32 utc_offset_minutes = 3;
+  string provider = 4;
+  StorageSettings storage = 5;
+}
+message SaveInsightProfile { InsightKey key = 1; InsightProfile profile = 2; }
+message InsightRunSummary { string id = 1; string date = 2; string created_at = 3; }
+message InsightWorkspace {
+  InsightProfile profile = 1;
+  repeated InsightRunSummary recent = 2;
+  bool external_enabled = 3;
+  bool chat_enabled = 4;
+}
+message Scenario {
+  optional double reserve_pct = 1;
+  optional int32 shutdown_hour = 2;
+}
+message InsightRunRequest {
+  InsightKey key = 1;
+  string id = 2;
+  string date = 3;
+  int32 revision = 4;
+  Scenario scenario = 5;
+}
+message ReadInsightRun { InsightKey key = 1; string id = 2; }
+message InsightRun {
+  InsightRunSummary summary = 1;
+  InsightProfile profile = 2;
+  Scenario scenario = 3;
+  string unit = 4;
+  string model = 5;
+  string start = 6;
+  repeated double forecast = 7;
+  repeated double baseline_forecast = 8;
+  repeated double power_kw = 9;
+  repeated double fixed_power_kw = 10;
+  repeated double soc_pct = 11;
+  double estimated_gain = 12;
+}
+message InsightReview {
+  repeated double actual = 1;
+  double mae = 2;
+  double baseline_mae = 3;
+  double plan_cost = 4;
+  double fixed_cost = 5;
+}
+message ScenarioQuestion { InsightKey key = 1; string id = 2; string question = 3; }
+message ScenarioSuggestion { string explanation = 1; Scenario scenario = 2; }

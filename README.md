@@ -89,3 +89,5 @@ For a local environment, follow the [local deployment guide](docs/local-developm
 | [charts/](charts/) · [deploy/](deploy/) · [monitoring/](monitoring/) | Helm chart, deployment assets, and monitoring configuration |
 
 See [Contributing](CONTRIBUTING.md) for development and commit conventions, [Security](SECURITY.md) for vulnerability reporting, and [release tags](https://github.com/eason2865/iot/tags) for published versions. Licensed under [Apache 2.0](LICENSE).
+
+[Measurement forecasts, storage planning, and optional model APIs](docs/measurement-insights.md)

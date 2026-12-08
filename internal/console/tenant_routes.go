@@ -2,6 +2,7 @@ package console
 
 import (
 	"net/http"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -9,7 +10,7 @@ import (
 	"iot/internal/contracts"
 )
 
-func (g *gateway) tenantRoute(method, path, action string, allowed func(Grant) bool, handle http.HandlerFunc) {
+func (g *gateway) tenantRoute(method, path, action string, allowed func(Grant) bool, handle http.HandlerFunc, writeTimeout ...time.Duration) {
 	if action != "" && g.db != nil {
 		handle = g.audited(action, handle)
 	}
@@ -17,6 +18,9 @@ func (g *gateway) tenantRoute(method, path, action string, allowed func(Grant) b
 		grant, ok := current(r).Tenants[r.PathValue("tenant")]
 		if !ok || !allowed(grant) {
 			http.Error(w, "没有此操作权限", http.StatusForbidden)
+			return
+		}
+		if len(writeTimeout) > 0 && !extendWriteDeadline(w, writeTimeout[0]) {
 			return
 		}
 		handle(w, r)

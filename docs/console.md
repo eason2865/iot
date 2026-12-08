@@ -173,7 +173,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.42 .
+docker build -t iot-app:3.43 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 
@@ -224,3 +224,5 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 在「操作审计」中，将鼠标移到「授权变化」或用 Tab 聚焦即可对照变更前后的账号状态、角色和租户权限。触屏点按可查看，点空白处关闭。
 
 审计覆盖通过控制台进行的注册设备、下发/诊断命令、告警追问，以及人员开通和权限、密钥、状态变更。直接调用业务 API、集群命令和旧版文本日志属于各自的记录范围。人员变更与成功审计在同一事务提交；跨服务操作先登记意图，完成后记录 HTTP 结果。网关意外中断时，「待确认」保留原始记录供核查。命令下发成功表示网关受理，设备执行结果见命令中心。审计保存操作标识、结果与授权差异，密钥、命令载荷与会话正文不入库。管理员应按组织留存策略管理审计库。
+
+[测点预测、储能建议与模型 API 配置](measurement-insights.md)

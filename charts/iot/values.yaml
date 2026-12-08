@@ -1,5 +1,5 @@
 images:
-  app: iot-app:3.42
+  app: iot-app:3.43
 
 replicas:
   managementAPI: 2
@@ -139,4 +139,12 @@ opsAgent:
 console:
   podLogs: false
   managedAccess: false
+  existingSecret: ""
+
+# Optional external models used by the Core measurement and storage workspace.
+insights:
+  forecastURL: ""
+  forecastModel: ""
+  chatURL: ""
+  chatModel: ""
   existingSecret: ""

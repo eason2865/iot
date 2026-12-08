@@ -67,6 +67,7 @@ type gateway struct {
 	client    *http.Client
 	core      corev1.CoreServiceClient
 	access    corev1.DeviceAccessServiceClient
+	insights  corev1.InsightServiceClient
 	fleet     corev1.FleetServiceClient
 	logs      *podLogs
 	letters   *letterBroker
@@ -182,6 +183,8 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 		g.deviceMux = http.NewServeMux()
 		g.deviceMux.HandleFunc("GET /device-api/v1/tenants/{tenant}/devices/{device}/access", g.readDeviceAccess)
 		if raw != "" {
+			g.insights = corev1.NewInsightServiceClient(conn)
+			g.registerInsights()
 			g.registerFleet()
 			g.registerDeviceAccess()
 		}
@@ -411,9 +414,13 @@ func (g *gateway) forwardAgent(w http.ResponseWriter, request *http.Request) {
 
 // Extend the socket deadline before the audit handler buffers the reply.
 func (g *gateway) extendAgentDeadline(w http.ResponseWriter) bool {
-	err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(g.client.Timeout + 5*time.Second))
+	return extendWriteDeadline(w, g.client.Timeout+5*time.Second)
+}
+
+func extendWriteDeadline(w http.ResponseWriter, timeout time.Duration) bool {
+	err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout))
 	if err != nil && !errors.Is(err, http.ErrNotSupported) {
-		http.Error(w, "无法建立告警会话", http.StatusInternalServerError)
+		http.Error(w, "无法设置响应期限", http.StatusInternalServerError)
 		return false
 	}
 	return true

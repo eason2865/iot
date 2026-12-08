@@ -2,7 +2,7 @@
 import type { Model, Site } from "./types";
 
 const props = defineProps<{ models: Model[]; sites: Site[]; more: boolean; busy: boolean }>();
-const emit = defineEmits<{more: []}>();
+const emit = defineEmits<{more: []; devices: [site: string]}>();
 const modelLabel = (id: string) =>
   props.models.find((model) => model.id === id)?.label ?? id;
 const columns = [
@@ -30,7 +30,7 @@ const columns = [
       </thead>
       <tbody>
         <tr v-for="item in sites" :key="JSON.stringify([item.siteId, item.productId])">
-          <td>{{ item.siteId }}</td>
+          <td><button class="record-button" :disabled="busy" :title="'查看站点设备与预测配置'" @click="emit('devices',item.siteId)">{{ item.siteId }}</button></td>
           <td>{{ modelLabel(item.productId) }}</td>
           <td>{{ item.devices }}</td>
           <td v-for="column in columns" :key="column.key">

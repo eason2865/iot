@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { Activity, BellRing, Cpu, Download, Layers3 } from "@lucide/vue";
 import DeviceAccess from "../devices/DeviceAccess.vue";
+import InsightPanel from "./InsightPanel.vue";
 import MeasurementHistory from "./MeasurementHistory.vue";
 import type { AccessProfile } from "../devices/accessProfile";
 import type { Alarm, Device, FleetPoint, Metric, Model, Rule, Shadow, Site } from "./types";
@@ -95,6 +96,13 @@ async function chooseRuleModel(key: string) {
   const selected = models.value.find(m => modelKey(m) === key);
   if (selected) await definition(selected.id, selected.version);
   ruleModelKey.value = key;
+}
+
+async function openSiteDevices(siteId: string) {
+  site.value = siteId;
+  product.value = "";
+  selected.value = undefined;
+  await openTab("devices");
 }
 
 async function loadSites(more = false) {
@@ -256,7 +264,7 @@ async function analyze() {
   <p v-if="message" role="status">{{ message }}</p>
 
   <ProductModels v-if="tab==='models'" :models="models" :detail="inspectedModel" @inspect="m => run(async () => { inspectedModel = await definition(m.id,m.version) })" :busy="busy" :editable="!!grant.registerDevices" @publish="model => run(() => publishModel(model))" />
-  <EnergySites v-if="tab==='sites'" :models="energyModels" :sites="sites" :more="moreSites" :busy="busy" @more="run(() => loadSites(true))" />
+  <EnergySites v-if="tab==='sites'" :models="energyModels" :sites="sites" :more="moreSites" :busy="busy" @more="run(() => loadSites(true))" @devices="id => run(() => openSiteDevices(id))" />
 
   <template v-if="tab==='devices'">
     <form class="filterbar lookup" @submit.prevent="run(()=>loadDevices())">
@@ -320,6 +328,8 @@ async function analyze() {
         </form>
         <p v-if="history" class="muted">{{ history.metric.label }} · {{ history.metric.unit }}<span v-if="alarmFocus!==undefined"> · 告警前后 15 分钟</span></p>
         <MeasurementHistory v-if="history" :points="history.points" :from="window.from" :to="window.to" :unit="history.metric.unit"/>
+        <InsightPanel v-for="m in deviceModel.metrics.filter(field=>field.key===metric)" :key="root+selected.deviceId+'/'+m.key"
+          :base="root+devicePath(selected.deviceId)+'/insights/'+encodeURIComponent(m.key)" :api="api" :metric="m" :grant="grant"/>
       </template>
     </section>
   </template>

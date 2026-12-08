@@ -81,8 +81,26 @@ spec:
                 name: iot-common-config
             - secretRef:
                 name: {{ .Values.security.existingSecret }}
-          {{- if .Values.grpcTLS.enabled }}
           env:
+            - name: INSIGHT_FORECAST_URL
+              value: {{ .Values.insights.forecastURL | quote }}
+            - name: INSIGHT_FORECAST_MODEL
+              value: {{ .Values.insights.forecastModel | quote }}
+            - name: INSIGHT_CHAT_URL
+              value: {{ .Values.insights.chatURL | quote }}
+            - name: INSIGHT_CHAT_MODEL
+              value: {{ .Values.insights.chatModel | quote }}
+            {{- if .Values.insights.existingSecret }}
+            {{- range $key := list "INSIGHT_FORECAST_KEY" "INSIGHT_CHAT_KEY" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.insights.existingSecret | quote }}
+                  key: {{ $key }}
+                  optional: true
+            {{- end }}
+            {{- end }}
+          {{- if .Values.grpcTLS.enabled }}
             - name: IOT_CORE_TLS_CERT
               value: {{ .Values.grpcTLS.mountPath }}/server.crt
             - name: IOT_CORE_TLS_KEY

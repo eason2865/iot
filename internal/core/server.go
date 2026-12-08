@@ -17,6 +17,7 @@ import (
 	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc"
 
+	"iot/internal/insights"
 	"iot/internal/platform"
 	"iot/internal/runtimeconfig"
 	corev1 "iot/proto/core/v1"
@@ -60,10 +61,15 @@ func Run() error {
 		go platform.NewCommandDispatcher(store, publisher, runtimeconfig.Duration("COMMAND_ACK_TIMEOUT", 5*time.Minute)).Run(ctx)
 	}
 
+	providers, err := insights.LoadProviders()
+	if err != nil {
+		return err
+	}
 	server := zrpc.MustNewServer(rpcServerConf(), func(grpcServer *grpc.Server) {
 		corev1.RegisterCoreServiceServer(grpcServer, NewService(store, publisher))
 		corev1.RegisterDeviceAccessServiceServer(grpcServer, NewDeviceAccessService(store))
 		corev1.RegisterFleetServiceServer(grpcServer, NewFleetService(store))
+		corev1.RegisterInsightServiceServer(grpcServer, insights.New(store, providers))
 	})
 	server.AddUnaryInterceptors(platform.UnaryServerRequestIDInterceptor(), metrics.UnaryServerInterceptor())
 	tlsCreds, err := platform.GRPCServerTLSCredentials()
@@ -202,7 +208,7 @@ func mqttAuthMux(authenticator platform.DeviceAuthenticator, internalPassword, c
 
 func rpcServerConf() zrpc.RpcServerConf {
 	var ignored []string
-	for _, desc := range []*grpc.ServiceDesc{&corev1.CoreService_ServiceDesc, &corev1.FleetService_ServiceDesc, &corev1.DeviceAccessService_ServiceDesc} {
+	for _, desc := range []*grpc.ServiceDesc{&corev1.CoreService_ServiceDesc, &corev1.FleetService_ServiceDesc, &corev1.DeviceAccessService_ServiceDesc, &corev1.InsightService_ServiceDesc} {
 		for _, method := range desc.Methods {
 			ignored = append(ignored, "/"+desc.ServiceName+"/"+method.MethodName)
 		}

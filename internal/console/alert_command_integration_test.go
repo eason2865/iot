@@ -11,6 +11,7 @@ import (
 
 	"iot/internal/contracts"
 	"iot/internal/core"
+	"iot/internal/insights"
 	"iot/internal/platform"
 	pb "iot/proto/core/v1"
 
@@ -86,6 +87,11 @@ func testCoreConnection(t testing.TB, store *platform.PostgresStore) *grpc.Clien
 	server := grpc.NewServer()
 	pb.RegisterCoreServiceServer(server, core.NewService(store, nil))
 	pb.RegisterFleetServiceServer(server, core.NewFleetService(store))
+	providers, err := insights.LoadProviders()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pb.RegisterInsightServiceServer(server, insights.New(store, providers))
 	pb.RegisterDeviceAccessServiceServer(server, core.NewDeviceAccessService(store))
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

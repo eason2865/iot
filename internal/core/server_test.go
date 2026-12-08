@@ -27,7 +27,7 @@ func TestRPCServerConfDoesNotRegisterWithEtcd(t *testing.T) {
 
 func TestRPCStatsNeverLogRequestContent(t *testing.T) {
 	ignored := rpcServerConf().Middlewares.StatConf.IgnoreContentMethods
-	for _, desc := range []*grpc.ServiceDesc{&corev1.CoreService_ServiceDesc, &corev1.FleetService_ServiceDesc, &corev1.DeviceAccessService_ServiceDesc} {
+	for _, desc := range []*grpc.ServiceDesc{&corev1.CoreService_ServiceDesc, &corev1.FleetService_ServiceDesc, &corev1.DeviceAccessService_ServiceDesc, &corev1.InsightService_ServiceDesc} {
 		for _, method := range desc.Methods {
 			name := "/" + desc.ServiceName + "/" + method.MethodName
 			found := false

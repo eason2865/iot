@@ -9,4 +9,7 @@ var baseSQL string
 //go:embed 002_fleet.sql
 var fleetSQL string
 
-var InitialSQL = baseSQL + "\n" + fleetSQL
+//go:embed 003_insights.sql
+var insightsSQL string
+
+var InitialSQL = baseSQL + "\n" + fleetSQL + "\n" + insightsSQL

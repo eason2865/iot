@@ -158,7 +158,7 @@ version selects the latest. Rules evaluate only devices bound to that version.
 ## Deployment
 
 Initialize an empty PostgreSQL database with the migrate binary before starting
-services with `POSTGRES_AUTO_MIGRATE=false`. The migrator applies [the core schema](../migrations/001_init.sql) and [the fleet schema](../migrations/002_fleet.sql) in one transaction.
+services with `POSTGRES_AUTO_MIGRATE=false`. The migrator applies [the core schema](../migrations/001_init.sql), [the fleet schema](../migrations/002_fleet.sql), and [the insight schema](../migrations/003_insights.sql) in one transaction.
 
 ## Ops Agent
 
@@ -208,3 +208,5 @@ Under the same tenant and alert path, GET `logs` returns bounded, sanitized pod 
 | Device worker | HTTPS POST to `FLEET_WEBHOOK_URL` for `FLEET_WEBHOOK_TENANT`. JSON contains a numeric `id`, an `event` of `opened` or `recovered`, and device alarm `data`. Verify `X-IoT-Signature` against the exact request bytes using HMAC-SHA256. | Return 2xx after accepting the event. The `Idempotency-Key` header contains its decimal `id`. [Device alarm setup](console.md#业务告警和-webhook) |
 
 The console lists exhausted device alarm deliveries at `GET /console/api/tenants/{tenant}/fleet/webhook-failures`. The response contains up to 50 `items` ordered by descending event ID. Each item has string `id` and `alarmId`, `event` (`opened` or `recovered`) and `createdAt`. Pass the nonempty string cursor as `?before={next}` for the next page. Keep IDs as decimal strings in browser clients. A tenant writer can queue another delivery cycle with `POST /console/api/tenants/{tenant}/fleet/webhook-failures/{id}/retries`. A 204 response means queued. A 409 means there is no eligible exhausted event for that tenant and ID. Redelivery uses the original ID and signed body. The receiver can use event IDs to order late retries of earlier alarm transitions.
+
+Measurement forecasts, immutable storage plans, review and optional model APIs are documented in [Measurement insights](measurement-insights.md).

@@ -16,6 +16,8 @@ export type Model = {
   metrics: Metric[];
 };
 
+export type ModelSummary = Pick<Model, "id" | "label" | "version"> & {metricLabels: Record<string,string>};
+
 export type Device = {
   deviceId: string;
   productId: string;

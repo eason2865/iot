@@ -1,12 +1,17 @@
 package platform
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"iot/internal/contracts"
+	"iot/internal/fleetwire"
 	"iot/internal/productmodel"
 )
 
@@ -28,7 +33,7 @@ func TestPublishedProductModelDrivesTelemetryAndAlarms(t *testing.T) {
 	must(store.PublishProductModel(ctx, tenant, model))
 	_, err := store.CreateTenantContext(ctx, Tenant{ID: "other", Name: "Other tenant"})
 	must(err)
-	other, err := store.ListProductModels(ctx, "other")
+	other, err := store.ListProductModels(ctx, "other", "", 0)
 	must(err)
 	for _, item := range other {
 		if item.ID == product {
@@ -94,5 +99,38 @@ func TestPublishedProductModelDrivesTelemetryAndAlarms(t *testing.T) {
 		if field.Unit != "L/min" || len(points) != 1 || points[0].Count != count {
 			t.Fatalf("%s measurement history: %+v, %+v", id, field, points)
 		}
+	}
+}
+
+func TestModelSummaryPageBoundary(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	// Built-in templates sort after this product. Newer versions sort first.
+	m := productmodel.Model{ID: "alpha", Label: "Meter", Metrics: []productmodel.Metric{{Key: "x", Label: "X", Max: 1}}}
+	choices := make([]string, 32)
+	for i := range choices {
+		choices[i] = fmt.Sprintf("option%02d%s", i, strings.Repeat("x", 40))
+	}
+	for i := 0; i < 32; i++ {
+		m.Commands = append(m.Commands, productmodel.CommandDefinition{Name: fmt.Sprintf("capture%d", i), Parameters: []productmodel.CommandParameter{{Key: "mode", Choices: choices}}})
+	}
+	m.Version = 90
+	body, err := json.Marshal(m)
+	if err != nil || len(body) >= 64<<10 || 90*proto.Size(fleetwire.Encode(m)) <= 4<<20 {
+		t.Fatal("fixture must fit individual publication and exceed total gRPC receive limit")
+	}
+	for version := 1; version <= 90; version++ {
+		m.Version = version
+		if err := s.PublishProductModel(ctx, "t", m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := s.ListProductModels(ctx, "t", "", 0)
+	if err != nil || len(page) != 51 || page[0].Version != 90 || page[49].Version != 41 {
+		t.Fatalf("first model page: %v %v", page, err)
+	}
+	page, err = s.ListProductModels(ctx, "t", page[49].ID, page[49].Version)
+	if err != nil || len(page) != 42 || page[0].Version != 40 || page[39].Version != 1 {
+		t.Fatalf("second model page: %v %v", page, err)
 	}
 }

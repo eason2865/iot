@@ -42,20 +42,17 @@ func (g *gateway) deviceCommandModel(w http.ResponseWriter, r *http.Request, a *
 	}
 	a.Product = d.GetProductId()
 	a.Version = int64(d.GetModelVersion())
-	models, err := g.fleet.ListFleetModels(r.Context(), fleetTenant(r))
+	if a.Version <= 0 {
+		http.Error(w, "设备未绑定可用的物模型版本", 422)
+		return nil, false
+	}
+	m, err := g.fleet.GetFleetModel(r.Context(), &pb.FleetModelRequest{TenantId: a.Tenant, ProductId: a.Product, Version: d.GetModelVersion()})
 	if err != nil {
 		tenantRPCError(w, err)
 		return nil, false
 	}
-	for _, m := range models.GetModels() {
-		if m.GetId() != a.Product || int64(m.GetVersion()) != a.Version {
-			continue
-		}
-		model := fleetwire.Decode(m)
-		return &model, true
-	}
-	http.Error(w, "设备未绑定可用的物模型版本", 422)
-	return nil, false
+	model := fleetwire.Decode(m)
+	return &model, true
 }
 func (g *gateway) listDeviceCommands(w http.ResponseWriter, r *http.Request, device string) {
 	a := newAlertAction(r, contracts.ReadDeviceCommands)

@@ -5,6 +5,8 @@ import DeviceAccess from "../devices/DeviceAccess.vue";
 import MeasurementHistory from "./MeasurementHistory.vue";
 import type { AccessProfile } from "../devices/accessProfile";
 import type { Alarm, Device, FleetPoint, Metric, Model, Rule, Shadow, Site } from "./types";
+import { useAlarmList } from "./alarmList";
+import { modelKey, useModelCatalog } from "./modelCatalog";
 import ProductModels from "./ProductModels.vue";
 import EnergySites from "./EnergySites.vue";
 import type { Grant } from "../../workspace";
@@ -13,30 +15,34 @@ import type { Request } from "../../request";
 const props = defineProps<{ tenant: string; deviceId: string; grant: Grant; api: Request; refreshKey: number }>();
 const root = computed(() => "/tenants/" + encodeURIComponent(props.tenant) + "/fleet");
 const tab = ref<"sites"|"models"|"devices"|"alarms">("devices");
-const models = ref<Model[]>([]), sites = ref<Site[]>([]), devices = ref<Device[]>([]), alarms = ref<Alarm[]>([]), rules = ref<Rule[]>([]);
+const {models, definitions, definition, loadModels} = useModelCatalog(request);
+const inspectedModel = ref<Model>();
+const energyModels = ref<Model[]>([]);
+const moreSites = ref(false);
+const {alarms, nextAlarm, openedAlarm, loadAlarms, refreshOpenedAlarm, refreshLoadedAlarms} = useAlarmList(request);
+const sites = ref<Site[]>([]), devices = ref<Device[]>([]), rules = ref<Rule[]>([]);
 type FailedDelivery = { id: string; alarmId: string; event: string; createdAt: string };
 const failedDeliveries = ref<FailedDelivery[]>([]);
 const nextFailure = ref("");
 const message = ref(""), failure = ref(""), busy = ref(false), analyzing = ref(false);
-const site = ref(""), product = ref(""), nextDevice = ref(""), nextAlarm = ref(0);
+const site = ref(""), product = ref(""), nextDevice = ref("");
 const access = ref<AccessProfile>();
 const selected = ref<Device>(), shadow = ref<Shadow>(), desiredSeconds = ref(60), siteEdit = ref(""), nextSecret = ref("");
 const csv = ref<File>(), csvInput = ref<HTMLInputElement>();
 const metric = ref(""), interval = ref(24), window = ref({ from: "", to: "" });
 const history = ref<{ points: FleetPoint[]; metric: Metric }>();
-const openedAlarm = ref<Alarm>(), note = ref(""), question = ref(""), answer = ref("");
+const note = ref(""), question = ref(""), answer = ref("");
 let analysisRevision = 0;
 const rule = ref<Rule>({ productId: "", modelVersion: 0, metric: "offline", threshold: 0, direction: "above", durationSeconds: 60 });
-const modelKey = (model: Model) => model.id + "@" + model.version;
 const ruleModelKey = ref("");
-const ruleModel = computed(() => models.value.find(model => modelKey(model) === ruleModelKey.value));
-const deviceModel = computed(() => models.value.find(model => model.id === selected.value?.productId && model.version === selected.value.modelVersion));
+const ruleModel = computed(() => definitions.value[ruleModelKey.value]);
+const deviceModel = ref<Model>();
 const alarmFocus = ref<number>();
 const confirm = (text: string) => globalThis.confirm(text);
 const labels: Record<string,string> = { active:"启用", disabled:"停用", retired:"退役" };
 const date = (value?: string) => value ? new Date(value).toLocaleString("zh-CN", {hour12:false}) : "—";
 const modelLabel = (id: string) => models.value.find(model => model.id === id)?.label ?? id;
-const metricLabel = (r: Rule) => r.metric === "offline" ? "设备离线" : models.value.find(model => model.id === r.productId && model.version === r.modelVersion)?.metrics.find(m => m.key === r.metric)?.label ?? r.metric;
+const metricLabel = (r: Rule) => r.metric === "offline" ? "设备离线" : models.value.find(m => m.id === r.productId && m.version === r.modelVersion)?.metricLabels[r.metric] ?? r.metric;
 const accessPath = (id: string) => "/tenants/" + encodeURIComponent(props.tenant) + "/devices/" + encodeURIComponent(id) + "/access";
 const devicePath = (id: string, path = "") => "/devices/" + encodeURIComponent(id) + path;
 
@@ -58,11 +64,6 @@ async function loadDevices(more = false) {
   devices.value=more?[...devices.value,...page.items]:page.items;
   nextDevice.value=page.next;
 }
-async function loadAlarms(more = false) {
-  const page=await request<{items:Alarm[];next:number}>("/alarms"+(more?"?before="+nextAlarm.value:""));
-  alarms.value=more?[...alarms.value,...page.items]:page.items;
-  nextAlarm.value=page.next;
-}
 async function loadFailures(more = false) {
   const path = "/webhook-failures" + (more ? "?before=" + nextFailure.value : "");
   const page = await request<{ items: FailedDelivery[]; next: string }>(path);
@@ -78,33 +79,54 @@ async function retryDelivery(item: FailedDelivery) {
 async function openTab(next: typeof tab.value) {
   tab.value=next;
   if(next==="models") await loadModels();
-  if(next==="sites") sites.value=await request<Site[]>("/sites");
+  if(next==="sites") {
+    await loadSites();
+    energyModels.value = await Promise.all(["energy-storage","virtual-power-plant"].map(id => definition(id,1)));
+  }
   if(next==="devices") await loadDevices();
-  if(next==="alarms") [rules.value]=await Promise.all([request<Rule[]>("/rules"),loadAlarms(),loadFailures()]);
+  if(next==="alarms") {
+    [rules.value]=await Promise.all([request<Rule[]>("/rules"),loadAlarms(),loadFailures()]);
+    await loadModels();
+    await chooseRuleModel(ruleModelKey.value || (models.value[0] ? modelKey(models.value[0]) : ""));
+  }
 }
-async function loadModels() {
-  models.value = await request<Model[]>("/models");
-  if (!ruleModel.value && models.value[0]) ruleModelKey.value = modelKey(models.value[0]);
+
+async function chooseRuleModel(key: string) {
+  const selected = models.value.find(m => modelKey(m) === key);
+  if (selected) await definition(selected.id, selected.version);
+  ruleModelKey.value = key;
+}
+
+async function loadSites(more = false) {
+  const last = more && sites.value[sites.value.length - 1];
+  const query = last ? "?" + new URLSearchParams({afterSite:last.siteId, afterProduct:last.productId}) : "";
+  const page = await request<{items: Site[]; hasMore: boolean}>("/sites" + query);
+  sites.value = more ? [...sites.value, ...page.items] : page.items;
+  moreSites.value = page.hasMore;
 }
 async function publishModel(model: Model) {
   await request("/models", "POST", model);
   await loadModels();
   message.value = "物模型已发布";
 }
-onMounted(() => run(async () => {
-  await loadModels();
-  await openTab("devices");
-  if (props.deviceId) await selectDevice(await request<Device>(devicePath(props.deviceId)));
-}));
+onMounted(() => {
+  void loadModels().catch(error => { failure.value = (error as Error).message; });
+  void run(async () => {
+    await openTab("devices");
+    if (props.deviceId) await selectDevice(await request<Device>(devicePath(props.deviceId)));
+  });
+});
 
 watch(()=>props.refreshKey,()=>run(async()=>{
+  if (tab.value === "alarms" && openedAlarm.value) {
+    await refreshLoadedAlarms();
+    [rules.value] = await Promise.all([request<Rule[]>("/rules"), loadFailures()]);
+    return;
+  }
   await openTab(tab.value);
   if(tab.value==="devices" && selected.value){
     await loadDeviceConfig(selected.value.deviceId);
     await readHistory();
-  }
-  if(tab.value==="alarms" && openedAlarm.value) {
-    openedAlarm.value=alarms.value.find(a=>a.id===openedAlarm.value?.id);
   }
 }));
 
@@ -118,12 +140,14 @@ async function importDevices() {
   await loadDevices();
 }
 async function selectDevice(device: Device, alarm?: Alarm) {
+  deviceModel.value = undefined;
   selected.value=device;
   siteEdit.value=device.siteId;
   nextSecret.value="";
   access.value=undefined;
   shadow.value=undefined;
   history.value=undefined;
+  if (device.modelVersion > 0) deviceModel.value = await definition(device.productId, device.modelVersion);
   metric.value = alarm && alarm.rule.metric !== "offline"
     ? alarm.rule.metric
     : deviceModel.value?.metrics[0]?.key ?? "";
@@ -202,8 +226,7 @@ async function confirmAlarm() {
   if(!openedAlarm.value)return;
   const id=openedAlarm.value.id;
   await request("/alarms/"+id+"/confirmation","POST",{note:note.value});
-  await loadAlarms();
-  openedAlarm.value=alarms.value.find(a=>a.id===id);
+  await refreshOpenedAlarm();
 }
 async function analyze() {
   if(!openedAlarm.value || analyzing.value)return;
@@ -232,8 +255,8 @@ async function analyze() {
   <p v-if="failure" role="alert" class="error">{{ failure }}</p>
   <p v-if="message" role="status">{{ message }}</p>
 
-  <ProductModels v-if="tab==='models'" :models="models" :busy="busy" :editable="!!grant.registerDevices" @publish="model => run(() => publishModel(model))" />
-  <EnergySites v-if="tab==='sites'" :models="models" :sites="sites" />
+  <ProductModels v-if="tab==='models'" :models="models" :detail="inspectedModel" @inspect="m => run(async () => { inspectedModel = await definition(m.id,m.version) })" :busy="busy" :editable="!!grant.registerDevices" @publish="model => run(() => publishModel(model))" />
+  <EnergySites v-if="tab==='sites'" :models="energyModels" :sites="sites" :more="moreSites" :busy="busy" @more="run(() => loadSites(true))" />
 
   <template v-if="tab==='devices'">
     <form class="filterbar lookup" @submit.prevent="run(()=>loadDevices())">
@@ -305,7 +328,7 @@ async function analyze() {
     <section>
       <h2>业务规则</h2>
       <form v-if="grant.write" class="filterbar lookup" @submit.prevent="run(createRule)">
-        <label>产品与版本<select v-model="ruleModelKey"><option v-for="m in models" :key="modelKey(m)" :value="modelKey(m)">{{ m.label }} · v{{ m.version }}</option></select></label>
+        <label>产品与版本<select :value="ruleModelKey" :disabled="busy" @change="run(() => chooseRuleModel(($event.target as HTMLSelectElement).value))"><option v-for="m in models" :key="modelKey(m)" :value="modelKey(m)">{{ m.label }} · v{{ m.version }}</option></select></label>
         <label>条件<select v-model="rule.metric"><option v-for="m in ruleModel?.metrics" :key="m.key" :value="m.key">{{ m.label }}</option><option value="offline">设备离线</option></select></label>
         <label v-if="rule.metric!=='offline'">方向<select v-model="rule.direction"><option value="above">高于</option><option value="below">低于</option></select></label>
         <label v-if="rule.metric!=='offline'">阈值<input v-model.number="rule.threshold" type="number" required step="any"></label>

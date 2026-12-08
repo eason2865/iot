@@ -39,7 +39,7 @@ func TestBackfillKeepsHistoryWithoutChangingCurrentState(t *testing.T) {
 	if err != nil || status.Online || !status.LastSeenAt.IsZero() {
 		t.Fatalf("backfill refreshed status: %+v %v", status, err)
 	}
-	sites, err := s.EnergySites(ctx, "t")
+	sites, err := s.EnergySites(ctx, "t", "", "")
 	if err != nil || len(sites) != 1 || sites[0].Metrics["activePowerKw"].Value != nil {
 		t.Fatalf("backfill changed site: %+v %v", sites, err)
 	}

@@ -145,3 +145,75 @@ func TestHistoricalOversizedRowDoesNotBlockRealTDengine(t *testing.T) {
 		t.Fatalf("TDengine count=%d err=%v", count, err)
 	}
 }
+
+func TestSameMillisecondTelemetryAndReplay(t *testing.T) {
+	dsn := os.Getenv("IOT_TDENGINE_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set IOT_TDENGINE_TEST_DSN")
+	}
+	s := isolatedPostgresStore(t)
+	database := fmt.Sprintf("collision_%d", time.Now().UnixNano())
+	td, err := NewTDengineWriter(TDengineConfig{DSN: dsn, Database: database}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = td.db.Exec("DROP DATABASE " + database); _ = td.Close() })
+	ts := time.Now().UnixMilli()
+	for _, id := range []string{"msg-a", "msg-b"} {
+		_, err := s.RecordTelemetryContext(t.Context(), contracts.Envelope{TenantID: "t", DeviceID: "d", MsgID: id, Ts: ts, Type: "telemetry", Version: "v1", Payload: []byte(`{}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	records, _, err := s.ListUnwrittenTelemetry(t.Context(), time.Now().Add(time.Minute), 0, nil, 10)
+	if err != nil || len(records) != 2 {
+		t.Fatalf("inbox: %v %v", records, err)
+	}
+	worker := Worker{store: s, tdengine: td}
+	for _, batch := range [][]TelemetryRecord{records, records[:1]} {
+		if !worker.compensateTelemetryRows(t.Context(), batch, s) {
+			t.Fatal("worker failed to write batch")
+		}
+		var completed int
+		if err := s.db.QueryRow("SELECT count(*) FROM telemetry_records WHERE tdengine_written").Scan(&completed); err != nil || completed != 2 {
+			t.Fatalf("completed=%d err=%v", completed, err)
+		}
+		var total int
+		if err := td.db.QueryRow("SELECT count(*) FROM " + database + ".telemetry_v2").Scan(&total); err != nil || total != 2 {
+			t.Fatalf("stored=%d err=%v", total, err)
+		}
+		for _, id := range []string{"msg-a", "msg-b"} {
+			var at time.Time
+			if err := td.db.QueryRow("SELECT ts FROM " + database + ".telemetry_v2 WHERE msg_id='" + id + "'").Scan(&at); err != nil || at.UnixMilli() != ts {
+				t.Fatalf("%s at=%s err=%v", id, at, err)
+			}
+		}
+	}
+}
+
+func TestTDengineRefusesTableMissingMessageKey(t *testing.T) {
+	dsn := os.Getenv("IOT_TDENGINE_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set IOT_TDENGINE_TEST_DSN")
+	}
+	db, err := sql.Open("taosRestful", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	database := fmt.Sprintf("invalid_key_%d", time.Now().UnixNano())
+	if _, err = db.Exec("CREATE DATABASE " + database); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec("DROP DATABASE " + database)
+	if _, err = db.Exec("CREATE STABLE " + database + ".telemetry_v2 (ts timestamp,msg_id varchar(64)) TAGS(device_id varchar(64))"); err != nil {
+		t.Fatal(err)
+	}
+	w, err := NewTDengineWriter(TDengineConfig{DSN: dsn, Database: database}, nil)
+	if w != nil {
+		w.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "requires msg_id COMPOSITE KEY") {
+		t.Fatalf("unexpected schema result: %v", err)
+	}
+}

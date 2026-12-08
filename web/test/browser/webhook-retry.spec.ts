@@ -9,7 +9,7 @@ test("a tenant writer queues a failed delivery from device alarms", async ({ pag
       return route.fulfill({ json: { user: "operator", fleet: true, tenants: { field: { write: true } } } });
     const root = "/console/api/tenants/field/fleet";
     switch (path.slice(root.length)) {
-      case "/models":
+      case "/models": return route.fulfill({json:{items:[],hasMore:false}});
       case "/rules":
         return route.fulfill({ json: [] });
       case "/devices":

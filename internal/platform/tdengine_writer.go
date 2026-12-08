@@ -113,7 +113,7 @@ func (w *TDengineWriter) ensureSchema(ctx context.Context) error {
 	}
 	_, err := w.db.ExecContext(ctx, fmt.Sprintf(`CREATE STABLE IF NOT EXISTS %s.%s (
   ts TIMESTAMP,
-  msg_id VARCHAR(64),
+  msg_id VARCHAR(64) COMPOSITE KEY,
   type VARCHAR(64),
   version VARCHAR(32),
   payload_hash BINARY(64),
@@ -122,7 +122,31 @@ func (w *TDengineWriter) ensureSchema(ctx context.Context) error {
   tenant_id VARCHAR(64),
   device_id VARCHAR(64)
 )`, w.database, w.table))
-	return err
+	if err != nil {
+		return err
+	}
+	// IF NOT EXISTS can reuse a provisioned table. Refuse to mark writes complete
+	// unless message IDs actually participate in the row key.
+	rows, err := w.db.QueryContext(ctx, "DESCRIBE "+w.database+"."+w.table)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var field, kind, note string
+		var length int
+		var encode, compression, level sql.NullString
+		if err := rows.Scan(&field, &kind, &length, &note, &encode, &compression, &level); err != nil {
+			return err
+		}
+		if field == "msg_id" && note == "COMPOSITE KEY" {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return fmt.Errorf("TDengine stable %s.%s requires msg_id COMPOSITE KEY", w.database, w.table)
 }
 
 func (w *TDengineWriter) WriteTelemetry(rec TelemetryRecord) error {

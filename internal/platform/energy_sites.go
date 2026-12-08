@@ -19,16 +19,16 @@ type EnergySite struct {
 	Metrics   map[string]SiteMetric `json:"metrics"`
 }
 
-func (s *PostgresStore) EnergySites(ctx context.Context, tenant string) ([]EnergySite, error) {
+func (s *PostgresStore) EnergySites(ctx context.Context, tenant, afterSite, afterProduct string) ([]EnergySite, error) {
 	// Only additive metrics qualify for a site sum. Storage and VPP meters
 	// remain in separate groups to avoid double-counting an aggregate meter.
 	totals := []string{"activePowerKw", "availableEnergyKwh", "availableUpKw", "availableDownKw"}
 	rows, err := s.db.QueryContext(ctx, `WITH active AS (
 			SELECT device_id,site_id,product_id FROM devices WHERE tenant_id=$1 AND site_id<>'' AND lifecycle='active'
-				AND secret_hash<>'' AND product_id IN ($2,$3)
+				AND (site_id,product_id)>($5,$6) AND secret_hash<>'' AND product_id IN ($2,$3)
 		), sites AS (
 			SELECT site_id,product_id,count(*) AS devices FROM active GROUP BY site_id,product_id
-			ORDER BY site_id,product_id LIMIT 100
+			ORDER BY site_id,product_id LIMIT 101
 		)
 		SELECT s.site_id,s.product_id,s.devices,COALESCE(m.metric,''),
 			sum(m.value) FILTER (WHERE m.received_at>=now()-interval '15 minutes'),
@@ -36,7 +36,7 @@ func (s *PostgresStore) EnergySites(ctx context.Context, tenant string) ([]Energ
 			count(m.value) FILTER (WHERE m.received_at<now()-interval '15 minutes')
 		FROM sites s JOIN active d USING(site_id,product_id)
 		LEFT JOIN device_metric_latest m ON m.tenant_id=$1 AND m.device_id=d.device_id AND m.metric=ANY($4)
-		GROUP BY s.site_id,s.product_id,s.devices,m.metric ORDER BY s.site_id,s.product_id`, tenant, productmodel.StorageProduct, productmodel.VPPProduct, totals)
+		GROUP BY s.site_id,s.product_id,s.devices,m.metric ORDER BY s.site_id,s.product_id`, tenant, productmodel.StorageProduct, productmodel.VPPProduct, totals, afterSite, afterProduct)
 	if err != nil {
 		return nil, err
 	}

@@ -146,6 +146,9 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 	if got := request("GET", base+"/devices/meter", "", 200); !strings.Contains(got.Body.String(), `"modelVersion":1`) {
 		t.Fatalf("model version missing in device detail: %s", got.Body.String())
 	}
+	if got := request("GET", base+"/models/water-meter/versions/1", "", 200); !strings.Contains(got.Body.String(), "flowLpm") {
+		t.Fatalf("wrong bound version: %s", got.Body)
+	}
 	request("POST", base+"/rules", `{"productId":"water-meter","modelVersion":2,"metric":"flowLpm","threshold":15,"direction":"above","durationSeconds":1}`, 400)
 	request("POST", base+"/rules", `{"productId":"water-meter","modelVersion":1,"metric":"flowLpm","threshold":15,"direction":"above","durationSeconds":1}`, 204)
 	readingAt := time.Now().UTC()
@@ -161,12 +164,12 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 	contractRequest(t, h, "POST", "/api/v1/tenants/t/devices/battery/telemetry", "tenant-t",
 		fmt.Sprintf(`{"msgId":"sample","ts":%d,"type":"telemetry","version":"v1","payload":{"soc":60,"activePowerKw":2}}`, at.UnixMilli()), 202)
 	w = request("GET", base+"/sites", "", 200)
-	var sites []platform.EnergySite
-	if err := json.Unmarshal(w.Body.Bytes(), &sites); err != nil || len(sites) != 1 {
+	var sites struct{ Items []platform.EnergySite }
+	if err := json.Unmarshal(w.Body.Bytes(), &sites); err != nil || len(sites.Items) != 1 {
 		t.Fatalf("site response: %s, %v", w.Body.String(), err)
 	}
-	power := sites[0].Metrics["activePowerKw"]
-	capacity, present := sites[0].Metrics["availableEnergyKwh"]
+	power := sites.Items[0].Metrics["activePowerKw"]
+	capacity, present := sites.Items[0].Metrics["availableEnergyKwh"]
 	if power.Value == nil || *power.Value != 2 || power.FreshDevices != 1 || !present || capacity.Value != nil || capacity.FreshDevices != 0 {
 		t.Fatalf("site aggregates lost optional values: %s", w.Body.String())
 	}
@@ -188,6 +191,9 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 	request("GET", base+"/alarms", "", 200)
 	alarm := fmt.Sprintf("%s/alarms/%d", base, id)
 	request("POST", alarm+"/confirmation", `{"note":"private operator note"}`, 204)
+	if got := request("GET", alarm, "", 200); !strings.Contains(got.Body.String(), "private operator note") {
+		t.Fatalf("confirmation missing in detail: %s", got.Body)
+	}
 	request("POST", alarm+"/analysis", `{"question":"why"}`, 200)
 	request("PATCH", base+"/devices/battery", `{"revoke":true}`, 204)
 	checkDeviceAccess(h, "t", secret, 401)

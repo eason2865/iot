@@ -39,24 +39,53 @@ func lookupProductModel(ctx context.Context, db modelReader, tenant, product str
 	return model, err
 }
 
-func (s *PostgresStore) ListProductModels(ctx context.Context, tenant string) ([]productmodel.Model, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT definition FROM product_models
-		WHERE tenant_id=$1 ORDER BY product_id,version DESC`, tenant)
+type ModelSummary struct {
+	ID           string            `json:"id"`
+	Label        string            `json:"label"`
+	Version      int               `json:"version"`
+	MetricLabels map[string]string `json:"metricLabels"`
+}
+
+func (s *PostgresStore) ProductModel(ctx context.Context, tenant, product string, version int) (productmodel.Model, error) {
+	model, err := lookupProductModel(ctx, s.db, tenant, product, version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return model, ErrNotFound
+	}
+	return model, err
+}
+
+func (s *PostgresStore) ListProductModels(ctx context.Context, tenant, afterProduct string, afterVersion int) ([]ModelSummary, error) {
+	// Include built-ins in the same order and cursor space as tenant versions.
+	templates, err := json.Marshal(productmodel.Templates())
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `WITH catalog(product_id,version,definition) AS (
+   SELECT product_id,version,definition FROM product_models WHERE tenant_id=$1
+   UNION ALL
+   SELECT item->>'id',(item->>'version')::int,item FROM jsonb_array_elements($4::jsonb) item
+ ), page AS (
+   SELECT * FROM catalog WHERE product_id>$2 OR (product_id=$2 AND version<$3)
+   ORDER BY product_id,version DESC LIMIT 51
+ )
+ SELECT product_id,version,definition->>'label',
+   (SELECT jsonb_object_agg(metric->>'key',metric->>'label') FROM jsonb_array_elements(definition->'metrics') metric)
+ FROM page ORDER BY product_id,version DESC`, tenant, afterProduct, afterVersion, templates)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	models := productmodel.Templates()
+	var models []ModelSummary
 	for rows.Next() {
-		var body []byte
-		var model productmodel.Model
-		if err := rows.Scan(&body); err != nil {
+		var m ModelSummary
+		var labels []byte
+		if err := rows.Scan(&m.ID, &m.Version, &m.Label, &labels); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal(body, &model); err != nil {
+		if err := json.Unmarshal(labels, &m.MetricLabels); err != nil {
 			return nil, err
 		}
-		models = append(models, model)
+		models = append(models, m)
 	}
 	return models, rows.Err()
 }

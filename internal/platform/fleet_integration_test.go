@@ -86,7 +86,7 @@ func TestFleetWorkspaceLifecycle(t *testing.T) {
 	if len(history) != 1 || history[0].Count != 4 || history[0].Value != 55.5 {
 		t.Fatalf("unexpected chart data: %+v", history)
 	}
-	sites, err := store.EnergySites(ctx, "t")
+	sites, err := store.EnergySites(ctx, "t", "", "")
 	must(err)
 	if len(sites) != 2 || sites[0].Metrics["availableEnergyKwh"].Value == nil || *sites[0].Metrics["availableEnergyKwh"].Value != 80 ||
 		sites[1].Metrics["availableUpKw"].Value == nil || *sites[1].Metrics["availableUpKw"].Value != 18 {
@@ -178,7 +178,7 @@ func TestEnergySitesPartialMeasurementsAndFreshness(t *testing.T) {
 	if err := put("b", "stale", `{"activePowerKw":999}`, now); !errors.Is(err, ErrDuplicateTelemetry) {
 		t.Fatalf("expected duplicate: %v", err)
 	}
-	sites, err := s.EnergySites(ctx, "t")
+	sites, err := s.EnergySites(ctx, "t", "", "")
 	if err != nil || len(sites) != 1 {
 		t.Fatalf("sites=%v err=%v", sites, err)
 	}
@@ -188,5 +188,25 @@ func TestEnergySitesPartialMeasurementsAndFreshness(t *testing.T) {
 	if site.Devices != 3 || power.Value == nil || *power.Value != 0 || power.FreshDevices != 1 || power.StaleDevices != 1 ||
 		capacity.Value != nil || capacity.FreshDevices != 0 || capacity.StaleDevices != 1 || len(site.Metrics) != 2 {
 		t.Fatalf("unexpected coverage: %+v", site)
+	}
+}
+
+func TestEnergyPageSplitsSiteBetweenProducts(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	_, err := s.db.Exec(`INSERT INTO devices(tenant_id,device_id,product_id,site_id,secret_hash)
+ SELECT 't',p||i,p,lpad(i::text,3,'0'),'fixture' FROM generate_series(1,51) i
+ CROSS JOIN (VALUES ('energy-storage'),('virtual-power-plant')) AS products(p)
+ WHERE i<>1 OR p='energy-storage'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites, err := s.EnergySites(ctx, "t", "", "")
+	if err != nil || len(sites) != 101 || sites[99].SiteID != "051" || sites[99].ProductID != "energy-storage" {
+		t.Fatalf("first site page boundary: %v %v", sites, err)
+	}
+	sites, err = s.EnergySites(ctx, "t", sites[99].SiteID, sites[99].ProductID)
+	if err != nil || len(sites) != 1 || sites[0].SiteID != "051" || sites[0].ProductID != "virtual-power-plant" {
+		t.Fatalf("second site page: %v %v", sites, err)
 	}
 }

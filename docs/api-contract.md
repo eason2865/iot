@@ -134,6 +134,9 @@ A console session can list its tenant's model versions at
 {"id":"water-meter","label":"Water meter","version":1,"metrics":[{"key":"flowLpm","label":"Flow","unit":"L/min","min":0,"max":120}],"commands":[{"name":"capture","parameters":[{"key":"samples","min":1,"max":8}]}]}
 ```
 
+The model list returns `{items, hasMore}` with up to 50 summaries (id, label, version and metric display names), ordered by product ID and descending version. Continue with the last item's `afterProduct` and `afterVersion`. Read a full definition at `GET /console/api/tenants/{tenant}/fleet/models/{product}/versions/{version}`.
+The energy sites endpoint (`GET .../fleet/sites`) uses the same page envelope, up to 100 groups, and the last group's `afterSite` and `afterProduct`. Read a single alarm at `GET .../fleet/alarms/{alarm}` after confirming it.
+
 Published definitions are immutable. Versions start at 1 and increment per
 tenant and product. Publishing a duplicate or skipping a version returns 409.
 The built-in energy product IDs are reserved. The tenant catalog can store up

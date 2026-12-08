@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import type { Metric, Model, ModelCommand } from "./types";
+import type { Metric, Model, ModelCommand, ModelSummary } from "./types";
 
-const props = defineProps<{ models: Model[]; editable: boolean; busy: boolean }>();
-const emit = defineEmits<{ publish: [model: Model] }>();
+const props = defineProps<{ models: ModelSummary[]; detail?: Model; editable: boolean; busy: boolean }>();
+const emit = defineEmits<{ publish: [model: Model]; inspect: [model: ModelSummary] }>();
 
 const commands = ref<ModelCommand[]>([]);
 const productId = ref("");
@@ -43,17 +43,22 @@ function publish() {
   <section class="grid">
     <h2 class="padded">已发布物模型</h2>
     <table>
-      <thead><tr><th>产品</th><th>版本</th><th>测点</th><th>指令</th><th v-if="editable">操作</th></tr></thead>
+      <thead><tr><th>产品</th><th>版本</th><th>测点</th><th>定义</th></tr></thead>
       <tbody>
         <tr v-for="model in models" :key="model.id + '@' + model.version">
           <td>{{ model.label }} · {{ model.id }}</td>
           <td>{{ model.version }}</td>
-          <td>{{ model.metrics.map((metric) => metric.label).join("、") }}</td>
-          <td>{{ model.commands?.map(c => c.name).join("、") || "—" }}</td>
-          <td v-if="editable"><button type="button" :disabled="busy" @click="loadDraft(model)">载入定义</button></td>
+          <td>{{ Object.values(model.metricLabels).join("、") }}</td>
+          <td><button type="button" :disabled="busy" @click="emit('inspect', model)">查看定义</button></td>
         </tr>
       </tbody>
     </table>
+  </section>
+  <section v-if="detail">
+    <h2>{{ detail.label }} · v{{ detail.version }}</h2>
+    <p>测点：{{ detail.metrics.map(m => m.label).join("、") }}</p>
+    <p>指令：{{ detail.commands?.map(c => c.name).join("、") || "—" }}</p>
+    <button v-if="editable" :disabled="busy" @click="loadDraft(detail)">载入定义</button>
   </section>
   <form v-if="editable" class="model-editor" @submit.prevent="publish">
     <h2>发布物模型</h2>

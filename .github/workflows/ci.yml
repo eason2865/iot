@@ -36,6 +36,15 @@ jobs:
           --health-interval 5s
           --health-timeout 10s
           --health-retries 20
+      tdengine:
+        image: tdengine/tdengine:3.3.6.13@sha256:79d32ce8a42f64c7dbfc33946a36b3e176ea23c0cd695a1bc9e8aa889ca03b88
+        ports:
+          - 6041:6041
+        options: >-
+          --health-cmd "taos -s 'select server_version()'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
       postgres:
         image: postgres:16-alpine
         env:
@@ -50,6 +59,7 @@ jobs:
           --health-retries 10
     env:
       IOT_POSTGRES_TEST_DSN: postgres://postgres:regression-only@localhost:5432/iot?sslmode=disable
+      IOT_TDENGINE_TEST_DSN: root:taosdata@http(127.0.0.1:6041)/
       IOT_KAFKA_TEST_BROKERS: ${{ matrix.kafka-bootstrap }}
 
     steps:

@@ -30,6 +30,7 @@ func (g *gateway) registerFleet() {
 	diagnose := func(grant Grant) bool { return grant.Diagnose }
 
 	g.fleetRoute("GET", "/models", "", read, g.fleetModels)
+	g.fleetRoute("GET", "/models/{product}/versions/{version}", "", read, g.getFleetModel)
 	g.fleetRoute("POST", "/models", "fleet.model.publish", manage, g.publishFleetModel)
 	g.fleetRoute("GET", "/devices", "", read, g.fleetDevices)
 	g.fleetRoute("POST", "/devices/import", "fleet.import", manage, g.importFleetDevices)
@@ -44,6 +45,7 @@ func (g *gateway) registerFleet() {
 	g.fleetRoute("GET", "/webhook-failures", "", read, g.failedWebhookDeliveries)
 	g.fleetRoute("POST", "/webhook-failures/{delivery}/retries", "fleet.webhook.retry", write, g.retryWebhookDelivery)
 	g.fleetRoute("GET", "/alarms", "", read, g.fleetAlarms)
+	g.fleetRoute("GET", "/alarms/{alarm}", "", read, g.getFleetAlarm)
 	g.fleetRoute("POST", "/alarms/{alarm}/confirmation", "fleet.alarm.confirm", write, g.confirmFleetAlarm)
 	g.fleetRoute("POST", "/alarms/{alarm}/analysis", "fleet.alarm.analysis", diagnose, g.analyzeFleetAlarm)
 }
@@ -61,8 +63,49 @@ func fleetDeviceRequest(r *http.Request) *corev1.FleetDeviceRequest {
 }
 
 func (g *gateway) fleetModels(w http.ResponseWriter, r *http.Request) {
-	response, err := g.fleet.ListFleetModels(r.Context(), fleetTenant(r))
-	tenantResult(w, mapItems(response.GetModels(), fleetwire.Decode), err)
+	q := r.URL.Query()
+	var version int64
+	if q.Has("afterVersion") {
+		var err error
+		version, err = strconv.ParseInt(q.Get("afterVersion"), 10, 32)
+		if err != nil || version < 1 {
+			invalidTenantRequest(w)
+			return
+		}
+	}
+	response, err := g.fleet.ListFleetModels(r.Context(), &corev1.ListFleetModelsRequest{TenantId: r.PathValue("tenant"), AfterProduct: q.Get("afterProduct"), AfterVersion: int32(version)})
+	items := mapItems(response.GetModels(), func(m *corev1.FleetModelSummary) platform.ModelSummary {
+		return platform.ModelSummary{ID: m.Id, Label: m.Label, Version: int(m.Version), MetricLabels: m.GetMetricLabels()}
+	})
+	tenantResult(w, map[string]any{"items": items, "hasMore": response.GetHasMore()}, err)
+}
+
+func (g *gateway) getFleetModel(w http.ResponseWriter, r *http.Request) {
+	v, err := strconv.ParseInt(r.PathValue("version"), 10, 32)
+	if err != nil || v < 1 {
+		invalidTenantRequest(w)
+		return
+	}
+	m, err := g.fleet.GetFleetModel(r.Context(), &corev1.FleetModelRequest{TenantId: r.PathValue("tenant"), ProductId: r.PathValue("product"), Version: int32(v)})
+	if err != nil {
+		tenantRPCError(w, err)
+		return
+	}
+	reply(w, fleetwire.Decode(m))
+}
+
+func (g *gateway) getFleetAlarm(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("alarm"), 10, 64)
+	if err != nil || id < 1 {
+		invalidTenantRequest(w)
+		return
+	}
+	a, err := g.fleet.GetFleetAlarm(r.Context(), &corev1.FleetAlarmRequest{TenantId: r.PathValue("tenant"), Id: id})
+	if err != nil {
+		tenantRPCError(w, err)
+		return
+	}
+	reply(w, fleetAlarm(a))
 }
 
 func (g *gateway) publishFleetModel(w http.ResponseWriter, r *http.Request) {
@@ -186,8 +229,8 @@ func (g *gateway) fleetHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *gateway) energySites(w http.ResponseWriter, r *http.Request) {
-	response, err := g.fleet.ListEnergySites(r.Context(), fleetTenant(r))
-	tenantResult(w, mapItems(response.GetSites(), energySite), err)
+	response, err := g.fleet.ListEnergySites(r.Context(), &corev1.ListEnergySitesRequest{TenantId: r.PathValue("tenant"), AfterSite: r.URL.Query().Get("afterSite"), AfterProduct: r.URL.Query().Get("afterProduct")})
+	tenantResult(w, map[string]any{"items": mapItems(response.GetSites(), energySite), "hasMore": response.GetHasMore()}, err)
 }
 
 func (g *gateway) fleetRules(w http.ResponseWriter, r *http.Request) {

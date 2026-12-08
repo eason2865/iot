@@ -19,7 +19,8 @@ import (
 )
 
 type FleetRepository interface {
-	ListProductModels(context.Context, string) ([]productmodel.Model, error)
+	ListProductModels(context.Context, string, string, int) ([]platform.ModelSummary, error)
+	ProductModel(context.Context, string, string, int) (productmodel.Model, error)
 	PublishProductModel(context.Context, string, productmodel.Model) error
 	FleetDevice(context.Context, string, string) (platform.FleetDevice, error)
 	FleetDevices(context.Context, string, string, string, string) ([]platform.FleetDevice, error)
@@ -28,7 +29,7 @@ type FleetRepository interface {
 	FleetShadow(context.Context, string, string) (contracts.DeviceShadow, error)
 	SetDesiredShadow(context.Context, string, string, int64, contracts.ShadowSettings) error
 	FleetHistory(context.Context, string, string, string, time.Time, time.Time, bool) ([]platform.FleetPoint, productmodel.Metric, error)
-	EnergySites(context.Context, string) ([]platform.EnergySite, error)
+	EnergySites(context.Context, string, string, string) ([]platform.EnergySite, error)
 	FleetRules(context.Context, string) ([]platform.FleetRule, error)
 	SaveFleetRule(context.Context, string, platform.FleetRule) error
 	FleetAlarms(context.Context, string, int64, int64) ([]platform.FleetAlarm, error)
@@ -63,19 +64,30 @@ func fleetMetricToPB(m productmodel.Metric) *corev1.FleetMetric {
 	return &corev1.FleetMetric{Key: m.Key, Label: m.Label, Unit: m.Unit, Min: m.Min, Max: m.Max}
 }
 
-func (s *FleetService) ListFleetModels(ctx context.Context, req *corev1.FleetTenantRequest) (*corev1.ListFleetModelsResponse, error) {
-	if !contracts.IsValidTenantID(req.GetTenantId()) {
+func (s *FleetService) GetFleetModel(ctx context.Context, req *corev1.FleetModelRequest) (*corev1.FleetModel, error) {
+	if !contracts.IsValidTenantID(req.GetTenantId()) || contracts.ValidateProductID(req.GetProductId()) != nil || req.GetVersion() < 1 {
 		return nil, fleetRPCError(productmodel.ErrInvalidInput)
 	}
-	models, err := s.repo.ListProductModels(ctx, req.GetTenantId())
+	m, err := s.repo.ProductModel(ctx, req.GetTenantId(), req.GetProductId(), int(req.GetVersion()))
 	if err != nil {
 		return nil, fleetRPCError(err)
 	}
-	out := make([]*corev1.FleetModel, 0, len(models))
-	for _, model := range models {
-		out = append(out, fleetwire.Encode(model))
+	return fleetwire.Encode(m), nil
+}
+
+func (s *FleetService) ListFleetModels(ctx context.Context, req *corev1.ListFleetModelsRequest) (*corev1.ListFleetModelsResponse, error) {
+	if !contracts.IsValidTenantID(req.GetTenantId()) || (req.GetAfterProduct() != "" && contracts.ValidateProductID(req.GetAfterProduct()) != nil) || req.GetAfterVersion() < 0 || (req.GetAfterProduct() == "") != (req.GetAfterVersion() == 0) {
+		return nil, fleetRPCError(productmodel.ErrInvalidInput)
 	}
-	return &corev1.ListFleetModelsResponse{Models: out}, nil
+	models, err := s.repo.ListProductModels(ctx, req.GetTenantId(), req.GetAfterProduct(), int(req.GetAfterVersion()))
+	if err != nil {
+		return nil, fleetRPCError(err)
+	}
+	out := &corev1.ListFleetModelsResponse{HasMore: len(models) > 50}
+	for _, m := range models[:min(len(models), 50)] {
+		out.Models = append(out.Models, &corev1.FleetModelSummary{Id: m.ID, Label: m.Label, Version: int32(m.Version), MetricLabels: m.MetricLabels})
+	}
+	return out, nil
 }
 
 func (s *FleetService) PublishFleetModel(ctx context.Context, req *corev1.PublishFleetModelRequest) (*emptypb.Empty, error) {
@@ -191,16 +203,16 @@ func (s *FleetService) GetFleetHistory(ctx context.Context, req *corev1.GetFleet
 	return out, nil
 }
 
-func (s *FleetService) ListEnergySites(ctx context.Context, req *corev1.FleetTenantRequest) (*corev1.ListEnergySitesResponse, error) {
-	if !contracts.IsValidTenantID(req.GetTenantId()) {
+func (s *FleetService) ListEnergySites(ctx context.Context, req *corev1.ListEnergySitesRequest) (*corev1.ListEnergySitesResponse, error) {
+	if !contracts.IsValidTenantID(req.GetTenantId()) || !platform.ValidFleetFilter(req.GetAfterSite()) || !platform.ValidFleetFilter(req.GetAfterProduct()) || (req.GetAfterSite() == "") != (req.GetAfterProduct() == "") {
 		return nil, fleetRPCError(productmodel.ErrInvalidInput)
 	}
-	items, err := s.repo.EnergySites(ctx, req.GetTenantId())
+	items, err := s.repo.EnergySites(ctx, req.GetTenantId(), req.GetAfterSite(), req.GetAfterProduct())
 	if err != nil {
 		return nil, fleetRPCError(err)
 	}
-	out := &corev1.ListEnergySitesResponse{}
-	for _, site := range items {
+	out := &corev1.ListEnergySitesResponse{HasMore: len(items) > 100}
+	for _, site := range items[:min(len(items), 100)] {
 		metrics := make(map[string]*corev1.SiteMetric, len(site.Metrics))
 		for key, metric := range site.Metrics {
 			metrics[key] = &corev1.SiteMetric{Value: metric.Value, FreshDevices: int64(metric.FreshDevices), StaleDevices: int64(metric.StaleDevices)}

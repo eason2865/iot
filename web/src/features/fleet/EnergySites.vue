@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { Model, Site } from "./types";
 
-const props = defineProps<{ models: Model[]; sites: Site[] }>();
+const props = defineProps<{ models: Model[]; sites: Site[]; more: boolean; busy: boolean }>();
+const emit = defineEmits<{more: []}>();
 const modelLabel = (id: string) =>
   props.models.find((model) => model.id === id)?.label ?? id;
 const columns = [
@@ -46,6 +47,7 @@ const columns = [
       </tbody>
     </table>
     <p v-else class="empty">暂无站点设备</p>
+    <button v-if="more" :disabled="busy" @click="emit('more')">加载更多站点</button>
   </section>
   <section v-for="model in models" :key="model.id">
     <h2>{{ model.label }} · v{{ model.version }}</h2>

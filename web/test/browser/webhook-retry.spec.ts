@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 test("a tenant writer queues a failed delivery from device alarms", async ({ page }) => {
-  const event = { id: "9007199254740993", alarmId: "21", event: "recovered", createdAt: "2026-01-01T00:00:00Z" };
+  const event = { id: "9007199254740993", alarmId: "21", event: "retired", createdAt: "2026-01-01T00:00:00Z" };
   let retries = 0;
   await page.route("**/console/api/**", route => {
     const path = new URL(route.request().url()).pathname;
@@ -28,6 +28,7 @@ test("a tenant writer queues a failed delivery from device alarms", async ({ pag
   await page.goto("./#/field/fleet");
   await page.getByRole("button", { name: "设备告警" }).click();
   const retry = page.getByRole("button", { name: "补发通知" });
+  await expect(page.getByText("#21 · 退役关闭", {exact: true})).toBeVisible();
   await expect(page.getByText(event.id, { exact: true })).toBeVisible();
   page.once("dialog", d => d.dismiss());
   await retry.click();

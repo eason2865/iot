@@ -1922,6 +1922,7 @@ type FleetAlarm struct {
 	ConfirmedBy   string                 `protobuf:"bytes,7,opt,name=confirmed_by,json=confirmedBy,proto3" json:"confirmed_by,omitempty"`
 	Note          string                 `protobuf:"bytes,8,opt,name=note,proto3" json:"note,omitempty"`
 	RecoveredAt   *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=recovered_at,json=recoveredAt,proto3" json:"recovered_at,omitempty"`
+	RetiredAt     *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=retired_at,json=retiredAt,proto3" json:"retired_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2015,6 +2016,13 @@ func (x *FleetAlarm) GetNote() string {
 func (x *FleetAlarm) GetRecoveredAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.RecoveredAt
+	}
+	return nil
+}
+
+func (x *FleetAlarm) GetRetiredAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RetiredAt
 	}
 	return nil
 }
@@ -2628,7 +2636,7 @@ const file_proto_core_v1_fleet_proto_rawDesc = "" +
 	"\x05rules\x18\x01 \x03(\v2\x12.core.v1.FleetRuleR\x05rules\"]\n" +
 	"\x16CreateFleetRuleRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12&\n" +
-	"\x04rule\x18\x02 \x01(\v2\x12.core.v1.FleetRuleR\x04rule\"\xf4\x02\n" +
+	"\x04rule\x18\x02 \x01(\v2\x12.core.v1.FleetRuleR\x04rule\"\xaf\x03\n" +
 	"\n" +
 	"FleetAlarm\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x1b\n" +
@@ -2639,7 +2647,10 @@ const file_proto_core_v1_fleet_proto_rawDesc = "" +
 	"\fconfirmed_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\vconfirmedAt\x12!\n" +
 	"\fconfirmed_by\x18\a \x01(\tR\vconfirmedBy\x12\x12\n" +
 	"\x04note\x18\b \x01(\tR\x04note\x12=\n" +
-	"\frecovered_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\vrecoveredAtB\b\n" +
+	"\frecovered_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\vrecoveredAt\x129\n" +
+	"\n" +
+	"retired_at\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\tretiredAtB\b\n" +
 	"\x06_value\"R\n" +
 	"\x16ListFleetAlarmsRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
@@ -2774,51 +2785,52 @@ var file_proto_core_v1_fleet_proto_depIdxs = []int32{
 	41, // 22: core.v1.FleetAlarm.opened_at:type_name -> google.protobuf.Timestamp
 	41, // 23: core.v1.FleetAlarm.confirmed_at:type_name -> google.protobuf.Timestamp
 	41, // 24: core.v1.FleetAlarm.recovered_at:type_name -> google.protobuf.Timestamp
-	30, // 25: core.v1.ListFleetAlarmsResponse.alarms:type_name -> core.v1.FleetAlarm
-	41, // 26: core.v1.FailedWebhookDelivery.created_at:type_name -> google.protobuf.Timestamp
-	36, // 27: core.v1.ListFailedWebhookDeliveriesResponse.items:type_name -> core.v1.FailedWebhookDelivery
-	24, // 28: core.v1.EnergySite.MetricsEntry.value:type_name -> core.v1.SiteMetric
-	7,  // 29: core.v1.FleetService.GetFleetModel:input_type -> core.v1.FleetModelRequest
-	9,  // 30: core.v1.FleetService.ListFleetModels:input_type -> core.v1.ListFleetModelsRequest
-	6,  // 31: core.v1.FleetService.PublishFleetModel:input_type -> core.v1.PublishFleetModelRequest
-	12, // 32: core.v1.FleetService.ListFleetDevices:input_type -> core.v1.ListFleetDevicesRequest
-	1,  // 33: core.v1.FleetService.GetFleetDevice:input_type -> core.v1.FleetDeviceRequest
-	15, // 34: core.v1.FleetService.ImportFleetDevices:input_type -> core.v1.ImportFleetDevicesRequest
-	16, // 35: core.v1.FleetService.UpdateFleetDevice:input_type -> core.v1.UpdateFleetDeviceRequest
-	1,  // 36: core.v1.FleetService.GetFleetShadow:input_type -> core.v1.FleetDeviceRequest
-	19, // 37: core.v1.FleetService.SetDesiredFleetShadow:input_type -> core.v1.SetDesiredFleetShadowRequest
-	20, // 38: core.v1.FleetService.GetFleetHistory:input_type -> core.v1.GetFleetHistoryRequest
-	25, // 39: core.v1.FleetService.ListEnergySites:input_type -> core.v1.ListEnergySitesRequest
-	0,  // 40: core.v1.FleetService.ListFleetRules:input_type -> core.v1.FleetTenantRequest
-	29, // 41: core.v1.FleetService.CreateFleetRule:input_type -> core.v1.CreateFleetRuleRequest
-	31, // 42: core.v1.FleetService.ListFleetAlarms:input_type -> core.v1.ListFleetAlarmsRequest
-	33, // 43: core.v1.FleetService.GetFleetAlarm:input_type -> core.v1.FleetAlarmRequest
-	35, // 44: core.v1.FleetService.ListFailedWebhookDeliveries:input_type -> core.v1.ListFailedWebhookDeliveriesRequest
-	38, // 45: core.v1.FleetService.RetryWebhookDelivery:input_type -> core.v1.RetryWebhookDeliveryRequest
-	34, // 46: core.v1.FleetService.ConfirmFleetAlarm:input_type -> core.v1.ConfirmFleetAlarmRequest
-	5,  // 47: core.v1.FleetService.GetFleetModel:output_type -> core.v1.FleetModel
-	10, // 48: core.v1.FleetService.ListFleetModels:output_type -> core.v1.ListFleetModelsResponse
-	42, // 49: core.v1.FleetService.PublishFleetModel:output_type -> google.protobuf.Empty
-	13, // 50: core.v1.FleetService.ListFleetDevices:output_type -> core.v1.ListFleetDevicesResponse
-	11, // 51: core.v1.FleetService.GetFleetDevice:output_type -> core.v1.FleetDevice
-	42, // 52: core.v1.FleetService.ImportFleetDevices:output_type -> google.protobuf.Empty
-	42, // 53: core.v1.FleetService.UpdateFleetDevice:output_type -> google.protobuf.Empty
-	18, // 54: core.v1.FleetService.GetFleetShadow:output_type -> core.v1.FleetShadow
-	42, // 55: core.v1.FleetService.SetDesiredFleetShadow:output_type -> google.protobuf.Empty
-	22, // 56: core.v1.FleetService.GetFleetHistory:output_type -> core.v1.GetFleetHistoryResponse
-	26, // 57: core.v1.FleetService.ListEnergySites:output_type -> core.v1.ListEnergySitesResponse
-	28, // 58: core.v1.FleetService.ListFleetRules:output_type -> core.v1.ListFleetRulesResponse
-	42, // 59: core.v1.FleetService.CreateFleetRule:output_type -> google.protobuf.Empty
-	32, // 60: core.v1.FleetService.ListFleetAlarms:output_type -> core.v1.ListFleetAlarmsResponse
-	30, // 61: core.v1.FleetService.GetFleetAlarm:output_type -> core.v1.FleetAlarm
-	37, // 62: core.v1.FleetService.ListFailedWebhookDeliveries:output_type -> core.v1.ListFailedWebhookDeliveriesResponse
-	42, // 63: core.v1.FleetService.RetryWebhookDelivery:output_type -> google.protobuf.Empty
-	42, // 64: core.v1.FleetService.ConfirmFleetAlarm:output_type -> google.protobuf.Empty
-	47, // [47:65] is the sub-list for method output_type
-	29, // [29:47] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	41, // 25: core.v1.FleetAlarm.retired_at:type_name -> google.protobuf.Timestamp
+	30, // 26: core.v1.ListFleetAlarmsResponse.alarms:type_name -> core.v1.FleetAlarm
+	41, // 27: core.v1.FailedWebhookDelivery.created_at:type_name -> google.protobuf.Timestamp
+	36, // 28: core.v1.ListFailedWebhookDeliveriesResponse.items:type_name -> core.v1.FailedWebhookDelivery
+	24, // 29: core.v1.EnergySite.MetricsEntry.value:type_name -> core.v1.SiteMetric
+	7,  // 30: core.v1.FleetService.GetFleetModel:input_type -> core.v1.FleetModelRequest
+	9,  // 31: core.v1.FleetService.ListFleetModels:input_type -> core.v1.ListFleetModelsRequest
+	6,  // 32: core.v1.FleetService.PublishFleetModel:input_type -> core.v1.PublishFleetModelRequest
+	12, // 33: core.v1.FleetService.ListFleetDevices:input_type -> core.v1.ListFleetDevicesRequest
+	1,  // 34: core.v1.FleetService.GetFleetDevice:input_type -> core.v1.FleetDeviceRequest
+	15, // 35: core.v1.FleetService.ImportFleetDevices:input_type -> core.v1.ImportFleetDevicesRequest
+	16, // 36: core.v1.FleetService.UpdateFleetDevice:input_type -> core.v1.UpdateFleetDeviceRequest
+	1,  // 37: core.v1.FleetService.GetFleetShadow:input_type -> core.v1.FleetDeviceRequest
+	19, // 38: core.v1.FleetService.SetDesiredFleetShadow:input_type -> core.v1.SetDesiredFleetShadowRequest
+	20, // 39: core.v1.FleetService.GetFleetHistory:input_type -> core.v1.GetFleetHistoryRequest
+	25, // 40: core.v1.FleetService.ListEnergySites:input_type -> core.v1.ListEnergySitesRequest
+	0,  // 41: core.v1.FleetService.ListFleetRules:input_type -> core.v1.FleetTenantRequest
+	29, // 42: core.v1.FleetService.CreateFleetRule:input_type -> core.v1.CreateFleetRuleRequest
+	31, // 43: core.v1.FleetService.ListFleetAlarms:input_type -> core.v1.ListFleetAlarmsRequest
+	33, // 44: core.v1.FleetService.GetFleetAlarm:input_type -> core.v1.FleetAlarmRequest
+	35, // 45: core.v1.FleetService.ListFailedWebhookDeliveries:input_type -> core.v1.ListFailedWebhookDeliveriesRequest
+	38, // 46: core.v1.FleetService.RetryWebhookDelivery:input_type -> core.v1.RetryWebhookDeliveryRequest
+	34, // 47: core.v1.FleetService.ConfirmFleetAlarm:input_type -> core.v1.ConfirmFleetAlarmRequest
+	5,  // 48: core.v1.FleetService.GetFleetModel:output_type -> core.v1.FleetModel
+	10, // 49: core.v1.FleetService.ListFleetModels:output_type -> core.v1.ListFleetModelsResponse
+	42, // 50: core.v1.FleetService.PublishFleetModel:output_type -> google.protobuf.Empty
+	13, // 51: core.v1.FleetService.ListFleetDevices:output_type -> core.v1.ListFleetDevicesResponse
+	11, // 52: core.v1.FleetService.GetFleetDevice:output_type -> core.v1.FleetDevice
+	42, // 53: core.v1.FleetService.ImportFleetDevices:output_type -> google.protobuf.Empty
+	42, // 54: core.v1.FleetService.UpdateFleetDevice:output_type -> google.protobuf.Empty
+	18, // 55: core.v1.FleetService.GetFleetShadow:output_type -> core.v1.FleetShadow
+	42, // 56: core.v1.FleetService.SetDesiredFleetShadow:output_type -> google.protobuf.Empty
+	22, // 57: core.v1.FleetService.GetFleetHistory:output_type -> core.v1.GetFleetHistoryResponse
+	26, // 58: core.v1.FleetService.ListEnergySites:output_type -> core.v1.ListEnergySitesResponse
+	28, // 59: core.v1.FleetService.ListFleetRules:output_type -> core.v1.ListFleetRulesResponse
+	42, // 60: core.v1.FleetService.CreateFleetRule:output_type -> google.protobuf.Empty
+	32, // 61: core.v1.FleetService.ListFleetAlarms:output_type -> core.v1.ListFleetAlarmsResponse
+	30, // 62: core.v1.FleetService.GetFleetAlarm:output_type -> core.v1.FleetAlarm
+	37, // 63: core.v1.FleetService.ListFailedWebhookDeliveries:output_type -> core.v1.ListFailedWebhookDeliveriesResponse
+	42, // 64: core.v1.FleetService.RetryWebhookDelivery:output_type -> google.protobuf.Empty
+	42, // 65: core.v1.FleetService.ConfirmFleetAlarm:output_type -> google.protobuf.Empty
+	48, // [48:66] is the sub-list for method output_type
+	30, // [30:48] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_proto_core_v1_fleet_proto_init() }

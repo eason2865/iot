@@ -1151,6 +1151,7 @@ type VehicleAlarmEvent struct {
 	Metric        string                 `protobuf:"bytes,1,opt,name=metric,proto3" json:"metric,omitempty"`
 	Opened        string                 `protobuf:"bytes,2,opt,name=opened,proto3" json:"opened,omitempty"`
 	Recovered     string                 `protobuf:"bytes,3,opt,name=recovered,proto3" json:"recovered,omitempty"`
+	Retired       string                 `protobuf:"bytes,6,opt,name=retired,proto3" json:"retired,omitempty"`
 	Direction     string                 `protobuf:"bytes,4,opt,name=direction,proto3" json:"direction,omitempty"`
 	Threshold     float64                `protobuf:"fixed64,5,opt,name=threshold,proto3" json:"threshold,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1204,6 +1205,13 @@ func (x *VehicleAlarmEvent) GetOpened() string {
 func (x *VehicleAlarmEvent) GetRecovered() string {
 	if x != nil {
 		return x.Recovered
+	}
+	return ""
+}
+
+func (x *VehicleAlarmEvent) GetRetired() string {
+	if x != nil {
+		return x.Retired
 	}
 	return ""
 }
@@ -1621,11 +1629,12 @@ const file_proto_core_v1_insights_proto_rawDesc = "" +
 	"\amaximum\x18\x03 \x01(\x01R\amaximum\x12\x12\n" +
 	"\x04last\x18\x04 \x01(\x01R\x04last\x12\x19\n" +
 	"\bfirst_at\x18\x05 \x01(\tR\afirstAt\x12\x17\n" +
-	"\alast_at\x18\x06 \x01(\tR\x06lastAt\"\x9d\x01\n" +
+	"\alast_at\x18\x06 \x01(\tR\x06lastAt\"\xb7\x01\n" +
 	"\x11VehicleAlarmEvent\x12\x16\n" +
 	"\x06metric\x18\x01 \x01(\tR\x06metric\x12\x16\n" +
 	"\x06opened\x18\x02 \x01(\tR\x06opened\x12\x1c\n" +
-	"\trecovered\x18\x03 \x01(\tR\trecovered\x12\x1c\n" +
+	"\trecovered\x18\x03 \x01(\tR\trecovered\x12\x18\n" +
+	"\aretired\x18\x06 \x01(\tR\aretired\x12\x1c\n" +
 	"\tdirection\x18\x04 \x01(\tR\tdirection\x12\x1c\n" +
 	"\tthreshold\x18\x05 \x01(\x01R\tthreshold\"\xbf\x05\n" +
 	"\x13VehicleReportResult\x12\x12\n" +

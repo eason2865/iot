@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test("confirming and refreshing an older alarm keeps the loaded page and its notes", async ({ page }) => {
   const rule = {id: 1, productId: "meter", modelVersion: 1, metric: "offline", durationSeconds: 5};
   const alarm = (id: number) => ({id, deviceId: "meter-" + id, rule, openedAt: "2026-12-01T00:00:00Z"});
-  const older = {...alarm(1), confirmedBy: "", confirmedAt: "", note: ""};
+  const older = {...alarm(1), retiredAt: "2026-12-01T00:30:00Z", confirmedBy: "", confirmedAt: "", note: ""};
   await page.route("**/console/api/**", async route => {
     const url = new URL(route.request().url());
     const path = url.pathname.split("/fleet/").pop();
@@ -27,6 +27,7 @@ test("confirming and refreshing an older alarm keeps the loaded page and its not
   await page.getByRole("button",{name:"设备告警"}).click();
   await page.getByRole("button",{name:"加载更多",exact:true}).click();
   const row = page.getByRole("row").filter({has:page.getByRole("button",{name:"设备离线 · #1",exact:true})});
+  await expect(row).toContainText("因退役关闭");
   await row.getByRole("button").click();
   await page.getByLabel("处理记录").fill("已联系现场");
   await page.getByRole("button",{name:"确认告警"}).click();

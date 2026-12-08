@@ -296,7 +296,7 @@ func (s *FleetService) ConfirmFleetAlarm(ctx context.Context, req *corev1.Confir
 func fleetAlarmToPB(a platform.FleetAlarm) *corev1.FleetAlarm {
 	return &corev1.FleetAlarm{
 		Id: a.ID, DeviceId: a.DeviceID, Rule: fleetRuleToPB(a.Rule), OpenedAt: timestamppb.New(a.Opened), Value: a.Value,
-		ConfirmedAt: fleetTimestamp(a.Confirmed), ConfirmedBy: a.ConfirmedBy, Note: a.Note, RecoveredAt: fleetTimestamp(a.Recovered),
+		ConfirmedAt: fleetTimestamp(a.Confirmed), ConfirmedBy: a.ConfirmedBy, Note: a.Note, RecoveredAt: fleetTimestamp(a.Recovered), RetiredAt: fleetTimestamp(a.Retired),
 	}
 }
 

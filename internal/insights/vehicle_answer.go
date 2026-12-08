@@ -96,7 +96,9 @@ func renderVehicleAnswer(r *pb.VehicleReportResult, offset int32, content string
 			if len(r.Alarms) > 0 {
 				a := r.Alarms[0]
 				line += "最近一条为 " + a.Metric + "，触发于 " + stamp(a.Opened)
-				if a.Recovered != "" {
+				if a.Retired != "" {
+					line += "，因设备退役关闭于 " + stamp(a.Retired)
+				} else if a.Recovered != "" {
 					line += "，恢复于 " + stamp(a.Recovered)
 				} else {
 					line += "，尚未恢复"

@@ -231,6 +231,7 @@ message FleetAlarm {
   string confirmed_by = 7;
   string note = 8;
   google.protobuf.Timestamp recovered_at = 9;
+  google.protobuf.Timestamp retired_at = 10;
 }
 
 message ListFleetAlarmsRequest {

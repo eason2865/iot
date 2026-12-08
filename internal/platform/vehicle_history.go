@@ -64,8 +64,8 @@ func (s *PostgresStore) ReadVehicleSamples(ctx context.Context, tenant, device s
 }
 
 func (s *PostgresStore) VehicleAlarmWindow(ctx context.Context, tenant, device string, from, to time.Time) ([]*pb.VehicleAlarmEvent, bool, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT r.metric,r.direction,r.threshold,a.opened_at,a.recovered_at FROM fleet_alarms a JOIN fleet_rules r ON r.id=a.rule_id AND r.tenant_id=a.tenant_id
- WHERE a.tenant_id=$1 AND a.device_id=$2 AND a.opened_at<$4 AND (a.recovered_at IS NULL OR a.recovered_at>$3)
+	rows, err := s.db.QueryContext(ctx, `SELECT r.metric,r.direction,r.threshold,a.opened_at,a.recovered_at,a.retired_at FROM fleet_alarms a JOIN fleet_rules r ON r.id=a.rule_id AND r.tenant_id=a.tenant_id
+ WHERE a.tenant_id=$1 AND a.device_id=$2 AND a.opened_at<$4 AND (a.recovered_at IS NULL OR a.recovered_at>$3) AND (a.retired_at IS NULL OR a.retired_at>$3)
  ORDER BY a.opened_at DESC,a.id DESC LIMIT 51`, tenant, device, from, to)
 	if err != nil {
 		return nil, false, err
@@ -75,13 +75,16 @@ func (s *PostgresStore) VehicleAlarmWindow(ctx context.Context, tenant, device s
 	for rows.Next() {
 		e := new(pb.VehicleAlarmEvent)
 		var opened time.Time
-		var recovered *time.Time
-		if err := rows.Scan(&e.Metric, &e.Direction, &e.Threshold, &opened, &recovered); err != nil {
+		var recovered, retired *time.Time
+		if err := rows.Scan(&e.Metric, &e.Direction, &e.Threshold, &opened, &recovered, &retired); err != nil {
 			return nil, false, err
 		}
 		e.Opened = opened.UTC().Format(time.RFC3339Nano)
 		if recovered != nil {
 			e.Recovered = recovered.UTC().Format(time.RFC3339Nano)
+		}
+		if retired != nil {
+			e.Retired = retired.UTC().Format(time.RFC3339Nano)
 		}
 		events = append(events, e)
 	}

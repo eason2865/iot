@@ -70,6 +70,6 @@ func fleetAlarm(a *corev1.FleetAlarm) platform.FleetAlarm {
 	return platform.FleetAlarm{
 		ID: a.GetId(), DeviceID: a.GetDeviceId(), Rule: fleetRule(a.GetRule()), Opened: a.GetOpenedAt().AsTime(),
 		Value: a.Value, Confirmed: fleetTime(a.GetConfirmedAt()), ConfirmedBy: a.GetConfirmedBy(), Note: a.GetNote(),
-		Recovered: fleetTime(a.GetRecoveredAt()),
+		Recovered: fleetTime(a.GetRecoveredAt()), Retired: fleetTime(a.GetRetiredAt()),
 	}
 }

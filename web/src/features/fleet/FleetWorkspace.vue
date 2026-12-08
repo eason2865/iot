@@ -16,6 +16,9 @@ import EnergySites from "./EnergySites.vue";
 import type { Grant } from "../../workspace";
 import type { Request } from "../../request";
 
+function webhookEventLabel(event: string) {
+  return ({ opened: "触发", recovered: "恢复", retired: "退役关闭" } as Record<string, string>)[event] ?? event;
+}
 const props = defineProps<{ tenant: string; deviceId: string; uploadOrigin?:string; grant: Grant; api: Request; refreshKey: number }>();
 const root = computed(() => "/tenants/" + encodeURIComponent(props.tenant) + "/fleet");
 const tab = ref<"sites"|"models"|"devices"|"alarms"|"ota">("devices");
@@ -82,7 +85,7 @@ async function loadFailures(more = false) {
   nextFailure.value = page.next;
 }
 async function retryDelivery(item: FailedDelivery) {
-  if (!confirm(`补发告警 #${item.alarmId} 的${item.event === "opened" ? "触发" : "恢复"}通知？`)) return;
+  if (!confirm(`补发告警 #${item.alarmId} 的${webhookEventLabel(item.event)}通知？`)) return;
   await request(`/webhook-failures/${item.id}/retries`, "POST");
   message.value = "已加入补发队列，等待接收端确认";
   await loadFailures();
@@ -375,7 +378,7 @@ async function analyze() {
         <tbody><tr v-for="alarm in alarms" :key="alarm.id">
           <td><button class="record-button" :disabled="busy" @click="selectAlarm(alarm)">{{ metricLabel(alarm.rule) }} · #{{ alarm.id }}</button></td>
           <td>{{ alarm.deviceId }}</td><td>{{ date(alarm.openedAt) }}</td>
-          <td>{{ alarm.recoveredAt?'已恢复':'持续中' }} · {{ alarm.confirmedAt?'已确认':'待确认' }}</td>
+          <td>{{ alarm.retiredAt?'因退役关闭':alarm.recoveredAt?'已恢复':'持续中' }} · {{ alarm.confirmedAt?'已确认':'待确认' }}</td>
         </tr></tbody>
       </table>
       <p v-else class="empty">暂无设备告警</p>
@@ -386,7 +389,7 @@ async function analyze() {
       <table v-if="failedDeliveries.length">
         <thead><tr><th>事件 ID</th><th>设备告警</th><th>事件时间</th><th v-if="grant.write">操作</th></tr></thead>
         <tbody><tr v-for="item in failedDeliveries" :key="item.id">
-          <td>{{ item.id }}</td><td>#{{ item.alarmId }} · {{ item.event === "opened" ? "触发" : "恢复" }}</td>
+          <td>{{ item.id }}</td><td>#{{ item.alarmId }} · {{ webhookEventLabel(item.event) }}</td>
           <td>{{ date(item.createdAt) }}</td>
           <td v-if="grant.write"><button :disabled="busy" @click="run(() => retryDelivery(item))">补发通知</button></td>
         </tr></tbody>
@@ -396,7 +399,7 @@ async function analyze() {
     </section>
     <section v-if="openedAlarm">
       <h2>{{ openedAlarm.deviceId }} · {{ metricLabel(openedAlarm.rule) }}</h2>
-      <dl><dt>触发</dt><dd>{{ date(openedAlarm.openedAt) }}</dd><dt>实测</dt><dd>{{ openedAlarm.value ?? '—' }}</dd><dt>恢复</dt><dd>{{ date(openedAlarm.recoveredAt) }}</dd><dt>确认</dt><dd>{{ openedAlarm.confirmedBy || '—' }} {{ date(openedAlarm.confirmedAt) }}</dd></dl>
+      <dl><dt>触发</dt><dd>{{ date(openedAlarm.openedAt) }}</dd><dt>实测</dt><dd>{{ openedAlarm.value ?? '—' }}</dd><dt>{{ openedAlarm.retiredAt ? '退役关闭' : '恢复' }}</dt><dd>{{ date(openedAlarm.retiredAt || openedAlarm.recoveredAt) }}</dd><dt>确认</dt><dd>{{ openedAlarm.confirmedBy || '—' }} {{ date(openedAlarm.confirmedAt) }}</dd></dl>
       <p v-if="openedAlarm.note">{{ openedAlarm.note }}</p>
       <button :disabled="busy" @click="run(()=>openAlarmHistory(openedAlarm!))">查看告警时段曲线</button>
       <form v-if="grant.write && !openedAlarm.confirmedAt" class="filterbar lookup" @submit.prevent="run(confirmAlarm)">

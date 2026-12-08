@@ -100,6 +100,7 @@ message VehicleAlarmEvent {
   string metric = 1;
   string opened = 2;
   string recovered = 3;
+  string retired = 6;
   string direction = 4;
   double threshold = 5;
 }

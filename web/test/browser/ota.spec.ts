@@ -74,7 +74,11 @@ test("signed firmware selection separates products and preserves batch order", a
     if (path.endsWith("/firmware"))
       return route.fulfill({ json: { items: releases, next: "" } });
     if (path.endsWith("/inventory"))
-      return route.fulfill({ json: { items: devices, next: "" } });
+      return route.fulfill({
+        json: new URL(req.url()).searchParams.has("after")
+          ? { items: [devices[1]], next: "" }
+          : { items: devices.filter((d) => d.device !== "car-b"), next: "car-a" },
+      });
     if (path.endsWith("/jobs") && req.method() === "POST") {
       const spec = req.postDataJSON();
       expect(spec).toMatchObject({
@@ -135,8 +139,15 @@ test("signed firmware selection separates products and preserves batch order", a
   await expect(
     page.getByRole("checkbox", { name: /battery|other-hardware/ }),
   ).toHaveCount(0);
+  await page.getByRole("button", { name: "加载更多设备" }).click();
   await page.getByRole("checkbox", { name: /car-b/ }).check();
   await page.getByRole("checkbox", { name: /car-a/ }).check();
+  for (const action of ["刷新状态", "刷新"]) {
+    const jobsLoaded = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/ota/jobs"));
+    await page.getByRole("button", { name: action, exact: true }).click();
+    await jobsLoaded;
+  }
+  await expect(page.getByRole("checkbox", { name: /car-b.*第 1 批/ })).toBeChecked();
   await page.getByRole("button", { name: "发布到 2 台设备" }).click();
   await expect(
     page.getByRole("row", { name: /car-a.*2.*等待批次/ }),

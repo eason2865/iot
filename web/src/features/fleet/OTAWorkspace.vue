@@ -113,12 +113,14 @@ async function page(k: "firmware" | "inventory" | "jobs", more = false) {
 async function open(id: string) {
   detail.value = await request<Detail>("jobs/" + encodeURIComponent(id));
 }
-async function refresh() {
-  await Promise.all([page("firmware"), page("inventory"), page("jobs")]);
-  devices.value = devices.value.filter((d) =>
-    eligible.value.some((e) => e.device === d),
-  );
+async function refreshJobs() {
+  await page("jobs");
   if (detail.value) await open(detail.value.rollout.id);
+}
+async function refresh() {
+  // Keep the loaded pages and ordered selection together while editing a rollout.
+  if (selection.value) return refreshJobs();
+  await Promise.all([page("firmware"), page("inventory"), refreshJobs()]);
 }
 async function publish() {
   if (!file.value) return;
@@ -354,7 +356,7 @@ watch(
       </button>
     </form>
     <h3>发布任务</h3>
-    <button :disabled="busy" @click="act(refresh)">刷新状态</button>
+    <button :disabled="busy" @click="act(refreshJobs)">刷新状态</button>
     <table v-if="jobs.length">
       <thead>
         <tr>

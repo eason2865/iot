@@ -210,3 +210,43 @@ func TestEnergyPageSplitsSiteBetweenProducts(t *testing.T) {
 		t.Fatalf("second site page: %v %v", sites, err)
 	}
 }
+
+func TestRetirementClosesOfflineAlarm(t *testing.T) {
+	store := isolatedPostgresStore(t)
+	ctx := t.Context()
+	if err := store.ImportFleetDevices(ctx, "t", []FleetRegistration{{"car", productmodel.VehicleProduct, "depot", "example-local-device-secret"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveFleetRule(ctx, "t", FleetRule{ProductID: productmodel.VehicleProduct, Metric: "offline", DurationSec: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE devices SET updated_at=now()-interval '1 minute'; UPDATE fleet_rules SET created_at=now()-interval '1 minute'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EvaluateFleetOffline(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateFleetDevice(ctx, "t", "car", FleetDeviceUpdate{Lifecycle: "retired"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EvaluateFleetOffline(ctx); err != nil {
+		t.Fatal(err)
+	}
+	alarms, err := store.FleetAlarms(ctx, "t", 0, 0)
+	if err != nil || len(alarms) != 1 || alarms[0].Retired == nil || alarms[0].Recovered != nil {
+		t.Fatalf("after retirement: %+v, %v", alarms, err)
+	}
+	var count int
+	if err := store.db.QueryRow(`SELECT count(*) FROM fleet_webhook_outbox WHERE alarm_id=$1 AND event='retired' AND body->>'reason'='device_retired'`, alarms[0].ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("retirement events %d: %v", count, err)
+	}
+	until := alarms[0].Retired.Add(time.Hour)
+	during, _, err := store.VehicleAlarmWindow(ctx, "t", "car", alarms[0].Opened, until)
+	if err != nil || len(during) != 1 || during[0].Retired == "" || during[0].Recovered != "" {
+		t.Fatalf("retirement window: %v, %v", during, err)
+	}
+	after, _, err := store.VehicleAlarmWindow(ctx, "t", "car", *alarms[0].Retired, until)
+	if err != nil || len(after) != 0 {
+		t.Fatalf("post-retirement window: %v, %v", after, err)
+	}
+}

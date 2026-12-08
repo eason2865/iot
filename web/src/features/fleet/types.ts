@@ -63,6 +63,7 @@ export type Alarm = {
   confirmedBy?: string;
   note?: string;
   recoveredAt?: string;
+  retiredAt?: string;
 };
 
 export type FleetPoint = { at: string; value: number; samples: number };

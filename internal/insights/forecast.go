@@ -61,63 +61,98 @@ func validateStorage(s *pb.StorageSettings) bool {
 	return true
 }
 
-// Shortest path on a discretized battery-energy grid, including the exact initial
-// state. Both schedules must end at that same state. Power is AC-side discharge.
+// Each segment describes the marginal cost of carrying additional battery-side
+// kWh into the next slot. Its slot identifies the action to change when that
+// energy is selected. Buying and avoiding a discharge have different prices.
+type energySegment struct {
+	slot          int
+	kwh, price    float64
+	undoDischarge bool
+}
+
+// Allocate a prefix of the sorted marginal costs to the originating slots.
+func takeCheapest(segments []energySegment, amount float64, actions []float64) []energySegment {
+	for len(segments) > 0 && amount > 0 {
+		take := min(amount, segments[0].kwh)
+		actions[segments[0].slot] += take
+		segments[0].kwh -= take
+		amount -= take
+		if segments[0].kwh == 0 {
+			segments = segments[1:]
+		}
+	}
+	return segments
+}
+
 func schedule(load []float64, s *pb.StorageSettings, minutes int) (power, soc []float64) {
-	levels := []float64{s.InitialPct * s.CapacityKwh / 100}
-	for i := 0; i <= 100; i++ {
-		v := (s.ReservePct + (s.MaxPct-s.ReservePct)*float64(i)/100) * s.CapacityKwh / 100
-		if math.Abs(v-levels[0]) > 1e-10 {
-			levels = append(levels, v)
-		}
-	}
-	sort.Float64s(levels)
-	start := sort.SearchFloat64s(levels, s.InitialPct*s.CapacityKwh/100)
 	hours := float64(minutes) / 60
-	ac := func(before, after float64) float64 {
-		p := (before - after) / hours
-		if p >= 0 {
-			return p * s.DischargeEfficiency
-		}
-		return p / s.ChargeEfficiency
-	}
-	costs := make([]float64, len(levels))
-	for j := range costs {
-		costs[j] = math.Inf(1)
-	}
-	costs[start] = 0
-	parents := make([][]int, len(load))
+	initial := s.InitialPct * s.CapacityKwh / 100
+	reserve := s.ReservePct * s.CapacityKwh / 100
+	maximum := s.MaxPct * s.CapacityKwh / 100
+	low, high := initial, initial
+	actions := make([]float64, len(load))
+	var segments []energySegment
+
 	for t, demand := range load {
 		price := s.HourlyPrices[t*minutes/60]
-		next := make([]float64, len(levels))
-		parents[t] = make([]int, len(levels))
-		for j, after := range levels {
-			next[j] = math.Inf(1)
-			for i, before := range levels {
-				p := ac(before, after)
-				if p > math.Min(s.DischargeKw, math.Max(demand, 0))+1e-9 || -p > s.ChargeKw+1e-9 {
-					continue
-				}
-				// Optimize incremental purchase cost. A tiny throughput penalty breaks equal-price ties.
-				cost := costs[i] + (math.Max(0, demand-p)-math.Max(0, demand))*hours*price + math.Abs(p)*hours*1e-10
-				if cost < next[j] {
-					next[j] = cost
-					parents[t][j] = i
-				}
+		discharge := min(max(demand, 0), s.DischargeKw) * hours / s.DischargeEfficiency
+		discharge = min(discharge, high-reserve)
+		charge := min(s.ChargeKw*hours*s.ChargeEfficiency, maximum-low)
+		surplus := min(charge, max(-demand, 0)*hours*s.ChargeEfficiency)
+
+		// Start at the lowest reachable state (maximum discharge). Increasing
+		// that state can use earlier energy, undo discharge, or charge now.
+		actions[t] = -discharge
+		for _, segment := range []energySegment{
+			{t, discharge, price * s.DischargeEfficiency, true},
+			{t, surplus, 0, false},
+			{t, charge - surplus, price / s.ChargeEfficiency, false},
+		} {
+			if segment.kwh > 0 {
+				segments = append(segments, segment)
 			}
 		}
-		costs = next
+		sort.SliceStable(segments, func(i, j int) bool {
+			if segments[i].price == segments[j].price {
+				return segments[i].undoDischarge && !segments[j].undoDischarge
+			}
+			return segments[i].price < segments[j].price
+		})
+
+		low -= discharge
+		high += charge
+		// The reserve forces the cheapest prefix into the plan. Capacity
+		// makes the most expensive suffix unreachable from this slot on.
+		if low < reserve {
+			segments = takeCheapest(segments, reserve-low, actions)
+			low = reserve
+		}
+		excess := high - maximum
+		for excess > 0 && len(segments) > 0 {
+			last := len(segments) - 1
+			cut := min(excess, segments[last].kwh)
+			segments[last].kwh -= cut
+			excess -= cut
+			if segments[last].kwh == 0 {
+				segments = segments[:last]
+			}
+		}
+		high = min(high, maximum)
 	}
-	power = make([]float64, len(load))
-	soc = make([]float64, len(load))
-	j := start
-	for t := len(load) - 1; t >= 0; t-- {
-		i := parents[t][j]
-		power[t] = ac(levels[i], levels[j])
-		soc[t] = 100 * levels[j] / s.CapacityKwh
-		j = i
+	takeCheapest(segments, initial-low, actions)
+
+	power, soc = make([]float64, len(load)), make([]float64, len(load))
+	energy := initial
+	for t, delta := range actions {
+		energy += delta
+		soc[t] = 100 * energy / s.CapacityKwh
+		if delta >= 0 {
+			power[t] = -delta / (hours * s.ChargeEfficiency)
+		} else {
+			power[t] = -delta * s.DischargeEfficiency / hours
+		}
 	}
-	return
+	return power, soc
 }
 func bill(load, power []float64, s *pb.StorageSettings, minutes int) float64 {
 	total := 0.

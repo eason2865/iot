@@ -106,8 +106,19 @@ func (s *Service) PublishFirmware(ctx context.Context, in *pb.PublishFirmwareReq
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO ota_firmware(tenant,id,product,hardware,from_version,version,manifest) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(tenant,id) DO NOTHING`, in.Tenant, hex.EncodeToString(hash[:]), f.Product, f.Hardware, f.FromVersion, f.Version, raw)
-	return &emptypb.Empty{}, dbError(err)
+	result, err := s.db.ExecContext(ctx, `INSERT INTO ota_firmware(tenant,id,product,hardware,from_version,version,manifest) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(tenant,id) DO UPDATE SET manifest=EXCLUDED.manifest
+ WHERE ota_firmware.manifest=EXCLUDED.manifest`, in.Tenant, hex.EncodeToString(hash[:]), f.Product, f.Hardware, f.FromVersion, f.Version, raw)
+	if err != nil {
+		return nil, dbError(err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	if count == 0 {
+		return nil, conflict("该版本已登记不同签名，请使用新版本号发布")
+	}
+	return &emptypb.Empty{}, nil
 }
 
 const pageSize = 50

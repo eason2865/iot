@@ -116,11 +116,11 @@ func evaluateFleetSample(ctx context.Context, tx *sql.Tx, rec TelemetryRecord, p
 }
 
 func transitionFleetAlarm(ctx context.Context, tx *sql.Tx, rule int64, tenant, device string, at time.Time, value *float64, open bool) error {
-	write := `UPDATE fleet_alarms SET recovered_at=$4 WHERE rule_id=$1 AND tenant_id=$2 AND device_id=$3 AND recovered_at IS NULL AND opened_at<=$4`
+	write := `UPDATE fleet_alarms SET recovered_at=$4 WHERE rule_id=$1 AND tenant_id=$2 AND device_id=$3 AND recovered_at IS NULL AND retired_at IS NULL AND opened_at<=$4`
 	event := "recovered"
 	if open {
 		write = `INSERT INTO fleet_alarms(rule_id,tenant_id,device_id,opened_at,observed_value) VALUES($1,$2,$3,$4,$5)
-			ON CONFLICT(rule_id,device_id) WHERE recovered_at IS NULL DO NOTHING`
+			ON CONFLICT(rule_id,device_id) WHERE recovered_at IS NULL AND retired_at IS NULL DO NOTHING`
 		event = "opened"
 	}
 	_, err := tx.ExecContext(ctx, `WITH changed AS (`+write+` RETURNING id,tenant_id,device_id,rule_id)
@@ -142,7 +142,7 @@ func (s *PostgresStore) EvaluateFleetOffline(ctx context.Context) error {
 		LEFT JOIN device_state st USING(tenant_id,device_id)
 		WHERE r.metric='offline' AND d.lifecycle='active' AND d.secret_hash<>''
 		AND GREATEST(COALESCE(st.last_seen_at,d.updated_at),r.created_at)<=now()-make_interval(secs=>r.duration_seconds)
-		AND NOT EXISTS(SELECT 1 FROM fleet_alarms a WHERE a.rule_id=r.id AND a.device_id=d.device_id AND a.recovered_at IS NULL)
+		AND NOT EXISTS(SELECT 1 FROM fleet_alarms a WHERE a.rule_id=r.id AND a.device_id=d.device_id AND a.recovered_at IS NULL AND a.retired_at IS NULL)
 		ORDER BY d.tenant_id,d.device_id LIMIT 100 FOR UPDATE OF d SKIP LOCKED`)
 	if err != nil {
 		return err
@@ -183,11 +183,12 @@ type FleetAlarm struct {
 	ConfirmedBy string     `json:"confirmedBy,omitempty"`
 	Note        string     `json:"note,omitempty"`
 	Recovered   *time.Time `json:"recoveredAt,omitempty"`
+	Retired     *time.Time `json:"retiredAt,omitempty"`
 }
 
 func (s *PostgresStore) FleetAlarms(ctx context.Context, tenant string, id, before int64) ([]FleetAlarm, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT a.id,a.device_id,r.id,r.product_id,r.model_version,r.metric,r.threshold,r.direction,r.duration_seconds,
-		a.opened_at,a.observed_value,a.confirmed_at,COALESCE(a.confirmed_by,''),COALESCE(a.resolution_note,''),a.recovered_at
+		a.opened_at,a.observed_value,a.confirmed_at,COALESCE(a.confirmed_by,''),COALESCE(a.resolution_note,''),a.recovered_at,a.retired_at
 		FROM fleet_alarms a JOIN fleet_rules r ON r.id=a.rule_id WHERE a.tenant_id=$1 AND ($2=0 OR a.id=$2)
 		AND ($3=0 OR a.id<$3) ORDER BY a.id DESC LIMIT 51`, tenant, id, before)
 	if err != nil {
@@ -197,7 +198,7 @@ func (s *PostgresStore) FleetAlarms(ctx context.Context, tenant string, id, befo
 	result := []FleetAlarm{}
 	for rows.Next() {
 		var a FleetAlarm
-		if err := rows.Scan(&a.ID, &a.DeviceID, &a.Rule.ID, &a.Rule.ProductID, &a.Rule.ModelVersion, &a.Rule.Metric, &a.Rule.Threshold, &a.Rule.Direction, &a.Rule.DurationSec, &a.Opened, &a.Value, &a.Confirmed, &a.ConfirmedBy, &a.Note, &a.Recovered); err != nil {
+		if err := rows.Scan(&a.ID, &a.DeviceID, &a.Rule.ID, &a.Rule.ProductID, &a.Rule.ModelVersion, &a.Rule.Metric, &a.Rule.Threshold, &a.Rule.Direction, &a.Rule.DurationSec, &a.Opened, &a.Value, &a.Confirmed, &a.ConfirmedBy, &a.Note, &a.Recovered, &a.Retired); err != nil {
 			return nil, err
 		}
 		result = append(result, a)

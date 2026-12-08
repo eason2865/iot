@@ -43,9 +43,11 @@ CREATE TABLE IF NOT EXISTS fleet_alarms (
   confirmed_by text,
   resolution_note text,
   recovered_at timestamptz,
+  retired_at timestamptz,
+  CHECK (recovered_at IS NULL OR retired_at IS NULL),
   FOREIGN KEY (tenant_id,device_id) REFERENCES devices ON DELETE CASCADE
 );
-CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_alarms_open ON fleet_alarms(rule_id,device_id) WHERE recovered_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_alarms_open ON fleet_alarms(rule_id,device_id) WHERE recovered_at IS NULL AND retired_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_fleet_alarms_tenant ON fleet_alarms(tenant_id,id DESC);
 
 CREATE TABLE IF NOT EXISTS fleet_webhook_outbox (

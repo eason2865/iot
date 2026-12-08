@@ -110,6 +110,47 @@ func TestBatchedOTA(t *testing.T) {
 		return hex.EncodeToString(h[:])
 	}
 	evID, batteryID := release(productmodel.VehicleProduct), release(productmodel.StorageProduct)
+	t.Run("identical retry and conflicting signature after rotation", func(t *testing.T) {
+		list, err := service.ListFirmware(ctx, &pb.OTAListRequest{Tenant: "t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var f *pb.Firmware
+		for _, item := range list.Items {
+			if item.Id == evID {
+				f = item.Firmware
+			}
+		}
+		if f == nil {
+			t.Fatal("missing vehicle firmware")
+		}
+		req := &pb.PublishFirmwareRequest{Tenant: "t", Firmware: f}
+		if _, err := service.PublishFirmware(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		pubB, privB, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keysB, _ := json.Marshal(map[string]map[string]string{"t": {f.Product: base64.StdEncoding.EncodeToString(pubB)}})
+		rotated, err := store.OTAService(string(keysB))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(privB, ota.SigningBytes("t", f)))
+		if _, err := rotated.PublishFirmware(ctx, req); status.Code(err) != codes.Aborted {
+			t.Fatalf("different signature: %v", err)
+		}
+		var saved string
+		if err := db.QueryRow(`SELECT manifest->>'signature' FROM ota_firmware WHERE tenant='t' AND id=$1`, evID).Scan(&saved); err != nil {
+			t.Fatal(err)
+		}
+		f.Signature = saved
+		if err := ota.VerifyManifest("t", f, pub); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	for _, d := range []string{"car-a", "car-b", "car-c", "battery-a", "battery-b"} {
 		p := productmodel.VehicleProduct
 		if strings.HasPrefix(d, "battery") {

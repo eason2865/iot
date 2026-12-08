@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 1204" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, PingFang SC, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 1400" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, PingFang SC, sans-serif">
   <title id="title">IoT platform service architecture</title>
-  <desc id="desc">Arrows show MQTT delivery, API calls and writes across the application and its external databases, event broker, monitoring stack and optional integrations.</desc>
+  <desc id="desc">Arrows show MQTT delivery, API calls and writes across the application and its external databases, event broker, monitoring stack and optional integrations. Includes the optional JFrog repository, device HTTPS downloads and batch results.</desc>
   <defs>
     <marker id="msg" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#70dbcb"/></marker>
     <marker id="db" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#f2be86"/></marker>
     <marker id="ops" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="#c1adff"/></marker>
   </defs>
-  <rect x="1" y="1" width="1118" height="1202" rx="16" fill="#0d1723" stroke="#293a4c"/>
+  <rect x="1" y="1" width="1118" height="1398" rx="16" fill="#0d1723" stroke="#293a4c"/>
   <text x="28" y="45" font-size="32" font-weight="700" fill="#f1f6fb">IoT platform service architecture</text>
   <text x="29" y="73" font-size="17" font-weight="450" fill="#bcd0df">Arrows follow calls, writes and message delivery. Dashed nodes are optional.</text>
   <rect x="321" y="96" width="350" height="495" rx="14" fill="#112337" stroke="#416780"/>
@@ -157,4 +157,22 @@
   <path d="M657 1055H806" fill="none" stroke="#0d1723" stroke-width="6" stroke-linejoin="round"/>
   <path d="M657 1055H806" fill="none" stroke="#c1adff" stroke-width="2" stroke-linejoin="round" marker-end="url(#ops)"/>
   <text x="699" y="1049" font-size="13" font-weight="450" fill="#bcd0df">OTLP</text>
+<g transform="translate(24 1207)"><rect width="1072" height="169" rx="14" fill="#112337" stroke="#416780"/>
+<text x="18" y="30" font-size="21" font-weight="650" fill="#83e2d3">Local OTA firmware distribution</text>
+<rect x="18" y="45" width="235" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="135.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">Publisher</text>
+<text x="135.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">Build and sign</text>
+<path d="M255 80h21m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
+<rect x="283" y="45" width="235" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="400.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">Artifactory OSS</text>
+<text x="400.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">File volume + metadata DB</text>
+<path d="M520 80h21m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
+<rect x="548" y="45" width="235" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="665.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">HTTPS download</text>
+<text x="665.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">Read-only · byte ranges</text>
+<path d="M785 80h21m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
+<rect x="813" y="45" width="235" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="930.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">Vehicle / storage</text>
+<text x="930.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">Verify firmware and boot</text>
+<text x="18" y="145" font-size="14" fill="#cedae7">Console registers the signed manifest. Core opens each batch. Devices claim and report via the gateway; PostgreSQL records results.</text></g>
 </svg>

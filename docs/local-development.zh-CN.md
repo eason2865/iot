@@ -15,7 +15,7 @@
    ```sh
    docker compose -f monitoring/docker-compose.yml up -d --wait postgres kafka tdengine
    make build
-   docker build -t iot-app:3.47 .
+   docker build -t iot-app:3.48 .
    ```
 
    Compose 的模拟器使用同一镜像标签。部署其他标签时，通过 `APP_IMAGE` 传给 Helm 脚本。
@@ -42,6 +42,14 @@
    ```
 
    部署脚本从 Pod 检查依赖网络，准备镜像与凭据并等待服务就绪。使用 `IOT_VALUES_FILE` 加载额外的 Helm values。本地默认启用 gRPC mTLS 和 PostgreSQL 结构初始化。使用独立数据库角色部署时，参照[生产数据库发布步骤](production-deployment.zh-CN.md#生产配置与数据库发布)。
+
+## 本地固件仓库
+
+从仓库根目录运行以下命令，启动独立元数据库、JFrog Artifactory OSS 和只读 HTTPS 下载入口。首次启动还需按[固件仓库指南](ota.md#本地-jfrog-固件仓库)设置发布权限。已有 PostgreSQL 实例时，使用它的 Compose 项目和数据库凭据。
+
+```sh
+make ota-local
+```
 
 ## 登录控制台
 

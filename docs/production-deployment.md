@@ -15,6 +15,8 @@ Production is deployed by responsibility; not all components live in a single bu
 
 The management gateway serves the browser console and the business REST API. Managed access uses a dedicated personnel and audit database. It can share a PostgreSQL instance with the business database. Point `POSTGRES_DSN` and `CONSOLE_DB_DSN` at the same host and port with distinct database names and runtime accounts. Grafana alert analysis uses a separate queue database accessed by ops-agent. [System architecture](images/architecture.svg) · [Console setup and screenshots](console.md)
 
+Publish versioned binaries to an artifact repository using a deploy-only publisher. Back up the Artifactory database and filestore together. The IoT database holds signed manifests and rollout results. Give terminals stable, trusted HTTPS URLs that support byte ranges. Separate repository administration, artifact publication and signing credentials. The loopback Compose download endpoint serves local simulations. Production fleets requiring per-device download authorization need an authenticated distribution endpoint and hardware acceptance of install conditions, self-test and rollback. [Firmware operations](ota.md)
+
 ## Production-to-Local Mapping
 
 Local is not a production substitute, but it mirrors production deployment boundaries: capabilities that would be purchased or managed are simulated with single Docker instances, while capabilities that would run on self-managed Kubernetes are actually deployed to local Kubernetes. This validates networking, service discovery, credential injection, and release boundaries early — without faking high availability or multi-AZ behavior.
@@ -25,6 +27,7 @@ Local is not a production substitute, but it mirrors production deployment bound
 | Business services | The `iot` namespace in Kubernetes | Also deployed to the `iot` namespace in local Kubernetes |
 | EMQX long connections | The `emqx` namespace in Kubernetes, cluster managed by the EMQX Operator | Same Operator, namespace, PVCs, and Service DNS; limited to a single Core node by the community license |
 | PostgreSQL, Kafka, TDengine | Prefer managed data/messaging/time-series services | Docker Compose containers simulating private managed endpoints |
+| Firmware repository | CI publishes immutable versions, terminals download over HTTPS | Optional OTA Compose profile with Artifactory OSS and a persistent filestore |
 | Cross-cluster registry and config | Managed registry/config center, enabled as needed | Single cluster today, no registry; integrate once the cross-cluster design is settled |
 | Metrics, dashboards, alerting | Prefer managed observability services | Prometheus and Grafana in Docker Compose; configuration managed via Git/Provisioning |
 | Public API and MQTT entrypoints | Managed L4/L7 load balancers, gateways, and TLS | Compose forwards the management API to host port 18080. Docker Desktop exposes MQTT through the EMQX LoadBalancer on port 1883. |
@@ -137,7 +140,7 @@ alone does not supply broker persistence.
 
 ## Operations agent
 
-Build the current application image with `make build && docker build -t iot-app:3.47 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
+Build the current application image with `make build && docker build -t iot-app:3.48 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
 
 1. Generate separate operator and command-reader credentials for each tenant. Add `MANAGEMENT_COMMAND_READ_TOKENS` with value `{"<read-token>":"factory"}` to the management-api runtime Secret and roll management-api. The local deployment script accepts `IOT_MANAGEMENT_COMMAND_READ_TOKENS`. A reader can only GET an individual command in its tenant.
 2. Create a dedicated Secret named `iot-ops-agent` in the release namespace. Set `OPS_TENANTS` to `{"factory":{"operatorToken":"<operator-token>","managementToken":"<read-token>"}}`. For authenticated models, place `LANGUAGE_MODEL_KEY` in the shared Secret named by `languageModel.existingSecret`. For a model without authentication, omit that setting. Roll the consuming Deployments after rotating credentials.

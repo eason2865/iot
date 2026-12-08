@@ -45,14 +45,25 @@ const diagrams = {
       ["告警报告", "保存证据，可选模型建议"], ["报告渠道", "控制台、钉钉、HTTPS Webhook"],
     ] },
   ],
+  固件升级: [
+    { title: "固件入库", steps: [
+      ["发布方", "按产品和硬件版本上传固件"], ["JFrog Artifactory", "保存不可覆盖的发布版本"],
+    ] },
+    { title: "分批发布", steps: [
+      ["控制台", "登记签名清单并选择设备"], ["iot-core", "检查兼容性并开放当前批次"], ["PostgreSQL", "记录任务与逐台状态"],
+    ] },
+    { title: "设备升级", steps: [
+      ["设备", "轮询领取任务"], ["下载入口", "HTTPS 读取固件，支持断点续传"], ["设备端适配器", "验签、校验、安装和自检"], ["management-api", "接收结果并交给 Core"],
+    ] },
+  ],
 } satisfies Record<string, Lane[]>;
 
 type Scenario = keyof typeof diagrams;
-const scenarioIcons = { 上行遥测: Radio, 下行命令: Send, 告警分析: BellRing };
+const scenarioIcons = { 上行遥测: Radio, 下行命令: Send, 告警分析: BellRing, 固件升级: Layers3 };
 const laneIcons: Record<string, typeof Network> = {
   "Modbus 现场采集": Cable, 设备接入: Cable, 异步写入: Database, 创建与派发: GitBranch,
   设备执行: Cpu, 设备回执: CheckCheck, 原始通知: BellRing,
-  异步取证: Activity, 分析报告: FileChartColumn,
+  固件入库: Layers3, 分批发布: GitBranch, 设备升级: CheckCheck, 异步取证: Activity, 分析报告: FileChartColumn,
 };
 const nodes = {
   "modbus-edge": [Router, "service"], 设备: [Cpu, "device"], EMQX: [Radio, "transport"], Kafka: [Layers3, "transport"],
@@ -60,6 +71,8 @@ const nodes = {
   "management-api": [Network, "service"], "iot-core": [Cpu, "service"],
   PostgreSQL: [Database, "storage"], "PostgreSQL / TDengine": [Database, "storage"],
   Grafana: [ChartNoAxesCombined, "observe"], "ops-agent": [Workflow, "service"],
+  发布方: [Server, "service"], "JFrog Artifactory": [Database, "storage"], 控制台: [PanelsTopLeft, "service"],
+  下载入口: [Network, "transport"], 设备端适配器: [Cpu, "device"],
   指标与链路: [Activity, "observe"], 告警报告: [FileChartColumn, "observe"],
   "Grafana 通知渠道": [Send, "channel"], "报告渠道": [PanelsTopLeft, "channel"],
 } as const;

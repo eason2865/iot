@@ -219,3 +219,5 @@ Under `/console/api/tenants/{tenant}/fleet/devices/{device}/vehicle`, POST to `/
 POST to `/questions` with the same body and a `question` of 1–500 characters to return `{answer,evidence}`. The language model selects relevant report topics. Core formats numeric answers and trip advice from the returned evidence, including when a model responds with unstructured text. Reading the report requires tenant access. Questions require tenant write access and the shared language model. [Vehicle workspace](console.md#车辆助手)
 
 See the [OTA API and device integration guide](ota.md) for signed vehicle and storage firmware releases, batched jobs, progress and reboot verification.
+
+The optional local file endpoint is independent of the management API. It accepts HTTPS GET/HEAD under `/firmware/{tenant}/{product}/{hardware}/{version}/{filename}.bin` and supports byte ranges. The signed URL identifies the exact binary. [Local repository](ota.md#本地-jfrog-固件仓库)

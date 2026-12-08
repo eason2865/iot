@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 810" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, 'PingFang SC', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 846" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, 'PingFang SC', sans-serif">
 <title id="title">IoT 命令生命周期</title><desc id="desc">命令创建、异步派发、设备回执或超时，以及独立的只读诊断。</desc>
 <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#70c1bd"/></marker></defs>
-<rect width="1240" height="810" rx="12" fill="#101b29"/>
+<rect width="1240" height="846" rx="12" fill="#101b29"/>
 <text x="24" y="44" text-anchor="start" font-size="28" font-weight="700" fill="#e7f0fa">IoT  /  命令生命周期</text>
 <rect x="8" y="65" width="144" height="38" rx="7" fill="#1a3448" stroke="#3f6b89"/>
 <text x="80" y="89" text-anchor="middle" font-size="15" font-weight="650" fill="#e7f0fa">Client</text>
@@ -59,4 +59,5 @@
 <text x="40" y="704" text-anchor="start" font-size="18" font-weight="650" fill="#83e2d3">创建命令后的只读诊断</text>
 <text x="40" y="734" text-anchor="start" font-size="16" font-weight="400" fill="#e7f0fa">控制台 → management-api → ops-agent · 租户命令 GET、Prometheus 抓取状态与 Tempo 命令阶段</text>
 <text x="40" y="761" text-anchor="start" font-size="14" font-weight="400" fill="#e7f0fa">控制台分别呈现命令状态和已观测的时间线阶段。配置模型后可查看模型建议。</text>
+<text x="27" y="814" font-size="15" fill="#bcd0df">OTA 的 ota.check 命令回执仅确认收到了检查通知。安装和重启结果经设备 HTTPS 接口单独上报。</text>
 </svg>

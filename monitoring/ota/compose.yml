@@ -1,0 +1,62 @@
+# Overlay monitoring/docker-compose.yml for local signed firmware distribution.
+services:
+  ota-init:
+    profiles: [ota]
+    image: postgres:16-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-iot}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-iot123}
+      PGDATABASE: ${POSTGRES_DB:-iot}
+      JF_DB_PASSWORD: ${JF_DB_PASSWORD:?Run scripts/prepare-local-ota.sh and pass its compose.env}
+      JF_ADMIN_PASSWORD: ${JF_ADMIN_PASSWORD:?Missing local Artifactory admin password}
+    entrypoint: ["/bin/sh", "/init.sh"]
+    volumes:
+      - ./ota/init.sh:/init.sh:ro
+      - artifactory-data:/var/opt/jfrog/artifactory
+
+  artifactory:
+    profiles: [ota]
+    image: releases-docker.jfrog.io/jfrog/artifactory-oss:7.161.15@sha256:3f6d67f38805a25468a63fd257452168c894f53613b162f5b69b5e6859a9c627
+    depends_on:
+      ota-init:
+        condition: service_completed_successfully
+    environment:
+      # OSS ships without the JFConnect service.
+      JF_JFCONNECT_ENABLED: "false"
+      JF_SHARED_DATABASE_TYPE: postgresql
+      JF_SHARED_DATABASE_DRIVER: org.postgresql.Driver
+      JF_SHARED_DATABASE_URL: jdbc:postgresql://postgres:5432/artifactory
+      JF_SHARED_DATABASE_USERNAME: artifactory
+      JF_SHARED_DATABASE_PASSWORD: ${JF_DB_PASSWORD}
+      JF_SHARED_EXTRAJAVAOPTS: "-Xms512m -Xmx2g"
+    ports:
+      - "127.0.0.1:${JF_ADMIN_PORT:-18082}:8082"
+    volumes:
+      - artifactory-data:/var/opt/jfrog/artifactory
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8082/artifactory/api/system/ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 35
+      start_period: 60s
+
+  ota-download:
+    profiles: [ota]
+    image: nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    depends_on:
+      artifactory:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${OTA_DOWNLOAD_PORT:-18443}:8443"
+    volumes:
+      - ./ota/download.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./ota/local/reader.conf:/etc/ota/reader.conf:ro
+      - ./ota/local/tls.pem:/etc/ota/tls.pem:ro
+      - ./ota/local/tls.key:/etc/ota/tls.key:ro
+
+volumes:
+  artifactory-data:

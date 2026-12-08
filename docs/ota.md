@@ -4,6 +4,48 @@
 
 本版本支持两个内置产品：`connected-vehicle`（车载终端或车载网关自身）和 `energy-storage`（储能终端或储能网关自身）。每个任务只发布一份签名清单。车辆和储能可以并行发布，两类产品以及不同硬件型号分别建任务。只有支持下列设备协议、主动登记硬件与实际版本的终端才可选。通过 Modbus 读取测点的设备需要另外接入支持升级的网关身份。整车 ECU 的刷写顺序、站内 PCS/BMS 的联动和实际写入引导分区由对应厂家适配。
 
+## 本地 JFrog 固件仓库
+
+本地发布路径为「CI 或发布人员上传二进制 → Artifactory → HTTPS 只读下载入口 → 模拟终端」。控制台登记签名清单，通过管理网关和 Core 管理分批任务。车载与储能共享 `iot-firmware-release` Generic 仓库。每个发布文件拥有一个固定地址。应用镜像自带的 `ota-tool` 是按需执行的命令行工具，发布方用它签名，Linux 终端用它下载并验签。
+
+| 数据 | 保存位置 |
+| --- | --- |
+| 固件二进制、Artifactory 配置及密钥 | Docker 持久卷 `artifactory-data` |
+| 制品索引、用户及授权 | 现有 PostgreSQL 实例中的 `artifactory` 库，专用账号 `artifactory` |
+| OTA 清单、设备版本、批次和逐台结果 | IoT 业务数据库 |
+| 固件签名私钥 | 发布方保管，设备和 Core 只配置公钥 |
+
+从仓库根目录执行。需要 Docker Compose、Python 3、OpenSSL 3 和现有 PostgreSQL 的 Compose 配置，此次 ARM64 验收拉取的 JFrog 镜像压缩后约 1.9 GB，请为首次下载和启动预留时间。凭据和模拟终端的本地 CA 生成在 `monitoring/ota/local/`，目录已在 Git 中忽略。重复运行准备脚本会复用已有凭据。若现有 PostgreSQL 使用自定义的 POSTGRES_USER、POSTGRES_PASSWORD 或 POSTGRES_DB，执行 Compose 前在当前终端导出相同的值。
+
+```sh
+make ota-local
+```
+
+本地管理入口为 `http://127.0.0.1:18082/ui/`，下载入口为 `https://localhost:18443/firmware/`。管理员使用准备脚本为本实例生成的 `JF_ADMIN_PASSWORD`。两个端口都绑定宿主机环回地址。模拟终端容器加入同一 Compose 网络时使用 `https://ota-download:8443/firmware/`；从签名开始到实际下载始终使用同一个终端可达地址。附带的测试证书涵盖这些名称，本地 CA 公钥文件为 `monitoring/ota/local/ca.pem`。
+
+首次启动后，用 `admin` 登录管理页，完成一次仓库授权。
+
+1. `make ota-local` 自动创建 Generic 类型的 Local 仓库 `iot-firmware-release`。在 **Administration → Repositories** 可查看。检查匿名用户没有该仓库的读取权限。
+2. 在 **User Management → Users** 创建 `ota-reader` 和 `ota-publisher` 两个普通账号。密码分别使用 `compose.env` 中的 `JF_READER_PASSWORD` 和 `JF_PUBLISHER_PASSWORD`。取消默认的 `readers` 组，避免通过组继承其他仓库的权限。
+3. 在 **User Management → Permissions → New Permission** 中选择这个仓库。在 Users 步骤为 `ota-reader` 勾选 Read，为 `ota-publisher` 勾选 Read 和 Deploy/Cache。两个账号的 Delete/Overwrite 均留空。代理使用只读账号回源，设备只需信任本地 CA。
+4. 发布方使用以下命令上传与签名清单匹配的原始二进制。curl 会提示输入发布密码。相同路径再次上传不同内容会返回 HTTP 403，修订固件时使用新版本号和新路径。
+
+```sh
+path=depot/connected-vehicle/TBOX-A/1.1.0/gateway.bin
+curl --fail --user ota-publisher --upload-file gateway.bin \
+  "http://127.0.0.1:18082/artifactory/iot-firmware-release/$path"
+curl --fail --cacert monitoring/ota/local/ca.pem --range 0-63 \
+  "https://localhost:18443/firmware/$path" -o first-64-bytes.bin
+```
+
+在 Artifactory 的 **Artifacts** 页面可以核对路径、发布账号和 SHA-256。图中的 File URL 是仓库管理地址，签名清单使用设备可访问的 HTTPS 下载地址。
+
+![本地 JFrog 中的车载固件、发布账号、储能目录和文件信息](images/firmware-repository.webp)
+
+储能文件示例为 `depot/energy-storage/EMS-GW/2.1.0/gateway.bin`。在后面的签名命令中填入相应的 HTTPS 下载地址，在「设备工作台 → 固件升级」上传生成的 JSON。Linux 模拟终端可通过 `SSL_CERT_FILE=/path/to/ca.pem` 信任该测试 CA，然后执行 `ota-tool stage`。现场部署应使用设备信任的证书和专属域名；逐台鉴权的项目还需接入下载授权。
+
+停止本次固件服务可执行 `make ota-local-stop`。重建 Artifactory 容器会重新连接原数据库和数据卷。备份时同时保存 Artifactory 元数据库、数据卷及其中的加密密钥，签名密钥由发布方另行备份。
+
 ## 准备固件
 
 1. 使用 `migrate` 初始化 OTA 表。Core 和管理网关沿用现有服务。准备一个终端可经 HTTPS 读取、支持不可变对象的文件仓库。要支持断线续传，启用 HTTP Range。文件仓库可以在设备网络内部，清单内填写长期稳定的读取 URL。

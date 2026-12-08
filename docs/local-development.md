@@ -15,7 +15,7 @@ Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, P
    ```sh
    docker compose -f monitoring/docker-compose.yml up -d --wait postgres kafka tdengine
    make build
-   docker build -t iot-app:3.47 .
+   docker build -t iot-app:3.48 .
    ```
 
    Use the same image tag for Compose demo traffic. To deploy a different application tag, set `APP_IMAGE` when running the Helm script.
@@ -42,6 +42,14 @@ Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, P
    ```
 
    The deploy script checks connectivity from a Pod, prepares the image and credentials, and waits for rollout. It accepts an overlay through `IOT_VALUES_FILE`. Local defaults enable gRPC mTLS and PostgreSQL schema initialization. For a deployment with separate database roles, follow the [production database instructions](production-deployment.md#production-overlay-and-database-releases).
+
+## Local firmware repository
+
+From the repository root, prepare local credentials and start the Artifactory OSS repository with its read-only HTTPS download endpoint. Use the same Compose project and PostgreSQL credentials as the local stack. On first startup, configure the publisher as described in the [firmware repository guide](ota.md#本地-jfrog-固件仓库).
+
+```sh
+make ota-local
+```
 
 ## Console access
 

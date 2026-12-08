@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1520" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, PingFang SC, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1716" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, PingFang SC, sans-serif">
   <title id="title">IoT Platform Runtime Flows</title>
-  <desc id="desc">Telemetry, commands, console diagnostics, Grafana notifications, Agent report delivery and tenant device alarms.</desc>
+  <desc id="desc">Telemetry, commands, console diagnostics, Grafana notifications, Agent report delivery and tenant device alarms. Includes the optional JFrog repository, device HTTPS downloads and batch results.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
       <path d="M0 0L8 4L0 8Z" fill="#6dc5c0"/>
     </marker>
   </defs>
-  <rect width="1280" height="1520" rx="18" fill="#0d1520"/>
+  <rect width="1280" height="1716" rx="18" fill="#0d1520"/>
   <text x="26" y="47" font-size="31" font-weight="700" fill="#f1f6fb">IoT Platform Runtime Flows</text>
   <text x="27" y="70" font-size="15" font-weight="450" fill="#a5b9cd">Device data, tenant control, and operational evidence</text>
   <rect x="24" y="88" width="1232" height="208" rx="14" fill="#111d2b" stroke="#2a4255"/>
@@ -163,4 +163,22 @@
   <text x="175" y="1451" font-size="13" font-weight="450" fill="#becddd" text-anchor="middle">Requeue the original event</text>
   <path d="M305 1435H484V1377" fill="none" stroke="#6dc5c0" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
   <text x="528" y="1441" font-size="15" font-weight="450" fill="#cedae7">After eight attempts, a tenant writer can requeue the event with its original ID.</text>
+<g transform="translate(24 1523)"><rect width="1232" height="169" rx="14" fill="#112337" stroke="#416780"/>
+<text x="18" y="30" font-size="21" font-weight="650" fill="#83e2d3">Firmware downloads and batched rollout</text>
+<rect x="18" y="45" width="275" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="155.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">Publisher</text>
+<text x="155.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">Build and sign</text>
+<path d="M295 80h21m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
+<rect x="323" y="45" width="275" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="460.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">Artifactory OSS</text>
+<text x="460.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">File volume + metadata DB</text>
+<path d="M600 80h21m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
+<rect x="628" y="45" width="275" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="765.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">HTTPS download</text>
+<text x="765.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">Read-only · byte ranges</text>
+<path d="M905 80h21m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
+<rect x="933" y="45" width="275" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="1070.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">Vehicle / storage</text>
+<text x="1070.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">Verify firmware and boot</text>
+<text x="18" y="145" font-size="14" fill="#cedae7">Console registers the signed manifest. Core opens each batch. Devices claim and report via the gateway; PostgreSQL records results.</text></g>
 </svg>

@@ -44,3 +44,4 @@ temp/
 node_modules/
 edge-data/
 /web/test-results/
+/monitoring/ota/local/

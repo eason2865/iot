@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1520" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, PingFang SC, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1716" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, PingFang SC, sans-serif">
   <title id="title">IoT 平台运行链路</title>
-  <desc id="desc">遥测和命令、控制台诊断、Grafana 原始告警、Agent 报告投递和租户设备告警。</desc>
+  <desc id="desc">遥测和命令、控制台诊断、Grafana 原始告警、Agent 报告投递和租户设备告警。 包含可选 JFrog 固件仓库、设备 HTTPS 下载和批次结果。</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
       <path d="M0 0L8 4L0 8Z" fill="#6dc5c0"/>
     </marker>
   </defs>
-  <rect width="1280" height="1520" rx="18" fill="#0d1520"/>
+  <rect width="1280" height="1716" rx="18" fill="#0d1520"/>
   <text x="26" y="47" font-size="31" font-weight="700" fill="#f1f6fb">IoT 平台运行链路</text>
   <text x="27" y="70" font-size="15" font-weight="450" fill="#a5b9cd">设备数据、租户管理与运维取证</text>
   <rect x="24" y="88" width="1232" height="208" rx="14" fill="#111d2b" stroke="#2a4255"/>
@@ -163,4 +163,22 @@
   <text x="175" y="1451" font-size="13" font-weight="450" fill="#becddd" text-anchor="middle">按原事件 ID 补发</text>
   <path d="M305 1435H484V1377" fill="none" stroke="#6dc5c0" stroke-width="2" stroke-linejoin="round" marker-end="url(#arrow)"/>
   <text x="528" y="1441" font-size="15" font-weight="450" fill="#cedae7">每轮最多尝试 8 次。重试耗尽后，有租户写权限的人员可将原事件重新入队。</text>
+<g transform="translate(24 1523)"><rect width="1232" height="169" rx="14" fill="#112337" stroke="#416780"/>
+<text x="18" y="30" font-size="21" font-weight="650" fill="#83e2d3">固件下载与分批发布</text>
+<rect x="18" y="45" width="275" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="155.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">发布方</text>
+<text x="155.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">构建并签名</text>
+<path d="M295 80h21m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
+<rect x="323" y="45" width="275" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="460.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">Artifactory OSS</text>
+<text x="460.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">固件卷 · 独立元数据库</text>
+<path d="M600 80h21m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
+<rect x="628" y="45" width="275" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="765.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">HTTPS 只读入口</text>
+<text x="765.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">支持 Range</text>
+<path d="M905 80h21m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
+<rect x="933" y="45" width="275" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="1070.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">车辆 / 储能终端</text>
+<text x="1070.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">验签与设备自检</text>
+<text x="18" y="145" font-size="14" fill="#cedae7">控制台登记签名清单 → Core 按批次开放 → 设备经管理网关领取、上报 → PostgreSQL 记录逐台结果。</text></g>
 </svg>

@@ -15,6 +15,8 @@
 
 管理网关同时提供浏览器控制台和业务 REST API。启用持久化人员目录时，为网关配置独立的人员与审计库。它可以和业务库共用一个 PostgreSQL 实例。业务服务的 `POSTGRES_DSN` 与网关的 `CONSOLE_DB_DSN` 可使用同一主机和端口，分别指定库名与运行账号。启用 Grafana 告警分析时，为 ops-agent 配置独立的告警队列库。[系统架构图](images/architecture.zh-CN.svg) · [控制台配置与截图](console.md)
 
+固件发布方将版本化的二进制文件上传到只允许新增版本的制品仓库。Artifactory 元数据库和文件卷一起备份；IoT 业务库保存签名清单与批次。给现场终端提供可达且受信任的 HTTPS 地址并保留 Range。仓库管理、制品发布凭据和签名私钥分别授权。本地下载入口只绑定环回，适用于模拟终端。生产要求逐台授权时需接入设备身份鉴权，并在真实车载或储能终端上验证安装条件、自检和回滚。[固件发布与接入](ota.md)
+
 ## 生产与本地映射
 
 本地不是生产替代品，但按部署边界模拟生产：需要购买或托管的能力以 Docker 单实例模拟，需要自建 Kubernetes 的能力实际部署到本地 Kubernetes。这样可以提前验证网络、服务发现、凭证注入和发布边界，而不伪造高可用或跨可用区能力。
@@ -25,6 +27,7 @@
 | 业务服务 | Kubernetes 的 `iot` 命名空间 | 同样部署到本地 Kubernetes 的 `iot` 命名空间 |
 | EMQX 长连接 | Kubernetes 的 `emqx` 命名空间，EMQX Operator 管理集群 | 同一 Operator、命名空间、PVC 与 Service DNS；受社区许可限制为单 Core 节点 |
 | PostgreSQL、Kafka、TDengine | 优先托管数据/消息/时序服务 | Docker Compose 容器模拟私网托管端点 |
+| 固件仓库 | CI 上传到版本化仓库，设备从 HTTPS 分发入口下载 | 可选 OTA Compose 配置，Artifactory OSS 与持久卷 |
 | 跨集群注册与配置 | 托管注册配置中心，按需启用 | 当前单集群不启用注册中心；跨集群方案确定后再接入 |
 | 指标、看板与告警 | 优先托管可观测服务 | Docker Compose 的 Prometheus 与 Grafana；配置通过 Git/Provisioning 管理 |
 | API 与 MQTT 对外入口 | 托管 L4/L7 负载均衡、网关和 TLS | 管理 API 经 Compose 转发到宿主机 18080；Docker Desktop 通过 EMQX LoadBalancer 暴露 MQTT 1883 |
@@ -117,7 +120,7 @@ worker 对合法 ACK 仅在 PostgreSQL 或 DLQ 保存成功后确认，双失败
 
 ## 运维 Agent
 
-构建当前版本（`make build && docker build -t iot-app:3.47 .`），生产环境将镜像推送到集群可用的仓库并设置 `images.app`。Agent 使用独立 ClusterIP 服务，端口 8084。四个业务服务可独立部署。
+构建当前版本（`make build && docker build -t iot-app:3.48 .`），生产环境将镜像推送到集群可用的仓库并设置 `images.app`。Agent 使用独立 ClusterIP 服务，端口 8084。四个业务服务可独立部署。
 
 1. 为每个租户分别生成运维令牌和命令只读令牌。在 management-api 使用的现有 Secret 中添加 `MANAGEMENT_COMMAND_READ_TOKENS`，值为 `{"<只读令牌>":"factory"}`，并滚动更新 management-api。本地脚本接受 `IOT_MANAGEMENT_COMMAND_READ_TOKENS`。只读凭据仅能 GET 该租户的一条命令。
 2. 在同一命名空间创建专用 Secret `iot-ops-agent`。键 `OPS_TENANTS` 的值为 `{"factory":{"operatorToken":"<运维令牌>","managementToken":"<只读令牌>"}}`。模型需要鉴权时，将 `LANGUAGE_MODEL_KEY` 存入 `languageModel.existingSecret` 指定的共享 Secret。免鉴权模型可省略该配置项。轮换 Secret 后滚动更新使用它的 Deployment。

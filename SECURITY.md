@@ -6,7 +6,7 @@ Security updates are provided for the latest released version.
 
 | Version | Supported |
 | --- | --- |
-| 3.47 | Yes |
+| 3.48 | Yes |
 
 ## Operations agent credentials
 
@@ -28,3 +28,7 @@ Report security issues privately to the repository owner or maintainer. Include:
 - Any suggested mitigation if available.
 
 The maintainers will acknowledge the report, assess impact, and coordinate a fix before public disclosure when appropriate.
+
+## Firmware distribution
+
+The local JFrog admin interface and read-only download listener bind to loopback. Keep generated credentials, CA keys and firmware signing keys private. Give publishers deploy access without delete/overwrite. Device trust is pinned per tenant and product. The terminal checks the signed manifest and image digest before handing the file to the hardware installer. [OTA deployment](docs/ota.md)

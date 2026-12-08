@@ -1,4 +1,4 @@
-.PHONY: web-build all test fmt fmt-check build clean helm-local proto
+.PHONY: web-build all test fmt fmt-check build clean helm-local proto ota-local ota-local-stop
 
 BINS := ota-tool ops-agent management-api iot-core demo telemetry-ingestor device-worker dlq-replay migrate modbus-edge
 GOOS ?= linux
@@ -33,6 +33,16 @@ build: web-build
 
 clean:
 	rm -rf bin coverage.out coverage.html
+
+OTA_COMPOSE = docker compose --env-file monitoring/ota/local/compose.env -f monitoring/docker-compose.yml -f monitoring/ota/compose.yml --profile ota
+
+ota-local:
+	scripts/prepare-local-ota.sh
+	$(OTA_COMPOSE) up -d --wait ota-download
+	python3 scripts/configure-local-ota-repository.py
+
+ota-local-stop:
+	$(OTA_COMPOSE) stop ota-download artifactory
 
 helm-local:
 	scripts/helm-deploy-local.sh

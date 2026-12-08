@@ -20,21 +20,20 @@ export function useAlarmList(request: <T>(path: string) => Promise<T>) {
   async function refreshOpenedAlarm() {
     if (!openedAlarm.value) return;
     const updated = await request<Alarm>("/alarms/" + openedAlarm.value.id);
-    openedAlarm.value = updated;
+    if (openedAlarm.value?.id === updated.id) openedAlarm.value = updated;
     alarms.value = alarms.value.map(item => item.id === updated.id ? updated : item);
   }
 
   async function refreshLoadedAlarms() {
-    const oldest = alarms.value[alarms.value.length - 1]?.id;
-    const refreshed: Alarm[] = [];
-    let before = 0;
-    do {
-      const page = await readPage(before);
-      refreshed.push(...page.items);
-      before = page.next;
-    } while (oldest && before > oldest);
-    alarms.value = refreshed;
-    nextAlarm.value = before;
+    const previousCount = alarms.value.length;
+    let { items, next } = await readPage(0);
+    if (next && previousCount > items.length) {
+      const second = await readPage(next);
+      items = [...items, ...second.items];
+      next = second.next;
+    }
+    alarms.value = items;
+    nextAlarm.value = next;
     await refreshOpenedAlarm();
   }
 

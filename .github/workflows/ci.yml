@@ -102,11 +102,11 @@ jobs:
       - name: Install frontend build tool
         run: npm install --global pnpm@11.25.0
 
-      - name: Test console requests
-        run: node --test web/test/*.test.mjs
-
       - name: Build binaries
         run: make build
+
+      - name: Test console
+        run: node --test web/test/*.test.mjs
 
       - name: Test console workflows in Chromium
         if: matrix.kafka-bootstrap == 'localhost:9092'

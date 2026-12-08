@@ -225,9 +225,9 @@ func (s *Service) VehicleQuestion(ctx context.Context, in *pb.VehicleReportReque
 	if err != nil {
 		return nil, dbErr(err)
 	}
-	answer, err := s.providers.chatText(ctx, "你是单车车况助手。仅根据提供的日期、指标和告警回答。observedKm 是连续读数的里程差之和；lowSocMinutes 仅含相邻低电量读数覆盖的分钟，断档和首尾未覆盖时段不能外推。estimate 是从最近实测电量出发按计划里程计算的行程基线估算，不是实测值。缺失字段表示未知。用户询问其他车辆、日期、轨迹或未提供的信息时指出当前范围。用中文回答，并给出可核对的数值、时间或数据缺口。", string(data), false)
+	selection, err := s.providers.chatText(ctx, vehicleQuestionPrompt, string(data), true)
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, "语言模型未能返回车辆分析")
 	}
-	return &pb.VehicleAnswer{Evidence: evidence, Answer: answer}, nil
+	return &pb.VehicleAnswer{Evidence: evidence, Answer: renderVehicleAnswer(evidence, in.UtcOffsetMinutes, selection)}, nil
 }

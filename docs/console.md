@@ -97,7 +97,7 @@ Grafana 按联系人配置将原始告警发到钉钉、企业微信、邮件、
 
 填写下次行程和备用比例，可按出发时的最近实测电量估算到达电量。计算使用近 7 天同时上报里程和电量、间隔不超过 15 分钟的行驶片段，排除里程回退和电量上升。有效里程至少 10 km、累计消耗至少 1 个百分点且最近电量在 15 分钟内时才给出估算。此基线使用历史平均耗电，未计入路线坡度、气温和载重；查阅过去的日报时，行程估算仍使用当前最近读数。
 
-租户读权限可查日报和行程估算。具备租户写权限时，可以问「当天低电量持续了多久？」或「下次出车前建议补能吗？」。只有提问会将问题、单车汇总、告警及本次估算发送给共享 `languageModel`。模型配置见[测点预测与储能建议](measurement-insights.md)。
+租户读权限可查日报和行程估算。具备租户写权限时，可以问「当天低电量持续了多久？」或「下次出车前建议补能吗？」。只有提问会将问题、单车汇总、告警及本次估算发送给共享 `languageModel`。语言模型选择问题涉及的主题；页面从本次日报填入读数、阈值、估算和补能结论。模型配置见[测点预测与储能建议](measurement-insights.md)。
 
 ![车辆助手使用模拟单车数据展示观测里程、行程结束时的电量估算和问答](images/console/vehicle-assistant.webp)
 
@@ -190,7 +190,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.45 .
+docker build -t iot-app:3.46 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 

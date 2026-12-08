@@ -43,7 +43,7 @@ func TestVehicleAssistant(t *testing.T) {
 		if err := json.Unmarshal([]byte(body.Messages[1].Content), &evidence); err != nil || evidence.Evidence.ObservedKm != 12 || evidence.Evidence.Metrics["fuelLevelPct"] != nil || evidence.Question != "行驶了多远？" {
 			t.Errorf("incorrect vehicle evidence: %s", body.Messages[1].Content)
 		}
-		fmt.Fprint(w, `{"choices":[{"message":{"content":"已观测 12 km。"}}]}`)
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"建议行驶后仍有 99% 电量。"}}]}`)
 	}))
 	defer endpoint.Close()
 	t.Setenv("LANGUAGE_MODEL_URL", endpoint.URL+"/v1")
@@ -143,7 +143,7 @@ func TestVehicleAssistant(t *testing.T) {
 	call("t", "ev", "questions", in, 403)
 	grants["t"] = Grant{Write: true}
 	answer := new(pb.VehicleAnswer)
-	if err := protojson.Unmarshal(call("t", "ev", "questions", in, 200), answer); err != nil || answer.Answer != "已观测 12 km。" || answer.Evidence.GetObservedKm() != 12 {
+	if err := protojson.Unmarshal(call("t", "ev", "questions", in, 200), answer); err != nil || !strings.Contains(answer.Answer, "当日观测里程 12 km") || !strings.Contains(answer.Answer, "预计剩余约 35%") || strings.Contains(answer.Answer, "99%") || answer.Evidence.GetObservedKm() != 12 {
 		t.Fatal(answer, err)
 	}
 }

@@ -15,7 +15,7 @@ Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, P
    ```sh
    docker compose -f monitoring/docker-compose.yml up -d --wait postgres kafka tdengine
    make build
-   docker build -t iot-app:3.45 .
+   docker build -t iot-app:3.46 .
    ```
 
    Use the same image tag for Compose demo traffic. To deploy a different application tag, set `APP_IMAGE` when running the Helm script.
@@ -106,5 +106,7 @@ LISTEN_ADDR=127.0.0.1:8080 go run ./cmd/management-api
 LISTEN_ADDR=127.0.0.1:8081 go run ./cmd/telemetry-ingestor
 LISTEN_ADDR=127.0.0.1:8082 go run ./cmd/device-worker
 ```
+
+Set `EMQX_CLIENT_ID_SUFFIX=local` as in the example environment. Core identifies each MQTT service by its complete client ID. Assign a distinct suffix to each replica of the same service.
 
 Run `make fmt-check` and `make test` for developer checks. Set `IOT_POSTGRES_TEST_DSN` to a dedicated PostgreSQL database to enable the integration tests. Test schemas are created and removed by the tests.

@@ -15,7 +15,7 @@
    ```sh
    docker compose -f monitoring/docker-compose.yml up -d --wait postgres kafka tdengine
    make build
-   docker build -t iot-app:3.45 .
+   docker build -t iot-app:3.46 .
    ```
 
    Compose 的模拟器使用同一镜像标签。部署其他标签时，通过 `APP_IMAGE` 传给 Helm 脚本。
@@ -106,5 +106,7 @@ LISTEN_ADDR=127.0.0.1:8080 go run ./cmd/management-api
 LISTEN_ADDR=127.0.0.1:8081 go run ./cmd/telemetry-ingestor
 LISTEN_ADDR=127.0.0.1:8082 go run ./cmd/device-worker
 ```
+
+本地按示例设置 `EMQX_CLIENT_ID_SUFFIX=local`。Core 按完整 MQTT 客户端 ID 识别接入与 Worker 的服务身份。启动多个同类实例时，每个实例使用独立后缀。
 
 使用 `make fmt-check` 和 `make test` 运行开发检查。将 `IOT_POSTGRES_TEST_DSN` 指向独立测试数据库可启用 PostgreSQL 集成测试，测试自行创建和清理 schema。

@@ -7,7 +7,7 @@ import (
 )
 
 func Encode(m productmodel.Model) *pb.FleetModel {
-	out := &pb.FleetModel{Id: m.ID, Label: m.Label, Version: int32(m.Version)}
+	out := &pb.FleetModel{Id: m.ID, Label: m.Label, Version: int32(m.Version), SupportsOta: m.SupportsOTA}
 	for _, v := range m.Metrics {
 		out.Metrics = append(out.Metrics, &pb.FleetMetric{Key: v.Key, Label: v.Label, Unit: v.Unit, Min: v.Min, Max: v.Max})
 	}
@@ -21,7 +21,7 @@ func Encode(m productmodel.Model) *pb.FleetModel {
 	return out
 }
 func Decode(m *pb.FleetModel) productmodel.Model {
-	out := productmodel.Model{ID: m.GetId(), Label: m.GetLabel(), Version: int(m.GetVersion())}
+	out := productmodel.Model{ID: m.GetId(), Label: m.GetLabel(), Version: int(m.GetVersion()), SupportsOTA: m.GetSupportsOta()}
 	for _, v := range m.GetMetrics() {
 		out.Metrics = append(out.Metrics, productmodel.Metric{Key: v.GetKey(), Label: v.GetLabel(), Unit: v.GetUnit(), Min: v.GetMin(), Max: v.GetMax()})
 	}

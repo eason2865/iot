@@ -15,7 +15,7 @@
    ```sh
    docker compose -f monitoring/docker-compose.yml up -d --wait postgres kafka tdengine
    make build
-   docker build -t iot-app:3.49 .
+   docker build -t iot-app:3.50 .
    ```
 
    Compose 的模拟器使用同一镜像标签。部署其他标签时，通过 `APP_IMAGE` 传给 Helm 脚本。

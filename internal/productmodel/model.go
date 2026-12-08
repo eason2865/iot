@@ -20,11 +20,12 @@ type Metric struct {
 }
 
 type Model struct {
-	ID       string              `json:"id"`
-	Label    string              `json:"label"`
-	Version  int                 `json:"version"`
-	Metrics  []Metric            `json:"metrics"`
-	Commands []CommandDefinition `json:"commands,omitempty"`
+	SupportsOTA bool                `json:"supportsOta"`
+	ID          string              `json:"id"`
+	Label       string              `json:"label"`
+	Version     int                 `json:"version"`
+	Metrics     []Metric            `json:"metrics"`
+	Commands    []CommandDefinition `json:"commands,omitempty"`
 }
 
 func (model Model) FindMetric(key string) (Metric, bool) {

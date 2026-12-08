@@ -9,6 +9,7 @@ export type Metric = {
 export type CommandParameter = { key: string; min?: number; max?: number; choices?: string[] };
 export type ModelCommand = { name: string; parameters?: CommandParameter[] };
 export type Model = {
+  supportsOta?: boolean;
   commands?: ModelCommand[];
   id: string;
   label: string;
@@ -16,7 +17,7 @@ export type Model = {
   metrics: Metric[];
 };
 
-export type ModelSummary = Pick<Model, "id" | "label" | "version"> & {metricLabels: Record<string,string>};
+export type ModelSummary = Pick<Model, "id" | "label" | "version" | "supportsOta"> & {metricLabels: Record<string,string>};
 
 export type Device = {
   deviceId: string;

@@ -6,6 +6,7 @@ const props = defineProps<{ models: ModelSummary[]; detail?: Model; editable: bo
 const emit = defineEmits<{ publish: [model: Model]; inspect: [model: ModelSummary] }>();
 
 const commands = ref<ModelCommand[]>([]);
+const supportsOta = ref(false);
 const productId = ref("");
 const label = ref("");
 const measurements = ref<Metric[]>([newMeasurement()]);
@@ -23,6 +24,7 @@ function loadDraft(model: Model) {
       ...p, min: p.min ?? 0, max: p.max ?? 0, choices: p.choices?.slice(),
     })),
   }));
+  supportsOta.value = !!model.supportsOta;
   productId.value = model.id;
   label.value = model.label;
   measurements.value = model.metrics.map((metric) => ({ ...metric }));
@@ -33,6 +35,7 @@ function publish() {
     id: productId.value.trim(),
     label: label.value.trim(),
     version: (latest.value?.version ?? 0) + 1,
+    supportsOta: supportsOta.value,
     metrics: measurements.value,
     commands: commands.value,
   });
@@ -43,12 +46,13 @@ function publish() {
   <section class="grid">
     <h2 class="padded">已发布物模型</h2>
     <table>
-      <thead><tr><th>产品</th><th>版本</th><th>测点</th><th>定义</th></tr></thead>
+      <thead><tr><th>产品</th><th>版本</th><th>测点</th><th>固件升级</th><th>定义</th></tr></thead>
       <tbody>
         <tr v-for="model in models" :key="model.id + '@' + model.version">
           <td>{{ model.label }} · {{ model.id }}</td>
           <td>{{ model.version }}</td>
           <td>{{ Object.values(model.metricLabels).join("、") }}</td>
+          <td>{{ model.supportsOta ? "支持 OTA" : "—" }}</td>
           <td><button type="button" :disabled="busy" @click="emit('inspect', model)">查看定义</button></td>
         </tr>
       </tbody>
@@ -63,9 +67,10 @@ function publish() {
   <form v-if="editable" class="model-editor" @submit.prevent="publish">
     <h2>发布物模型</h2>
     <div class="model-fields">
-      <label>产品 ID<input v-model="productId" pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,63}" required></label>
+      <label>产品 ID<input v-model="productId" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" required></label>
       <label>产品名称<input v-model="label" required maxlength="96"></label>
     </div>
+    <label><input v-model="supportsOta" type="checkbox"> 支持 OTA 固件升级</label>
     <p class="muted">新设备使用最新版本。内置定义可载入后以新的产品 ID 发布。</p>
     <fieldset v-for="(metric, index) in measurements" :key="index" class="model-fields measurement-fields">
       <legend>测点 {{ index + 1 }}</legend>

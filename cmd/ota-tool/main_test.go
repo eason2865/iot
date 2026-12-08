@@ -36,7 +36,7 @@ func TestStageSignedFirmwareWithResume(t *testing.T) {
 	defer server.Close()
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	hash := sha256.Sum256([]byte(content))
-	f := &pb.Firmware{Product: "energy-storage", Hardware: "BAT-A", FromVersion: "v1", Version: "v2", Size: int64(len(content)), Sha256: hex.EncodeToString(hash[:]), Url: server.URL + "/v2.bin"}
+	f := &pb.Firmware{Product: "field-gateway", Hardware: "BAT-A", FromVersion: "v1", Version: "v2", Size: int64(len(content)), Sha256: hex.EncodeToString(hash[:]), Url: server.URL + "/v2.bin"}
 	f.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, ota.SigningBytes("t", f)))
 	if err := ota.VerifyManifest("t", f, pub); err != nil {
 		t.Fatal(err)

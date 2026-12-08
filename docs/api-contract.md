@@ -134,7 +134,7 @@ A console session can list its tenant's model versions at
 {"id":"fleet-terminal","label":"Vehicle terminal","version":1,"metrics":[{"key":"speedKmh","label":"Speed","unit":"km/h","min":0,"max":120}],"commands":[{"name":"capture","parameters":[{"key":"samples","min":1,"max":8}]}]}
 ```
 
-The model list returns `{items, hasMore}` with up to 50 summaries (id, label, version and metric display names), ordered by product ID and descending version. Continue with the last item's `afterProduct` and `afterVersion`. Read a full definition at `GET /console/api/tenants/{tenant}/fleet/models/{product}/versions/{version}`.
+The model list returns `{items, hasMore}` with up to 50 summaries (id, label, version, `supportsOta` and metric display names), ordered by product ID and descending version. Continue with the last item's `afterProduct` and `afterVersion`. Read a full definition at `GET /console/api/tenants/{tenant}/fleet/models/{product}/versions/{version}`.
 The energy sites endpoint (`GET .../fleet/sites`) uses the same page envelope, up to 100 groups, and the last group's `afterSite` and `afterProduct`. Read a single alarm at `GET .../fleet/alarms/{alarm}` after confirming it.
 
 Published definitions are immutable. Versions start at 1 and increment per
@@ -218,6 +218,6 @@ Under `/console/api/tenants/{tenant}/fleet/devices/{device}/vehicle`, POST to `/
 
 POST to `/questions` with the same body and a `question` of 1–500 characters to return `{answer,evidence}`. The language model selects relevant report topics. Core formats numeric answers and trip advice from the returned evidence, including when a model responds with unstructured text. Reading the report requires tenant access. Questions require tenant write access and the shared language model. [Vehicle workspace](console.md#车辆助手)
 
-See the [OTA API and device integration guide](ota.md) for signed vehicle and storage firmware releases, batched jobs, progress and reboot verification.
+See the [OTA API and device integration guide](ota.md) for signed firmware releases, batched jobs, progress and reboot verification. Set `supportsOta` to true when publishing a custom model version to enable upgrades for devices registered against it. The field defaults to false. Release signing keys are scoped to tenant and product.
 
 The optional local file endpoint is independent of the management API. It accepts HTTPS GET/HEAD under `/firmware/{tenant}/{product}/{hardware}/{version}/{filename}.bin` and supports byte ranges. The signed URL identifies the exact binary. [Local repository](ota.md#本地-jfrog-固件仓库)

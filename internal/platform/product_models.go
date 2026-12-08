@@ -40,6 +40,7 @@ func lookupProductModel(ctx context.Context, db modelReader, tenant, product str
 }
 
 type ModelSummary struct {
+	SupportsOTA  bool              `json:"supportsOta"`
 	ID           string            `json:"id"`
 	Label        string            `json:"label"`
 	Version      int               `json:"version"`
@@ -68,7 +69,7 @@ func (s *PostgresStore) ListProductModels(ctx context.Context, tenant, afterProd
    SELECT * FROM catalog WHERE product_id>$2 OR (product_id=$2 AND version<$3)
    ORDER BY product_id,version DESC LIMIT 51
  )
- SELECT product_id,version,definition->>'label',
+ SELECT product_id,version,definition->>'label',definition @> '{"supportsOta":true}',
    (SELECT jsonb_object_agg(metric->>'key',metric->>'label') FROM jsonb_array_elements(definition->'metrics') metric)
  FROM page ORDER BY product_id,version DESC`, tenant, afterProduct, afterVersion, templates)
 	if err != nil {
@@ -79,7 +80,7 @@ func (s *PostgresStore) ListProductModels(ctx context.Context, tenant, afterProd
 	for rows.Next() {
 		var m ModelSummary
 		var labels []byte
-		if err := rows.Scan(&m.ID, &m.Version, &m.Label, &labels); err != nil {
+		if err := rows.Scan(&m.ID, &m.Version, &m.Label, &m.SupportsOTA, &labels); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(labels, &m.MetricLabels); err != nil {

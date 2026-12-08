@@ -43,7 +43,7 @@ func TestBatchedOTA(t *testing.T) {
 		t.Fatal(err)
 	}
 	pub64 := base64.StdEncoding.EncodeToString(pub)
-	keys, _ := json.Marshal(map[string]map[string]string{"t": {productmodel.VehicleProduct: pub64, productmodel.StorageProduct: pub64}})
+	keys, _ := json.Marshal(map[string]map[string]string{"t": {productmodel.VehicleProduct: pub64, productmodel.StorageProduct: pub64, "field-gateway": pub64}, "other": {"field-gateway": pub64}})
 	service, err := store.OTAService(string(keys))
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +53,8 @@ func TestBatchedOTA(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); service.Run(runctx) }()
 	defer func() { stop(); <-done }()
-	g := gateway{mux: http.NewServeMux(), deviceMux: http.NewServeMux(), ota: pb.NewOTAServiceClient(conn), db: db}
+	g := gateway{mux: http.NewServeMux(), deviceMux: http.NewServeMux(), ota: pb.NewOTAServiceClient(conn), fleet: pb.NewFleetServiceClient(conn), db: db}
+	g.registerFleet()
 	g.registerOTA()
 	g.registerOTADevices()
 	grant := Grant{Write: true, RegisterDevices: true}
@@ -98,11 +99,16 @@ func TestBatchedOTA(t *testing.T) {
 		}
 		return v
 	}
-	release := func(p string) string {
+	signedManifest := func(tenant, p string) *pb.Firmware {
 		t.Helper()
 		sum := sha256.Sum256([]byte("sample"))
 		f := &pb.Firmware{Product: p, Hardware: "H1", FromVersion: "1.0", Version: "2.0", Url: "https://firmware.example/immutable.bin", Size: 6, Sha256: hex.EncodeToString(sum[:])}
-		f.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, ota.SigningBytes("t", f)))
+		f.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, ota.SigningBytes(tenant, f)))
+		return f
+	}
+	release := func(p string) string {
+		t.Helper()
+		f := signedManifest("t", p)
 		b, _ := protojson.Marshal(f)
 		call("POST", base+"/firmware", strings.Replace(string(b), "H1", "H2", 1), 422)
 		call("POST", base+"/firmware", string(b), 204)
@@ -291,4 +297,65 @@ func TestBatchedOTA(t *testing.T) {
 	report("car-b", winner, `{"status":"failed","detail":"取消后报告现场回滚"}`, 204)
 	newJob(evID, []string{"car-b"}, 1, 204)
 	call("GET", "/console/api/tenants/other/fleet/ota/jobs", "", 403)
+
+	// The same custom product has devices bound to different immutable versions.
+	const product = "field-gateway"
+	const models = "/console/api/tenants/t/fleet/models"
+	publishModel := func(version int, capability string) {
+		t.Helper()
+		call("POST", models, fmt.Sprintf(`{"id":"field-gateway","label":"现场网关","version":%d,%s"metrics":[{"key":"temperature","label":"温度","min":0,"max":100}]}`, version, capability), 204)
+	}
+	enroll := func(device string) {
+		t.Helper()
+		if err := store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{{DeviceID: device, ProductID: product, Secret: secret, SiteID: "depot"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publishModel(1, "")
+	enroll("gateway-old")
+	f, err := protojson.Marshal(signedManifest("t", product))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("POST", base+"/firmware", string(f), 422)
+	publishModel(2, `"supportsOta":true,`)
+	enroll("gateway-a")
+	enroll("gateway-b")
+	publishModel(3, `"supportsOta":false,`)
+	enroll("gateway-new")
+	definition := call("GET", models+"/"+product+"/versions/2", "", 200)
+	var model productmodel.Model
+	if err := json.Unmarshal([]byte(definition), &model); err != nil || !model.SupportsOTA {
+		t.Fatalf("missing capability in published definition: %s", definition)
+	}
+	if _, err := service.PublishFirmware(ctx, &pb.PublishFirmwareRequest{Tenant: "other", Firmware: signedManifest("other", product)}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("another tenant could use this tenant's model: %v", err)
+	}
+	custom := release(product)
+	poll("gateway-old", "1.0", 422)
+	poll("gateway-new", "1.0", 422)
+	poll("gateway-a", "1.0", 200)
+	poll("gateway-b", "1.0", 200)
+	if _, err := db.Exec(`INSERT INTO ota_inventory(tenant,device,hardware,version) VALUES('t','gateway-old','H1','1.0')`); err != nil {
+		t.Fatal(err)
+	}
+	inventory := call("GET", base+"/inventory", "", 200)
+	if strings.Contains(inventory, "gateway-old") || !strings.Contains(inventory, "gateway-a") {
+		t.Fatalf("inventory ignored bound model version: %s", inventory)
+	}
+	call("GET", "/console/api/tenants/t/fleet/devices/gateway-old/firmware", "", 404)
+	call("GET", "/console/api/tenants/t/fleet/devices/gateway-a/firmware", "", 200)
+	newJob(custom, []string{"gateway-a", "gateway-old"}, 1, 409)
+	job := newJob(custom, []string{"gateway-b", "gateway-a"}, 1, 204)
+	if poll("gateway-a", "1.0", 200).JobId != "" || poll("gateway-b", "1.0", 200).JobId != job {
+		t.Fatal("wrong custom product canary")
+	}
+	success("gateway-b", job)
+	if poll("gateway-a", "1.0", 200).JobId != job {
+		t.Fatal("second custom product batch was not released")
+	}
+	success("gateway-a", job)
+	if detail(job).Rollout.Status != "completed" {
+		t.Fatal(detail(job))
+	}
 }

@@ -172,7 +172,7 @@
 <text x="665.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">Read-only · byte ranges</text>
 <path d="M785 80h21m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
 <rect x="813" y="45" width="235" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
-<text x="930.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">Vehicle / storage</text>
+<text x="930.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">OTA terminals</text>
 <text x="930.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">Verify firmware and boot</text>
 <text x="18" y="145" font-size="14" fill="#cedae7">Console registers the signed manifest. Core opens each batch. Devices claim and report via the gateway; PostgreSQL records results.</text></g>
 </svg>

@@ -7,7 +7,7 @@ const StorageProduct = "energy-storage"
 const VPPProduct = "virtual-power-plant"
 
 var catalog = []Model{
-	{ID: StorageProduct, Label: "储能系统", Version: 1, Metrics: []Metric{
+	{ID: StorageProduct, SupportsOTA: true, Label: "储能系统", Version: 1, Metrics: []Metric{
 		{"soc", "荷电状态", "%", 0, 100}, {"soh", "健康状态", "%", 0, 100},
 		{"activePowerKw", "有功功率", "kW", -1e7, 1e7},
 		{"batteryTemperatureC", "电池温度", "°C", -60, 180},
@@ -19,7 +19,7 @@ var catalog = []Model{
 		{"availableDownKw", "可下调容量", "kW", 0, 1e7},
 		{"baselinePowerKw", "基线功率", "kW", -1e7, 1e7},
 	}},
-	{ID: VehicleProduct, Label: "车联网终端", Version: 1, Metrics: []Metric{
+	{ID: VehicleProduct, SupportsOTA: true, Label: "车联网终端", Version: 1, Metrics: []Metric{
 		{"speedKmh", "车速", "km/h", 0, 400},
 		{"odometerKm", "累计里程", "km", 0, 1e8},
 		{"tractionBatterySocPct", "动力电池电量", "%", 0, 100},

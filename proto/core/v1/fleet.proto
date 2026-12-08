@@ -65,6 +65,7 @@ message FleetModel {
   int32 version = 3;
   repeated FleetMetric metrics = 4;
   repeated FleetCommandDefinition commands = 5;
+  bool supports_ota = 6;
 }
 
 message PublishFleetModelRequest {
@@ -83,6 +84,7 @@ message FleetModelSummary {
   string label = 2;
   int32 version = 3;
   map<string, string> metric_labels = 4;
+  bool supports_ota = 5;
 }
 
 message ListFleetModelsRequest {

@@ -278,7 +278,7 @@ async function analyze() {
   <p v-if="failure" role="alert" class="error">{{ failure }}</p>
   <p v-if="message" role="status">{{ message }}</p>
 
-  <OTAWorkspace v-if="tab==='ota'" :upload-origin="uploadOrigin" :key="root" :base="root" :api="api" :editable="!!(grant.write && grant.registerDevices)" :refresh-key="refreshKey" />
+  <OTAWorkspace v-if="tab==='ota'" :model-label="modelLabel" :upload-origin="uploadOrigin" :key="root" :base="root" :api="api" :editable="!!(grant.write && grant.registerDevices)" :refresh-key="refreshKey" />
   <ProductModels v-if="tab==='models'" :models="models" :detail="inspectedModel" @inspect="m => run(async () => { inspectedModel = await definition(m.id,m.version) })" :busy="busy" :editable="!!grant.registerDevices" @publish="model => run(() => publishModel(model))" />
   <EnergySites v-if="tab==='sites'" :models="energyModels" :sites="sites" :more="moreSites" :busy="busy" @more="run(() => loadSites(true))" @devices="id => run(() => openSiteDevices(id))" />
 
@@ -308,7 +308,7 @@ async function analyze() {
     <section v-if="selected">
       <h2>{{ selected.deviceId }}</h2>
       <p v-if="deviceModel" class="muted">{{ deviceModel.label }} · v{{ deviceModel.version }}</p>
-      <details v-if="['energy-storage','connected-vehicle'].includes(selected.productId)" :key="selected.deviceId" @toggle="($event.target as HTMLDetailsElement).open && run(()=>readFirmware(selected!.deviceId))"><summary>终端固件状态</summary>
+      <details v-if="deviceModel?.supportsOta" :key="selected.deviceId" @toggle="($event.target as HTMLDetailsElement).open && run(()=>readFirmware(selected!.deviceId))"><summary>终端固件状态</summary>
         <p v-if="firmware">{{firmware.version ? firmware.hardware+' · 当前版本 '+firmware.version : '尚未收到终端的 OTA 登记'}}<span v-if="firmware.lastJob"> · 最近升级至 {{firmware.targetVersion}} · {{otaStates[firmware.status]}}</span></p>
       </details>
       <template v-if="grant.registerDevices && selected.lifecycle && selected.lifecycle!=='retired'">

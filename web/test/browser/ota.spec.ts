@@ -7,7 +7,7 @@ test("signed firmware selection separates products and preserves batch order", a
   const bytes = Buffer.from("test firmware");
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const manifest = {
-    product: "connected-vehicle",
+    product: "field-gateway",
     hardware: "T1",
     fromVersion: "1",
     version: "2",
@@ -17,26 +17,26 @@ test("signed firmware selection separates products and preserves batch order", a
     signature: "fixture",
   };
   const releases = [
-    { id: "vehicle", firmware: manifest },
+    { id: "gateway", firmware: manifest },
     { id: "storage", firmware: { ...manifest, product: "energy-storage" } },
   ];
-  const devices = ["car-a", "car-b", "battery", "other-hardware"].map(
+  const devices = ["gateway-a", "gateway-b", "battery", "other-hardware"].map(
     (device) => ({
       device,
       version: "1",
       hardware: device === "other-hardware" ? "T2" : "T1",
-      product: device === "battery" ? "energy-storage" : "connected-vehicle",
+      product: device === "battery" ? "energy-storage" : "field-gateway",
     }),
   );
   let job = {
     id: "",
-    product: "connected-vehicle",
+    product: "field-gateway",
     version: "2",
     status: "running",
     batch: 1,
     revision: 1,
     createdAt: "2026-12-08T09:00:00Z",
-    firmwareId: "vehicle",
+    firmwareId: "gateway",
   };
   let uploaded = false;
   await page.route("https://artifacts.test/t1.bin?put=yes", async (route) => {
@@ -64,7 +64,9 @@ test("signed firmware selection separates products and preserves batch order", a
           tenants: { field: { write: true, registerDevices: true } },
         },
       });
-    if (path.endsWith("/devices") || path.endsWith("/models"))
+    if (path.endsWith("/models"))
+      return route.fulfill({ json: { items: [{ id: "field-gateway", label: "现场网关", version: 2, supportsOta: true, metricLabels: {} }], hasMore: false } });
+    if (path.endsWith("/devices"))
       return route.fulfill({ json: { items: [], next: "" } });
     if (path.endsWith("/firmware") && req.method() === "POST") {
       expect(uploaded).toBe(true);
@@ -77,13 +79,13 @@ test("signed firmware selection separates products and preserves batch order", a
       return route.fulfill({
         json: new URL(req.url()).searchParams.has("after")
           ? { items: [devices[1]], next: "" }
-          : { items: devices.filter((d) => d.device !== "car-b"), next: "car-a" },
+          : { items: devices.filter((d) => d.device !== "gateway-b"), next: "gateway-a" },
       });
     if (path.endsWith("/jobs") && req.method() === "POST") {
       const spec = req.postDataJSON();
       expect(spec).toMatchObject({
-        devices: ["car-b", "car-a"],
-        firmwareId: "vehicle",
+        devices: ["gateway-b", "gateway-a"],
+        firmwareId: "gateway",
         batchSize: 1,
         failureLimit: 1,
       });
@@ -102,8 +104,8 @@ test("signed firmware selection separates products and preserves batch order", a
         json: {
           rollout: job,
           targets: [
-            { device: "car-b", batch: 1, status: "ready" },
-            { device: "car-a", batch: 2, status: "queued" },
+            { device: "gateway-b", batch: 1, status: "ready" },
+            { device: "gateway-a", batch: 2, status: "queued" },
           ],
         },
       });
@@ -132,26 +134,67 @@ test("signed firmware selection separates products and preserves batch order", a
     .fill("https://artifacts.test/t1.bin?put=yes");
   await page.getByRole("button", { name: "上传并登记" }).click();
   await expect(page.getByText("固件清单已验签并登记")).toBeVisible();
+  await expect(page.getByRole("option", { name: /现场网关/ })).toHaveCount(1);
   await page.getByLabel("目标固件").selectOption("storage");
   await expect(page.getByRole("checkbox", { name: /battery/ })).toBeVisible();
-  await expect(page.getByRole("checkbox", { name: /car-a/ })).toHaveCount(0);
-  await page.getByLabel("目标固件").selectOption("vehicle");
+  await expect(page.getByRole("checkbox", { name: /gateway-a/ })).toHaveCount(0);
+  await page.getByLabel("目标固件").selectOption("gateway");
   await expect(
     page.getByRole("checkbox", { name: /battery|other-hardware/ }),
   ).toHaveCount(0);
   await page.getByRole("button", { name: "加载更多设备" }).click();
-  await page.getByRole("checkbox", { name: /car-b/ }).check();
-  await page.getByRole("checkbox", { name: /car-a/ }).check();
+  await page.getByRole("checkbox", { name: /gateway-b/ }).check();
+  await page.getByRole("checkbox", { name: /gateway-a/ }).check();
   for (const action of ["刷新状态", "刷新"]) {
     const jobsLoaded = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/ota/jobs"));
     await page.getByRole("button", { name: action, exact: true }).click();
     await jobsLoaded;
   }
-  await expect(page.getByRole("checkbox", { name: /car-b.*第 1 批/ })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: /gateway-b.*第 1 批/ })).toBeChecked();
   await page.getByRole("button", { name: "发布到 2 台设备" }).click();
   await expect(
-    page.getByRole("row", { name: /car-a.*2.*等待批次/ }),
+    page.getByRole("row", { name: /gateway-a.*2.*等待批次/ }),
   ).toBeVisible();
   await page.getByRole("button", { name: "暂停发布" }).click();
   await expect(page.getByRole("button", { name: "继续发布" })).toBeVisible();
+});
+
+test("operators can enable OTA when publishing a custom product model", async ({ page }) => {
+  const model = {
+    id: "field-gateway", label: "现场网关", version: 1, supportsOta: true,
+    metrics: [{ key: "temp", label: "温度", unit: "", min: 0, max: 100 }], commands: [],
+  };
+  let published = false;
+  await page.route("**/console/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session"))
+      return route.fulfill({ json: { user: "operator", fleet: true, tenants: { field: { write: true, registerDevices: true } } } });
+    if (path.endsWith("/devices"))
+      return route.fulfill({ json: { items: [], next: "" } });
+    if (path.endsWith("/models") && route.request().method() === "POST") {
+      expect(route.request().postDataJSON()).toEqual(model);
+      published = true;
+      return route.fulfill({ status: 204 });
+    }
+    if (path.endsWith("/models"))
+      return route.fulfill({ json: { items: published ? [{ ...model, metricLabels: { temp: "温度" } }] : [], hasMore: false } });
+    if (path.endsWith("/models/field-gateway/versions/1"))
+      return route.fulfill({ json: model });
+    throw Error("Unexpected " + path);
+  });
+  await page.goto("./#/field/fleet");
+  await page.getByRole("button", { name: "产品物模型" }).click();
+  const capability = page.getByRole("checkbox", { name: "支持 OTA 固件升级" });
+  await expect(capability).not.toBeChecked();
+  await page.getByLabel("产品 ID", { exact: true }).fill(model.id);
+  await page.getByLabel("产品名称").fill(model.label);
+  await page.getByLabel("键名").fill("temp");
+  await page.getByLabel("名称", { exact: true }).fill("温度");
+  await capability.check();
+  await page.getByRole("button", { name: "发布版本 1" }).click();
+  await expect(page.getByRole("row", { name: /现场网关.*支持 OTA/ })).toBeVisible();
+  await capability.uncheck();
+  await page.getByRole("button", { name: "查看定义" }).click();
+  await page.getByRole("button", { name: "载入定义" }).click();
+  await expect(capability).toBeChecked();
 });

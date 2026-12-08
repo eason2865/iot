@@ -27,14 +27,25 @@ import (
 
 type Service struct {
 	pb.UnimplementedOTAServiceServer
-	db           *sql.DB
-	keys         map[string]map[string]string
-	authenticate func(context.Context, string, string, string) bool
-	notify       func(context.Context, string, string, string) error
+	db            *sql.DB
+	keys          map[string]map[string]string
+	builtinModels []byte
+	authenticate  func(context.Context, string, string, string) bool
+	notify        func(context.Context, string, string, string) error
 }
 
 func New(db *sql.DB, keys string, authenticate func(context.Context, string, string, string) bool, notify func(context.Context, string, string, string) error) (*Service, error) {
-	s := &Service{db: db, authenticate: authenticate, notify: notify}
+	versions := make(map[string]int)
+	for _, model := range productmodel.Templates() {
+		if model.SupportsOTA {
+			versions[model.ID] = model.Version
+		}
+	}
+	templates, err := json.Marshal(versions)
+	if err != nil {
+		return nil, err
+	}
+	s := &Service{db: db, authenticate: authenticate, notify: notify, builtinModels: templates}
 	if keys != "" {
 		if err := json.Unmarshal([]byte(keys), &s.keys); err != nil {
 			return nil, fmt.Errorf("invalid OTA_SIGNING_KEYS JSON")
@@ -43,16 +54,23 @@ func New(db *sql.DB, keys string, authenticate func(context.Context, string, str
 	for tenant, products := range s.keys {
 		for product, encoded := range products {
 			key, err := base64.StdEncoding.DecodeString(encoded)
-			if !contracts.IsValidTenantID(tenant) || !supported(product) || err != nil || len(key) != ed25519.PublicKeySize {
+			if !contracts.IsValidTenantID(tenant) || contracts.ValidateProductID(product) != nil || err != nil || len(key) != ed25519.PublicKeySize {
 				return nil, fmt.Errorf("invalid OTA signing key for tenant/product")
 			}
 		}
 	}
 	return s, nil
 }
-func supported(p string) bool {
-	return p == productmodel.VehicleProduct || p == productmodel.StorageProduct
-}
+
+// Published versions are immutable. A release can serve any capable version of
+// its product; an individual device must match its exact registration version.
+const otaModels = `WITH ota_models(product,version) AS (
+ SELECT product_id,version FROM product_models WHERE tenant_id=$1 AND definition @> '{"supportsOta":true}'
+ UNION ALL
+ SELECT key,value::int FROM jsonb_each_text($2::jsonb)
+) `
+
+const boundOTAModel = ` JOIN ota_models m ON (m.product,m.version)=(d.product_id,d.model_version) `
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
 var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -78,7 +96,7 @@ func SigningBytes(tenant string, f *pb.Firmware) []byte {
 	return []byte(strings.Join([]string{"iot-ota-v1", tenant, f.Product, f.Hardware, f.FromVersion, f.Version, strconv.FormatInt(f.Size, 10), f.Sha256, f.Url}, "\n"))
 }
 func VerifyManifest(tenant string, f *pb.Firmware, key ed25519.PublicKey) error {
-	if f == nil || !contracts.IsValidTenantID(tenant) || !supported(f.Product) || !identifier.MatchString(f.Hardware) || !identifier.MatchString(f.FromVersion) || !identifier.MatchString(f.Version) || f.Version == f.FromVersion || !digest.MatchString(f.Sha256) || f.Size <= 0 || f.Size > 4<<30 {
+	if f == nil || !contracts.IsValidTenantID(tenant) || contracts.ValidateProductID(f.Product) != nil || !identifier.MatchString(f.Hardware) || !identifier.MatchString(f.FromVersion) || !identifier.MatchString(f.Version) || f.Version == f.FromVersion || !digest.MatchString(f.Sha256) || f.Size <= 0 || f.Size > 4<<30 {
 		return invalid("固件的产品、硬件、版本、长度或摘要无效")
 	}
 	u, err := url.Parse(f.Url)
@@ -100,6 +118,13 @@ func (s *Service) PublishFirmware(ctx context.Context, in *pb.PublishFirmwareReq
 	pub, _ := base64.StdEncoding.DecodeString(key)
 	if err := VerifyManifest(in.Tenant, f, pub); err != nil {
 		return nil, err
+	}
+	var enabled bool
+	if err := s.db.QueryRowContext(ctx, otaModels+`SELECT EXISTS(SELECT 1 FROM ota_models WHERE product=$3)`, in.Tenant, s.builtinModels, f.Product).Scan(&enabled); err != nil {
+		return nil, err
+	}
+	if !enabled {
+		return nil, status.Error(codes.FailedPrecondition, "该租户没有支持 OTA 的此产品物模型版本")
 	}
 	hash := sha256.Sum256(SigningBytes(in.Tenant, f))
 	raw, err := json.Marshal(f)
@@ -148,7 +173,7 @@ func (s *Service) ListFirmware(ctx context.Context, in *pb.OTAListRequest) (*pb.
 	return out, rows.Err()
 }
 func (s *Service) ListInventory(ctx context.Context, in *pb.OTAListRequest) (*pb.OTAInventory, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT i.device,d.product_id,i.hardware,i.version FROM ota_inventory i JOIN devices d ON (d.tenant_id,d.device_id)=(i.tenant,i.device) WHERE i.tenant=$1 AND i.device>$2 AND d.lifecycle='active' AND d.secret_hash<>'' AND NOT EXISTS (SELECT 1 FROM device_modbus_access a WHERE (a.tenant_id,a.device_id)=(i.tenant,i.device)) ORDER BY i.device LIMIT 51`, in.Tenant, in.After)
+	rows, err := s.db.QueryContext(ctx, otaModels+`SELECT i.device,d.product_id,i.hardware,i.version FROM ota_inventory i JOIN devices d ON (d.tenant_id,d.device_id)=(i.tenant,i.device)`+boundOTAModel+`WHERE i.tenant=$1 AND i.device>$3 AND d.lifecycle='active' AND d.secret_hash<>'' AND NOT EXISTS (SELECT 1 FROM device_modbus_access a WHERE (a.tenant_id,a.device_id)=(i.tenant,i.device)) ORDER BY i.device LIMIT 51`, in.Tenant, s.builtinModels, in.After)
 	if err != nil {
 		return nil, err
 	}
@@ -170,10 +195,10 @@ func (s *Service) ListInventory(ctx context.Context, in *pb.OTAListRequest) (*pb
 
 func (s *Service) DeviceFirmware(ctx context.Context, k *pb.OTADeviceKey) (*pb.OTADeviceState, error) {
 	out := new(pb.OTADeviceState)
-	err := s.db.QueryRowContext(ctx, `SELECT coalesce(i.hardware,''),coalesce(i.version,''),coalesce(last.job,''),coalesce(last.status,''),coalesce(last.version,'')
- FROM devices d LEFT JOIN ota_inventory i ON (i.tenant,i.device)=(d.tenant_id,d.device_id)
+	err := s.db.QueryRowContext(ctx, otaModels+`SELECT coalesce(i.hardware,''),coalesce(i.version,''),coalesce(last.job,''),coalesce(last.status,''),coalesce(last.version,'')
+ FROM devices d`+boundOTAModel+`LEFT JOIN ota_inventory i ON (i.tenant,i.device)=(d.tenant_id,d.device_id)
  LEFT JOIN LATERAL (SELECT t.job,t.status,f.version FROM ota_targets t JOIN ota_rollouts r ON (r.tenant,r.id)=(t.tenant,t.job)
  JOIN ota_firmware f ON (f.tenant,f.id)=(r.tenant,r.firmware) WHERE t.tenant=d.tenant_id AND t.device=d.device_id ORDER BY r.created_at DESC,r.id DESC LIMIT 1) last ON true
- WHERE d.tenant_id=$1 AND d.device_id=$2`, k.Tenant, k.Device).Scan(&out.Hardware, &out.Version, &out.LastJob, &out.Status, &out.TargetVersion)
+ WHERE d.tenant_id=$1 AND d.device_id=$3`, k.Tenant, s.builtinModels, k.Device).Scan(&out.Hardware, &out.Version, &out.LastJob, &out.Status, &out.TargetVersion)
 	return out, dbError(err)
 }

@@ -322,6 +322,7 @@ type FleetModel struct {
 	Version       int32                     `protobuf:"varint,3,opt,name=version,proto3" json:"version,omitempty"`
 	Metrics       []*FleetMetric            `protobuf:"bytes,4,rep,name=metrics,proto3" json:"metrics,omitempty"`
 	Commands      []*FleetCommandDefinition `protobuf:"bytes,5,rep,name=commands,proto3" json:"commands,omitempty"`
+	SupportsOta   bool                      `protobuf:"varint,6,opt,name=supports_ota,json=supportsOta,proto3" json:"supports_ota,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -389,6 +390,13 @@ func (x *FleetModel) GetCommands() []*FleetCommandDefinition {
 		return x.Commands
 	}
 	return nil
+}
+
+func (x *FleetModel) GetSupportsOta() bool {
+	if x != nil {
+		return x.SupportsOta
+	}
+	return false
 }
 
 type PublishFleetModelRequest struct {
@@ -509,6 +517,7 @@ type FleetModelSummary struct {
 	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
 	Version       int32                  `protobuf:"varint,3,opt,name=version,proto3" json:"version,omitempty"`
 	MetricLabels  map[string]string      `protobuf:"bytes,4,rep,name=metric_labels,json=metricLabels,proto3" json:"metric_labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	SupportsOta   bool                   `protobuf:"varint,5,opt,name=supports_ota,json=supportsOta,proto3" json:"supports_ota,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -569,6 +578,13 @@ func (x *FleetModelSummary) GetMetricLabels() map[string]string {
 		return x.MetricLabels
 	}
 	return nil
+}
+
+func (x *FleetModelSummary) GetSupportsOta() bool {
+	if x != nil {
+		return x.SupportsOta
+	}
+	return false
 }
 
 type ListFleetModelsRequest struct {
@@ -2500,14 +2516,15 @@ const file_proto_core_v1_fleet_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12>\n" +
 	"\n" +
 	"parameters\x18\x02 \x03(\v2\x1e.core.v1.FleetCommandParameterR\n" +
-	"parameters\"\xb9\x01\n" +
+	"parameters\"\xdc\x01\n" +
 	"\n" +
 	"FleetModel\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\x05R\aversion\x12.\n" +
 	"\ametrics\x18\x04 \x03(\v2\x14.core.v1.FleetMetricR\ametrics\x12;\n" +
-	"\bcommands\x18\x05 \x03(\v2\x1f.core.v1.FleetCommandDefinitionR\bcommands\"b\n" +
+	"\bcommands\x18\x05 \x03(\v2\x1f.core.v1.FleetCommandDefinitionR\bcommands\x12!\n" +
+	"\fsupports_ota\x18\x06 \x01(\bR\vsupportsOta\"b\n" +
 	"\x18PublishFleetModelRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12)\n" +
 	"\x05model\x18\x02 \x01(\v2\x13.core.v1.FleetModelR\x05model\"i\n" +
@@ -2515,12 +2532,13 @@ const file_proto_core_v1_fleet_proto_rawDesc = "" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1d\n" +
 	"\n" +
 	"product_id\x18\x02 \x01(\tR\tproductId\x12\x18\n" +
-	"\aversion\x18\x03 \x01(\x05R\aversion\"\xe7\x01\n" +
+	"\aversion\x18\x03 \x01(\x05R\aversion\"\x8a\x02\n" +
 	"\x11FleetModelSummary\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\x05R\aversion\x12Q\n" +
-	"\rmetric_labels\x18\x04 \x03(\v2,.core.v1.FleetModelSummary.MetricLabelsEntryR\fmetricLabels\x1a?\n" +
+	"\rmetric_labels\x18\x04 \x03(\v2,.core.v1.FleetModelSummary.MetricLabelsEntryR\fmetricLabels\x12!\n" +
+	"\fsupports_ota\x18\x05 \x01(\bR\vsupportsOta\x1a?\n" +
 	"\x11MetricLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x7f\n" +

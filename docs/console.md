@@ -90,7 +90,7 @@ Grafana 按联系人配置将原始告警发到钉钉、企业微信、邮件、
 
 ### 固件升级
 
-在「设备工作台 → 固件升级」为车载终端或储能终端登记固件、选择兼容设备并分批发布。打开任务可查看每台设备的结果，暂停或取消后续发布。[接入与发布步骤](ota.md)
+在「产品物模型」发布新版本时可勾选「支持 OTA 固件升级」。车联网和储能的内置模型已启用。设备详情按注册时绑定的物模型版本显示「终端固件状态」。在「设备工作台 → 固件升级」登记该产品的签名清单，选择已上报匹配硬件与固件版本的设备并分批发布。打开任务可查看每台设备的结果，暂停或取消后续发布。[接入与发布步骤](ota.md)
 
 使用本地 JFrog 时，先由发布账号上传固件文件，再在这里登记清单。以下是本地模拟终端经过两批升级后在控制台显示的结果。
 
@@ -204,7 +204,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.49 .
+docker build -t iot-app:3.50 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 

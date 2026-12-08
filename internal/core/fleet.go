@@ -85,7 +85,7 @@ func (s *FleetService) ListFleetModels(ctx context.Context, req *corev1.ListFlee
 	}
 	out := &corev1.ListFleetModelsResponse{HasMore: len(models) > 50}
 	for _, m := range models[:min(len(models), 50)] {
-		out.Models = append(out.Models, &corev1.FleetModelSummary{Id: m.ID, Label: m.Label, Version: int32(m.Version), MetricLabels: m.MetricLabels})
+		out.Models = append(out.Models, &corev1.FleetModelSummary{Id: m.ID, Label: m.Label, Version: int32(m.Version), MetricLabels: m.MetricLabels, SupportsOta: m.SupportsOTA})
 	}
 	return out, nil
 }

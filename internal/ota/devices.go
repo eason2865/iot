@@ -22,10 +22,10 @@ func (s *Service) auth(ctx context.Context, a *pb.DeviceCredentials) error {
 	}
 	return nil
 }
-func deviceProduct(ctx context.Context, tx *sql.Tx, tenant, device string) (string, error) {
+func (s *Service) deviceProduct(ctx context.Context, tx *sql.Tx, tenant, device string) (string, error) {
 	var product string
-	err := tx.QueryRowContext(ctx, `SELECT product_id FROM devices d WHERE tenant_id=$1 AND device_id=$2 AND lifecycle='active' AND secret_hash<>'' AND NOT EXISTS(SELECT 1 FROM device_modbus_access a WHERE (a.tenant_id,a.device_id)=(d.tenant_id,d.device_id)) FOR SHARE OF d`, tenant, device).Scan(&product)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !supported(product) {
+	err := tx.QueryRowContext(ctx, otaModels+`SELECT d.product_id FROM devices d`+boundOTAModel+`WHERE tenant_id=$1 AND device_id=$3 AND lifecycle='active' AND secret_hash<>'' AND NOT EXISTS(SELECT 1 FROM device_modbus_access a WHERE (a.tenant_id,a.device_id)=(d.tenant_id,d.device_id)) FOR SHARE OF d`, tenant, s.builtinModels, device).Scan(&product)
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", status.Error(codes.FailedPrecondition, "设备不支持 OTA 或已停用")
 	}
 	return product, err
@@ -43,7 +43,7 @@ func (s *Service) PollOTA(ctx context.Context, in *pb.OTAPoll) (*pb.OTAAssignmen
 		return nil, err
 	}
 	defer tx.Rollback()
-	product, err := deviceProduct(ctx, tx, t, d)
+	product, err := s.deviceProduct(ctx, tx, t, d)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +114,7 @@ func (s *Service) ReportOTA(ctx context.Context, in *pb.OTAReport) (*emptypb.Emp
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err = deviceProduct(ctx, tx, t, d); err != nil {
+	if _, err = s.deviceProduct(ctx, tx, t, d); err != nil {
 		return nil, err
 	}
 	// Acquire the inventory lock before the rollout lock, as in PollOTA.

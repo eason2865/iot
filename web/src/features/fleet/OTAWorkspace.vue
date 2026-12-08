@@ -37,6 +37,7 @@ const props = defineProps<{
   editable: boolean;
   uploadOrigin?: string;
   refreshKey: number;
+  modelLabel: (id: string) => string;
 }>();
 const releases = ref<Entry[]>([]),
   inventory = ref<Device[]>([]),
@@ -55,10 +56,6 @@ const batchSize = ref(1),
   busy = ref(false),
   error = ref(""),
   notice = ref("");
-const names: Record<string, string> = {
-  "connected-vehicle": "车联网终端",
-  "energy-storage": "储能系统",
-};
 const picked = computed(
   () => releases.value.find((r) => r.id === selection.value)?.firmware,
 );
@@ -280,7 +277,7 @@ watch(
       </thead>
       <tbody>
         <tr v-for="e in releases" :key="e.id">
-          <td>{{ names[e.firmware.product] }}</td>
+          <td>{{ modelLabel(e.firmware.product) }}</td>
           <td>{{ e.firmware.hardware }}</td>
           <td>{{ e.firmware.fromVersion }}</td>
           <td>{{ e.firmware.version }}</td>
@@ -302,7 +299,7 @@ watch(
           >目标固件<select v-model="selection" required>
             <option value="">选择固件</option>
             <option v-for="e in releases" :key="e.id" :value="e.id">
-              {{ names[e.firmware.product] }} · {{ e.firmware.hardware }} ·
+              {{ modelLabel(e.firmware.product) }} · {{ e.firmware.hardware }} ·
               {{ e.firmware.fromVersion }} → {{ e.firmware.version }}
             </option>
           </select></label
@@ -370,7 +367,7 @@ watch(
         <tr v-for="j in jobs" :key="j.id">
           <td>
             <button :disabled="busy" @click="act(() => open(j.id))">
-              {{ names[j.product] }} · {{ j.version }}
+              {{ modelLabel(j.product) }} · {{ j.version }}
             </button>
           </td>
           <td>{{ new Date(j.createdAt).toLocaleString() }}</td>
@@ -389,7 +386,7 @@ watch(
     </button>
     <template v-if="detail"
       ><h3>
-        {{ names[detail.rollout.product] }} · {{ detail.rollout.version }} ·
+        {{ modelLabel(detail.rollout.product) }} · {{ detail.rollout.version }} ·
         {{ states[detail.rollout.status] }}
       </h3>
       <div v-if="editable" class="filterbar">

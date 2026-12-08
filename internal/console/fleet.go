@@ -75,7 +75,7 @@ func (g *gateway) fleetModels(w http.ResponseWriter, r *http.Request) {
 	}
 	response, err := g.fleet.ListFleetModels(r.Context(), &corev1.ListFleetModelsRequest{TenantId: r.PathValue("tenant"), AfterProduct: q.Get("afterProduct"), AfterVersion: int32(version)})
 	items := mapItems(response.GetModels(), func(m *corev1.FleetModelSummary) platform.ModelSummary {
-		return platform.ModelSummary{ID: m.Id, Label: m.Label, Version: int(m.Version), MetricLabels: m.GetMetricLabels()}
+		return platform.ModelSummary{ID: m.Id, Label: m.Label, Version: int(m.Version), MetricLabels: m.GetMetricLabels(), SupportsOTA: m.GetSupportsOta()}
 	})
 	tenantResult(w, map[string]any{"items": items, "hasMore": response.GetHasMore()}, err)
 }

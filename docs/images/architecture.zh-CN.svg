@@ -172,7 +172,7 @@
 <text x="665.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">支持 Range</text>
 <path d="M785 80h21m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
 <rect x="813" y="45" width="235" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
-<text x="930.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">车辆 / 储能终端</text>
+<text x="930.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">支持 OTA 的终端</text>
 <text x="930.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">验签与设备自检</text>
 <text x="18" y="145" font-size="14" fill="#cedae7">控制台登记签名清单 → Core 按批次开放 → 设备经管理网关领取、上报 → PostgreSQL 记录逐台结果。</text></g>
 </svg>

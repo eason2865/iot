@@ -68,13 +68,13 @@ func (s *Service) CreateRollout(ctx context.Context, in *pb.CreateRolloutRequest
 	}
 	// Array order specifies the canary and later batches. Insert in device order
 	// so concurrent campaigns acquire overlapping unique-index entries consistently.
-	result, err = tx.ExecContext(ctx, `INSERT INTO ota_targets(tenant,job,device,batch,status)
- SELECT $1,$2,d.device_id,1+((x.ordinal-1)/$5)::int,'queued' FROM unnest($4::text[]) WITH ORDINALITY x(device,ordinal)
+	result, err = tx.ExecContext(ctx, otaModels+`INSERT INTO ota_targets(tenant,job,device,batch,status)
+ SELECT $1,$3,d.device_id,1+((x.ordinal-1)/$6)::int,'queued' FROM unnest($5::text[]) WITH ORDINALITY x(device,ordinal)
  JOIN devices d ON d.tenant_id=$1 AND d.device_id=x.device
- JOIN ota_inventory i ON (i.tenant,i.device)=(d.tenant_id,d.device_id)
- JOIN ota_firmware f ON f.tenant=$1 AND f.id=$3 AND (f.product,f.hardware,f.from_version)=(d.product_id,i.hardware,i.version)
+ `+boundOTAModel+`JOIN ota_inventory i ON (i.tenant,i.device)=(d.tenant_id,d.device_id)
+ JOIN ota_firmware f ON f.tenant=$1 AND f.id=$4 AND (f.product,f.hardware,f.from_version)=(d.product_id,i.hardware,i.version)
  WHERE d.lifecycle='active' AND d.secret_hash<>'' AND NOT EXISTS(SELECT 1 FROM device_modbus_access a WHERE (a.tenant_id,a.device_id)=(i.tenant,i.device))
- ORDER BY d.device_id`, in.Tenant, in.Id, in.FirmwareId, in.Devices, in.BatchSize)
+ ORDER BY d.device_id`, in.Tenant, s.builtinModels, in.Id, in.FirmwareId, in.Devices, in.BatchSize)
 	if err != nil {
 		return nil, dbError(err)
 	}

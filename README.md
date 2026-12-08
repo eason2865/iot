@@ -22,7 +22,7 @@ Use it to collect readings from connected equipment, track device health, and se
 
 Register a device with the built-in `connected-vehicle` model to review daily mileage, speed, battery or fuel levels and alarms. Enter the next trip distance to estimate the remaining battery charge. The vehicle assistant uses the shared language model to answer questions about the readings and estimate. [Vehicle report and questions](docs/api-contract.md#vehicle-report-and-questions)
 
-Vehicle and energy-storage terminals support signed firmware releases with hardware matching, staged rollout and failure thresholds. [OTA operations](docs/ota.md) A local JFrog Compose profile stores the versioned binaries. [Start the firmware repository](docs/local-development.md#local-firmware-repository)
+Product models can enable signed firmware updates with hardware matching, staged rollout and failure thresholds. The built-in vehicle and energy-storage models enable OTA by default. [OTA operations](docs/ota.md) A local JFrog Compose profile stores the versioned binaries. [Start the firmware repository](docs/local-development.md#local-firmware-repository)
 
 ## Console
 

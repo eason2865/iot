@@ -19,18 +19,20 @@
 
 ## 模型 API
 
-本地预测随 iot-core 运行。可在 Helm values 的 insights 段独立设置两个提供方，仅填写需要启用的一组。地址和模型名需同时提供。
+本地预测随 iot-core 运行。在 Helm values 的 `languageModel` 中配置告警与测点助手共用的对话模型，在 `insights` 中按需配置时序预测服务。地址和模型名需同时提供。
 
 ```yaml
 insights:
   forecastURL: "https://forecast.example.com/predict"
   forecastModel: "site-load-v1"
-  chatURL: "https://chat.example.com/v1"
-  chatModel: "your-chat-model"
-  existingSecret: "iot-insight-models"
+  existingSecret: "iot-forecast-model"
+languageModel:
+  url: "https://chat.example.com/v1"
+  name: "your-chat-model"
+  existingSecret: "iot-language-model"
 ```
 
-Secret 可分别包含 INSIGHT_FORECAST_KEY、INSIGHT_CHAT_KEY，以 Bearer 方式鉴权。直接运行 Core 时对应的地址、名称变量为 INSIGHT_FORECAST_URL / INSIGHT_FORECAST_MODEL 和 INSIGHT_CHAT_URL / INSIGHT_CHAT_MODEL。平台按配置的外部地址传输数据，请选择获准处理该租户能源数据的服务。模型未配置或调用失败时可独立选用本地预测。
+需要鉴权时，对话与时序预测各自的 Secret 分别保存 `LANGUAGE_MODEL_KEY` 和 `INSIGHT_FORECAST_KEY`，均使用 Bearer 鉴权。免鉴权模型可省略对应的 existingSecret。直接启动时，两个助手共用 `LANGUAGE_MODEL_URL`、`LANGUAGE_MODEL_NAME` 和可选的 `LANGUAGE_MODEL_KEY`。时序预测使用 `INSIGHT_FORECAST_URL`、`INSIGHT_FORECAST_MODEL` 和可选的 `INSIGHT_FORECAST_KEY`。平台按配置的外部地址传输数据，请选择获准处理该租户能源数据的服务。模型未配置或调用失败时可独立选用本地预测。
 
 时序提供方契约为 HTTP POST 至 forecastURL 完整路径。请求 JSON 包含 model、historyStart、history（按时段排列的数值或 null）、start（目标日起点，含偏移）、intervalMinutes、horizon 和 unit。响应示例为 `{"values":[12.4,12.8]}`，真实数组长度必须等于 horizon。与此契约不同的供应商需要适配。服务端模型请求超时 35 秒。
 

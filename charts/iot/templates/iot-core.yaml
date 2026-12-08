@@ -86,19 +86,14 @@ spec:
               value: {{ .Values.insights.forecastURL | quote }}
             - name: INSIGHT_FORECAST_MODEL
               value: {{ .Values.insights.forecastModel | quote }}
-            - name: INSIGHT_CHAT_URL
-              value: {{ .Values.insights.chatURL | quote }}
-            - name: INSIGHT_CHAT_MODEL
-              value: {{ .Values.insights.chatModel | quote }}
-            {{- if .Values.insights.existingSecret }}
-            {{- range $key := list "INSIGHT_FORECAST_KEY" "INSIGHT_CHAT_KEY" }}
-            - name: {{ $key }}
+            {{- include "iot.languageModelEnv" . | nindent 12 }}
+            {{- with .Values.insights.existingSecret }}
+            - name: INSIGHT_FORECAST_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ $.Values.insights.existingSecret | quote }}
-                  key: {{ $key }}
+                  name: {{ . | quote }}
+                  key: INSIGHT_FORECAST_KEY
                   optional: true
-            {{- end }}
             {{- end }}
           {{- if .Values.grpcTLS.enabled }}
             - name: IOT_CORE_TLS_CERT

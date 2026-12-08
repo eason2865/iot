@@ -1,5 +1,5 @@
 images:
-  app: iot-app:3.43
+  app: iot-app:3.44
 
 replicas:
   managementAPI: 2
@@ -121,7 +121,7 @@ postgres:
   autoMigrate: true
 
 # Opt in after provisioning tenant credentials in a dedicated Secret.
-opsAgent:
+alertAssistant:
   enabled: false
   alerts:
     enabled: false
@@ -130,8 +130,6 @@ opsAgent:
   managementURL: http://management-api:8080
   prometheusURL: ""
   tempoURL: ""
-  modelURL: ""
-  model: ""
   resources:
     requests: {cpu: 25m, memory: 32Mi}
     limits: {cpu: 250m, memory: 128Mi}
@@ -141,10 +139,14 @@ console:
   managedAccess: false
   existingSecret: ""
 
-# Optional external models used by the Core measurement and storage workspace.
+# Chat Completions provider shared by the alert and measurement assistants.
+languageModel:
+  url: ""
+  name: ""
+  existingSecret: "" # Optional Secret containing LANGUAGE_MODEL_KEY
+
+# Optional time-series forecast provider for the measurement workspace.
 insights:
   forecastURL: ""
   forecastModel: ""
-  chatURL: ""
-  chatModel: ""
   existingSecret: ""

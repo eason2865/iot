@@ -79,7 +79,7 @@ func (s *Service) GetProfile(ctx context.Context, k *pb.InsightKey) (*pb.Insight
 	if err != nil {
 		return nil, dbErr(err)
 	}
-	return &pb.InsightWorkspace{Profile: p, Recent: recent, ExternalEnabled: s.providers.forecast.url != "", ChatEnabled: s.providers.chat.url != ""}, nil
+	return &pb.InsightWorkspace{Profile: p, Recent: recent, ExternalEnabled: s.providers.forecast.URL != "", ChatEnabled: s.providers.chat.URL != ""}, nil
 }
 func (s *Service) bindings(ctx context.Context, k *pb.InsightKey, p *pb.InsightProfile) (productmodel.Metric, error) {
 	d, field, err := s.metric(ctx, k)
@@ -113,7 +113,7 @@ func (s *Service) SaveProfile(ctx context.Context, in *pb.SaveInsightProfile) (*
 	if p == nil || p.Revision < 0 || p.Revision == math.MaxInt32 || (p.IntervalMinutes != 15 && p.IntervalMinutes != 30 && p.IntervalMinutes != 60) || p.UtcOffsetMinutes < -720 || p.UtcOffsetMinutes > 840 || (p.Provider != "local" && p.Provider != "external") {
 		return nil, bad("预测设置无效")
 	}
-	if p.Provider == "external" && s.providers.forecast.url == "" {
+	if p.Provider == "external" && s.providers.forecast.URL == "" {
 		return nil, bad("管理员尚未配置时序模型 API")
 	}
 	if _, err := s.bindings(ctx, in.Key, p); err != nil {
@@ -216,14 +216,14 @@ func (s *Service) CreateRun(ctx context.Context, in *pb.InsightRunRequest) (*pb.
 	}
 	model := "local-daytype-v1"
 	if p.Provider == "external" {
-		if s.providers.forecast.url == "" {
+		if s.providers.forecast.URL == "" {
 			return nil, status.Error(codes.FailedPrecondition, "外部预测服务未配置")
 		}
 		values, err = s.providers.predict(ctx, history, start, p.IntervalMinutes, field.Unit, n)
 		if err != nil {
 			return nil, status.Error(codes.Unavailable, "时序模型请求失败或返回数据无效")
 		}
-		model = s.providers.forecast.model
+		model = s.providers.forecast.Name
 	}
 	run := &pb.InsightRun{Summary: &pb.InsightRunSummary{Id: in.Id, Date: in.Date, CreatedAt: now.UTC().Format(time.RFC3339Nano)}, Start: start.Format(time.RFC3339), Profile: p, Scenario: in.Scenario, Unit: field.Unit, Model: model, Forecast: values, BaselineForecast: baseline}
 	for i, v := range values {
@@ -300,7 +300,7 @@ func (s *Service) ReviewRun(ctx context.Context, in *pb.ReadInsightRun) (*pb.Ins
 	return out, nil
 }
 func (s *Service) SuggestScenario(ctx context.Context, in *pb.ScenarioQuestion) (*pb.ScenarioSuggestion, error) {
-	if s.providers.chat.url == "" {
+	if s.providers.chat.URL == "" {
 		return nil, status.Error(codes.FailedPrecondition, "对话模型未配置")
 	}
 	if strings.TrimSpace(in.Question) == "" || len([]rune(in.Question)) > 500 {

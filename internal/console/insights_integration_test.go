@@ -53,7 +53,7 @@ func TestInsightWorkspace(t *testing.T) {
 		fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"explanation\":\"建议备用电量 30%\",\"reservePct\":30}"}}]}`)
 	}))
 	defer modelServer.Close()
-	for key, v := range map[string]string{"INSIGHT_FORECAST_URL": modelServer.URL + "/forecast", "INSIGHT_FORECAST_MODEL": "forecast-fixture", "INSIGHT_CHAT_URL": modelServer.URL + "/v1", "INSIGHT_CHAT_MODEL": "chat-fixture", "INSIGHT_CHAT_KEY": "local-fixture", "INSIGHT_FORECAST_KEY": "local-fixture"} {
+	for key, v := range map[string]string{"INSIGHT_FORECAST_URL": modelServer.URL + "/forecast", "INSIGHT_FORECAST_MODEL": "forecast-fixture", "LANGUAGE_MODEL_URL": modelServer.URL + "/v1", "LANGUAGE_MODEL_NAME": "chat-fixture", "LANGUAGE_MODEL_KEY": "local-fixture", "INSIGHT_FORECAST_KEY": "local-fixture"} {
 		t.Setenv(key, v)
 	}
 	conn := testCoreConnection(t, store)

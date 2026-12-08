@@ -1,4 +1,4 @@
-{{- if .Values.opsAgent.enabled }}
+{{- if .Values.alertAssistant.enabled }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -21,7 +21,7 @@ metadata:
   labels:
     {{- include "iot.labels" . | nindent 4 }}
 spec:
-  replicas: {{ .Values.opsAgent.replicas }}
+  replicas: {{ .Values.alertAssistant.replicas }}
   selector:
     matchLabels:
       app: ops-agent
@@ -51,41 +51,32 @@ spec:
               containerPort: 8084
           env:
             - name: OPS_MANAGEMENT_URL
-              value: {{ .Values.opsAgent.managementURL | quote }}
+              value: {{ .Values.alertAssistant.managementURL | quote }}
             - name: OPS_PROMETHEUS_URL
-              value: {{ .Values.opsAgent.prometheusURL | quote }}
+              value: {{ .Values.alertAssistant.prometheusURL | quote }}
             - name: OPS_TEMPO_URL
-              value: {{ .Values.opsAgent.tempoURL | quote }}
-            - name: OPS_MODEL_URL
-              value: {{ .Values.opsAgent.modelURL | quote }}
-            - name: OPS_MODEL
-              value: {{ .Values.opsAgent.model | quote }}
+              value: {{ .Values.alertAssistant.tempoURL | quote }}
+            {{- include "iot.languageModelEnv" . | nindent 12 }}
             - name: OPS_TENANTS
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.opsAgent.existingSecret | quote }}
+                  name: {{ .Values.alertAssistant.existingSecret | quote }}
                   key: OPS_TENANTS
-                  optional: {{ .Values.opsAgent.alerts.enabled }}
-            {{- if .Values.opsAgent.alerts.enabled }}
+                  optional: {{ .Values.alertAssistant.alerts.enabled }}
+            {{- if .Values.alertAssistant.alerts.enabled }}
             {{- range $key := list "OPS_ALERT_DSN" "OPS_GRAFANA_TOKEN" "OPS_DINGTALK_URL" "OPS_DINGTALK_SECRET" "OPS_REPORT_WEBHOOK_URL" "OPS_REPORT_WEBHOOK_TOKEN" "OPS_ALERT_CONSOLE_TOKEN" }}
             - name: {{ $key }}
               valueFrom:
                 secretKeyRef:
-                  name: {{ $.Values.opsAgent.existingSecret | quote }}
+                  name: {{ $.Values.alertAssistant.existingSecret | quote }}
                   key: {{ $key }}
                   optional: {{ has $key (list "OPS_DINGTALK_URL" "OPS_DINGTALK_SECRET" "OPS_REPORT_WEBHOOK_URL" "OPS_REPORT_WEBHOOK_TOKEN" "OPS_ALERT_CONSOLE_TOKEN") }}
             {{- end }}
             {{- end }}
-            - name: OPS_MODEL_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.opsAgent.existingSecret | quote }}
-                  key: OPS_MODEL_KEY
-                  optional: true
           readinessProbe:
             httpGet: {path: /healthz, port: http}
           livenessProbe:
             httpGet: {path: /healthz, port: http}
           resources:
-            {{- toYaml .Values.opsAgent.resources | nindent 12 }}
+            {{- toYaml .Values.alertAssistant.resources | nindent 12 }}
 {{- end }}

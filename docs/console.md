@@ -173,7 +173,7 @@ openssl rand -hex 32  # sessionKey
 
 ```sh
 make build
-docker build -t iot-app:3.43 .
+docker build -t iot-app:3.44 .
 kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/path/to/console.json
 ```
 
@@ -187,7 +187,7 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 
 告警来自 Grafana 的服务级规则，覆盖整个平台。静态账号模式下，在 `CONSOLE_CONFIG.users.<账号>` 设置 `"platformAlerts": true`。启用持久化人员目录后，由人员管理员在「人员与角色」授予「平台值班员」。租户的 `diagnose` 权限用于命令诊断和本租户的设备业务告警分析。
 
-沿用 Grafana Webhook 和独立告警队列，启用 `opsAgent.alerts.enabled`。生成独立的至少 32 字节随机凭据，在 Agent Secret 的 `OPS_ALERT_CONSOLE_TOKEN` 和 `CONSOLE_CONFIG` 的顶层 `alertToken` 配置同一值。轮换后滚动更新两个服务。仅使用控制台接收报告时可以省略两种外部投递渠道的配置。追问使用 Agent 已配置的模型。会话工具选择使用 Chat Completions 的 JSON 对象输出模式；供应商拒绝该参数时，仍可继续文字问答。
+沿用 Grafana Webhook 和独立告警队列，启用 `alertAssistant.alerts.enabled`。生成独立的至少 32 字节随机凭据，在 Agent Secret 的 `OPS_ALERT_CONSOLE_TOKEN` 和 `CONSOLE_CONFIG` 的顶层 `alertToken` 配置同一值。轮换后滚动更新两个服务。仅使用控制台接收报告时可以省略两种外部投递渠道的配置。告警追问与测点助手共用 `languageModel` 配置。会话工具选择使用 Chat Completions 的 JSON 对象输出模式；供应商拒绝该参数时，仍可继续文字问答。
 
 在「AI 告警助手」打开一条有报告的告警后，可以直接输入以下请求。设备和命令查询使用会话顶部显示的租户。查询设备或命令时在本条消息中写明完整 ID。
 

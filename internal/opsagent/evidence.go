@@ -185,7 +185,7 @@ func (s *Server) searchCommandStages(ctx context.Context, q url.Values, commandI
 }
 
 func (s *Server) advice(ctx context.Context, question string, r report) (string, string) {
-	if s.modelURL == "" {
+	if s.languageModel.URL == "" {
 		return "disabled", ""
 	}
 	// Only send the allowlisted evidence. Neither command identities, payloads,
@@ -200,7 +200,7 @@ func (s *Server) advice(ctx context.Context, question string, r report) (string,
 }
 
 func (s *Server) modelSummary(ctx context.Context, instructions string, input any) (string, string) {
-	if s.modelURL == "" {
+	if s.languageModel.URL == "" {
 		return "disabled", ""
 	}
 	evidence, _ := json.Marshal(input)
@@ -208,7 +208,7 @@ func (s *Server) modelSummary(ctx context.Context, instructions string, input an
 }
 
 func (s *Server) complete(ctx context.Context, messages []chatTurn, jsonObject bool) (string, string) {
-	if s.modelURL == "" {
+	if s.languageModel.URL == "" {
 		return "disabled", ""
 	}
 	request := struct {
@@ -217,7 +217,7 @@ func (s *Server) complete(ctx context.Context, messages []chatTurn, jsonObject b
 		MaxTokens      int               `json:"max_tokens"`
 		ResponseFormat map[string]string `json:"response_format,omitempty"`
 		Temperature    *float64          `json:"temperature,omitempty"`
-	}{Model: s.model, Messages: messages, MaxTokens: 400}
+	}{Model: s.languageModel.Name, Messages: messages, MaxTokens: 400}
 	if jsonObject {
 		request.MaxTokens = 160
 		request.ResponseFormat = map[string]string{"type": "json_object"}
@@ -225,7 +225,7 @@ func (s *Server) complete(ctx context.Context, messages []chatTurn, jsonObject b
 	}
 	body, _ := json.Marshal(request)
 	var response struct{ Choices []struct{ Message chatTurn } }
-	code, err := s.fetch(ctx, http.MethodPost, s.modelURL, "/chat/completions", s.modelKey, body, &response, 40*time.Second)
+	code, err := s.fetch(ctx, http.MethodPost, s.languageModel.URL, "/chat/completions", s.languageModel.Key, body, &response, 40*time.Second)
 	if jsonObject && (code == http.StatusBadRequest || code == http.StatusUnprocessableEntity) {
 		return "unsupported_format", ""
 	}

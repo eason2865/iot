@@ -17,7 +17,7 @@ func testAgent(t *testing.T, backend http.HandlerFunc) *Server {
 	t.Helper()
 	upstream := httptest.NewServer(backend)
 	t.Cleanup(upstream.Close)
-	for _, key := range []string{"OPS_MODEL_KEY", "OPS_MODEL", "OPS_MODEL_URL", "OPS_PROMETHEUS_URL", "OPS_TEMPO_URL"} {
+	for _, key := range []string{"LANGUAGE_MODEL_KEY", "LANGUAGE_MODEL_NAME", "LANGUAGE_MODEL_URL", "OPS_PROMETHEUS_URL", "OPS_TEMPO_URL"} {
 		t.Setenv(key, "")
 	}
 	t.Setenv("OPS_TENANTS", tenantConfig)
@@ -76,11 +76,16 @@ func TestDiagnosisToolsAndPrivacy(t *testing.T) {
 			w.WriteHeader(500)
 		}
 	})
+	t.Setenv("LANGUAGE_MODEL_URL", s.management+"/v1/")
+	t.Setenv("LANGUAGE_MODEL_NAME", "test")
+	t.Setenv("LANGUAGE_MODEL_KEY", "model-key")
+	configured, err := FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = configured
 	s.prometheus = s.management
 	s.tempo = s.management
-	s.modelURL = s.management + "/v1"
-	s.model = "test"
-	s.modelKey = "model-key"
 	w := diagnosis(s, diagnosticPath, "operator-token", `{"question":"排查超时"}`)
 	var got report
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 || calls.Load() != 4 {
@@ -96,7 +101,7 @@ func TestFailClosedBeforeObservation(t *testing.T) {
 	s := testAgent(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(404) })
 	s.tempo = s.management
 	s.prometheus = s.management
-	s.modelURL = s.management
+	s.languageModel.URL = s.management
 	for _, tc := range []struct {
 		path, token, body string
 		code              int
@@ -129,7 +134,7 @@ func TestEvidenceFallback(t *testing.T) {
 		if enabled {
 			s.prometheus = s.management
 			s.tempo = s.management
-			s.modelURL = s.management
+			s.languageModel.URL = s.management
 		}
 		w := diagnosis(s, diagnosticPath, "operator-token", "")
 		var r report

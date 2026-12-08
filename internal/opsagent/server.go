@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"iot/internal/contracts"
+	"iot/internal/runtimeconfig"
 )
 
 type tenantAccess struct {
@@ -24,33 +25,33 @@ type tenantAccess struct {
 }
 
 type Server struct {
-	alerts     *alertQueue
-	tenants    map[string]tenantAccess
-	management string
-	prometheus string
-	tempo      string
-	modelURL   string
-	model      string
-	modelKey   string
-	client     *http.Client
-	slots      chan struct{}
+	alerts        *alertQueue
+	tenants       map[string]tenantAccess
+	management    string
+	prometheus    string
+	tempo         string
+	languageModel runtimeconfig.ModelEndpoint
+	client        *http.Client
+	slots         chan struct{}
 }
 
 func FromEnv() (*Server, error) {
+	model, err := runtimeconfig.LanguageModel()
+	if err != nil {
+		return nil, err
+	}
 	s := &Server{
-		management: os.Getenv("OPS_MANAGEMENT_URL"),
-		prometheus: os.Getenv("OPS_PROMETHEUS_URL"),
-		tempo:      os.Getenv("OPS_TEMPO_URL"),
-		modelURL:   os.Getenv("OPS_MODEL_URL"),
-		model:      os.Getenv("OPS_MODEL"),
-		modelKey:   os.Getenv("OPS_MODEL_KEY"),
-		slots:      make(chan struct{}, 8),
-		client:     &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		management:    os.Getenv("OPS_MANAGEMENT_URL"),
+		prometheus:    os.Getenv("OPS_PROMETHEUS_URL"),
+		tempo:         os.Getenv("OPS_TEMPO_URL"),
+		languageModel: model,
+		slots:         make(chan struct{}, 8),
+		client:        &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 	if s.management == "" {
 		s.management = "http://management-api:8080"
 	}
-	for _, raw := range []string{s.management, s.prometheus, s.tempo, s.modelURL} {
+	for _, raw := range []string{s.management, s.prometheus, s.tempo} {
 		if raw == "" {
 			continue
 		}
@@ -58,9 +59,6 @@ func FromEnv() (*Server, error) {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			return nil, errors.New("invalid ops-agent upstream URL")
 		}
-	}
-	if (s.modelURL == "") != (s.model == "") || (s.modelURL == "" && s.modelKey != "") {
-		return nil, errors.New("configure OPS_MODEL_URL and OPS_MODEL together")
 	}
 	if raw := os.Getenv("OPS_TENANTS"); raw != "" {
 		if err := contracts.DecodeRequestJSON(strings.NewReader(raw), &s.tenants); err != nil || len(s.tenants) == 0 {
@@ -79,7 +77,6 @@ func FromEnv() (*Server, error) {
 			used[key] = true
 		}
 	}
-	var err error
 	s.alerts, err = newAlertQueue(s)
 	if err != nil {
 		return nil, err

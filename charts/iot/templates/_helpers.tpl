@@ -21,3 +21,17 @@ topologySpreadConstraints:
         app: {{ .app }}
 {{- end }}
 {{- end -}}
+
+{{- define "iot.languageModelEnv" -}}
+- name: LANGUAGE_MODEL_URL
+  value: {{ .Values.languageModel.url | quote }}
+- name: LANGUAGE_MODEL_NAME
+  value: {{ .Values.languageModel.name | quote }}
+{{- with .Values.languageModel.existingSecret }}
+- name: LANGUAGE_MODEL_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ . | quote }}
+      key: LANGUAGE_MODEL_KEY
+{{- end }}
+{{- end -}}

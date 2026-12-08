@@ -150,7 +150,7 @@ func TestGrafanaSupplement(t *testing.T) {
 	defer gateway.Close()
 	t.Setenv("OPS_REPORT_WEBHOOK_URL", gateway.URL+"/reports/")
 	t.Setenv("OPS_REPORT_WEBHOOK_TOKEN", "gateway-key")
-	for k, v := range map[string]string{"OPS_TENANTS": "", "OPS_ALERT_DSN": dsn, "OPS_GRAFANA_TOKEN": "grafana-test", "OPS_DINGTALK_URL": up.URL + "/robot?access_token=secret-access", "OPS_DINGTALK_SECRET": "sign-key", "OPS_PROMETHEUS_URL": up.URL, "OPS_TEMPO_URL": up.URL, "OPS_MODEL_URL": up.URL, "OPS_MODEL": "test"} {
+	for k, v := range map[string]string{"OPS_TENANTS": "", "OPS_ALERT_DSN": dsn, "OPS_GRAFANA_TOKEN": "grafana-test", "OPS_DINGTALK_URL": up.URL + "/robot?access_token=secret-access", "OPS_DINGTALK_SECRET": "sign-key", "OPS_PROMETHEUS_URL": up.URL, "OPS_TEMPO_URL": up.URL, "LANGUAGE_MODEL_URL": up.URL, "LANGUAGE_MODEL_NAME": "test"} {
 		t.Setenv(k, v)
 	}
 	newServer := func() *Server {
@@ -272,8 +272,8 @@ func TestPlatformAlertConversation(t *testing.T) {
 	}))
 	defer upstream.Close()
 	t.Setenv("OPS_PROMETHEUS_URL", upstream.URL)
-	t.Setenv("OPS_MODEL_URL", upstream.URL)
-	t.Setenv("OPS_MODEL", "test")
+	t.Setenv("LANGUAGE_MODEL_URL", upstream.URL)
+	t.Setenv("LANGUAGE_MODEL_NAME", "test")
 	server, err := FromEnv()
 	if err != nil {
 		t.Fatal(err)

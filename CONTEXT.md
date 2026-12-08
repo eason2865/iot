@@ -8,7 +8,7 @@ Core owns product measurements, tenant-scoped device identities, and per-device 
 
 The fleet workspace offers device shadows, numeric history, and tenant business alarms. The energy site view uses the built-in storage and VPP templates. Site totals use the latest received value of each measurement and expose fresh and stale device counts. Device charts and CSV exports share the [numeric history query](docs/console.md#设备台账与历史曲线). The device worker evaluates offline rules and delivers signed alarm webhooks from the business database outbox. A tenant writer can requeue an exhausted event through the console and Core. The worker uses the original event ID when sending it again. See the [fleet workspace guide](docs/console.md#设备工作台).
 
-Core also owns the InsightService. The insights package forecasts device-bound numeric measurements and optionally schedules storage. PostgreSQL stores version-checked profiles and immutable run snapshots. The console reads and writes these through tenant-authorized routes. Forecast and chat providers can be configured independently. See [measurement insights](docs/measurement-insights.md).
+Core also owns the InsightService. The insights package forecasts device-bound numeric measurements and optionally schedules storage. PostgreSQL stores version-checked profiles and immutable run snapshots. The console reads and writes these through tenant-authorized routes. Core and the alert assistant share the languageModel endpoint, model name, and credential. The time-series forecast provider is configured separately. See [measurement insights](docs/measurement-insights.md).
 
 ## Domain Terms
 

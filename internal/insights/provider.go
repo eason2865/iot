@@ -8,49 +8,42 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"os"
 	"strings"
 	"time"
 
 	"iot/internal/contracts"
+	"iot/internal/runtimeconfig"
 	pb "iot/proto/core/v1"
 )
 
-type endpoint struct{ url, model, key string }
 type Providers struct {
-	forecast, chat endpoint
+	forecast, chat runtimeconfig.ModelEndpoint
 	client         *http.Client
 }
 
 func LoadProviders() (Providers, error) {
-	p := Providers{client: &http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	for prefix, e := range map[string]*endpoint{"INSIGHT_FORECAST": &p.forecast, "INSIGHT_CHAT": &p.chat} {
-		e.url = strings.TrimRight(os.Getenv(prefix+"_URL"), "/")
-		e.model = os.Getenv(prefix + "_MODEL")
-		e.key = os.Getenv(prefix + "_KEY")
-		if e.url == "" && e.model == "" {
-			continue
-		}
-		u, err := url.Parse(e.url)
-		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") || e.model == "" {
-			return Providers{}, fmt.Errorf("invalid %s endpoint configuration", prefix)
-		}
+	forecast, err := runtimeconfig.ForecastModel()
+	if err != nil {
+		return Providers{}, err
 	}
-	return p, nil
+	chat, err := runtimeconfig.LanguageModel()
+	if err != nil {
+		return Providers{}, err
+	}
+	return Providers{forecast: forecast, chat: chat, client: &http.Client{Timeout: 35 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
-func (p Providers) post(ctx context.Context, e endpoint, path string, input, output any) error {
+func (p Providers) post(ctx context.Context, e runtimeconfig.ModelEndpoint, path string, input, output any) error {
 	b, err := json.Marshal(input)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.url+path, bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.URL+path, bytes.NewReader(b))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if e.key != "" {
-		req.Header.Set("Authorization", "Bearer "+e.key)
+	if e.Key != "" {
+		req.Header.Set("Authorization", "Bearer "+e.Key)
 	}
 	res, err := p.client.Do(req)
 	if err != nil {
@@ -68,7 +61,7 @@ func (p Providers) post(ctx context.Context, e endpoint, path string, input, out
 	return json.Unmarshal(b, output)
 }
 func (p Providers) predict(ctx context.Context, history []*float64, start time.Time, step int32, unit string, n int) ([]float64, error) {
-	in := map[string]any{"model": p.forecast.model, "historyStart": start.AddDate(0, 0, -historyDays).Format(time.RFC3339), "history": history, "start": start.Format(time.RFC3339), "intervalMinutes": step, "horizon": n, "unit": unit}
+	in := map[string]any{"model": p.forecast.Name, "historyStart": start.AddDate(0, 0, -historyDays).Format(time.RFC3339), "history": history, "start": start.Format(time.RFC3339), "intervalMinutes": step, "horizon": n, "unit": unit}
 	var out struct {
 		Values []*float64 `json:"values"`
 	}
@@ -93,7 +86,7 @@ func (p Providers) suggest(ctx context.Context, run *pb.InsightRun, question str
 	if err != nil {
 		return nil, err
 	}
-	body := map[string]any{"model": p.chat.model, "stream": false, "response_format": map[string]string{"type": "json_object"}, "messages": []map[string]string{
+	body := map[string]any{"model": p.chat.Name, "stream": false, "response_format": map[string]string{"type": "json_object"}, "messages": []map[string]string{
 		{"role": "system", "content": "解释给定测点的预测。仅对有储能参数的计划，解释调度结果，或提出用户明确要求的调整。只输出 JSON 对象，explanation 为中文说明，可选 reservePct 为最低备用百分比，shutdownHour 为停产开始的当地整点(0到23)。只列出用户明确改变的字段，不能执行操作或编造调整后的收益。"},
 		{"role": "user", "content": string(data)}}}
 	var out struct {

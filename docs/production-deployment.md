@@ -137,20 +137,22 @@ alone does not supply broker persistence.
 
 ## Operations agent
 
-Build the current application image with `make build && docker build -t iot-app:3.43 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
+Build the current application image with `make build && docker build -t iot-app:3.44 .`. Push to a registry accessible to the cluster and set `images.app`. The agent has a separate ClusterIP service on port 8084. The four business deployments can operate independently.
 
 1. Generate separate operator and command-reader credentials for each tenant. Add `MANAGEMENT_COMMAND_READ_TOKENS` with value `{"<read-token>":"factory"}` to the management-api runtime Secret and roll management-api. The local deployment script accepts `IOT_MANAGEMENT_COMMAND_READ_TOKENS`. A reader can only GET an individual command in its tenant.
-2. Create a dedicated Secret named `iot-ops-agent` in the release namespace. Set `OPS_TENANTS` to `{"factory":{"operatorToken":"<operator-token>","managementToken":"<read-token>"}}`. Add `OPS_MODEL_KEY` if the model requires authentication. Roll the consuming Deployments after rotating credentials.
+2. Create a dedicated Secret named `iot-ops-agent` in the release namespace. Set `OPS_TENANTS` to `{"factory":{"operatorToken":"<operator-token>","managementToken":"<read-token>"}}`. For authenticated models, place `LANGUAGE_MODEL_KEY` in the shared Secret named by `languageModel.existingSecret`. For a model without authentication, omit that setting. Roll the consuming Deployments after rotating credentials.
 3. Merge these values into the release configuration. Use addresses reachable from the pods. The model URL is the base of a Chat Completions compatible API, typically ending in `/v1`. The Prometheus, Tempo and model integrations can each be enabled independently.
 
 ```yaml
-opsAgent:
+alertAssistant:
   enabled: true
   existingSecret: iot-ops-agent
   prometheusURL: http://prometheus.observability:9090
   tempoURL: http://tempo.observability:3200
-  modelURL: http://inference.models:8000/v1
-  model: your-installed-model
+languageModel:
+  url: http://inference.models:8000/v1
+  name: your-installed-model
+  existingSecret: iot-language-model  # optional
 tracing:
   batcher: otlpgrpc
   endpoint: tempo.observability:4317
@@ -171,7 +173,7 @@ Grafana delivers the original alert to the integrations in the selected contact 
 
 1. Install [the queue schema](../deploy/ops-agent/alert-queue.sql) in an empty dedicated database as its owner. Give the runtime role CONNECT, schema USAGE and SELECT, INSERT, UPDATE, DELETE on `ops_alert_jobs`. It needs no business database access.
 2. Add `OPS_ALERT_DSN` and `OPS_GRAFANA_TOKEN` (dedicated bearer credential) to the agent Secret. Set `OPS_DINGTALK_URL` to the complete robot webhook URL to enable DingTalk reports. Add `OPS_DINGTALK_SECRET` for a signed robot. If keyword filtering is active, allow “IoT 告警补充分析”. For a notification gateway, set `OPS_REPORT_WEBHOOK_URL` to its HTTPS endpoint and optionally set `OPS_REPORT_WEBHOOK_TOKEN` to a dedicated bearer credential. Both destinations can be enabled together. Roll the agent after rotating credentials.
-3. Enable `opsAgent.enabled` and `opsAgent.alerts.enabled`, configure `opsAgent.prometheusURL`, and optionally configure Tempo and a model. An alert-only deployment can omit `OPS_TENANTS`.
+3. Enable `alertAssistant.enabled` and `alertAssistant.alerts.enabled`, configure `alertAssistant.prometheusURL`, and optionally configure Tempo and a model. An alert-only deployment can omit `OPS_TENANTS`.
 4. Add a Webhook integration to the existing Grafana contact point. Keep the existing notification integrations. Use POST, the default Grafana payload, Bearer authentication, and send resolved notifications. In-cluster URL: `http://ops-agent.iot.svc:8084/api/v1/webhooks/grafana`. For local Compose, run `docker compose -f monitoring/docker-compose.yml --profile ops-alerts up -d k8s-forward-ops-agent`. The [contact point example](../monitoring/grafana/notifications/ops-agent-contact.json) uses its internal address. Set the example’s `name` to the contact point used by the alert rule and supply `settings.authorization_credentials` securely. Use TLS across trust boundaries. Set Max Alerts to zero and group alerts into batches of at most 128.
 5. Exercise the shipped healthz QPS rule with test traffic. Verify the direct notification and a separately labeled supplement. A generic Grafana TestAlert is ignored. The four shipped rule UIDs are recognized via `rule_uid`; existing rules with their original titles also work.
 

@@ -1,6 +1,8 @@
 package opsagent
 
 import (
+	"iot/internal/runtimeconfig"
+
 	"encoding/json"
 	"iot/internal/contracts"
 	"net/http"
@@ -30,7 +32,7 @@ func TestAlertToolSelection(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": chatTurn{"assistant", tc.output}}}})
 			}))
 			defer upstream.Close()
-			s := Server{client: upstream.Client(), modelURL: upstream.URL, model: "test"}
+			s := Server{client: upstream.Client(), languageModel: runtimeconfig.ModelEndpoint{URL: upstream.URL, Name: "test"}}
 			tool, err := s.selectAlertTool(t.Context(), question)
 			if (err != nil) != tc.invalid || tool.Name != tc.name {
 				t.Fatalf("tool=%v err=%v", tool, err)

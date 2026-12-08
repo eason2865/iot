@@ -52,7 +52,7 @@ The benchmark seeds 2.16 million samples across 50 devices for 30 days. Each rou
 
 ## Testing operations diagnostics
 
-Run `go test -race ./internal/opsagent` and `go test ./internal/platform -run TestCommandReadCredential` when changing a diagnostic tool or credential boundary. Exercise the opt-in deployment with `helm template iot charts/iot --set opsAgent.enabled=true`. Update both language editions of the architecture and command lifecycle diagrams when a flow changes.
+Run `go test -race ./internal/opsagent` and `go test ./internal/platform -run TestCommandReadCredential` when changing a diagnostic tool or credential boundary. Exercise the opt-in deployment with `helm template iot charts/iot --set alertAssistant.enabled=true`. Update both language editions of the architecture and command lifecycle diagrams when a flow changes.
 
 ## Commit Messages
 

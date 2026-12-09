@@ -55,7 +55,7 @@ func (s *PostgresStore) ProductModel(ctx context.Context, tenant, product string
 	return model, err
 }
 
-func (s *PostgresStore) ListProductModels(ctx context.Context, tenant, afterProduct string, afterVersion int) ([]ModelSummary, error) {
+func (s *PostgresStore) ListProductModels(ctx context.Context, tenant, product, afterProduct string, afterVersion int) ([]ModelSummary, error) {
 	// Include built-ins in the same order and cursor space as tenant versions.
 	templates, err := json.Marshal(productmodel.Templates())
 	if err != nil {
@@ -66,12 +66,12 @@ func (s *PostgresStore) ListProductModels(ctx context.Context, tenant, afterProd
    UNION ALL
    SELECT item->>'id',(item->>'version')::int,item FROM jsonb_array_elements($4::jsonb) item
  ), page AS (
-   SELECT * FROM catalog WHERE product_id>$2 OR (product_id=$2 AND version<$3)
+   SELECT * FROM catalog WHERE ($5 = '' OR product_id=$5) AND (product_id>$2 OR (product_id=$2 AND version<$3))
    ORDER BY product_id,version DESC LIMIT 51
  )
  SELECT product_id,version,definition->>'label',definition @> '{"supportsOta":true}',
    (SELECT jsonb_object_agg(metric->>'key',metric->>'label') FROM jsonb_array_elements(definition->'metrics') metric)
- FROM page ORDER BY product_id,version DESC`, tenant, afterProduct, afterVersion, templates)
+ FROM page ORDER BY product_id,version DESC`, tenant, afterProduct, afterVersion, templates, product)
 	if err != nil {
 		return nil, err
 	}

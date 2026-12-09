@@ -2,35 +2,49 @@ import { ref } from "vue";
 import type { Model, ModelSummary } from "./types";
 
 export const modelKey = (m: ModelSummary) => m.id + "@" + m.version;
-
 export const modelVersionPath = (id: string, version: number) => "/models/" + encodeURIComponent(id) + "/versions/" + version;
+
+type Page = {items: ModelSummary[]; hasMore: boolean};
 
 export function useModelCatalog(request: <T>(path: string) => Promise<T>) {
   const models = ref<ModelSummary[]>([]);
-  const definitions = ref<Record<string, Model>>({});
+  const hasMore = ref(false);
+  const definitions = new Map<string, Model>();
+  let loaded = false;
+  let pending: Promise<void> | undefined;
 
-  let revision = 0;
-  async function loadModels() {
-    const current = ++revision;
-    const summaries: ModelSummary[] = [];
-    let query = "";
-    for (;;) {
-      const page = await request<{items: ModelSummary[]; hasMore: boolean}>("/models" + query);
-      summaries.push(...page.items);
-      if (!page.hasMore) break;
-      const last = page.items[page.items.length - 1];
-      query = "?" + new URLSearchParams({afterProduct: last.id, afterVersion: String(last.version)});
-    }
-    if (current === revision) models.value = summaries;
+  function loadPage(last?: ModelSummary) {
+    if (pending) return pending;
+    const query = last ? "?" + new URLSearchParams({afterProduct: last.id, afterVersion: String(last.version)}) : "";
+    pending = request<Page>("/models" + query).then(page => {
+      models.value = last ? [...models.value, ...page.items] : page.items;
+      hasMore.value = page.hasMore;
+      loaded = true;
+    }).finally(() => { pending = undefined; });
+    return pending;
+  }
+
+  function ensureModels() {
+    return pending ?? (loaded ? Promise.resolve() : loadPage());
+  }
+
+  function loadMore() {
+    return hasMore.value ? loadPage(models.value.at(-1)) : Promise.resolve();
   }
 
   async function definition(id: string, version: number) {
     const key = id + "@" + version;
-    if (!definitions.value[key]) {
-      definitions.value[key] = await request<Model>(modelVersionPath(id, version));
-    }
-    return definitions.value[key];
+    const cached = definitions.get(key);
+    if (cached) return cached;
+    const model = await request<Model>(modelVersionPath(id, version));
+    definitions.set(key, model);
+    return model;
   }
 
-  return {models, loadModels, definition};
+  async function nextVersion(product: string) {
+    const page = await request<Page>("/models?" + new URLSearchParams({product}));
+    return (page.items[0]?.version ?? 0) + 1;
+  }
+
+  return {models, hasMore, ensureModels, loadMore, refreshModels: () => loadPage(), nextVersion, definition};
 }

@@ -191,7 +191,7 @@ test("operators can enable OTA when publishing a custom product model", async ({
   await page.getByLabel("键名").fill("temp");
   await page.getByLabel("名称", { exact: true }).fill("温度");
   await capability.check();
-  await page.getByRole("button", { name: "发布版本 1" }).click();
+  await page.getByRole("button", { name: "发布下一版本" }).click();
   await expect(page.getByRole("row", { name: /现场网关.*支持 OTA/ })).toBeVisible();
   await capability.uncheck();
   await page.getByRole("button", { name: "查看定义" }).click();

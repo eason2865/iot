@@ -345,3 +345,28 @@ func TestReportWebhookConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestQueueReadiness(t *testing.T) {
+	server := &Server{}
+	check := func(path string, want int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		server.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != want {
+			t.Fatalf("%s returned %d, want %d", path, w.Code, want)
+		}
+	}
+	check("/readyz", http.StatusOK)
+	db, err := sql.Open("pgx", queueTestDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	server.alerts = &alertQueue{db: db}
+	check("/readyz", http.StatusOK)
+	if _, err := db.Exec("DROP TABLE ops_alert_jobs"); err != nil {
+		t.Fatal(err)
+	}
+	check("/readyz", http.StatusServiceUnavailable)
+	check("/healthz", http.StatusOK)
+}

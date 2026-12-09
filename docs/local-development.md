@@ -36,13 +36,13 @@ Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, P
 
    ```sh
    scripts/helm-deploy-local.sh
-   scripts/port-forward-local-monitoring.sh
+   scripts/port-forward-local-monitoring.py
    curl -fsS http://127.0.0.1:18080/readyz
    ```
 
    The deploy script checks connectivity from a Pod, prepares the image and credentials, and waits for rollout. It accepts an overlay through `IOT_VALUES_FILE`. Local defaults enable gRPC mTLS and PostgreSQL schema initialization. For a deployment with separate database roles, follow the [production database instructions](production-deployment.md#production-overlay-and-database-releases).
 
-The deploy script pins the current kubectl context. Set `IOT_KUBE_CONTEXT` to select one explicitly. With Docker Desktop’s kind provisioner it imports the image into each node. For a named kind cluster, `IOT_KUBE_CONTEXT=kind-lab scripts/helm-deploy-local.sh` loads the image into cluster `lab`. Helm uses the same context.
+The deploy script pins the current kubectl context. Set `IOT_KUBE_CONTEXT` to select one explicitly. With Docker Desktop’s kind provisioner it imports the image into each node. For a named kind cluster, `IOT_KUBE_CONTEXT=kind-lab scripts/helm-deploy-local.sh` loads the image into cluster `lab`. Export `IOT_KUBE_CONTEXT` before running both scripts. The monitoring script uses that context and `NAMESPACE` for its forwards, ServiceAccount, and Prometheus discovery. It mounts the selected local kubeconfig only into the forwarding containers.
 
 ## Local firmware repository
 

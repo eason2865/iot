@@ -107,6 +107,7 @@ type report struct {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET /readyz", s.ready)
 	if len(s.tenants) > 0 {
 		mux.HandleFunc("POST /api/v1/tenants/{tenant}/commands/{id}/diagnoses", s.diagnose)
 	}
@@ -121,6 +122,18 @@ func (s *Server) Handler() http.Handler {
 		}
 	}
 	return mux
+}
+
+func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
+	if s.alerts != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		defer cancel()
+		if _, err := s.alerts.db.ExecContext(ctx, "SELECT event_id, pending_channels FROM ops_alert_jobs LIMIT 0"); err != nil {
+			http.Error(w, "alert queue unavailable", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusOK)
 }
 
 func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {

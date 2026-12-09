@@ -19,7 +19,7 @@ import (
 )
 
 type FleetRepository interface {
-	ListProductModels(context.Context, string, string, int) ([]platform.ModelSummary, error)
+	ListProductModels(context.Context, string, string, string, int) ([]platform.ModelSummary, error)
 	ProductModel(context.Context, string, string, int) (productmodel.Model, error)
 	PublishProductModel(context.Context, string, productmodel.Model) error
 	FleetDevice(context.Context, string, string) (platform.FleetDevice, error)
@@ -76,10 +76,16 @@ func (s *FleetService) GetFleetModel(ctx context.Context, req *corev1.FleetModel
 }
 
 func (s *FleetService) ListFleetModels(ctx context.Context, req *corev1.ListFleetModelsRequest) (*corev1.ListFleetModelsResponse, error) {
-	if !contracts.IsValidTenantID(req.GetTenantId()) || (req.GetAfterProduct() != "" && contracts.ValidateProductID(req.GetAfterProduct()) != nil) || req.GetAfterVersion() < 0 || (req.GetAfterProduct() == "") != (req.GetAfterVersion() == 0) {
+	tenant, product := req.GetTenantId(), req.GetProductId()
+	after, version := req.GetAfterProduct(), req.GetAfterVersion()
+	if !contracts.IsValidTenantID(tenant) ||
+		(product != "" && contracts.ValidateProductID(product) != nil) ||
+		(after != "" && contracts.ValidateProductID(after) != nil) ||
+		(after != "" && product != "" && after != product) ||
+		version < 0 || (after == "") != (version == 0) {
 		return nil, fleetRPCError(productmodel.ErrInvalidInput)
 	}
-	models, err := s.repo.ListProductModels(ctx, req.GetTenantId(), req.GetAfterProduct(), int(req.GetAfterVersion()))
+	models, err := s.repo.ListProductModels(ctx, tenant, product, after, int(version))
 	if err != nil {
 		return nil, fleetRPCError(err)
 	}

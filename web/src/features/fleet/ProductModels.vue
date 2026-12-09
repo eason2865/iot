@@ -1,19 +1,15 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { ref } from "vue";
 import type { Metric, Model, ModelCommand, ModelSummary } from "./types";
 
-const props = defineProps<{ models: ModelSummary[]; detail?: Model; editable: boolean; busy: boolean }>();
-const emit = defineEmits<{ publish: [model: Model]; inspect: [model: ModelSummary] }>();
+defineProps<{ models: ModelSummary[]; more: boolean; detail?: Model; editable: boolean; busy: boolean }>();
+const emit = defineEmits<{ publish: [model: Omit<Model, "version">]; more: []; inspect: [model: ModelSummary] }>();
 
 const commands = ref<ModelCommand[]>([]);
 const supportsOta = ref(false);
 const productId = ref("");
 const label = ref("");
 const measurements = ref<Metric[]>([newMeasurement()]);
-const latest = computed(() =>
-  props.models.find((model) => model.id === productId.value.trim()),
-);
-
 function newMeasurement(): Metric {
   return { key: "", label: "", unit: "", min: 0, max: 100 };
 }
@@ -34,7 +30,6 @@ function publish() {
   emit("publish", {
     id: productId.value.trim(),
     label: label.value.trim(),
-    version: (latest.value?.version ?? 0) + 1,
     supportsOta: supportsOta.value,
     metrics: measurements.value,
     commands: commands.value,
@@ -57,6 +52,7 @@ function publish() {
         </tr>
       </tbody>
     </table>
+    <button v-if="more" :disabled="busy" @click="emit('more')">加载更多模型</button>
   </section>
   <section v-if="detail">
     <h2>{{ detail.label }} · v{{ detail.version }}</h2>
@@ -97,7 +93,7 @@ function publish() {
     <div class="model-actions">
       <button type="button" :disabled="busy || commands.length >= 32" @click="commands.push({name: '', parameters: []})">添加设备指令</button>
       <button type="button" :disabled="busy || measurements.length >= 32" @click="measurements.push(newMeasurement())">添加测点</button>
-      <button class="primary" :disabled="busy">发布版本 {{ (latest?.version ?? 0) + 1 }}</button>
+      <button class="primary" :disabled="busy">发布下一版本</button>
     </div>
   </form>
 </template>

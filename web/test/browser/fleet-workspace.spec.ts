@@ -110,3 +110,45 @@ test("both device pages use the bound model when configuring Modbus", async ({ p
     }
   }
 });
+
+test("model pages are fetched on demand and publication finds an off-page product", async ({page}) => {
+  const metric = {key:"temp", label:"温度", min:0, max:100, unit:""};
+  const first = {id:"alpha", label:"A", version:1, metricLabels:{temp:"温度"}};
+  const second = {...first, id:"zeta", label:"Z", version:7};
+  const pages: string[] = [];
+  let published: number | undefined;
+  await page.route("**/console/api/**", async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/session"))
+      return route.fulfill({json:{user:"operator",fleet:true,tenants:{field:{registerDevices:true}}}});
+    if (url.pathname.endsWith("/devices")) return route.fulfill({json:{items:[],next:""}});
+    if (url.pathname.endsWith("/models")) {
+      if (route.request().method() === "POST") {
+        published = route.request().postDataJSON().version;
+        return route.fulfill({status:204});
+      }
+      pages.push(url.search);
+      return route.fulfill({json:url.search ? {items:[second],hasMore:false} : {items:[first],hasMore:true}});
+    }
+    if (url.pathname.endsWith("/alpha/versions/1"))
+      return route.fulfill({json:{...first, metrics:[metric]}});
+    throw Error("Unexpected route "+url);
+  });
+  await page.goto("./#/field/fleet");
+  await page.getByRole("button",{name:"产品物模型"}).click();
+  const more = page.getByRole("button",{name:"加载更多模型"});
+  await expect(more).toBeEnabled();
+  expect(pages).toEqual([""]);
+  await more.click();
+  await expect(page.getByText("Z · zeta")).toBeVisible();
+  expect(pages).toEqual(["","?afterProduct=alpha&afterVersion=1"]);
+  await page.getByRole("button",{name:"刷新",exact:true}).click();
+  await expect(more).toBeVisible();
+  await page.getByRole("button",{name:"查看定义"}).click();
+  await page.getByRole("button",{name:"载入定义"}).click();
+  await page.getByLabel("产品 ID",{exact:true}).fill("zeta");
+  await page.getByRole("button",{name:"发布下一版本"}).click();
+  await expect(page.getByRole("status")).toContainText("物模型已发布");
+  expect(published).toBe(8);
+  expect(pages.slice(2)).toEqual(["", "?product=zeta", ""]);
+});

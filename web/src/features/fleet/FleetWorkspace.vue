@@ -19,7 +19,7 @@ import type { Request } from "../../request";
 const props = defineProps<{ tenant: string; deviceId: string; uploadOrigin?:string; grant: Grant; api: Request; refreshKey: number }>();
 const root = computed(() => "/tenants/" + encodeURIComponent(props.tenant) + "/fleet");
 const tab = ref<"sites"|"models"|"devices"|"alarms"|"ota">("devices");
-const {models, definition, loadModels} = useModelCatalog(request);
+const {models, hasMore, definition, ensureModels, loadMore, refreshModels, nextVersion} = useModelCatalog(request);
 const inspectedModel = ref<Model>();
 const energyModels = ref<Model[]>([]);
 const moreSites = ref(false);
@@ -46,6 +46,11 @@ const confirm = (text: string) => globalThis.confirm(text);
 const labels: Record<string,string> = { active:"启用", disabled:"停用", retired:"退役" };
 const date = (value?: string) => value ? new Date(value).toLocaleString("zh-CN", {hour12:false}) : "—";
 const modelLabel = (id: string) => models.value.find(model => model.id === id)?.label ?? id;
+const productOptions = computed(() => {
+  const options = new Map(devices.value.map(d => [d.productId, d.productId] as const));
+  for (const model of [...models.value].reverse()) options.set(model.id, model.label);
+  return options;
+});
 const accessPath = (id: string) => "/tenants/" + encodeURIComponent(props.tenant) + "/devices/" + encodeURIComponent(id) + "/access";
 const devicePath = (id: string, path = "") => "/devices/" + encodeURIComponent(id) + path;
 
@@ -69,7 +74,7 @@ async function loadDevices(more = false) {
 }
 async function openTab(next: typeof tab.value) {
   tab.value=next;
-  if(next==="models") await loadModels();
+  if(next==="models") await ensureModels();
   if(next==="sites") {
     await loadSites();
     energyModels.value = await Promise.all(["energy-storage","virtual-power-plant"].map(id => definition(id,1)));
@@ -96,13 +101,15 @@ async function loadSites(more = false) {
   sites.value = more ? [...sites.value, ...page.items] : page.items;
   moreSites.value = page.hasMore;
 }
-async function publishModel(model: Model) {
-  await request("/models", "POST", model);
-  await loadModels();
-  message.value = "物模型已发布";
+async function publishModel(model: Omit<Model, "version">) {
+  const version = await nextVersion(model.id);
+  await request("/models", "POST", {...model, version});
+  inspectedModel.value = undefined;
+  message.value = "物模型已发布 · v" + version;
+  await refreshModels();
 }
 onMounted(() => {
-  void loadModels().catch(error => { failure.value = (error as Error).message; });
+  void ensureModels().catch(error => { failure.value = (error as Error).message; });
   void run(async () => {
     await openTab("devices");
     if (props.deviceId) await selectDevice(await request<Device>(devicePath(props.deviceId)));
@@ -110,6 +117,7 @@ onMounted(() => {
 });
 
 watch(()=>props.refreshKey,()=>run(async()=>{
+  if (tab.value === "models") return refreshModels();
   if (tab.value === "alarms") {
     await alarmPanel.value?.load(true);
     return;
@@ -210,13 +218,14 @@ async function openAlarmHistory(alarm: Alarm) {
   <p v-if="message" role="status">{{ message }}</p>
 
   <OTAWorkspace v-if="tab==='ota'" :model-label="modelLabel" :upload-origin="uploadOrigin" :key="root" :base="root" :api="api" :editable="!!(grant.write && grant.registerDevices)" :refresh-key="refreshKey" />
-  <ProductModels v-if="tab==='models'" :models="models" :detail="inspectedModel" @inspect="m => run(async () => { inspectedModel = await definition(m.id,m.version) })" :busy="busy" :editable="!!grant.registerDevices" @publish="model => run(() => publishModel(model))" />
+  <ProductModels v-if="tab==='models'" :models="models" :more="hasMore" @more="run(loadMore)" :detail="inspectedModel" @inspect="m => run(async () => { inspectedModel = await definition(m.id,m.version) })" :busy="busy" :editable="!!grant.registerDevices" @publish="model => run(() => publishModel(model))" />
   <EnergySites v-if="tab==='sites'" :models="energyModels" :sites="sites" :more="moreSites" :busy="busy" @more="run(() => loadSites(true))" @devices="id => run(() => openSiteDevices(id))" />
 
   <template v-if="tab==='devices'">
     <form class="filterbar lookup" @submit.prevent="run(()=>loadDevices())">
       <label>站点<input v-model="site" placeholder="完整站点 ID"></label>
-      <label>产品<select v-model="product"><option value="">全部</option><option v-for="m in models.filter((model, index) => models.findIndex(item => item.id === model.id) === index)" :key="m.id" :value="m.id">{{ m.label }}</option></select></label>
+      <label>产品<input v-model.trim="product" list="fleet-product-ids" placeholder="全部或完整产品 ID"></label>
+      <datalist id="fleet-product-ids"><option v-for="[id, label] in productOptions" :key="id" :value="id">{{ label }}</option></datalist>
       <button :disabled="busy">筛选</button>
     </form>
     <form v-if="grant.registerDevices" class="filterbar lookup" @submit.prevent="run(importDevices)">
@@ -287,7 +296,7 @@ async function openAlarmHistory(alarm: Alarm) {
   </template>
 
   <DeviceAlarms v-if="visitedAlarms" v-show="tab==='alarms'" :request="request" :grant="grant" :busy="busy"
-    ref="alarmPanel" :models="models" :definition="definition" :load-models="loadModels" :run="run"
+    ref="alarmPanel" :models="models" :definition="definition" :load-models="ensureModels" :more-models="hasMore" @more-models="run(loadMore)" :run="run"
     @message="message=$event" @history="alarm => run(() => openAlarmHistory(alarm))" />
 </template>
 

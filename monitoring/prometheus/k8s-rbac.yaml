@@ -1,15 +1,4 @@
-# RBAC for the Compose-hosted Prometheus to discover and scrape every Pod in
-# the iot namespace individually via the apiserver pod proxy. Pod IPs are not
-# routable from the Docker network, so Prometheus scrapes
-# /api/v1/namespaces/<ns>/pods/<pod>:<port>/proxy/metrics on the apiserver
-# instead of a Service-backed port-forward (which pinned a single Pod and
-# silently blinded the other replicas).
-#
-# Apply with: kubectl apply -f monitoring/prometheus/k8s-rbac.yaml
-# Then export the token for the Compose mount:
-#   kubectl -n iot get secret prometheus-scraper-token \
-#     -o jsonpath='{.data.token}' | base64 -d > monitoring/prometheus/k8s-token
-# (scripts/port-forward-local-monitoring.sh does both.)
+# Applied to the selected application namespace by scripts/port-forward-local-monitoring.py.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

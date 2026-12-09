@@ -89,6 +89,11 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 	login("operator")
 	request("POST", base+"/models", strings.Replace(terminalModel, `"version":1`, `"version":2`, 1), 409)
 	request("POST", base+"/models", terminalModel, 204)
+	filtered := request("GET", base+"/models?product=fleet-terminal", "", 200).Body.String()
+	if !strings.Contains(filtered, `"id":"fleet-terminal"`) || strings.Contains(filtered, `"id":"energy-storage"`) {
+		t.Fatalf("unexpected filtered catalog: %s", filtered)
+	}
+	request("GET", base+"/models?product=fleet-terminal&afterProduct=energy-storage&afterVersion=1", "", 400)
 	request("POST", base+"/models", terminalModel, 409)
 	request("POST", base+"/models", strings.Replace(terminalModel, "fleet-terminal", "energy-storage", 1), 409)
 	request("POST", "/console/api/tenants/t/devices", `{"deviceId":"terminal","productId":"fleet-terminal","secret":"example-local-device-secret"}`, 201)

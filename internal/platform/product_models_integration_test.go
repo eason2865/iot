@@ -33,7 +33,7 @@ func TestPublishedProductModelDrivesTelemetryAndAlarms(t *testing.T) {
 	must(store.PublishProductModel(ctx, tenant, model))
 	_, err := store.CreateTenantContext(ctx, Tenant{ID: "other", Name: "Other tenant"})
 	must(err)
-	other, err := store.ListProductModels(ctx, "other", "", 0)
+	other, err := store.ListProductModels(ctx, "other", "", "", 0)
 	must(err)
 	for _, item := range other {
 		if item.ID == product {
@@ -125,12 +125,16 @@ func TestModelSummaryPageBoundary(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	page, err := s.ListProductModels(ctx, "t", "", 0)
+	page, err := s.ListProductModels(ctx, "t", "", "", 0)
 	if err != nil || len(page) != 51 || page[0].Version != 90 || page[49].Version != 41 {
 		t.Fatalf("first model page: %v %v", page, err)
 	}
-	page, err = s.ListProductModels(ctx, "t", page[49].ID, page[49].Version)
+	page, err = s.ListProductModels(ctx, "t", "", page[49].ID, page[49].Version)
 	if err != nil || len(page) != 40+len(productmodel.Templates()) || page[0].Version != 40 || page[39].Version != 1 {
 		t.Fatalf("second model page: %v %v", page, err)
+	}
+	page, err = s.ListProductModels(ctx, "t", "energy-storage", "", 0)
+	if err != nil || len(page) != 1 || page[0].ID != "energy-storage" {
+		t.Fatalf("exact product outside first page: %v %v", page, err)
 	}
 }

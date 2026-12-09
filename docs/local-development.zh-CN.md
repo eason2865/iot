@@ -36,13 +36,13 @@
 
    ```sh
    scripts/helm-deploy-local.sh
-   scripts/port-forward-local-monitoring.sh
+   scripts/port-forward-local-monitoring.py
    curl -fsS http://127.0.0.1:18080/readyz
    ```
 
    部署脚本从 Pod 检查依赖网络，准备镜像与凭据并等待服务就绪。使用 `IOT_VALUES_FILE` 加载额外的 Helm values。本地默认启用 gRPC mTLS 和 PostgreSQL 结构初始化。使用独立数据库角色部署时，参照[生产数据库发布步骤](production-deployment.zh-CN.md#生产配置与数据库发布)。
 
-部署脚本启动时固定 kubectl 上下文，也可用 `IOT_KUBE_CONTEXT` 指定。Docker Desktop 的 kind 模式将镜像导入该集群的所有节点。独立的命名 kind 集群按 kubeconfig 的集群名导入，例如 `IOT_KUBE_CONTEXT=kind-lab scripts/helm-deploy-local.sh` 使用集群 `lab`。Helm 使用同一上下文。
+部署脚本启动时固定 kubectl 上下文，也可用 `IOT_KUBE_CONTEXT` 指定。Docker Desktop 的 kind 模式将镜像导入该集群的所有节点。独立的命名 kind 集群按 kubeconfig 的集群名导入，例如 `IOT_KUBE_CONTEXT=kind-lab scripts/helm-deploy-local.sh` 使用集群 `lab`。运行部署和监控脚本前可统一导出 `IOT_KUBE_CONTEXT`。端口转发、ServiceAccount 和 Prometheus 服务发现均使用所选集群及 `NAMESPACE`。仅转发容器挂载所选本地 kubeconfig。
 
 ## 本地固件仓库
 

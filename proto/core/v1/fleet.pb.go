@@ -592,6 +592,7 @@ type ListFleetModelsRequest struct {
 	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	AfterProduct  string                 `protobuf:"bytes,2,opt,name=after_product,json=afterProduct,proto3" json:"after_product,omitempty"`
 	AfterVersion  int32                  `protobuf:"varint,3,opt,name=after_version,json=afterVersion,proto3" json:"after_version,omitempty"`
+	ProductId     string                 `protobuf:"bytes,4,opt,name=product_id,json=productId,proto3" json:"product_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -645,6 +646,13 @@ func (x *ListFleetModelsRequest) GetAfterVersion() int32 {
 		return x.AfterVersion
 	}
 	return 0
+}
+
+func (x *ListFleetModelsRequest) GetProductId() string {
+	if x != nil {
+		return x.ProductId
+	}
+	return ""
 }
 
 type ListFleetModelsResponse struct {
@@ -2541,11 +2549,13 @@ const file_proto_core_v1_fleet_proto_rawDesc = "" +
 	"\fsupports_ota\x18\x05 \x01(\bR\vsupportsOta\x1a?\n" +
 	"\x11MetricLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x7f\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x9e\x01\n" +
 	"\x16ListFleetModelsRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12#\n" +
 	"\rafter_product\x18\x02 \x01(\tR\fafterProduct\x12#\n" +
-	"\rafter_version\x18\x03 \x01(\x05R\fafterVersion\"h\n" +
+	"\rafter_version\x18\x03 \x01(\x05R\fafterVersion\x12\x1d\n" +
+	"\n" +
+	"product_id\x18\x04 \x01(\tR\tproductId\"h\n" +
 	"\x17ListFleetModelsResponse\x122\n" +
 	"\x06models\x18\x01 \x03(\v2\x1a.core.v1.FleetModelSummaryR\x06models\x12\x19\n" +
 	"\bhas_more\x18\x02 \x01(\bR\ahasMore\"\xfd\x01\n" +

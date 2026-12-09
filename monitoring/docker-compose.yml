@@ -5,38 +5,34 @@ services:
     profiles: ["ops-alerts"]
     image: rancher/kubectl:v1.34.9
     restart: unless-stopped
-    command: ["--kubeconfig=/root/.kube/config", "--server=https://desktop-control-plane:6443", "--tls-server-name=localhost", "port-forward", "--address=0.0.0.0", "svc/ops-agent", "8084:8084", "-n", "iot"]
-    volumes:
-      - ${KUBECONFIG_HOST_PATH:-${HOME}/.kube/config}:/root/.kube/config:ro
+    command: ["--kubeconfig=/etc/iot/kubeconfig", "port-forward", "--address=0.0.0.0", "svc/ops-agent", "8084:8084"]
+    volumes: &forward-kubeconfig
+      - type: bind
+        source: ./local/current/kubeconfig
+        target: /etc/iot/kubeconfig
+        read_only: true
+        bind: {create_host_path: false}
     networks: [default, kind]
 
   k8s-forward-management-api:
     image: rancher/kubectl:v1.34.9
     container_name: iot-k8s-forward-management-api
     restart: unless-stopped
-    command: ["--kubeconfig=/root/.kube/config", "--server=https://desktop-control-plane:6443", "--tls-server-name=localhost", "port-forward", "--address=0.0.0.0", "svc/management-api", "18080:8080", "-n", "iot"]
-    volumes:
-      - ${KUBECONFIG_HOST_PATH:-${HOME}/.kube/config}:/root/.kube/config:ro
+    command: ["--kubeconfig=/etc/iot/kubeconfig", "port-forward", "--address=0.0.0.0", "svc/management-api", "18080:8080"]
+    volumes: *forward-kubeconfig
     networks: [default, kind]
     ports:
       - "127.0.0.1:18080:18080"
-
-  # The former per-Service metrics port-forwards are gone: Prometheus now
-  # discovers and scrapes every Pod individually through the apiserver pod
-  # proxy (see prometheus/prometheus.yml and prometheus/k8s-rbac.yaml), so a
-  # multi-replica deployment no longer monitors only the one Pod a
-  # Service-forward happened to land on.
 
   k8s-forward-emqx-listeners:
     image: rancher/kubectl:v1.34.9
     container_name: iot-k8s-forward-emqx-listeners
     restart: unless-stopped
-    command: ["--kubeconfig=/root/.kube/config", "--server=https://desktop-control-plane:6443", "--tls-server-name=localhost", "port-forward", "--address=0.0.0.0", "svc/emqx-listeners", "1883:1883", "-n", "emqx"]
+    command: ["--kubeconfig=/etc/iot/kubeconfig", "port-forward", "--address=0.0.0.0", "svc/emqx-listeners", "1883:1883", "-n", "emqx"]
     # 不再映射宿主机 1883：Docker Desktop 的 cloud-provider-kind（kindccm 容器）
     # 已把 LoadBalancer 类型的 emqx-listeners 直接发布到宿主机 1883，再绑会冲突。
     # 本容器只为 default/kind docker 网络内的 demo 提供 k8s-forward-emqx-listeners:1883。
-    volumes:
-      - ${KUBECONFIG_HOST_PATH:-${HOME}/.kube/config}:/root/.kube/config:ro
+    volumes: *forward-kubeconfig
     networks: [default, kind]
 
   # k8s-forward-emqx-dashboard 已删除：emqx-dashboard 是 LoadBalancer，
@@ -109,17 +105,17 @@ services:
     ports:
       - "9090:9090"
     command:
-      - --config.file=/etc/prometheus/prometheus.yml
+      - --config.file=/etc/prometheus/local/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=7d
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      # ServiceAccount token for apiserver pod discovery/proxy scraping;
-      # provisioned by scripts/port-forward-local-monitoring.sh.
-      - ./prometheus/k8s-token:/etc/prometheus/k8s/token:ro
-      - ./prometheus/k8s-ca.crt:/etc/prometheus/k8s/ca.crt:ro
+      - type: bind
+        source: ./local/current/prometheus
+        target: /etc/prometheus/local
+        read_only: true
+        bind: {create_host_path: false}
       - prometheus-data:/prometheus
 
   grafana:

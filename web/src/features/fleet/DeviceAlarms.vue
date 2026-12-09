@@ -13,9 +13,10 @@ const props = defineProps<{
   run: (work: () => Promise<void>) => Promise<void>;
   models: ModelSummary[];
   definition: (id: string, version: number) => Promise<Model>;
+  moreModels: boolean;
   loadModels: () => Promise<void>;
 }>();
-const emit = defineEmits<{ message: [string]; history: [Alarm] }>();
+const emit = defineEmits<{ message: [string]; history: [Alarm]; moreModels: [] }>();
 const { request } = props;
 const { alarms, nextAlarm, openedAlarm, loadAlarms, refreshOpenedAlarm, refreshLoadedAlarms } = useAlarmList(request);
 const rules = ref<Rule[]>([]);
@@ -104,7 +105,8 @@ async function load(refresh = false) {
   ]);
   if (!preserveSelection) {
     await props.loadModels();
-    await chooseRuleModel(ruleModelKey.value || (props.models[0] ? modelKey(props.models[0]) : ""));
+    const current = props.models.find(m => modelKey(m) === ruleModelKey.value) ?? props.models[0];
+    await chooseRuleModel(current ? modelKey(current) : "");
   }
 }
 defineExpose({ load });
@@ -116,11 +118,12 @@ defineExpose({ load });
       <h2>业务规则</h2>
       <form v-if="grant.write" class="filterbar lookup" @submit.prevent="run(createRule)">
         <label>产品与版本<select :value="ruleModelKey" :disabled="busy" @change="run(() => chooseRuleModel(($event.target as HTMLSelectElement).value))"><option v-for="m in models" :key="modelKey(m)" :value="modelKey(m)">{{ m.label }} · v{{ m.version }}</option></select></label>
+        <button v-if="moreModels" type="button" :disabled="busy" @click="emit('moreModels')">加载更多模型</button>
         <label>条件<select v-model="rule.metric"><option v-for="m in ruleModel?.metrics" :key="m.key" :value="m.key">{{ m.label }}</option><option value="offline">设备离线</option></select></label>
         <label v-if="rule.metric!=='offline'">方向<select v-model="rule.direction"><option value="above">高于</option><option value="below">低于</option></select></label>
         <label v-if="rule.metric!=='offline'">阈值<input v-model.number="rule.threshold" type="number" required step="any"></label>
         <label>持续秒数<input v-model.number="rule.durationSeconds" type="number" min="1" max="86400" required></label>
-        <button :disabled="busy">添加规则</button>
+        <button :disabled="busy || !ruleModel">添加规则</button>
       </form>
       <table v-if="rules.length"><thead><tr><th>产品</th><th>条件</th><th>持续</th></tr></thead><tbody>
         <tr v-for="r in rules" :key="r.id"><td>{{ modelLabel(r.productId) }} · v{{ r.modelVersion }}</td><td>{{ metricLabel(r) }}<span v-if="r.metric!=='offline'"> {{ r.direction==='above'?'高于':'低于' }} {{ r.threshold }}</span></td><td>{{ r.durationSeconds }} 秒</td></tr>

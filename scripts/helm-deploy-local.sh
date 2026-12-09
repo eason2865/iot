@@ -184,7 +184,7 @@ This script deploys application services only:
   - ops-agent when enabled in IOT_VALUES_FILE
 
 Useful local forwards:
-  scripts/port-forward-local-monitoring.sh
+  scripts/port-forward-local-monitoring.py
 
 Prometheus, Grafana, and demo remain external/local. If using the repo Docker Compose:
   docker compose -f monitoring/docker-compose.yml up -d

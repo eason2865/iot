@@ -91,6 +91,7 @@ message ListFleetModelsRequest {
   string tenant_id = 1;
   string after_product = 2;
   int32 after_version = 3;
+  string product_id = 4;
 }
 
 message ListFleetModelsResponse {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,7 +10,9 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"iot/internal/contracts"
 	"iot/internal/edge"
@@ -30,26 +33,7 @@ func TestRecoverFullQueue(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			capacity := tc.capacity
 			savedID := fmt.Sprint(capacity)
-			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if strings.HasSuffix(r.URL.Path, "/access") {
-					io.WriteString(w, `{"productId":"energy-storage","protocol":"modbus-tcp","unitId":17,"registers":[{"metric":"soc","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`)
-					return
-				}
-				var query, found receiptIDs
-				if err := json.NewDecoder(r.Body).Decode(&query); err != nil {
-					t.Error(err)
-					return
-				}
-				for _, id := range query.MessageIDs {
-					if id == savedID {
-						found.MessageIDs = append(found.MessageIDs, id)
-					}
-				}
-				json.NewEncoder(w).Encode(found)
-			}))
-			defer api.Close()
-			setupFieldDevice(t, api.URL)
-			t.Setenv("EDGE_QUEUE_LIMIT", strconv.Itoa(capacity))
+			configureRecoveryFixture(t, capacity, func(id string) bool { return id == savedID })
 			broker := &captureBroker{t: t, fail: tc.mqttDown}
 			start := func() *collector {
 				t.Helper()
@@ -63,12 +47,7 @@ func TestRecoverFullQueue(t *testing.T) {
 			}
 			c := start()
 			defer func() { c.store.Close() }()
-			for i := 1; i <= capacity; i++ {
-				_, err := c.store.Enqueue(contracts.Envelope{MsgID: fmt.Sprint(i), Ts: 1700000000000, TenantID: "station", DeviceID: "bms", ProductID: "energy-storage", Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{"soc":50}`)})
-				if err != nil {
-					t.Fatal(err)
-				}
-			}
+			fillRecoveryQueue(t, c.store, capacity)
 			if capacity > contracts.MaxTelemetryReceiptBatch {
 				if err := c.collect(t.Context()); !errors.Is(err, edge.ErrFull) {
 					t.Fatalf("first unconfirmed window: %v", err)
@@ -82,7 +61,7 @@ func TestRecoverFullQueue(t *testing.T) {
 			if err == nil || errors.Is(err, edge.ErrFull) {
 				t.Fatalf("new sample should be queued awaiting its receipt: %v", err)
 			}
-			rows, err := c.store.NextBatch(capacity, 0)
+			rows, _, err := c.store.RecoveryBatches(capacity, 0)
 			if err != nil || len(rows) != capacity {
 				t.Fatalf("queued %d: %v", len(rows), err)
 			}
@@ -111,5 +90,105 @@ func TestRecoverFullQueue(t *testing.T) {
 				t.Fatalf("retained live publishes: %d", liveCount)
 			}
 		})
+	}
+}
+
+// Interrupt each drain at the same publish budget, including after reopening the queue.
+func TestInterruptedReplayResumesAtUnattemptedSample(t *testing.T) {
+	const capacity = 127
+	var stored atomic.Bool
+	configureRecoveryFixture(t, capacity, func(id string) bool { return id == "127" && stored.Load() })
+	open := func() *collector {
+		t.Helper()
+		c, err := configure()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(c.http.CloseIdleConnections)
+		return c
+	}
+	c := open()
+	defer func() { c.store.Close() }()
+	fillRecoveryQueue(t, c.store, capacity)
+	run := func() ([]contracts.Envelope, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		b := &captureBroker{t: t}
+		b.onPublish = func(e contracts.Envelope) {
+			if e.MsgID == "127" {
+				stored.Store(true)
+			}
+			if len(b.messages) == 103 {
+				cancel()
+			}
+		}
+		c.mqtt = b
+		err := c.collect(ctx)
+		return b.messages, err
+	}
+	first, err := run()
+	if !errors.Is(err, edge.ErrFull) || len(first) == 0 || stored.Load() {
+		t.Fatalf("first drain: attempts=%d err=%v", len(first), err)
+	}
+	if err := c.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c = open()
+	second, err := run()
+	if errors.Is(err, edge.ErrFull) || len(second) == 0 || !stored.Load() {
+		t.Fatalf("resumed drain did not reach healthy tail: attempts=%d err=%v", len(second), err)
+	}
+	last, _ := strconv.Atoi(first[len(first)-1].MsgID)
+	if second[0].MsgID != strconv.Itoa(last+1) {
+		t.Fatalf("resumed at %s after %d", second[0].MsgID, last)
+	}
+	rows, _, err := c.store.RecoveryBatches(capacity, 0)
+	if err != nil || len(rows) != capacity {
+		t.Fatalf("remaining rows=%d err=%v", len(rows), err)
+	}
+	for i := 0; i < capacity-1; i++ {
+		if rows[i].Envelope.MsgID != strconv.Itoa(i+1) {
+			t.Fatalf("lost pending record %d", i+1)
+		}
+	}
+	live := second[len(second)-1]
+	if live.Backfill || live.MsgID != rows[capacity-1].Envelope.MsgID {
+		t.Fatal("new field reading was not retained")
+	}
+	t.Logf("round 1 ended at %d; resumed at %s, received 127, retained 126 pending IDs and the new reading", last, second[0].MsgID)
+}
+
+func configureRecoveryFixture(t *testing.T, capacity int, hasReceipt func(string) bool) {
+	t.Helper()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/access") {
+			io.WriteString(w, `{"productId":"energy-storage","protocol":"modbus-tcp","unitId":17,"registers":[{"metric":"soc","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`)
+			return
+		}
+		var query, found receiptIDs
+		if err := json.NewDecoder(r.Body).Decode(&query); err != nil {
+			t.Error(err)
+			return
+		}
+		for _, id := range query.MessageIDs {
+			if hasReceipt(id) {
+				found.MessageIDs = append(found.MessageIDs, id)
+			}
+		}
+		json.NewEncoder(w).Encode(found)
+	}))
+	t.Cleanup(api.Close)
+	setupFieldDevice(t, api.URL)
+	t.Setenv("EDGE_QUEUE_LIMIT", strconv.Itoa(capacity))
+}
+
+func fillRecoveryQueue(t *testing.T, store *edge.Store, capacity int) {
+	t.Helper()
+	for i := 1; i <= capacity; i++ {
+		_, err := store.Enqueue(contracts.Envelope{MsgID: fmt.Sprint(i), Ts: 1700000000000, TenantID: "station", DeviceID: "bms", ProductID: "energy-storage", Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{"soc":50}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }

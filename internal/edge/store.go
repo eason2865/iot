@@ -18,6 +18,7 @@ import (
 )
 
 var (
+	replayKey  = []byte("last_replayed")
 	scanKey    = []byte("last_scanned")
 	countKey   = []byte("count")
 	profiles   = []byte("configuration")
@@ -145,38 +146,86 @@ func (s *Store) Enqueue(env contracts.Envelope) (Sample, error) {
 	return sample, err
 }
 
-// NextBatch advances the durable scan cursor independently of acknowledgements.
-// liveKey, when present, is the newest entry and is delivered separately.
-func (s *Store) NextBatch(limit int, liveKey uint64) ([]Sample, error) {
-	var batch []Sample
-	err := s.db.Update(func(tx *bolt.Tx) error {
+// RecoveryBatches shares one bounded set of receipt checks between a rotating
+// scan and the next MQTT retries. Selecting work advances only the scan cursor.
+func (s *Store) RecoveryBatches(limit int, liveKey uint64) (checks, replay []Sample, err error) {
+	if limit < 1 {
+		return nil, nil, nil
+	}
+	err = s.db.Update(func(tx *bolt.Tx) error {
 		meta := tx.Bucket(profiles)
-		cursor := tx.Bucket(samples).Cursor()
-		last := meta.Get(scanKey)
-		k, v := cursor.First()
-		if last != nil {
-			k, v = cursor.Seek(last)
-			if bytes.Equal(k, last) {
-				k, v = cursor.Next()
-			}
-			if k == nil || binary.BigEndian.Uint64(k) == liveKey {
-				k, v = cursor.First()
-			}
+		scanned, attempted := meta.Get(scanKey), meta.Get(replayKey)
+		scan, more, err := readWindow(tx, scanned, limit, liveKey)
+		if err != nil {
+			return err
 		}
-		for k != nil && binary.BigEndian.Uint64(k) != liveKey && len(batch) < limit {
-			sample := Sample{Key: binary.BigEndian.Uint64(k)}
-			if err := json.Unmarshal(v, &sample.Envelope); err != nil {
+		checks, replay = scan, scan
+		if !bytes.Equal(scanned, attempted) {
+			replay, _, err = readWindow(tx, attempted, limit, liveKey)
+			if err != nil {
 				return err
 			}
-			batch = append(batch, sample)
-			k, v = cursor.Next()
+			checks = receiptChecks(scan, replay)
+			if len(checks) > limit {
+				// Both cursors must progress even when their windows are disjoint.
+				retryCount := min(len(replay), max(limit/2, limit-len(scan)))
+				replay = replay[:retryCount]
+				scanCount := min(len(scan), limit-retryCount)
+				more = more || scanCount < len(scan)
+				scan = scan[:scanCount]
+				checks = receiptChecks(scan, replay)
+			}
 		}
-		if len(batch) > 0 && k != nil && binary.BigEndian.Uint64(k) != liveKey {
-			return meta.Put(scanKey, binary.BigEndian.AppendUint64(nil, batch[len(batch)-1].Key))
+		if more && len(scan) > 0 {
+			return meta.Put(scanKey, binary.BigEndian.AppendUint64(nil, scan[len(scan)-1].Key))
 		}
 		return meta.Delete(scanKey)
 	})
-	return batch, err
+	return checks, replay, err
+}
+
+func receiptChecks(scan, replay []Sample) []Sample {
+	// Each window is an ordered, contiguous slice of the same queue snapshot.
+	checks := scan[:len(scan):len(scan)]
+	for _, s := range replay {
+		if len(scan) == 0 || s.Key < scan[0].Key || s.Key > scan[len(scan)-1].Key {
+			checks = append(checks, s)
+		}
+	}
+	return checks
+}
+
+func readWindow(tx *bolt.Tx, after []byte, limit int, liveKey uint64) ([]Sample, bool, error) {
+	cursor := tx.Bucket(samples).Cursor()
+	k, v := cursor.First()
+	if after != nil {
+		k, v = cursor.Seek(after)
+		if bytes.Equal(k, after) {
+			k, v = cursor.Next()
+		}
+		if k == nil || binary.BigEndian.Uint64(k) == liveKey {
+			k, v = cursor.First()
+		}
+	}
+	var batch []Sample
+	for k != nil && binary.BigEndian.Uint64(k) != liveKey {
+		if len(batch) >= limit {
+			return batch, true, nil
+		}
+		sample := Sample{Key: binary.BigEndian.Uint64(k)}
+		if err := json.Unmarshal(v, &sample.Envelope); err != nil {
+			return nil, false, err
+		}
+		batch = append(batch, sample)
+		k, v = cursor.Next()
+	}
+	return batch, false, nil
+}
+
+func (s *Store) MarkReplayAttempt(key uint64) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		return tx.Bucket(profiles).Put(replayKey, binary.BigEndian.AppendUint64(nil, key))
+	})
 }
 
 func (s *Store) Ack(confirmed []Sample) error {

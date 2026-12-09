@@ -26,28 +26,47 @@ func (c *collector) syncQueue(ctx context.Context, env contracts.Envelope) error
 			return enqueueErr
 		}
 	}
-	queued, err := c.store.NextBatch(limit, live.Key)
-	if err != nil {
-		return errors.Join(enqueueErr, err)
-	}
-	pending, err := c.reconcile(ctx, queued)
+	pending, freed, err := c.pendingReplay(ctx, limit, live.Key)
 	if err != nil {
 		// A fresh sample can still reach the inbox while the receipt API is unavailable.
 		return errors.Join(enqueueErr, err, c.deliver(ctx, live, nil))
 	}
 	var drainErr error
 	if enqueueErr != nil {
-		if len(pending) == len(queued) {
+		if !freed {
 			// No receipt freed a slot. Try delivering this window before retrying admission.
 			drainErr = c.deliver(ctx, edge.Sample{}, pending)
 			pending = nil
 		}
-		live, err = c.store.Enqueue(env)
-		if err != nil {
-			return errors.Join(err, drainErr)
+		live, enqueueErr = c.store.Enqueue(env)
+		if enqueueErr != nil {
+			return errors.Join(enqueueErr, drainErr)
 		}
 	}
 	return errors.Join(drainErr, c.deliver(ctx, live, pending))
+}
+
+// Reclaim receipts across both windows, querying each ID once before sending.
+func (c *collector) pendingReplay(ctx context.Context, limit int, liveKey uint64) ([]edge.Sample, bool, error) {
+	checks, replay, err := c.store.RecoveryBatches(limit, liveKey)
+	if err != nil {
+		return nil, false, err
+	}
+	remaining, err := c.reconcile(ctx, checks)
+	if err != nil {
+		return nil, false, err
+	}
+	missing := make(map[uint64]bool, len(remaining))
+	for _, s := range remaining {
+		missing[s.Key] = true
+	}
+	var pending []edge.Sample
+	for _, s := range replay {
+		if missing[s.Key] {
+			pending = append(pending, s)
+		}
+	}
+	return pending, len(remaining) < len(checks), nil
 }
 
 func (c *collector) deliver(ctx context.Context, live edge.Sample, batch []edge.Sample) error {
@@ -59,14 +78,24 @@ func (c *collector) deliver(ctx context.Context, live edge.Sample, batch []edge.
 	missing := 0
 	for len(batch) > 0 {
 		group := batch[:min(len(batch), groupSize)]
+		var attempted []edge.Sample
+		var publishErr error
 		for i, s := range group {
-			if err := c.publish(ctx, s, s.Key != live.Key); err != nil {
-				_, receiptErr := c.confirm(ctx, group[:i+1])
-				return errors.Join(err, receiptErr)
+			if publishErr = ctx.Err(); publishErr != nil {
+				break
+			}
+			attempted = group[:i+1]
+			if publishErr = c.publish(ctx, s, s.Key != live.Key); publishErr != nil {
+				break
 			}
 		}
-		remaining, err := c.confirm(ctx, group)
-		if err != nil {
+		if n := len(attempted); n > 0 && attempted[n-1].Key != live.Key {
+			if err := c.store.MarkReplayAttempt(attempted[n-1].Key); err != nil {
+				return errors.Join(err, publishErr)
+			}
+		}
+		remaining, receiptErr := c.confirm(ctx, attempted)
+		if err := errors.Join(publishErr, receiptErr); err != nil {
 			return err
 		}
 		missing += remaining

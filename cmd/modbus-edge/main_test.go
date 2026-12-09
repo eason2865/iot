@@ -228,7 +228,7 @@ func testOfflineReplay(t *testing.T, losePublishAck bool) {
 	if !replay.Backfill || replay.MsgID != original.MsgID || replay.Ts != original.Ts || string(replay.Payload) != string(original.Payload) || live.Backfill || !offline.Backfill || offline.MsgID == original.MsgID {
 		t.Fatalf("incorrect replay: %+v", broker.messages)
 	}
-	if batch, err := c.store.NextBatch(1, 0); len(batch) != 0 || err != nil {
+	if batch, _, err := c.store.RecoveryBatches(1, 0); len(batch) != 0 || err != nil {
 		t.Fatalf("queue after receipt: %v %v", batch, err)
 	}
 	status.Store(403)
@@ -265,14 +265,14 @@ func TestPartialPlatformReceiptKeepsUnconfirmedSamples(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	batch, err := c.store.NextBatch(2, 0)
+	batch, _, err := c.store.RecoveryBatches(2, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if missing, err := c.confirm(t.Context(), batch); err != nil || missing != 1 {
 		t.Fatalf("missing=%d err=%v", missing, err)
 	}
-	batch, err = c.store.NextBatch(2, 0)
+	batch, _, err = c.store.RecoveryBatches(2, 0)
 	if err != nil || len(batch) != 1 || batch[0].Envelope.MsgID != "first" {
 		t.Fatalf("remaining=%v err=%v", batch, err)
 	}

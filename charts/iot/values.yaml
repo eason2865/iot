@@ -1,5 +1,5 @@
 images:
-  app: iot-app:3.50
+  app: "" # Defaults to iot-app:<Chart.appVersion>
 
 replicas:
   managementAPI: 2

@@ -39,7 +39,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: ops-agent
-          image: {{ .Values.images.app }}
+          image: {{ include "iot.appImage" . | quote }}
           command: ["/usr/local/bin/ops-agent"]
           securityContext:
             allowPrivilegeEscalation: false

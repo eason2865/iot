@@ -8,17 +8,16 @@
 
 应用使用当前 SQL 初始化的数据库。已有旧版本联调环境时，将 `IOT_POSTGRES_DSN` 指向一个空的应用数据库。
 
-准备启用了 Kubernetes 的 Docker Desktop、Docker Compose、kubectl、Helm、Python 3、项目规定的 [Go 工具链](../go.mod)、Node.js 24 和 pnpm 11.25.0。在非 ARM 机器上以 `GOARCH=amd64` 构建镜像。Compose 使用外部 `kind` 网络。Kafka 向 Kubernetes 客户端公布 `192.168.65.254:29092`，向宿主机客户端公布 `localhost:9092`。实际网关地址不同时，同时调整 Kafka 公布地址和部署脚本的 `DOCKER_GATEWAY_HOST`。
+准备启用了 Kubernetes 的 Docker Desktop、Docker Compose、kubectl、Helm、Python 3、项目规定的 [Go 工具链](../go.mod)、Node.js 24 和 pnpm 11.25.0。镜像默认使用宿主机 CPU 架构，用 `make image GOARCH=amd64` 或 `make image GOARCH=arm64` 可指定目标架构。Compose 使用外部 `kind` 网络。Kafka 向 Kubernetes 客户端公布 `192.168.65.254:29092`，向宿主机客户端公布 `localhost:9092`。实际网关地址不同时，同时调整 Kafka 公布地址和部署脚本的 `DOCKER_GATEWAY_HOST`。
 
 1. 启动数据依赖并构建应用镜像。
 
    ```sh
    docker compose -f monitoring/docker-compose.yml up -d --wait postgres kafka tdengine
-   make build
-   docker build -t iot-app:3.50 .
+   make image
    ```
 
-   Compose 的模拟器使用同一镜像标签。部署其他标签时，通过 `APP_IMAGE` 传给 Helm 脚本。
+   `make image` 为同一镜像打上 Chart 应用版本和 `iot-app:local` 两个标签，Compose 模拟器默认使用后者。可通过 `APP_IMAGE` 为 Compose 或 Helm 部署脚本指定镜像。
 
 2. 根据 [EMQX 部署说明](../deploy/emqx/README.zh-CN.md)安装固定版本的 Operator。空集群先准备本地认证回调 Secret，再创建 EMQX。应用部署脚本会用同一令牌更新这个 Secret。
 

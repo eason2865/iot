@@ -1,6 +1,6 @@
 {{- define "iot.mqttContainer" -}}
 - name: {{ .name }}
-  image: {{ .root.Values.images.app }}
+  image: {{ include "iot.appImage" .root | quote }}
   imagePullPolicy: IfNotPresent
   command: ["/usr/local/bin/{{ .name }}"]
   securityContext:

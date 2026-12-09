@@ -66,7 +66,7 @@ spec:
               do echo waiting for docker postgres/kafka; sleep 2; done
       containers:
         - name: iot-core
-          image: {{ .Values.images.app }}
+          image: {{ include "iot.appImage" . | quote }}
           imagePullPolicy: IfNotPresent
           command: ["/usr/local/bin/iot-core"]
           securityContext:

@@ -1,12 +1,13 @@
 #!/usr/bin/env sh
 set -eu
 
+PROJECT_ROOT="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
 RELEASE="${RELEASE:-iot}"
 NAMESPACE="${NAMESPACE:-iot}"
-CHART="${CHART:-charts/iot}"
+CHART="${CHART:-$PROJECT_ROOT/charts/iot}"
 TIMEOUT="${TIMEOUT:-180s}"
 CHECK_EXTERNAL_DEPS="${CHECK_EXTERNAL_DEPS:-1}"
-APP_IMAGE="${APP_IMAGE:-iot-app:3.50}"
+APP_IMAGE="${APP_IMAGE:-$(make -sf "$PROJECT_ROOT/Makefile" image-name CHART="$CHART")}"
 DEPLOY_APP_IMAGE="$APP_IMAGE"
 DOCKER_GATEWAY_HOST="${DOCKER_GATEWAY_HOST:-192.168.65.254}"
 DOCKER_GATEWAY_KAFKA_PORT="${DOCKER_GATEWAY_KAFKA_PORT:-29092}"
@@ -20,7 +21,7 @@ POSTGRES_DSN="${IOT_POSTGRES_DSN:-postgres://iot:iot123@${DOCKER_GATEWAY_HOST}:5
 TDENGINE_DSN="${IOT_TDENGINE_DSN:-root:taosdata@http(${DOCKER_GATEWAY_HOST}:6041)/iot}"
 GRPC_TLS_ENABLED="${GRPC_TLS_ENABLED:-1}"
 GRPC_TLS_SECRET="${GRPC_TLS_SECRET:-iot-grpc-tls}"
-GRPC_TLS_DIR="${GRPC_TLS_DIR:-deploy/grpc-certs}"
+GRPC_TLS_DIR="${GRPC_TLS_DIR:-$PROJECT_ROOT/deploy/grpc-certs}"
 
 wait_for_docker_deps() {
   kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -127,7 +128,7 @@ kubectl -n emqx create secret generic iot-runtime-secrets \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 if [ "$GRPC_TLS_ENABLED" = "1" ]; then
-  sh scripts/gen-grpc-certs.sh "$GRPC_TLS_DIR"
+  sh "$PROJECT_ROOT/scripts/gen-grpc-certs.sh" "$GRPC_TLS_DIR"
   kubectl -n "$NAMESPACE" create secret generic "$GRPC_TLS_SECRET" \
     --from-file=ca.crt="$GRPC_TLS_DIR/ca.crt" \
     --from-file=server.crt="$GRPC_TLS_DIR/server.crt" \

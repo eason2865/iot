@@ -30,9 +30,9 @@ runner with the project dependencies, run `go build -o /tmp/runner ./outputs/<ca
 
 ## Console and database regression tests
 
-PostgreSQL regressions use `IOT_POSTGRES_TEST_DSN` and create their own schemas. The Kafka integration tests use `IOT_KAFKA_TEST_BROKERS`. Run `go test -race ./internal/...` locally when changing concurrent code. CI supplies both services, runs the Go suite, race detector and vet, builds the console and binaries, runs the Chromium regressions, renders the Helm profiles, and checks generated protobuf files. [CI workflow](.github/workflows/ci.yml)
+PostgreSQL regressions use `IOT_POSTGRES_TEST_DSN` and create their own schemas. The Kafka integration tests use `IOT_KAFKA_TEST_BROKERS`. Run `go test -race ./internal/...` locally when changing concurrent code. TDengine regressions use `IOT_TDENGINE_TEST_DSN` on a disposable instance. Integration tests skip when their connection settings are absent. CI supplies all three services, runs the Go suite, race detector and vet, builds the console and binaries, runs the Chromium regressions, renders the Helm profiles, and checks generated protobuf files. [CI workflow](.github/workflows/ci.yml)
 
-Run the browser checks against the production console build. They cover a tenant switch with a pending action preview, plus cancellation and submission of a device alarm webhook retry.
+Run the browser checks against the production console build. They cover a tenant switch with a pending action preview, device alarm confirmation and notification retries, model catalog loading, vehicle and measurement workflows, and OTA model capabilities and rollout selection.
 
 ```bash
 cd web

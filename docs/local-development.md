@@ -8,17 +8,16 @@ This setup uses Docker Desktop with kind-based Kubernetes. Docker Compose runs P
 
 The application expects a database initialized from the current SQL. Set `IOT_POSTGRES_DSN` to an empty application database when deploying alongside an older local environment.
 
-Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, Python 3, and the project's [Go toolchain](../go.mod), Node.js 24 and pnpm 11.25.0. On non-ARM machines, set `GOARCH=amd64` for the image build. The Compose file expects an external `kind` Docker network and advertises Kafka at `192.168.65.254:29092` for Kubernetes and `localhost:9092` for host clients. If your cluster uses a different Docker gateway, update both the Kafka advertised listener and the deploy script's `DOCKER_GATEWAY_HOST`.
+Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, Python 3, and the project's [Go toolchain](../go.mod), Node.js 24 and pnpm 11.25.0. The image targets the host CPU by default. Use `make image GOARCH=amd64` or `make image GOARCH=arm64` to target a different CPU. The Compose file expects an external `kind` Docker network and advertises Kafka at `192.168.65.254:29092` for Kubernetes and `localhost:9092` for host clients. If your cluster uses a different Docker gateway, update both the Kafka advertised listener and the deploy script's `DOCKER_GATEWAY_HOST`.
 
 1. Start the data services and build the application image.
 
    ```sh
    docker compose -f monitoring/docker-compose.yml up -d --wait postgres kafka tdengine
-   make build
-   docker build -t iot-app:3.50 .
+   make image
    ```
 
-   Use the same image tag for Compose demo traffic. To deploy a different application tag, set `APP_IMAGE` when running the Helm script.
+   `make image` tags the build with the chart’s application version and with `iot-app:local` for the Compose simulator. Set `APP_IMAGE` to use a different image in Compose or the Helm deployment script.
 
 2. Install the pinned EMQX Operator using the [EMQX guide](../deploy/emqx/README.md). On a fresh cluster, seed the local auth callback Secret before creating EMQX. The application deploy script later reconciles that Secret with the same token.
 

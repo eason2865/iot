@@ -30,5 +30,5 @@ export function useModelCatalog(request: <T>(path: string) => Promise<T>) {
     return definitions.value[key];
   }
 
-  return {models, definitions, loadModels, definition};
+  return {models, loadModels, definition};
 }

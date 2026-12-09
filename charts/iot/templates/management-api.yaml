@@ -68,7 +68,7 @@ spec:
               do echo waiting for iot-core; sleep 2; done
       containers:
         - name: management-api
-          image: {{ .Values.images.app }}
+          image: {{ include "iot.appImage" . | quote }}
           imagePullPolicy: IfNotPresent
           command: ["/usr/local/bin/management-api"]
           securityContext:

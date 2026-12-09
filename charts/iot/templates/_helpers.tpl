@@ -35,3 +35,7 @@ topologySpreadConstraints:
       key: LANGUAGE_MODEL_KEY
 {{- end }}
 {{- end -}}
+
+{{- define "iot.appImage" -}}
+{{- default (printf "iot-app:%s" .Chart.AppVersion) .Values.images.app -}}
+{{- end -}}

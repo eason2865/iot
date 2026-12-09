@@ -1,8 +1,12 @@
-.PHONY: web-build all test fmt fmt-check build clean helm-local proto ota-local ota-local-stop
+.PHONY: image image-name web-build all test fmt fmt-check build clean helm-local proto ota-local ota-local-stop
 
 BINS := ota-tool ops-agent management-api iot-core demo telemetry-ingestor device-worker dlq-replay migrate modbus-edge
 GOOS ?= linux
-GOARCH ?= arm64
+GOARCH ?= $(shell go env GOHOSTARCH)
+BIN_DIR = bin/$(GOOS)/$(GOARCH)
+CHART ?= charts/iot
+APP_VERSION := $(shell awk '/^appVersion:/ {gsub(/"/, "", $$2); print $$2}' "$(CHART)/Chart.yaml")
+APP_IMAGE ?= iot-app:$(APP_VERSION)
 CGO_ENABLED ?= 0
 
 # Pinned to the versions recorded in proto/core/v1/*.pb.go headers; bumping
@@ -25,11 +29,18 @@ web-build:
 	cd web && pnpm install --frozen-lockfile && pnpm run build
 
 build: web-build
-	@mkdir -p bin
+	@mkdir -p "$(BIN_DIR)"
 	@set -e; for bin in $(BINS); do \
 		echo "building $$bin"; \
-		GOOS=$(GOOS) GOARCH=$(GOARCH) CGO_ENABLED=$(CGO_ENABLED) go build -o "bin/$$bin" "./cmd/$$bin"; \
+		GOOS=$(GOOS) GOARCH=$(GOARCH) CGO_ENABLED=$(CGO_ENABLED) go build -o "$(BIN_DIR)/$$bin" "./cmd/$$bin"; \
 	done
+
+image-name:
+	@echo "$(APP_IMAGE)"
+
+image: override GOOS := linux
+image: build
+	docker build --platform "linux/$(GOARCH)" -t "$(APP_IMAGE)" -t iot-app:local .
 
 clean:
 	rm -rf bin coverage.out coverage.html

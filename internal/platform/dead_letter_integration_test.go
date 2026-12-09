@@ -61,6 +61,34 @@ func regressionKafkaTopic(t *testing.T) ([]string, string) {
 	return brokers, topic
 }
 
+func TestBridgeQuarantinesTelemetryWithMismatchedDevice(t *testing.T) {
+	brokers, topic := regressionKafkaTopic(t)
+	bridge := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://127.0.0.1:1", KafkaBrokers: brokers, DLQTopic: topic}, noopPublisher{}, nil)
+	defer bridge.stop()
+	msg := telemetryBridgeMessage(t)
+	msg.payload = bytes.Replace(msg.payload, []byte(`"deviceId":"d"`), []byte(`"deviceId":"other"`), 1)
+	bridge.processMessage(msg)
+	if msg.acked.Load() != 1 {
+		t.Fatal("expected acknowledgement after dead-letter persistence")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: brokers, Topic: topic, Partition: 0})
+	defer reader.Close()
+	record, err := reader.ReadMessage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var letter DeadLetter
+	if err := json.Unmarshal(record.Value, &letter); err != nil {
+		t.Fatal(err)
+	}
+	if letter.Stage != StageMQTTIdentity || letter.SourceTopic != msg.Topic() {
+		t.Fatalf("unexpected dead letter: stage=%q topic=%q", letter.Stage, letter.SourceTopic)
+	}
+}
+
 func TestDeadLetterPreservesLargeOriginal(t *testing.T) {
 	for _, kind := range []string{"ingestor", "worker"} {
 		t.Run(kind, func(t *testing.T) {

@@ -18,6 +18,7 @@ import (
 )
 
 var (
+	scanKey    = []byte("last_scanned")
 	countKey   = []byte("count")
 	profiles   = []byte("configuration")
 	samples    = []byte("telemetry")
@@ -144,18 +145,36 @@ func (s *Store) Enqueue(env contracts.Envelope) (Sample, error) {
 	return sample, err
 }
 
-func (s *Store) Oldest(limit int) ([]Sample, error) {
+// NextBatch advances the durable scan cursor independently of acknowledgements.
+// liveKey, when present, is the newest entry and is delivered separately.
+func (s *Store) NextBatch(limit int, liveKey uint64) ([]Sample, error) {
 	var batch []Sample
-	err := s.db.View(func(tx *bolt.Tx) error {
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		meta := tx.Bucket(profiles)
 		cursor := tx.Bucket(samples).Cursor()
-		for k, v := cursor.First(); k != nil && len(batch) < limit; k, v = cursor.Next() {
+		last := meta.Get(scanKey)
+		k, v := cursor.First()
+		if last != nil {
+			k, v = cursor.Seek(last)
+			if bytes.Equal(k, last) {
+				k, v = cursor.Next()
+			}
+			if k == nil || binary.BigEndian.Uint64(k) == liveKey {
+				k, v = cursor.First()
+			}
+		}
+		for k != nil && binary.BigEndian.Uint64(k) != liveKey && len(batch) < limit {
 			sample := Sample{Key: binary.BigEndian.Uint64(k)}
 			if err := json.Unmarshal(v, &sample.Envelope); err != nil {
 				return err
 			}
 			batch = append(batch, sample)
+			k, v = cursor.Next()
 		}
-		return nil
+		if len(batch) > 0 && k != nil && binary.BigEndian.Uint64(k) != liveKey {
+			return meta.Put(scanKey, binary.BigEndian.AppendUint64(nil, batch[len(batch)-1].Key))
+		}
+		return meta.Delete(scanKey)
 	})
 	return batch, err
 }

@@ -113,28 +113,16 @@ func (c *collector) collect(ctx context.Context) error {
 		return err
 	}
 	env, readErr := c.sample(ctx, profile)
-	var live edge.Sample
-	if readErr == nil {
-		pending, err := c.store.Enqueue(env)
-		if errors.Is(err, edge.ErrFull) && online {
-			drainErr := c.flush(ctx, contracts.MaxTelemetryReceiptBatch, edge.Sample{})
-			pending, err = c.store.Enqueue(env)
-			if err != nil {
-				return errors.Join(err, drainErr)
-			}
-		}
-		if err != nil {
-			return err
-		}
-		if !online {
-			return errors.New("sample persisted offline; waiting for access service")
-		}
-		live = pending
-	}
 	if online {
-		return errors.Join(readErr, c.flush(ctx, contracts.MaxTelemetryReceiptBatch, live))
+		return errors.Join(readErr, c.syncQueue(ctx, env))
 	}
-	return readErr
+	if readErr != nil {
+		return readErr
+	}
+	if _, err := c.store.Enqueue(env); err != nil {
+		return err
+	}
+	return errors.New("sample persisted offline; waiting for access service")
 }
 
 func wait(ctx context.Context, token mqtt.Token) error {

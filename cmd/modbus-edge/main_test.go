@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -19,9 +20,10 @@ import (
 
 type captureBroker struct {
 	mqtt.Client
-	messages []contracts.Envelope
-	fail     bool
-	t        *testing.T
+	messages  []contracts.Envelope
+	fail      bool
+	onPublish func(contracts.Envelope)
+	t         *testing.T
 }
 
 func (*captureBroker) IsConnected() bool { return true }
@@ -35,6 +37,9 @@ func (b *captureBroker) Publish(topic string, qos byte, retained bool, data any)
 		b.t.Fatal(err)
 	}
 	b.messages = append(b.messages, env)
+	if b.onPublish != nil {
+		b.onPublish(env)
+	}
 	done := make(chan struct{})
 	close(done)
 	if b.fail {
@@ -143,6 +148,7 @@ func TestGenericMeterOfflineRestartAndReplay(t *testing.T) {
 func testOfflineReplay(t *testing.T, losePublishAck bool) {
 	t.Helper()
 	var admit atomic.Bool
+	var admitted sync.Map
 	ctx := t.Context()
 	var status atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -151,11 +157,17 @@ func testOfflineReplay(t *testing.T, losePublishAck bool) {
 			return
 		}
 		if r.URL.Path == "/device-api/v1/tenants/station/devices/bms/telemetry/receipts" {
-			if admit.Load() {
-				io.Copy(w, r.Body)
-			} else {
-				io.WriteString(w, `{"messageIds":[]}`)
+			var query, found receiptIDs
+			if err := json.NewDecoder(r.Body).Decode(&query); err != nil {
+				t.Error(err)
+				return
 			}
+			for _, id := range query.MessageIDs {
+				if _, ok := admitted.Load(id); ok {
+					found.MessageIDs = append(found.MessageIDs, id)
+				}
+			}
+			json.NewEncoder(w).Encode(found)
 			return
 		}
 		io.WriteString(w, `{"productId":"fleet-terminal","protocol":"modbus-tcp","unitId":17,"registers":[{"metric":"speedKmh","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`)
@@ -163,7 +175,11 @@ func testOfflineReplay(t *testing.T, losePublishAck bool) {
 	defer api.Close()
 	reads := setupFieldDevice(t, api.URL)
 	t.Setenv("EDGE_QUEUE_LIMIT", "2")
-	broker := &captureBroker{t: t, fail: losePublishAck}
+	broker := &captureBroker{t: t, fail: losePublishAck, onPublish: func(env contracts.Envelope) {
+		if admit.Load() {
+			admitted.Store(env.MsgID, true)
+		}
+	}}
 	start := func() *collector {
 		c, err := configure()
 		if err != nil {
@@ -212,7 +228,7 @@ func testOfflineReplay(t *testing.T, losePublishAck bool) {
 	if !replay.Backfill || replay.MsgID != original.MsgID || replay.Ts != original.Ts || string(replay.Payload) != string(original.Payload) || live.Backfill || !offline.Backfill || offline.MsgID == original.MsgID {
 		t.Fatalf("incorrect replay: %+v", broker.messages)
 	}
-	if batch, err := c.store.Oldest(1); len(batch) != 0 || err != nil {
+	if batch, err := c.store.NextBatch(1, 0); len(batch) != 0 || err != nil {
 		t.Fatalf("queue after receipt: %v %v", batch, err)
 	}
 	status.Store(403)
@@ -249,14 +265,14 @@ func TestPartialPlatformReceiptKeepsUnconfirmedSamples(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	batch, err := c.store.Oldest(2)
+	batch, err := c.store.NextBatch(2, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if missing, err := c.confirm(t.Context(), batch); err != nil || missing != 1 {
 		t.Fatalf("missing=%d err=%v", missing, err)
 	}
-	batch, err = c.store.Oldest(2)
+	batch, err = c.store.NextBatch(2, 0)
 	if err != nil || len(batch) != 1 || batch[0].Envelope.MsgID != "first" {
 		t.Fatalf("remaining=%v err=%v", batch, err)
 	}

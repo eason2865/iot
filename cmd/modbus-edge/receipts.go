@@ -10,26 +10,50 @@ import (
 	"net/http"
 	"time"
 
+	"iot/internal/contracts"
 	"iot/internal/edge"
 )
 
-// Include the fresh sample even when the oldest queued records fill the batch.
-// Only its first publication is live; subsequent attempts retain its ID and time.
-func (c *collector) flush(ctx context.Context, limit int, live edge.Sample) error {
-	batch := make([]edge.Sample, 0, limit)
-	if live.Key != 0 {
-		batch = append(batch, live)
-	}
-	oldest, err := c.store.Oldest(limit - len(batch))
-	if err != nil {
-		return err
-	}
-	for _, s := range oldest {
-		if s.Key != live.Key {
-			batch = append(batch, s)
+// An empty envelope lets a failed instrument read still drain the backlog.
+func (c *collector) syncQueue(ctx context.Context, env contracts.Envelope) error {
+	limit := contracts.MaxTelemetryReceiptBatch
+	var live edge.Sample
+	var enqueueErr error
+	if env.MsgID != "" {
+		limit--
+		live, enqueueErr = c.store.Enqueue(env)
+		if enqueueErr != nil && !errors.Is(enqueueErr, edge.ErrFull) {
+			return enqueueErr
 		}
 	}
+	queued, err := c.store.NextBatch(limit, live.Key)
+	if err != nil {
+		return errors.Join(enqueueErr, err)
+	}
+	pending, err := c.reconcile(ctx, queued)
+	if err != nil {
+		// A fresh sample can still reach the inbox while the receipt API is unavailable.
+		return errors.Join(enqueueErr, err, c.deliver(ctx, live, nil))
+	}
+	var drainErr error
+	if enqueueErr != nil {
+		if len(pending) == len(queued) {
+			// No receipt freed a slot. Try delivering this window before retrying admission.
+			drainErr = c.deliver(ctx, edge.Sample{}, pending)
+			pending = nil
+		}
+		live, err = c.store.Enqueue(env)
+		if err != nil {
+			return errors.Join(err, drainErr)
+		}
+	}
+	return errors.Join(drainErr, c.deliver(ctx, live, pending))
+}
 
+func (c *collector) deliver(ctx context.Context, live edge.Sample, batch []edge.Sample) error {
+	if live.Key != 0 {
+		batch = append([]edge.Sample{live}, batch...)
+	}
 	// Confirm in small groups so a slow link or interrupted sweep still makes progress.
 	const groupSize = 16
 	missing := 0
@@ -37,7 +61,7 @@ func (c *collector) flush(ctx context.Context, limit int, live edge.Sample) erro
 		group := batch[:min(len(batch), groupSize)]
 		for i, s := range group {
 			if err := c.publish(ctx, s, s.Key != live.Key); err != nil {
-				_, receiptErr := c.confirm(ctx, group[:i])
+				_, receiptErr := c.confirm(ctx, group[:i+1])
 				return errors.Join(err, receiptErr)
 			}
 		}
@@ -59,22 +83,9 @@ func (c *collector) confirm(ctx context.Context, pending []edge.Sample) (int, er
 		return 0, nil
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		stored, err := c.lookupReceipts(ctx, pending)
+		missing, err := c.reconcile(ctx, pending)
 		if err != nil {
 			return len(pending), err
-		}
-		var confirmed, missing []edge.Sample
-		for _, s := range pending {
-			if stored[s.Envelope.MsgID] {
-				confirmed = append(confirmed, s)
-			} else {
-				missing = append(missing, s)
-			}
-		}
-		if len(confirmed) > 0 {
-			if err := c.store.Ack(confirmed); err != nil {
-				return len(pending), err
-			}
 		}
 		if len(missing) == 0 {
 			return 0, nil
@@ -89,6 +100,31 @@ func (c *collector) confirm(ctx context.Context, pending []edge.Sample) (int, er
 		}
 	}
 	return len(pending), nil
+}
+
+// Reconcile the entire selected window before MQTT retries can fail or time out.
+func (c *collector) reconcile(ctx context.Context, queued []edge.Sample) ([]edge.Sample, error) {
+	if len(queued) == 0 {
+		return nil, nil
+	}
+	stored, err := c.lookupReceipts(ctx, queued)
+	if err != nil {
+		return nil, err
+	}
+	var confirmed, missing []edge.Sample
+	for _, s := range queued {
+		if stored[s.Envelope.MsgID] {
+			confirmed = append(confirmed, s)
+		} else {
+			missing = append(missing, s)
+		}
+	}
+	if len(confirmed) > 0 {
+		if err := c.store.Ack(confirmed); err != nil {
+			return nil, err
+		}
+	}
+	return missing, nil
 }
 
 type receiptIDs struct {

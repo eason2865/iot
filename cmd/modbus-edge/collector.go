@@ -88,7 +88,7 @@ func (c *collector) sample(ctx context.Context, profile contracts.AccessProfile)
 	return env, nil
 }
 
-func (c *collector) deliver(ctx context.Context, s edge.Sample, backfill bool) error {
+func (c *collector) publish(ctx context.Context, s edge.Sample, backfill bool) error {
 	env := s.Envelope
 	env.Backfill = backfill
 	body, err := json.Marshal(env)
@@ -104,22 +104,6 @@ func (c *collector) deliver(ctx context.Context, s edge.Sample, backfill bool) e
 		c.mqtt.Disconnect(0)
 		return fmt.Errorf("publish telemetry: %w", err)
 	}
-	return c.store.Ack(s)
-}
-
-func (c *collector) drain(ctx context.Context, limit int) error {
-	for range limit {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		sample, ok, err := c.store.Oldest()
-		if err != nil || !ok {
-			return err
-		}
-		if err := c.deliver(ctx, sample, true); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
@@ -129,13 +113,15 @@ func (c *collector) collect(ctx context.Context) error {
 		return err
 	}
 	env, readErr := c.sample(ctx, profile)
+	var live edge.Sample
 	if readErr == nil {
 		pending, err := c.store.Enqueue(env)
 		if errors.Is(err, edge.ErrFull) && online {
-			if drainErr := c.drain(ctx, 1); drainErr != nil {
-				return errors.Join(edge.ErrFull, drainErr)
-			}
+			drainErr := c.flush(ctx, contracts.MaxTelemetryReceiptBatch, edge.Sample{})
 			pending, err = c.store.Enqueue(env)
+			if err != nil {
+				return errors.Join(err, drainErr)
+			}
 		}
 		if err != nil {
 			return err
@@ -143,12 +129,10 @@ func (c *collector) collect(ctx context.Context) error {
 		if !online {
 			return errors.New("sample persisted offline; waiting for access service")
 		}
-		if err = c.deliver(ctx, pending, false); err != nil {
-			return err
-		}
+		live = pending
 	}
 	if online {
-		return errors.Join(readErr, c.drain(ctx, 128))
+		return errors.Join(readErr, c.flush(ctx, contracts.MaxTelemetryReceiptBatch, live))
 	}
 	return readErr
 }

@@ -144,30 +144,37 @@ func (s *Store) Enqueue(env contracts.Envelope) (Sample, error) {
 	return sample, err
 }
 
-func (s *Store) Oldest() (Sample, bool, error) {
-	var sample Sample
+func (s *Store) Oldest(limit int) ([]Sample, error) {
+	var batch []Sample
 	err := s.db.View(func(tx *bolt.Tx) error {
-		k, v := tx.Bucket(samples).Cursor().First()
-		if k == nil {
-			return nil
+		cursor := tx.Bucket(samples).Cursor()
+		for k, v := cursor.First(); k != nil && len(batch) < limit; k, v = cursor.Next() {
+			sample := Sample{Key: binary.BigEndian.Uint64(k)}
+			if err := json.Unmarshal(v, &sample.Envelope); err != nil {
+				return err
+			}
+			batch = append(batch, sample)
 		}
-		sample.Key = binary.BigEndian.Uint64(k)
-		return json.Unmarshal(v, &sample.Envelope)
+		return nil
 	})
-	return sample, sample.Key != 0, err
+	return batch, err
 }
 
-func (s *Store) Ack(sample Sample) error {
+func (s *Store) Ack(confirmed []Sample) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(samples)
-		key := binary.BigEndian.AppendUint64(nil, sample.Key)
-		if b.Get(key) == nil {
-			return nil
-		}
-		if err := b.Delete(key); err != nil {
-			return err
-		}
 		meta := tx.Bucket(profiles)
-		return meta.Put(countKey, binary.BigEndian.AppendUint64(nil, count(meta)-1))
+		n := count(meta)
+		for _, sample := range confirmed {
+			key := binary.BigEndian.AppendUint64(nil, sample.Key)
+			if b.Get(key) == nil {
+				continue
+			}
+			if err := b.Delete(key); err != nil {
+				return err
+			}
+			n--
+		}
+		return meta.Put(countKey, binary.BigEndian.AppendUint64(nil, n))
 	})
 }

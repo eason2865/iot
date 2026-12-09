@@ -20,9 +20,10 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	DeviceAccessService_GetDeviceAccess_FullMethodName  = "/core.v1.DeviceAccessService/GetDeviceAccess"
-	DeviceAccessService_SetDeviceAccess_FullMethodName  = "/core.v1.DeviceAccessService/SetDeviceAccess"
-	DeviceAccessService_ReadDeviceAccess_FullMethodName = "/core.v1.DeviceAccessService/ReadDeviceAccess"
+	DeviceAccessService_GetDeviceAccess_FullMethodName       = "/core.v1.DeviceAccessService/GetDeviceAccess"
+	DeviceAccessService_SetDeviceAccess_FullMethodName       = "/core.v1.DeviceAccessService/SetDeviceAccess"
+	DeviceAccessService_ReadTelemetryReceipts_FullMethodName = "/core.v1.DeviceAccessService/ReadTelemetryReceipts"
+	DeviceAccessService_ReadDeviceAccess_FullMethodName      = "/core.v1.DeviceAccessService/ReadDeviceAccess"
 )
 
 // DeviceAccessServiceClient is the client API for DeviceAccessService service.
@@ -31,6 +32,7 @@ const (
 type DeviceAccessServiceClient interface {
 	GetDeviceAccess(ctx context.Context, in *GetDeviceRequest, opts ...grpc.CallOption) (*DeviceAccess, error)
 	SetDeviceAccess(ctx context.Context, in *SetDeviceAccessRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
+	ReadTelemetryReceipts(ctx context.Context, in *ReadTelemetryReceiptsRequest, opts ...grpc.CallOption) (*TelemetryMessageIDs, error)
 	ReadDeviceAccess(ctx context.Context, in *DeviceCredentials, opts ...grpc.CallOption) (*DeviceAccess, error)
 }
 
@@ -62,6 +64,16 @@ func (c *deviceAccessServiceClient) SetDeviceAccess(ctx context.Context, in *Set
 	return out, nil
 }
 
+func (c *deviceAccessServiceClient) ReadTelemetryReceipts(ctx context.Context, in *ReadTelemetryReceiptsRequest, opts ...grpc.CallOption) (*TelemetryMessageIDs, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TelemetryMessageIDs)
+	err := c.cc.Invoke(ctx, DeviceAccessService_ReadTelemetryReceipts_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *deviceAccessServiceClient) ReadDeviceAccess(ctx context.Context, in *DeviceCredentials, opts ...grpc.CallOption) (*DeviceAccess, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DeviceAccess)
@@ -78,6 +90,7 @@ func (c *deviceAccessServiceClient) ReadDeviceAccess(ctx context.Context, in *De
 type DeviceAccessServiceServer interface {
 	GetDeviceAccess(context.Context, *GetDeviceRequest) (*DeviceAccess, error)
 	SetDeviceAccess(context.Context, *SetDeviceAccessRequest) (*emptypb.Empty, error)
+	ReadTelemetryReceipts(context.Context, *ReadTelemetryReceiptsRequest) (*TelemetryMessageIDs, error)
 	ReadDeviceAccess(context.Context, *DeviceCredentials) (*DeviceAccess, error)
 	mustEmbedUnimplementedDeviceAccessServiceServer()
 }
@@ -94,6 +107,9 @@ func (UnimplementedDeviceAccessServiceServer) GetDeviceAccess(context.Context, *
 }
 func (UnimplementedDeviceAccessServiceServer) SetDeviceAccess(context.Context, *SetDeviceAccessRequest) (*emptypb.Empty, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SetDeviceAccess not implemented")
+}
+func (UnimplementedDeviceAccessServiceServer) ReadTelemetryReceipts(context.Context, *ReadTelemetryReceiptsRequest) (*TelemetryMessageIDs, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReadTelemetryReceipts not implemented")
 }
 func (UnimplementedDeviceAccessServiceServer) ReadDeviceAccess(context.Context, *DeviceCredentials) (*DeviceAccess, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReadDeviceAccess not implemented")
@@ -155,6 +171,24 @@ func _DeviceAccessService_SetDeviceAccess_Handler(srv interface{}, ctx context.C
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DeviceAccessService_ReadTelemetryReceipts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadTelemetryReceiptsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DeviceAccessServiceServer).ReadTelemetryReceipts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DeviceAccessService_ReadTelemetryReceipts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DeviceAccessServiceServer).ReadTelemetryReceipts(ctx, req.(*ReadTelemetryReceiptsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _DeviceAccessService_ReadDeviceAccess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(DeviceCredentials)
 	if err := dec(in); err != nil {
@@ -187,6 +221,10 @@ var DeviceAccessService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetDeviceAccess",
 			Handler:    _DeviceAccessService_SetDeviceAccess_Handler,
+		},
+		{
+			MethodName: "ReadTelemetryReceipts",
+			Handler:    _DeviceAccessService_ReadTelemetryReceipts_Handler,
 		},
 		{
 			MethodName: "ReadDeviceAccess",

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	dto "github.com/prometheus/client_model/go"
 )
 
 type recordingTelemetryMarker map[string]bool
@@ -42,7 +44,7 @@ func TestCompensationSkipsPermanentFieldsButRetriesOutages(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			worker := &Worker{tdengine: &TDengineWriter{db: db, database: "test", table: "telemetry_v2"}}
+			worker := &Worker{metrics: NewMetrics(), tdengine: &TDengineWriter{db: db, database: "test", table: "telemetry_v2"}}
 			poison := TelemetryRecord{TenantID: "t", DeviceID: "d", MsgID: strings.Repeat("x", 65), Type: "temp", Version: "v1", Ts: 1730000000000}
 			good := poison
 			good.MsgID = "healthy"
@@ -53,6 +55,19 @@ func TestCompensationSkipsPermanentFieldsButRetriesOutages(t *testing.T) {
 			}
 			if marked[poison.MsgID] || marked[good.MsgID] == outage {
 				t.Fatalf("incorrect completion markers: %v", marked)
+			}
+			expected := map[string]float64{"permanent_error": 1, "transient_error": 0, "ok": 1}
+			if outage {
+				expected["transient_error"], expected["ok"] = 1, 0
+			}
+			for result, want := range expected {
+				var metric dto.Metric
+				if err := worker.metrics.deviceWorkerTotal.WithLabelValues("telemetry_compensate", result).Write(&metric); err != nil {
+					t.Fatal(err)
+				}
+				if got := metric.GetCounter().GetValue(); got != want {
+					t.Fatalf("%s count=%v want=%v", result, got, want)
+				}
 			}
 			mu.Lock()
 			defer mu.Unlock()

@@ -286,6 +286,102 @@ func (x *SetDeviceAccessRequest) GetAccess() *DeviceAccess {
 	return nil
 }
 
+type TelemetryMessageIDs struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	MessageIds    []string               `protobuf:"bytes,1,rep,name=message_ids,json=messageIds,proto3" json:"message_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TelemetryMessageIDs) Reset() {
+	*x = TelemetryMessageIDs{}
+	mi := &file_proto_core_v1_device_access_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TelemetryMessageIDs) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TelemetryMessageIDs) ProtoMessage() {}
+
+func (x *TelemetryMessageIDs) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_core_v1_device_access_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TelemetryMessageIDs.ProtoReflect.Descriptor instead.
+func (*TelemetryMessageIDs) Descriptor() ([]byte, []int) {
+	return file_proto_core_v1_device_access_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *TelemetryMessageIDs) GetMessageIds() []string {
+	if x != nil {
+		return x.MessageIds
+	}
+	return nil
+}
+
+type ReadTelemetryReceiptsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Auth          *DeviceCredentials     `protobuf:"bytes,1,opt,name=auth,proto3" json:"auth,omitempty"`
+	Samples       *TelemetryMessageIDs   `protobuf:"bytes,2,opt,name=samples,proto3" json:"samples,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadTelemetryReceiptsRequest) Reset() {
+	*x = ReadTelemetryReceiptsRequest{}
+	mi := &file_proto_core_v1_device_access_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadTelemetryReceiptsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadTelemetryReceiptsRequest) ProtoMessage() {}
+
+func (x *ReadTelemetryReceiptsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_core_v1_device_access_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadTelemetryReceiptsRequest.ProtoReflect.Descriptor instead.
+func (*ReadTelemetryReceiptsRequest) Descriptor() ([]byte, []int) {
+	return file_proto_core_v1_device_access_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ReadTelemetryReceiptsRequest) GetAuth() *DeviceCredentials {
+	if x != nil {
+		return x.Auth
+	}
+	return nil
+}
+
+func (x *ReadTelemetryReceiptsRequest) GetSamples() *TelemetryMessageIDs {
+	if x != nil {
+		return x.Samples
+	}
+	return nil
+}
+
 var File_proto_core_v1_device_access_proto protoreflect.FileDescriptor
 
 const file_proto_core_v1_device_access_proto_rawDesc = "" +
@@ -310,10 +406,17 @@ const file_proto_core_v1_device_access_proto_rawDesc = "" +
 	"\x16SetDeviceAccessRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\x12-\n" +
-	"\x06access\x18\x03 \x01(\v2\x15.core.v1.DeviceAccessR\x06access2\xed\x01\n" +
+	"\x06access\x18\x03 \x01(\v2\x15.core.v1.DeviceAccessR\x06access\"6\n" +
+	"\x13TelemetryMessageIDs\x12\x1f\n" +
+	"\vmessage_ids\x18\x01 \x03(\tR\n" +
+	"messageIds\"\x86\x01\n" +
+	"\x1cReadTelemetryReceiptsRequest\x12.\n" +
+	"\x04auth\x18\x01 \x01(\v2\x1a.core.v1.DeviceCredentialsR\x04auth\x126\n" +
+	"\asamples\x18\x02 \x01(\v2\x1c.core.v1.TelemetryMessageIDsR\asamples2\xcb\x02\n" +
 	"\x13DeviceAccessService\x12C\n" +
 	"\x0fGetDeviceAccess\x12\x19.core.v1.GetDeviceRequest\x1a\x15.core.v1.DeviceAccess\x12J\n" +
-	"\x0fSetDeviceAccess\x12\x1f.core.v1.SetDeviceAccessRequest\x1a\x16.google.protobuf.Empty\x12E\n" +
+	"\x0fSetDeviceAccess\x12\x1f.core.v1.SetDeviceAccessRequest\x1a\x16.google.protobuf.Empty\x12\\\n" +
+	"\x15ReadTelemetryReceipts\x12%.core.v1.ReadTelemetryReceiptsRequest\x1a\x1c.core.v1.TelemetryMessageIDs\x12E\n" +
 	"\x10ReadDeviceAccess\x12\x1a.core.v1.DeviceCredentials\x1a\x15.core.v1.DeviceAccessB\x1aZ\x18iot/proto/core/v1;corev1b\x06proto3"
 
 var (
@@ -328,29 +431,35 @@ func file_proto_core_v1_device_access_proto_rawDescGZIP() []byte {
 	return file_proto_core_v1_device_access_proto_rawDescData
 }
 
-var file_proto_core_v1_device_access_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_proto_core_v1_device_access_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_proto_core_v1_device_access_proto_goTypes = []any{
-	(*DeviceCredentials)(nil),      // 0: core.v1.DeviceCredentials
-	(*RegisterMapping)(nil),        // 1: core.v1.RegisterMapping
-	(*DeviceAccess)(nil),           // 2: core.v1.DeviceAccess
-	(*SetDeviceAccessRequest)(nil), // 3: core.v1.SetDeviceAccessRequest
-	(*GetDeviceRequest)(nil),       // 4: core.v1.GetDeviceRequest
-	(*emptypb.Empty)(nil),          // 5: google.protobuf.Empty
+	(*DeviceCredentials)(nil),            // 0: core.v1.DeviceCredentials
+	(*RegisterMapping)(nil),              // 1: core.v1.RegisterMapping
+	(*DeviceAccess)(nil),                 // 2: core.v1.DeviceAccess
+	(*SetDeviceAccessRequest)(nil),       // 3: core.v1.SetDeviceAccessRequest
+	(*TelemetryMessageIDs)(nil),          // 4: core.v1.TelemetryMessageIDs
+	(*ReadTelemetryReceiptsRequest)(nil), // 5: core.v1.ReadTelemetryReceiptsRequest
+	(*GetDeviceRequest)(nil),             // 6: core.v1.GetDeviceRequest
+	(*emptypb.Empty)(nil),                // 7: google.protobuf.Empty
 }
 var file_proto_core_v1_device_access_proto_depIdxs = []int32{
 	1, // 0: core.v1.DeviceAccess.registers:type_name -> core.v1.RegisterMapping
 	2, // 1: core.v1.SetDeviceAccessRequest.access:type_name -> core.v1.DeviceAccess
-	4, // 2: core.v1.DeviceAccessService.GetDeviceAccess:input_type -> core.v1.GetDeviceRequest
-	3, // 3: core.v1.DeviceAccessService.SetDeviceAccess:input_type -> core.v1.SetDeviceAccessRequest
-	0, // 4: core.v1.DeviceAccessService.ReadDeviceAccess:input_type -> core.v1.DeviceCredentials
-	2, // 5: core.v1.DeviceAccessService.GetDeviceAccess:output_type -> core.v1.DeviceAccess
-	5, // 6: core.v1.DeviceAccessService.SetDeviceAccess:output_type -> google.protobuf.Empty
-	2, // 7: core.v1.DeviceAccessService.ReadDeviceAccess:output_type -> core.v1.DeviceAccess
-	5, // [5:8] is the sub-list for method output_type
-	2, // [2:5] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	0, // 2: core.v1.ReadTelemetryReceiptsRequest.auth:type_name -> core.v1.DeviceCredentials
+	4, // 3: core.v1.ReadTelemetryReceiptsRequest.samples:type_name -> core.v1.TelemetryMessageIDs
+	6, // 4: core.v1.DeviceAccessService.GetDeviceAccess:input_type -> core.v1.GetDeviceRequest
+	3, // 5: core.v1.DeviceAccessService.SetDeviceAccess:input_type -> core.v1.SetDeviceAccessRequest
+	5, // 6: core.v1.DeviceAccessService.ReadTelemetryReceipts:input_type -> core.v1.ReadTelemetryReceiptsRequest
+	0, // 7: core.v1.DeviceAccessService.ReadDeviceAccess:input_type -> core.v1.DeviceCredentials
+	2, // 8: core.v1.DeviceAccessService.GetDeviceAccess:output_type -> core.v1.DeviceAccess
+	7, // 9: core.v1.DeviceAccessService.SetDeviceAccess:output_type -> google.protobuf.Empty
+	4, // 10: core.v1.DeviceAccessService.ReadTelemetryReceipts:output_type -> core.v1.TelemetryMessageIDs
+	2, // 11: core.v1.DeviceAccessService.ReadDeviceAccess:output_type -> core.v1.DeviceAccess
+	8, // [8:12] is the sub-list for method output_type
+	4, // [4:8] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_proto_core_v1_device_access_proto_init() }
@@ -365,7 +474,7 @@ func file_proto_core_v1_device_access_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_core_v1_device_access_proto_rawDesc), len(file_proto_core_v1_device_access_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

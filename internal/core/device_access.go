@@ -12,6 +12,7 @@ import (
 )
 
 type DeviceAccessRepository interface {
+	TelemetryReceipts(context.Context, string, string, []string) ([]string, error)
 	AuthenticateDeviceContext(context.Context, string, string, string) bool
 	DeviceAccess(context.Context, string, string) (contracts.AccessProfile, error)
 	SetDeviceAccess(context.Context, string, string, contracts.AccessProfile) error
@@ -75,4 +76,25 @@ func (s *DeviceAccessService) authenticateDevice(ctx context.Context, credential
 		return status.Error(codes.Unauthenticated, "invalid device credential")
 	}
 	return nil
+}
+
+func (s *DeviceAccessService) ReadTelemetryReceipts(ctx context.Context, req *corev1.ReadTelemetryReceiptsRequest) (*corev1.TelemetryMessageIDs, error) {
+	ids := req.GetSamples().GetMessageIds()
+	if len(ids) == 0 || len(ids) > contracts.MaxTelemetryReceiptBatch {
+		return nil, status.Error(codes.InvalidArgument, "invalid receipt batch size")
+	}
+	for _, id := range ids {
+		if err := contracts.ValidateStorageField("msgId", id, contracts.TelemetryFieldMaxBytes); err != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid telemetry message ID")
+		}
+	}
+	auth := req.GetAuth()
+	if err := s.authenticateDevice(ctx, auth); err != nil {
+		return nil, err
+	}
+	stored, err := s.repo.TelemetryReceipts(ctx, auth.TenantId, auth.DeviceId, ids)
+	if err != nil {
+		return nil, mapRepoError(err)
+	}
+	return &corev1.TelemetryMessageIDs{MessageIds: stored}, nil
 }

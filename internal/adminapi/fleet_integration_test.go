@@ -168,6 +168,31 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 	at := time.Now().UTC()
 	contractRequest(t, h, "POST", "/api/v1/tenants/t/devices/battery/telemetry", "tenant-t",
 		fmt.Sprintf(`{"msgId":"sample","ts":%d,"type":"telemetry","version":"v1","payload":{"soc":60,"activePowerKw":2}}`, at.UnixMilli()), 202)
+	for _, check := range []struct {
+		secret string
+		body   string
+		want   int
+	}{
+		{"invalid-secret", `{"messageIds":["sample"]}`, 401},
+		{secret, `{"messageIds":[]}`, 422},
+		{secret, `{"messageIds":["sample","terminal-1","missing"]}`, 200},
+	} {
+		r := httptest.NewRequest("POST", devicePath+"/telemetry/receipts", strings.NewReader(check.body))
+		r.SetBasicAuth("t", check.secret)
+		resp := httptest.NewRecorder()
+		deviceGateway.ServeHTTP(resp, r)
+		if resp.Code != check.want {
+			t.Fatalf("receipts: %d %s", resp.Code, resp.Body)
+		}
+		if check.want == 200 {
+			var receipts struct {
+				MessageIDs []string `json:"messageIds"`
+			}
+			if err := json.Unmarshal(resp.Body.Bytes(), &receipts); err != nil || len(receipts.MessageIDs) != 1 || receipts.MessageIDs[0] != "sample" {
+				t.Fatalf("incorrect device receipts: %s", resp.Body)
+			}
+		}
+	}
 	w = request("GET", base+"/sites", "", 200)
 	var sites struct{ Items []platform.EnergySite }
 	if err := json.Unmarshal(w.Body.Bytes(), &sites); err != nil || len(sites.Items) != 1 {

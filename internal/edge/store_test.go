@@ -33,7 +33,7 @@ func TestStateBelongsToOneInstallation(t *testing.T) {
 		other := append([]string(nil), binding...)
 		other[i] = "different"
 		s := open(other)
-		if _, ok, err := s.Oldest(); ok || err != nil {
+		if batch, err := s.Oldest(1); len(batch) != 0 || err != nil {
 			t.Fatalf("binding %d shared telemetry: %v", i, err)
 		}
 		if _, err := s.Profile(); err == nil {
@@ -45,8 +45,8 @@ func TestStateBelongsToOneInstallation(t *testing.T) {
 	}
 	original := open(binding)
 	defer original.Close()
-	sample, ok, err := original.Oldest()
-	if err != nil || !ok || sample.Envelope.MsgID != env.MsgID || sample.Envelope.Ts != env.Ts {
-		t.Fatalf("original queue: %+v %v", sample, err)
+	batch, err := original.Oldest(1)
+	if err != nil || len(batch) != 1 || batch[0].Envelope.MsgID != env.MsgID || batch[0].Envelope.Ts != env.Ts {
+		t.Fatalf("original queue: %+v %v", batch, err)
 	}
 }

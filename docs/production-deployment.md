@@ -128,11 +128,19 @@ Use Idempotency-Key for command retries. To trace a delayed or missing telemetry
 
 | Checkpoint | Evidence | Where to look next |
 |---|---|---|
-| The publisher receives a QoS 1 PUBACK from EMQX | The broker accepted the publish. The edge collector can remove the sample from its local queue. | If the PostgreSQL row is missing, inspect broker sessions and subscriptions, ingestor logs and ingress dead letters. Delivery after a disconnect depends on session persistence and message retention. |
+| The publisher receives a QoS 1 PUBACK from EMQX | The broker accepted the publish. The Modbus edge collector keeps the sample queued until the device API confirms its PostgreSQL inbox row. | If the PostgreSQL row is missing, inspect broker sessions and subscriptions, ingestor logs and ingress dead letters. For ordinary publishers that rely on broker redelivery, check session persistence and message retention. |
 | A matching row exists in PostgreSQL `telemetry_records` | The platform persisted the sample and history queries can read it. On the normal inbox path the ingestor acknowledges its subscription after commit or recognition of an already persisted duplicate. | Check the row’s `tdengine_written` flag, Kafka telemetry consumption and worker compensation. |
 | The row has `tdengine_written=true` | The worker completed the TDengine write and recorded its completion. | If the flag stays false, inspect worker writes, completion updates and compensation logs. A failed marker update can leave the flag false after a successful time-series write. |
 
 Per-device subtables use the original millisecond timestamp and message ID as a composite primary key. Distinct messages sampled in the same millisecond remain separate, and replaying a stored message preserves its row. The worker verifies the key at startup. Provision a fresh time-series database for a new deployment. Plan numeric columns, retention and high-availability capacity for the workload.
+
+Group `iot_device_worker_total{kind="telemetry_compensate"}` by `result` to distinguish permanent write rejections, transient write errors, scan errors and completion-marker errors. Counters measure attempts. A permanently rejected row can appear in successive sweeps. Run this query on the business database to measure the distinct pending rows eligible for compensation and the age of the oldest. Repeat after service recovery to track drain time.
+
+```sql
+SELECT count(*) AS pending_rows, now() - min(received_at) AS oldest_age
+FROM telemetry_records
+WHERE NOT tdengine_written AND received_at <= now() - interval '2 minutes';
+```
 
 For capacity testing, overlap tenant overviews, device charts and CSV exports with sustained writes. Record each P95 and growth of the telemetry table and indexes. [Mixed-load benchmark](../CONTRIBUTING.md#console-and-database-regression-tests)
 

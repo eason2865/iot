@@ -65,3 +65,16 @@ func accessProfileToPB(a contracts.AccessProfile) *corev1.DeviceAccess {
 	})
 	return out
 }
+
+func (g *gateway) readTelemetryReceipts(w http.ResponseWriter, r *http.Request) {
+	auth := deviceCredential(w, r)
+	if auth == nil {
+		return
+	}
+	var ids corev1.TelemetryMessageIDs
+	if !protoBody(w, r, &ids) {
+		return
+	}
+	out, err := g.access.ReadTelemetryReceipts(r.Context(), &corev1.ReadTelemetryReceiptsRequest{Auth: auth, Samples: &ids})
+	protoResult(w, out, err)
+}

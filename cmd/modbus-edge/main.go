@@ -27,6 +27,7 @@ import (
 type collector struct {
 	store      *edge.Store
 	profileURL string
+	receiptURL string
 	endpoint   string
 	tenant     string
 	device     string
@@ -120,8 +121,9 @@ func configure() (*collector, error) {
 	if err != nil {
 		return nil, fmt.Errorf("EDGE_API_URL: %w", err)
 	}
-	api.Path = "/device-api/v1/tenants/" + c.tenant + "/devices/" + c.device + "/access"
-	c.profileURL = api.String()
+	deviceURL := api.JoinPath("device-api", "v1", "tenants", c.tenant, "devices", c.device)
+	c.profileURL = deviceURL.JoinPath("access").String()
+	c.receiptURL = deviceURL.JoinPath("telemetry", "receipts").String()
 	c.http = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	broker, err := origin(os.Getenv("EDGE_MQTT_URL"), "ssl", "tcp")
 	if err != nil {

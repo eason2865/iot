@@ -622,7 +622,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(iot_device_worker_total{result=\"error\"}[5m])) or vector(0)",
+          "expr": "sum(rate(iot_device_worker_total{result=~\"error|.*_error\"}[5m])) or vector(0)",
           "refId": "E",
           "legendFormat": "device-worker error"
         },

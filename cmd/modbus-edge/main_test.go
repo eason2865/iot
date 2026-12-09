@@ -57,6 +57,10 @@ func (ack immediateAck) Error() error          { return ack.err }
 func TestRevokedProfileStopsFieldReadsAndTelemetry(t *testing.T) {
 	var requests atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/device-api/v1/tenants/station/devices/bms/telemetry/receipts" {
+			io.Copy(w, r.Body)
+			return
+		}
 		tenant, secret, ok := r.BasicAuth()
 		if r.URL.Path != "/device-api/v1/tenants/station/devices/bms/access" || !ok || tenant != "station" || secret != "device-only" {
 			http.Error(w, "wrong identity", 400)
@@ -130,8 +134,15 @@ func setupFieldDevice(t *testing.T, origin string) *atomic.Int32 {
 }
 
 // Drive the normal sampling cycle with a real TCP instrument and HTTP endpoint.
-// Lose a PUBACK after the broker sees the sample, close the database, then restart.
+// Restart after either an ambiguous publish or a PUBACK without an inbox receipt.
 func TestGenericMeterOfflineRestartAndReplay(t *testing.T) {
+	t.Run("lost PUBACK", func(t *testing.T) { testOfflineReplay(t, true) })
+	t.Run("PUBACK without platform receipt", func(t *testing.T) { testOfflineReplay(t, false) })
+}
+
+func testOfflineReplay(t *testing.T, losePublishAck bool) {
+	t.Helper()
+	var admit atomic.Bool
 	ctx := t.Context()
 	var status atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -139,12 +150,20 @@ func TestGenericMeterOfflineRestartAndReplay(t *testing.T) {
 			w.WriteHeader(int(code))
 			return
 		}
+		if r.URL.Path == "/device-api/v1/tenants/station/devices/bms/telemetry/receipts" {
+			if admit.Load() {
+				io.Copy(w, r.Body)
+			} else {
+				io.WriteString(w, `{"messageIds":[]}`)
+			}
+			return
+		}
 		io.WriteString(w, `{"productId":"fleet-terminal","protocol":"modbus-tcp","unitId":17,"registers":[{"metric":"speedKmh","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`)
 	}))
 	defer api.Close()
 	reads := setupFieldDevice(t, api.URL)
 	t.Setenv("EDGE_QUEUE_LIMIT", "2")
-	broker := &captureBroker{t: t, fail: true}
+	broker := &captureBroker{t: t, fail: losePublishAck}
 	start := func() *collector {
 		c, err := configure()
 		if err != nil {
@@ -181,6 +200,7 @@ func TestGenericMeterOfflineRestartAndReplay(t *testing.T) {
 		t.Fatal("full queue must report data loss explicitly")
 	}
 	broker.fail = false
+	admit.Store(true)
 	status.Store(0)
 	if err := c.collect(ctx); err != nil {
 		t.Fatal(err)
@@ -188,12 +208,12 @@ func TestGenericMeterOfflineRestartAndReplay(t *testing.T) {
 	if len(broker.messages) != 4 {
 		t.Fatal(broker.messages)
 	}
-	replay, live, offline := broker.messages[1], broker.messages[2], broker.messages[3]
+	replay, offline, live := broker.messages[1], broker.messages[2], broker.messages[3]
 	if !replay.Backfill || replay.MsgID != original.MsgID || replay.Ts != original.Ts || string(replay.Payload) != string(original.Payload) || live.Backfill || !offline.Backfill || offline.MsgID == original.MsgID {
 		t.Fatalf("incorrect replay: %+v", broker.messages)
 	}
-	if _, ok, err := c.store.Oldest(); ok || err != nil {
-		t.Fatalf("queue after PUBACK: %v %v", ok, err)
+	if batch, err := c.store.Oldest(1); len(batch) != 0 || err != nil {
+		t.Fatalf("queue after receipt: %v %v", batch, err)
 	}
 	status.Store(403)
 	if c.collect(ctx) == nil {
@@ -203,5 +223,41 @@ func TestGenericMeterOfflineRestartAndReplay(t *testing.T) {
 	before := reads.Load()
 	if c.collect(ctx) == nil || reads.Load() != before {
 		t.Fatal("used revoked profile during outage")
+	}
+}
+
+func TestPartialPlatformReceiptKeepsUnconfirmedSamples(t *testing.T) {
+	const confirmed = "second"
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var query receiptIDs
+		if err := json.NewDecoder(r.Body).Decode(&query); err != nil || len(query.MessageIDs) == 0 {
+			http.Error(w, "missing receipt query", 400)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(receiptIDs{MessageIDs: []string{confirmed, "unrequested"}})
+	}))
+	defer api.Close()
+	setupFieldDevice(t, api.URL)
+	c, err := configure()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.store.Close()
+	defer c.http.CloseIdleConnections()
+	for _, id := range []string{"first", confirmed} {
+		if _, err := c.store.Enqueue(contracts.Envelope{MsgID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batch, err := c.store.Oldest(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missing, err := c.confirm(t.Context(), batch); err != nil || missing != 1 {
+		t.Fatalf("missing=%d err=%v", missing, err)
+	}
+	batch, err = c.store.Oldest(2)
+	if err != nil || len(batch) != 1 || batch[0].Envelope.MsgID != "first" {
+		t.Fatalf("remaining=%v err=%v", batch, err)
 	}
 }

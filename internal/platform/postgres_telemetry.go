@@ -238,3 +238,23 @@ func updateLatestMeasurements(ctx context.Context, tx *sql.Tx, rec TelemetryReco
 		rec.TenantID, rec.DeviceID, rec.ReceivedAt, rec.MsgID, data)
 	return err
 }
+
+// TelemetryReceipts returns committed message IDs for one authenticated device.
+func (s *PostgresStore) TelemetryReceipts(ctx context.Context, tenant, device string, ids []string) ([]string, error) {
+	ctx, cancel := postgresOperationContext(ctx)
+	defer cancel()
+	rows, err := s.db.QueryContext(ctx, `SELECT msg_id FROM telemetry_records WHERE tenant_id=$1 AND device_id=$2 AND msg_id=ANY($3::text[])`, tenant, device, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var found []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		found = append(found, id)
+	}
+	return found, rows.Err()
+}

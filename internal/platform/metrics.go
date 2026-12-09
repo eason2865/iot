@@ -283,10 +283,13 @@ func (m *Metrics) seedSeries() {
 			m.dlqPublishTotal.WithLabelValues(stage, result).Add(0)
 		}
 	}
-	for _, kind := range []string{"telemetry", "command", "ack", "telemetry_compensate"} {
+	for _, kind := range []string{"telemetry", "command", "ack"} {
 		for _, result := range results {
 			m.deviceWorkerTotal.WithLabelValues(kind, result).Add(0)
 		}
+	}
+	for _, result := range []string{"ok", "permanent_error", "transient_error", "mark_error", "scan_error"} {
+		m.deviceWorkerTotal.WithLabelValues("telemetry_compensate", result).Add(0)
 	}
 	// Less frequent outcomes are seeded explicitly so alert expressions can
 	// reference them before the first occurrence.

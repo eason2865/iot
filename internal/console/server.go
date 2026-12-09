@@ -190,6 +190,7 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 		g.ota = corev1.NewOTAServiceClient(conn)
 		g.deviceMux = http.NewServeMux()
 		g.registerOTADevices()
+		g.deviceMux.HandleFunc("POST /device-api/v1/tenants/{tenant}/devices/{device}/telemetry/receipts", g.readTelemetryReceipts)
 		g.deviceMux.HandleFunc("GET /device-api/v1/tenants/{tenant}/devices/{device}/access", g.readDeviceAccess)
 		if raw != "" {
 			g.insights = corev1.NewInsightServiceClient(conn)

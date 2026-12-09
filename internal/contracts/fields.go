@@ -6,6 +6,8 @@ import (
 	"unicode/utf8"
 )
 
+const MaxTelemetryReceiptBatch = 128
+
 // Limits are UTF-8 bytes, matching TDengine VARCHAR storage, not rune counts.
 const (
 	TelemetryFieldMaxBytes   = 64

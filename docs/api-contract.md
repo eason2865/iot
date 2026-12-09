@@ -122,6 +122,8 @@ The console reads or replaces a profile at `/console/api/tenants/{tenant}/device
 
 Use `{"productId":"energy-storage","protocol":"mqtt"}` for native MQTT. The site collector retrieves its own profile with GET on `/device-api/v1/tenants/{tenant}/devices/{device}/access`, using HTTPS Basic authentication (tenant ID and device secret). The profile contains model mappings. The edge installation supplies the fieldbus endpoint. Devices use MQTT for shadow synchronization. [Edge configuration](modbus-edge.md) · [Shadow topics](console.md#接入协议与设备影子)
 
+After publishing, POST to `/device-api/v1/tenants/{tenant}/devices/{device}/telemetry/receipts` with the same device credentials and JSON such as `{"messageIds":["m1","m2"]}`. Supply 1–128 IDs. The response lists only matches in that device’s PostgreSQL inbox, for example `{"messageIds":["m2"]}`. Keep the other samples queued. TDengine completion is tracked separately.
+
 MQTT telemetry may carry `backfill: true` for buffered samples. The inbox preserves the event timestamp, applies normal message-ID deduplication and records receipt time. Historical delivery bypasses live status, latest-value and alarm transitions. [Edge operation](modbus-edge.md)
 
 ## Product models and fleet operations

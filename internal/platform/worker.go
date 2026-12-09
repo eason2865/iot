@@ -650,6 +650,7 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 		cancelScan()
 		if err != nil {
 			log.Printf("tdengine compensation scan error: %v", err)
+			w.recordCompensation("scan_error")
 			continue
 		}
 		if len(rows) == 0 {
@@ -678,24 +679,28 @@ func (w *Worker) compensateTelemetryRows(ctx context.Context, rows []TelemetryRe
 		}
 		if err := w.tdengine.WriteTelemetryContext(ctx, rec); err != nil {
 			log.Printf("tdengine compensation write error: msg=%s err=%v", rec.MsgID, err)
-			if w.metrics != nil {
-				w.metrics.IncDeviceWorker("telemetry_compensate", "error")
-			}
 			if isPermanentTDengineWriteError(err) {
+				w.recordCompensation("permanent_error")
 				continue
 			}
+			w.recordCompensation("transient_error")
 			return false
 		}
 		if err := marker.MarkTelemetryTDengineWrittenContext(ctx, rec.MsgID, rec.TenantID, rec.DeviceID); err != nil {
 			log.Printf("tdengine compensation mark error: msg=%s err=%v", rec.MsgID, err)
+			w.recordCompensation("mark_error")
 			continue
 		}
 		log.Printf("tdengine compensation wrote: tenant=%s device=%s msg=%s", rec.TenantID, rec.DeviceID, rec.MsgID)
-		if w.metrics != nil {
-			w.metrics.IncDeviceWorker("telemetry_compensate", "ok")
-		}
+		w.recordCompensation("ok")
 	}
 	return true
+}
+
+func (w *Worker) recordCompensation(result string) {
+	if w.metrics != nil {
+		w.metrics.IncDeviceWorker("telemetry_compensate", result)
+	}
 }
 
 // tenantSetHash returns a stable short fingerprint of the tenant allowlist,

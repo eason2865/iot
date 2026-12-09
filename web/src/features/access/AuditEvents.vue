@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { ref, watch } from "vue";
 import {
   actions,
   type Access,
 } from "../../access";
 import type { Request } from "../../request";
 import AccessChangePopover from "./AccessChangePopover.vue";
-const props = defineProps<{ api: Request }>();
+const props = defineProps<{ api: Request; refreshKey: number }>();
 type Event = {
   id: number;
   at: string;
@@ -39,7 +39,6 @@ async function load(more = false) {
   if (!more) {
     events.value = [];
     cursor.value = "";
-    applied.value = { ...form.value };
   }
   const q = new URLSearchParams();
   for (const [key, v] of Object.entries(applied.value))
@@ -58,17 +57,22 @@ async function load(more = false) {
     if (n === epoch) busy.value = false;
   }
 }
-onMounted(() => load());
+function search() {
+  applied.value = { ...form.value };
+  return load();
+}
+watch(() => props.refreshKey, () => load(), { immediate: true });
+defineExpose({ refreshDisabled: busy });
 </script>
 <template>
-  <form class="filterbar lookup" @submit.prevent="load()">
+  <form class="filterbar lookup" @submit.prevent="search()">
     <label>操作人<input v-model="form.actor" placeholder="完整账号" /></label
     ><label>租户<input v-model="form.tenant" placeholder="租户 ID" /></label
     ><label
       >操作对象<input v-model="form.target" placeholder="设备、账号或命令 ID"
     /></label>
     <label
-      >操作<select v-model="form.action">
+      >操作<select v-model="form.action" aria-label="操作">
         <option value="">全部操作</option>
         <option v-for="(label, key) in actions" :key="key" :value="key">
           {{ label }}
@@ -88,7 +92,7 @@ onMounted(() => load());
       type="button"
       @click="
         form = empty();
-        load();
+        search();
       "
     >
       清空

@@ -54,6 +54,7 @@ const productOptions = computed(() => {
 const accessPath = (id: string) => "/tenants/" + encodeURIComponent(props.tenant) + "/devices/" + encodeURIComponent(id) + "/access";
 const devicePath = (id: string, path = "") => "/devices/" + encodeURIComponent(id) + path;
 
+defineExpose({ refreshDisabled: busy });
 async function run(work: () => Promise<void>) {
   if (busy.value) return;
   busy.value = true;

@@ -188,6 +188,25 @@ watch([locationKey, session], () => {
   menuOpen.value = false;
   error.value = "";
 });
+const refreshingAccess = ref(false);
+async function refreshPage() {
+  if (section.value !== "tenants") {
+    refreshKey.value++;
+    return;
+  }
+  if (refreshingAccess.value) return;
+  const previous = session.value;
+  refreshingAccess.value = true;
+  error.value = "";
+  try {
+    const updated = await api<Session>("/session");
+    if (session.value === previous) session.value = updated;
+  } catch (e) {
+    if (session.value === previous) error.value = msg(e);
+  } finally {
+    refreshingAccess.value = false;
+  }
+}
 function navigate(section: string, id?: string) {
   go(tenant.value, section, id);
 }
@@ -301,8 +320,8 @@ const permissionError = computed(() => {
         </div>
         <button
           class="refresh"
-          @click="refreshKey++"
-          :disabled="activePage?.refreshDisabled"
+          @click="refreshPage"
+          :disabled="refreshingAccess || activePage?.refreshDisabled"
         >
           <RefreshCw />刷新
         </button>
@@ -364,6 +383,7 @@ const permissionError = computed(() => {
           :refresh-key="refreshKey"
         />
         <FleetWorkspace
+          ref="activePage"
           v-else-if="section === 'fleet'"
           :key="pageKey"
           :tenant="tenant"
@@ -381,7 +401,9 @@ const permissionError = computed(() => {
         />
         <AuditEvents
           v-else-if="section === 'audit'"
-          :key="pageKey + refreshKey"
+          ref="activePage"
+          :key="pageKey"
+          :refresh-key="refreshKey"
           :api="api"
         />
         <TenantAccess

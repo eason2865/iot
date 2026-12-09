@@ -26,7 +26,7 @@ export function createConsoleRequest<S>(session: { value: S | undefined }): Requ
     if (!res.ok) {
       if (
         res.status === 401 &&
-        path !== "/session" &&
+        (path !== "/session" || method === "GET") &&
         requestingSession === session.value
       )
         session.value = undefined;

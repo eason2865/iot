@@ -160,6 +160,13 @@ spec:
         - name: grpc-tls
           secret:
             secretName: {{ .Values.grpcTLS.secretName }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+              - key: client.crt
+                path: client.crt
+              - key: client.key
+                path: client.key
       {{- end }}
 ---
 apiVersion: policy/v1

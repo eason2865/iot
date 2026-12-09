@@ -13,9 +13,19 @@
   envFrom:
     - configMapRef:
         name: iot-common-config
-    - secretRef:
-        name: {{ .root.Values.security.existingSecret }}
   env:
+    {{- $keys := list "POSTGRES_DSN" "EMQX_PASSWORD" }}
+    {{- if eq .name "device-worker" }}
+    {{- $keys = concat $keys (list "TDENGINE_DSN" "FLEET_WEBHOOK_TENANT" "FLEET_WEBHOOK_URL" "FLEET_WEBHOOK_SECRET") }}
+    {{- end }}
+    {{- range $key := $keys }}
+    - name: {{ $key }}
+      valueFrom:
+        secretKeyRef:
+          name: {{ $.root.Values.security.existingSecret | quote }}
+          key: {{ $key }}
+          optional: {{ hasPrefix "FLEET_WEBHOOK_" $key }}
+    {{- end }}
     - name: EMQX_CLIENT_ID_SUFFIX
       valueFrom:
         fieldRef:

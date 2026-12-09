@@ -42,6 +42,8 @@ Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, P
 
    The deploy script checks connectivity from a Pod, prepares the image and credentials, and waits for rollout. It accepts an overlay through `IOT_VALUES_FILE`. Local defaults enable gRPC mTLS and PostgreSQL schema initialization. For a deployment with separate database roles, follow the [production database instructions](production-deployment.md#production-overlay-and-database-releases).
 
+The deploy script pins the current kubectl context. Set `IOT_KUBE_CONTEXT` to select one explicitly. With Docker Desktop’s kind provisioner it imports the image into each node. For a named kind cluster, `IOT_KUBE_CONTEXT=kind-lab scripts/helm-deploy-local.sh` loads the image into cluster `lab`. Helm uses the same context.
+
 ## Local firmware repository
 
 From the repository root, prepare local credentials and start the Artifactory OSS repository with its read-only HTTPS download endpoint. Use the same Compose project and PostgreSQL credentials as the local stack. On first startup, configure the publisher as described in the [firmware repository guide](ota.md#本地-jfrog-固件仓库).

@@ -107,6 +107,10 @@ func (w *Worker) handleAckMessage(_ mqtt.Client, msg mqtt.Message) {
 		w.rejectAck(msg, "invalid identity or commandId")
 		return
 	}
+	if !w.tenantAllowed(tenant) {
+		msg.Ack()
+		return
+	}
 	if _, err := contracts.NormalizeCommandResult(contracts.CommandResult{Status: contracts.CommandStatus(ack.Status), ErrorCode: ack.ErrorCode, Payload: ack.Payload}); err != nil {
 		w.rejectAck(msg, "invalid execution result")
 		return

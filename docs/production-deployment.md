@@ -107,6 +107,10 @@ marker. A device can receive the same command ID after a delivery lease expires.
 
 ## Production overlay and database releases
 
+The Chart injects runtime credentials per process. The ingestor receives PostgreSQL and MQTT credentials. The worker additionally receives its TDengine DSN and optional fleet webhook settings. Each gRPC peer mounts the CA and its own certificate and private key.
+
+Set `deviceWorker.tenantIDs` to a comma-separated list to scope MQTT ACK and shadow subscriptions, Kafka processing, offline evaluation and notification cleanup. An empty list covers all tenants. A configured webhook tenant must belong to the worker’s scope.
+
 Overlay `charts/iot/values-production.yaml` after replacing its internal DNS,
 image and Secrets. It enables mTLS, four HPAs, node/zone spreading and startup
 probes. New Kafka topics use 6 partitions, RF=3 and min ISR=2. Provide

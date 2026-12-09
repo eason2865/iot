@@ -24,7 +24,7 @@ func (s *Service) auth(ctx context.Context, a *pb.DeviceCredentials) error {
 }
 func (s *Service) deviceProduct(ctx context.Context, tx *sql.Tx, tenant, device string) (string, error) {
 	var product string
-	err := tx.QueryRowContext(ctx, otaModels+`SELECT d.product_id FROM devices d`+boundOTAModel+`WHERE tenant_id=$1 AND device_id=$3 AND lifecycle='active' AND secret_hash<>'' AND NOT EXISTS(SELECT 1 FROM device_modbus_access a WHERE (a.tenant_id,a.device_id)=(d.tenant_id,d.device_id)) FOR SHARE OF d`, tenant, s.builtinModels, device).Scan(&product)
+	err := tx.QueryRowContext(ctx, otaModels+`SELECT d.product_id FROM devices d`+boundOTAModel+`WHERE tenant_id=$1 AND device_id=$3 AND `+eligibleDevice+` FOR SHARE OF d`, tenant, s.builtinModels, device).Scan(&product)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", status.Error(codes.FailedPrecondition, "设备不支持 OTA 或已停用")
 	}

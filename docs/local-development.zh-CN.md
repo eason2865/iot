@@ -42,6 +42,8 @@
 
    部署脚本从 Pod 检查依赖网络，准备镜像与凭据并等待服务就绪。使用 `IOT_VALUES_FILE` 加载额外的 Helm values。本地默认启用 gRPC mTLS 和 PostgreSQL 结构初始化。使用独立数据库角色部署时，参照[生产数据库发布步骤](production-deployment.zh-CN.md#生产配置与数据库发布)。
 
+部署脚本启动时固定 kubectl 上下文，也可用 `IOT_KUBE_CONTEXT` 指定。Docker Desktop 的 kind 模式将镜像导入该集群的所有节点。独立的命名 kind 集群按 kubeconfig 的集群名导入，例如 `IOT_KUBE_CONTEXT=kind-lab scripts/helm-deploy-local.sh` 使用集群 `lab`。Helm 使用同一上下文。
+
 ## 本地固件仓库
 
 从仓库根目录运行以下命令，启动独立元数据库、JFrog Artifactory OSS 和只读 HTTPS 下载入口。首次启动还需按[固件仓库指南](ota.md#本地-jfrog-固件仓库)设置发布权限。已有 PostgreSQL 实例时，使用它的 Compose 项目和数据库凭据。

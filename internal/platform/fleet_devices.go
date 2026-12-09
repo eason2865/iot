@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"iot/internal/contracts"
+	"iot/internal/ota"
 )
 
 type FleetDevice struct {
@@ -158,6 +159,9 @@ func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, device st
 		}
 	}
 	if update.Lifecycle == "retired" {
+		if err := ota.RetireDevice(ctx, tx, tenant, device); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `WITH closed AS (
 			UPDATE fleet_alarms SET retired_at=statement_timestamp()
 			WHERE tenant_id=$1 AND device_id=$2 AND recovered_at IS NULL AND retired_at IS NULL

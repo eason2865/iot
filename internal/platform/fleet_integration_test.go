@@ -69,7 +69,7 @@ func TestFleetWorkspaceLifecycle(t *testing.T) {
 	if _, err := store.db.ExecContext(ctx, `UPDATE devices SET updated_at=now()-interval '30 seconds' WHERE device_id='aggregator'`); err != nil {
 		t.Fatal(err)
 	}
-	must(store.EvaluateFleetOffline(ctx))
+	must(store.EvaluateFleetOffline(ctx, nil))
 	must(record("online", "aggregator", `{"availableUpKw":18,"availableDownKw":9,"activePowerKw":30}`, time.Now().UTC()))
 	alarms, err := store.FleetAlarms(ctx, "t", 0, 0)
 	must(err)
@@ -223,13 +223,19 @@ func TestRetirementClosesOfflineAlarm(t *testing.T) {
 	if _, err := store.db.Exec(`UPDATE devices SET updated_at=now()-interval '1 minute'; UPDATE fleet_rules SET created_at=now()-interval '1 minute'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.EvaluateFleetOffline(ctx); err != nil {
+	if err := store.EvaluateFleetOffline(ctx, []string{"other"}); err != nil {
+		t.Fatal(err)
+	}
+	if alarms, err := store.FleetAlarms(ctx, "t", 0, 0); err != nil || len(alarms) != 0 {
+		t.Fatalf("outside worker scope: %v %v", alarms, err)
+	}
+	if err := store.EvaluateFleetOffline(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.UpdateFleetDevice(ctx, "t", "car", FleetDeviceUpdate{Lifecycle: "retired"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.EvaluateFleetOffline(ctx); err != nil {
+	if err := store.EvaluateFleetOffline(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	alarms, err := store.FleetAlarms(ctx, "t", 0, 0)

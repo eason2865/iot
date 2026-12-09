@@ -44,51 +44,38 @@ wait_for_docker_deps() {
 }
 
 load_local_image() {
-  if command -v kind >/dev/null 2>&1; then
-    kind load docker-image "$APP_IMAGE"
-    return
-  fi
+  cluster="$(kubectl config view --minify -o 'jsonpath={.contexts[0].context.cluster}')"
+  case "$cluster" in
+    docker-desktop)
+      nodes="$(kubectl get nodes -o 'jsonpath={.items[*].metadata.name}')"
+      [ -n "$nodes" ] || { echo "No Docker Desktop Kubernetes nodes found" >&2; return 1; }
+      ;;
+    kind-?*) command -v kind >/dev/null || { echo "kind CLI required for $cluster" >&2; return 1; } ;;
+    *) echo "Unsupported local Kubernetes cluster: $cluster (context $KUBE_CONTEXT)" >&2; return 1 ;;
+  esac
 
-  # Docker Desktop Kubernetes has its own containerd image store. Import an
-  # immutable tag so a reused local tag cannot resolve to an older cached image.
-  if command -v docker >/dev/null 2>&1 \
-    && docker inspect desktop-control-plane >/dev/null 2>&1 \
-    && docker exec desktop-control-plane ctr version >/dev/null 2>&1; then
-    image_id="$(docker image inspect --format '{{.Id}}' "$APP_IMAGE")"
-    image_name="${APP_IMAGE%@*}"
-    case "${image_name##*/}" in
-      *:*) image_name="${image_name%:*}" ;;
-    esac
-    image_suffix="$(printf '%s' "${image_id#sha256:}" | cut -c1-12)"
-    local_image="${image_name}:local-${image_suffix}"
-    docker tag "$APP_IMAGE" "$local_image"
-    docker save "$local_image" | docker exec -i desktop-control-plane ctr -n k8s.io images import -
-    docker image rm "$local_image" >/dev/null
-    DEPLOY_APP_IMAGE="$local_image"
-  fi
-}
-
-prepare_local_app_image() {
-  if command -v docker >/dev/null 2>&1; then
-    image_id="$(docker image inspect --format '{{.Id}}' "$APP_IMAGE" 2>/dev/null || true)"
-    if [ -n "$image_id" ]; then
-      image_name="${APP_IMAGE%@*}"
-      case "${image_name##*/}" in
-        *:*) image_name="${image_name%:*}" ;;
-      esac
-      # Use the manifest digest, not the image config ID used by classic Docker.
-      image_digests="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$APP_IMAGE")"
-      for image_digest in $image_digests; do
-        case "$image_digest" in
-          "$image_name"@sha256:*)
-            DEPLOY_APP_IMAGE="$image_digest"
-            return
-            ;;
-        esac
-      done
-      echo "Warning: no repository digest for $APP_IMAGE; using the local image tag without digest pinning." >&2
+  image_id="$(docker image inspect --format '{{.Id}}' "$APP_IMAGE")"
+  image_name="${APP_IMAGE%@*}"
+  case "${image_name##*/}" in *:*) image_name="${image_name%:*}" ;; esac
+  suffix="$(printf '%s' "${image_id#sha256:}" | cut -c1-12)"
+  DEPLOY_APP_IMAGE="${image_name}:local-${suffix}"
+  (
+    current_id="$(docker image inspect --format '{{.Id}}' "$DEPLOY_APP_IMAGE" 2>/dev/null || true)"
+    if [ -z "$current_id" ]; then
+      docker tag "$APP_IMAGE" "$DEPLOY_APP_IMAGE"
+      trap 'docker image rm "$DEPLOY_APP_IMAGE" >/dev/null' EXIT
+    elif [ "$current_id" != "$image_id" ]; then
+      echo "Local tag already refers to a different image: $DEPLOY_APP_IMAGE" >&2
+      exit 1
     fi
-  fi
+    if [ "$cluster" = docker-desktop ]; then
+      for node in $nodes; do
+        docker save "$DEPLOY_APP_IMAGE" | docker exec -i "$node" ctr -n k8s.io images import -
+      done
+    else
+      kind load docker-image "$DEPLOY_APP_IMAGE" --name "${cluster#kind-}"
+    fi
+  )
 }
 
 wait_for_deployment() {
@@ -98,8 +85,14 @@ wait_for_deployment() {
   fi
 }
 
+# Pin the context for every operation, including image distribution.
+KUBE_CONTEXT="${IOT_KUBE_CONTEXT:-$(kubectl config current-context)}"
+kubectl() { command kubectl --context "$KUBE_CONTEXT" "$@"; }
+
 # Validate/encode before mutating the cluster; Python 3 is a local deployment prerequisite.
 EMQX_AUTHN_HEADERS_JSON="$(IOT_AUTH_CALLBACK_TOKEN="$IOT_CORE_MQTT_AUTH_TOKEN" python3 "$(dirname "$0")/emqx-auth-headers.py")"
+
+load_local_image
 
 if [ "$CHECK_EXTERNAL_DEPS" = "1" ]; then
   wait_for_docker_deps
@@ -138,9 +131,6 @@ if [ "$GRPC_TLS_ENABLED" = "1" ]; then
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 fi
 
-prepare_local_app_image
-load_local_image
-
 COMMON_HELM_ARGS="
   --set images.app=${DEPLOY_APP_IMAGE}
   --set externalDependencies.kafkaBrokers=${DOCKER_GATEWAY_HOST}:${DOCKER_GATEWAY_KAFKA_PORT}
@@ -162,7 +152,7 @@ set --
 if [ -n "${IOT_VALUES_FILE:-}" ]; then
   set -- -f "$IOT_VALUES_FILE"
 fi
-helm upgrade --install "$RELEASE" "$CHART" \
+helm --kube-context "$KUBE_CONTEXT" upgrade --install "$RELEASE" "$CHART" \
   -n "$NAMESPACE" \
   --create-namespace \
   --wait \

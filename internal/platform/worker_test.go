@@ -267,3 +267,18 @@ func (s *flakyAckStore) AckCommandResultContext(ctx context.Context, id, tenant,
 	}
 	return s.memoryStore.AckCommandResultContext(ctx, id, tenant, device, result)
 }
+
+func TestScopedWorkerAckSubscriptionsAndAdmission(t *testing.T) {
+	w := NewWorker(WorkerConfig{TenantIDs: []string{"a", "b"}}, nil, nil, nil)
+	defer w.acks.cancel()
+	got := scopedAckTopics([]string{contracts.SharedAckTopicFilter, "tenant/a/device/individual/ack", "tenant/other/device/+/ack"}, w.tenantAllowlist)
+	want := []string{"$share/iot-device-worker/tenant/a/device/+/ack", "$share/iot-device-worker/tenant/b/device/+/ack", "tenant/a/device/individual/ack"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("subscriptions %v", got)
+	}
+	msg := validAckMessage() // tenant t is outside this worker's scope
+	w.handleAckMessage(nil, msg)
+	if msg.acks.Load() != 1 {
+		t.Fatal("out-of-scope ACK entered persistence path")
+	}
+}

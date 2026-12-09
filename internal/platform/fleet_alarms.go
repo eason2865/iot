@@ -131,7 +131,7 @@ func transitionFleetAlarm(ctx context.Context, tx *sql.Tx, rule int64, tenant, d
 	return err
 }
 
-func (s *PostgresStore) EvaluateFleetOffline(ctx context.Context) error {
+func (s *PostgresStore) EvaluateFleetOffline(ctx context.Context, tenants []string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -140,10 +140,10 @@ func (s *PostgresStore) EvaluateFleetOffline(ctx context.Context) error {
 	rows, err := tx.QueryContext(ctx, `SELECT d.tenant_id,d.device_id,r.id,now()
 		FROM fleet_rules r JOIN devices d USING (tenant_id,product_id,model_version)
 		LEFT JOIN device_state st USING(tenant_id,device_id)
-		WHERE r.metric='offline' AND d.lifecycle='active' AND d.secret_hash<>''
+		WHERE (coalesce(cardinality($1::text[]),0)=0 OR d.tenant_id=ANY($1)) AND r.metric='offline' AND d.lifecycle='active' AND d.secret_hash<>''
 		AND GREATEST(COALESCE(st.last_seen_at,d.updated_at),r.created_at)<=now()-make_interval(secs=>r.duration_seconds)
 		AND NOT EXISTS(SELECT 1 FROM fleet_alarms a WHERE a.rule_id=r.id AND a.device_id=d.device_id AND a.recovered_at IS NULL AND a.retired_at IS NULL)
-		ORDER BY d.tenant_id,d.device_id LIMIT 100 FOR UPDATE OF d SKIP LOCKED`)
+		ORDER BY d.tenant_id,d.device_id LIMIT 100 FOR UPDATE OF d SKIP LOCKED`, tenants)
 	if err != nil {
 		return err
 	}

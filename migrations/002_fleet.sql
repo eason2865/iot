@@ -50,6 +50,11 @@ CREATE TABLE IF NOT EXISTS fleet_alarms (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_alarms_open ON fleet_alarms(rule_id,device_id) WHERE recovered_at IS NULL AND retired_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_fleet_alarms_tenant ON fleet_alarms(tenant_id,id DESC);
 
+-- Keep pending deliveries during worker outages. Configuration can precede device registration.
+CREATE TABLE IF NOT EXISTS fleet_webhook_destinations (
+  tenant_id text PRIMARY KEY
+);
+
 CREATE TABLE IF NOT EXISTS fleet_webhook_outbox (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   tenant_id text NOT NULL,

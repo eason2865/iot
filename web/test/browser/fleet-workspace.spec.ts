@@ -60,3 +60,53 @@ test("device workspace stays usable while the model directory is loading", async
     await expect(page.getByRole("button",{name:"能源站点"})).toBeEnabled();
   } finally {release();}
 });
+
+test("both device pages use the bound model when configuring Modbus", async ({ page }) => {
+  const metric = { key: "temp", label: "温度", unit: "°C", min: 0, max: 100 };
+  const model = { id: "gateway", version: 1, label: "网关", metrics: [metric] };
+  const device = (id: string) => ({
+    deviceId: id, productId: model.id, modelVersion: id === "bound" ? 1 : 0, lifecycle: "active",
+  });
+  let saved = "";
+  await page.route("**/console/api/**", async route => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    const json = (value: unknown) => route.fulfill({ json: value });
+    if (path.endsWith("/session")) return json({ user: "operator", fleet: true, deviceAccess: true, tenants: { field: { registerDevices: true } } });
+    if (path.endsWith("/access")) {
+      if (route.request().method() === "PUT") {
+        saved = route.request().postDataJSON().registers[0].metric;
+        return route.fulfill({ status: 204 });
+      }
+      return json({ productId: model.id, protocol: "mqtt" });
+    }
+    if (path.endsWith("/devices")) return json({ items: [device("raw"), device("bound")], next: "" });
+    if (path.endsWith("/models")) return json({ items: [], hasMore: false });
+    if (path.endsWith("/versions/1")) return json(model);
+    if (path.endsWith("/shadow")) return json({ desired: {}, reported: {}, version: 1 });
+    if (path.endsWith("/telemetry")) return json({ items: [], nextCursor: "" });
+    if (path.endsWith("/status")) return json({ online: true });
+    if (path.endsWith("/history")) return json({ metric, points: [] });
+    if (path.endsWith("/insights/temp")) return json({ profile: { revision: 0 }, recent: [] });
+    if (/\/devices\/(bound|raw)$/.test(path)) return json(device(path.split("/").pop()!));
+    throw Error("Unexpected " + path);
+  });
+  for (const view of ["devices", "fleet"]) {
+    for (const id of ["raw", "bound"]) {
+      await page.goto("./#/field/" + view + "/" + id);
+      if (view === "devices") await page.getByText("接入配置", { exact: true }).click();
+      const form = page.locator("form.access-profile");
+      await form.getByLabel("现场协议").selectOption("modbus-tcp");
+      if (id === "raw") {
+        await form.getByRole("textbox", { name: "测点" }).fill("customTemp");
+      } else {
+        await expect(form.getByRole("combobox", { name: "测点" })).toHaveValue("temp");
+        await expect(form.getByRole("textbox", { name: "测点" })).toHaveCount(0);
+      }
+      const update = page.waitForResponse(r => r.request().method() === "PUT" && r.url().endsWith("/access"));
+      await form.getByRole("button", { name: "保存接入配置" }).click();
+      await update;
+      expect(saved).toBe(id === "raw" ? "customTemp" : "temp");
+    }
+  }
+});

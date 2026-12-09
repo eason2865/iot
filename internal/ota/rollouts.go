@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"iot/internal/contracts"
@@ -73,8 +74,8 @@ func (s *Service) CreateRollout(ctx context.Context, in *pb.CreateRolloutRequest
  JOIN devices d ON d.tenant_id=$1 AND d.device_id=x.device
  `+boundOTAModel+`JOIN ota_inventory i ON (i.tenant,i.device)=(d.tenant_id,d.device_id)
  JOIN ota_firmware f ON f.tenant=$1 AND f.id=$4 AND (f.product,f.hardware,f.from_version)=(d.product_id,i.hardware,i.version)
- WHERE d.lifecycle='active' AND d.secret_hash<>'' AND NOT EXISTS(SELECT 1 FROM device_modbus_access a WHERE (a.tenant_id,a.device_id)=(i.tenant,i.device))
- ORDER BY d.device_id`, in.Tenant, s.builtinModels, in.Id, in.FirmwareId, in.Devices, in.BatchSize)
+ WHERE `+eligibleDevice+`
+ ORDER BY d.device_id FOR SHARE OF d`, in.Tenant, s.builtinModels, in.Id, in.FirmwareId, in.Devices, in.BatchSize)
 	if err != nil {
 		return nil, dbError(err)
 	}
@@ -95,6 +96,28 @@ func activate(ctx context.Context, tx *sql.Tx, tenant, job string, batch int) er
 	return err
 }
 
+// RetireDevice resolves the target while its device row is locked by the caller.
+func RetireDevice(ctx context.Context, tx *sql.Tx, tenant, device string) error {
+	var job string
+	err := tx.QueryRowContext(ctx, `SELECT r.id FROM ota_rollouts r JOIN ota_targets t
+ ON (r.tenant,r.id)=(t.tenant,t.job) WHERE t.tenant=$1 AND t.device=$2
+ AND t.status IN ('queued','ready','downloading','installing') FOR UPDATE OF r`, tenant, device).Scan(&job)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE ota_targets SET
+ status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'failed' END,
+ detail=CASE WHEN status IN ('downloading','installing') THEN '设备已退役，无法确认安装结果' ELSE '设备领取前已退役' END,
+ notify_after=NULL WHERE tenant=$1 AND job=$2 AND device=$3 AND status IN ('queued','ready','downloading','installing')`, tenant, job, device)
+	if err != nil {
+		return err
+	}
+	return advance(ctx, tx, tenant, job)
+}
+
 // All state transitions lock the rollout first, then its targets.
 func advance(ctx context.Context, tx *sql.Tx, tenant, job string) error {
 	var state string
@@ -105,7 +128,7 @@ func advance(ctx context.Context, tx *sql.Tx, tenant, job string) error {
 	}
 	var failed, active, totalFailed int
 	var next sql.NullInt32
-	err = tx.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE batch=$3 AND status IN ('failed','expired')),count(*) FILTER(WHERE batch=$3 AND status IN ('ready','downloading','installing')),min(batch) FILTER(WHERE status='queued'),count(*) FILTER(WHERE status IN ('failed','expired')) FROM ota_targets WHERE tenant=$1 AND job=$2`, tenant, job, batch).Scan(&failed, &active, &next, &totalFailed)
+	err = tx.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE batch=$3 AND status IN ('failed','expired')),count(*) FILTER(WHERE batch=$3 AND status IN ('ready','downloading','installing')),min(batch) FILTER(WHERE status='queued'),count(*) FILTER(WHERE status IN ('failed','expired','cancelled')) FROM ota_targets WHERE tenant=$1 AND job=$2`, tenant, job, batch).Scan(&failed, &active, &next, &totalFailed)
 	if err != nil {
 		return err
 	}

@@ -97,6 +97,10 @@
 
 ## 生产配置与数据库发布
 
+Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭据，Worker 另读 TDengine 及可选的租户告警 Webhook 配置。gRPC 两端各自只挂载 CA、本端证书和私钥。
+
+`deviceWorker.tenantIDs` 可填逗号分隔的租户 ID。Worker 按其范围订阅 MQTT 回执和影子、处理 Kafka 消息、扫描离线规则及清理通知。留空覆盖所有租户。配置告警通知时，`FLEET_WEBHOOK_TENANT` 必须在该 Worker 的处理范围内。
+
 使用 `charts/iot/values-production.yaml` 叠加默认配置，替换其中的内部 DNS、镜像与 Secret。该配置启用 mTLS、四个 HPA、节点/可用区分散和 startup probes；Kafka 新 topic 为 6 分区、RF=3、min ISR=2。集群需提供 metrics-server 和足够故障域，现有 topic 的分区与副本需运维单独调整。调度分散采用 ScheduleAnyway，是软约束。
 
 先以迁移角色注入 POSTGRES_DSN 执行镜像中的 `/usr/local/bin/migrate`，然后发布配置 `postgres.autoMigrate=false` 的业务服务；业务数据库角色不需 DDL 权限。迁移与启动使用同一份嵌入 SQL，并以事务锁串行执行。迁移前按数据平台要求完成备份。

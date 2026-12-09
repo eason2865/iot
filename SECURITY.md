@@ -6,7 +6,7 @@ Security updates are provided for the latest released version.
 
 | Version | Supported |
 | --- | --- |
-| 3.51 | Yes |
+| 3.52 | Yes |
 
 ## Operations agent credentials
 

@@ -321,6 +321,9 @@ func TestBatchedOTA(t *testing.T) {
 	publishModel(2, `"supportsOta":true,`)
 	enroll("gateway-a")
 	enroll("gateway-b")
+	enroll("retire-canary")
+	enroll("retire-next")
+	enroll("retire-later")
 	publishModel(3, `"supportsOta":false,`)
 	enroll("gateway-new")
 	definition := call("GET", models+"/"+product+"/versions/2", "", 200)
@@ -357,5 +360,30 @@ func TestBatchedOTA(t *testing.T) {
 	success("gateway-a", job)
 	if detail(job).Rollout.Status != "completed" {
 		t.Fatal(detail(job))
+	}
+
+	for _, id := range []string{"retire-canary", "retire-next", "retire-later"} {
+		poll(id, "1.0", 200)
+	}
+	retiring := newJob(custom, []string{"retire-canary", "retire-next", "retire-later"}, 1, 204)
+	retire := func(device string) {
+		t.Helper()
+		call("PATCH", "/console/api/tenants/t/fleet/devices/"+device, `{"lifecycle":"retired"}`, 204)
+	}
+	retire("retire-later")
+	retire("retire-canary")
+	if detail(retiring).Rollout.Status != "paused" {
+		t.Fatal(detail(retiring))
+	}
+	control(retiring, "resume", detail(retiring).Rollout.Revision, 204)
+	if poll("retire-next", "1.0", 200).JobId != retiring {
+		t.Fatal("second batch blocked after retirement")
+	}
+	report("retire-next", retiring, `{"status":"installing","installReady":true}`, 204)
+	retire("retire-next")
+	control(retiring, "resume", detail(retiring).Rollout.Revision, 204)
+	result := detail(retiring)
+	if result.Rollout.Status != "completed_with_failures" || result.Targets[0].Status != "failed" || result.Targets[1].Status != "failed" || result.Targets[2].Status != "cancelled" {
+		t.Fatal(result)
 	}
 }

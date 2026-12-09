@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strings"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -196,12 +197,48 @@ func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine *TDengineWriter, me
 		// invalidates grants before a reconnect can open the next connection.
 		opts.OnReconnecting = func(mqtt.Client, *mqtt.ClientOptions) { w.readiness.reset() }
 		ackTopics := normalizeAckTopicFilters(cfg)
+		if len(w.tenantAllowlist) > 0 {
+			ackTopics = scopedAckTopics(ackTopics, w.tenantAllowlist)
+			if len(ackTopics) == 0 {
+				w.startupErr = fmt.Errorf("no ACK subscription matches configured tenants")
+				w.acks.cancel()
+				return w
+			}
+		}
 		opts.OnConnect = func(client mqtt.Client) {
 			w.subscribeDeviceTopics(client, ackTopics)
 		}
 		w.mqtt = mqtt.NewClient(opts)
 	}
 	return w
+}
+
+// Preserve the configured share group and device filter, narrowing only the tenant segment.
+func scopedAckTopics(filters []string, tenants map[string]struct{}) []string {
+	out := make(map[string]struct{})
+	for _, filter := range filters {
+		parts := strings.Split(filter, "/")
+		i := 0
+		if len(parts) == 7 && parts[0] == "$share" {
+			i = 2
+		}
+		if len(parts) != i+5 || parts[i] != "tenant" || parts[i+2] != "device" || parts[i+4] != "ack" {
+			continue
+		}
+		requested := parts[i+1]
+		for t := range tenants {
+			if requested == "+" || requested == t {
+				parts[i+1] = t
+				out[strings.Join(parts, "/")] = struct{}{}
+			}
+		}
+	}
+	topics := make([]string, 0, len(out))
+	for topic := range out {
+		topics = append(topics, topic)
+	}
+	sort.Strings(topics)
+	return topics
 }
 
 func normalizeAckTopicFilters(cfg WorkerConfig) []string {

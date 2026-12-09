@@ -40,11 +40,13 @@ func NewFleetWebhook(tenant, destination, secret string) (*FleetWebhook, error) 
 	}}, nil
 }
 
-func (s *PostgresStore) RunFleetMaintenance(ctx context.Context, hook *FleetWebhook) {
-	var tenant string
-	if hook != nil {
-		tenant = hook.tenant
-	}
+// Remember configured destinations across replicas and restarts; no credentials are stored.
+func (s *PostgresStore) RegisterFleetWebhook(ctx context.Context, hook *FleetWebhook) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO fleet_webhook_destinations(tenant_id) VALUES($1) ON CONFLICT DO NOTHING`, hook.tenant)
+	return err
+}
+
+func (s *PostgresStore) RunFleetMaintenance(ctx context.Context, tenants []string) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	var cycle int
@@ -55,11 +57,11 @@ func (s *PostgresStore) RunFleetMaintenance(ctx context.Context, hook *FleetWebh
 		case <-ticker.C:
 			cycle++
 			op, cancel := context.WithTimeout(ctx, 10*time.Second)
-			if err := s.EvaluateFleetOffline(op); err != nil && ctx.Err() == nil {
+			if err := s.EvaluateFleetOffline(op, tenants); err != nil && ctx.Err() == nil {
 				log.Printf("fleet offline evaluation failed: %v", err)
 			}
 			if cycle%12 == 0 {
-				if err := s.cleanupFleetWebhook(op, tenant); err != nil && ctx.Err() == nil {
+				if err := s.cleanupFleetWebhook(op, tenants); err != nil && ctx.Err() == nil {
 					log.Printf("fleet webhook cleanup failed: %v", err)
 				}
 			}
@@ -147,14 +149,16 @@ func (s *PostgresStore) deliverFleetWebhook(ctx context.Context, hook *FleetWebh
 	return true, err
 }
 
-func (s *PostgresStore) cleanupFleetWebhook(ctx context.Context, configuredTenant string) error {
+func (s *PostgresStore) cleanupFleetWebhook(ctx context.Context, tenants []string) error {
 	// No destination is configured for most tenants. Expire their untouched events,
 	// but preserve any failed delivery or manual retry until acknowledged.
 	_, err := s.db.ExecContext(ctx, `DELETE FROM fleet_webhook_outbox WHERE id IN (
 		SELECT id FROM fleet_webhook_outbox
-		WHERE sent_at < now()-interval '7 days'
-		   OR (tenant_id <> $1 AND attempts=0 AND requeued_at IS NULL AND sent_at IS NULL AND created_at < now()-interval '7 days')
-		ORDER BY id LIMIT 1000 FOR UPDATE SKIP LOCKED)`, configuredTenant)
+		WHERE (coalesce(cardinality($1::text[]),0)=0 OR tenant_id=ANY($1)) AND (
+		  sent_at < now()-interval '7 days' OR (
+		    attempts=0 AND requeued_at IS NULL AND sent_at IS NULL AND created_at < now()-interval '7 days'
+		    AND NOT EXISTS(SELECT 1 FROM fleet_webhook_destinations d WHERE d.tenant_id=fleet_webhook_outbox.tenant_id)))
+		ORDER BY id LIMIT 1000 FOR UPDATE SKIP LOCKED)`, tenants)
 	return err
 }
 

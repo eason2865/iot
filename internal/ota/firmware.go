@@ -72,6 +72,10 @@ const otaModels = `WITH ota_models(product,version) AS (
 
 const boundOTAModel = ` JOIN ota_models m ON (m.product,m.version)=(d.product_id,d.model_version) `
 
+// All live OTA entry points use the same device predicate and bound model join.
+const eligibleDevice = `d.lifecycle='active' AND d.secret_hash<>'' AND NOT EXISTS
+ (SELECT 1 FROM device_modbus_access a WHERE (a.tenant_id,a.device_id)=(d.tenant_id,d.device_id))`
+
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
 var digest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -173,7 +177,7 @@ func (s *Service) ListFirmware(ctx context.Context, in *pb.OTAListRequest) (*pb.
 	return out, rows.Err()
 }
 func (s *Service) ListInventory(ctx context.Context, in *pb.OTAListRequest) (*pb.OTAInventory, error) {
-	rows, err := s.db.QueryContext(ctx, otaModels+`SELECT i.device,d.product_id,i.hardware,i.version FROM ota_inventory i JOIN devices d ON (d.tenant_id,d.device_id)=(i.tenant,i.device)`+boundOTAModel+`WHERE i.tenant=$1 AND i.device>$3 AND d.lifecycle='active' AND d.secret_hash<>'' AND NOT EXISTS (SELECT 1 FROM device_modbus_access a WHERE (a.tenant_id,a.device_id)=(i.tenant,i.device)) ORDER BY i.device LIMIT 51`, in.Tenant, s.builtinModels, in.After)
+	rows, err := s.db.QueryContext(ctx, otaModels+`SELECT i.device,d.product_id,i.hardware,i.version FROM ota_inventory i JOIN devices d ON (d.tenant_id,d.device_id)=(i.tenant,i.device)`+boundOTAModel+`WHERE i.tenant=$1 AND i.device>$3 AND `+eligibleDevice+` ORDER BY i.device LIMIT 51`, in.Tenant, s.builtinModels, in.After)
 	if err != nil {
 		return nil, err
 	}

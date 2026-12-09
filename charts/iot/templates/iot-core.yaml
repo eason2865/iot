@@ -79,9 +79,14 @@ spec:
           envFrom:
             - configMapRef:
                 name: iot-common-config
-            - secretRef:
-                name: {{ .Values.security.existingSecret }}
           env:
+            {{- range $key := list "POSTGRES_DSN" "EMQX_INTERNAL_PASSWORD" "IOT_CORE_MQTT_AUTH_TOKEN" }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.security.existingSecret | quote }}
+                  key: {{ $key }}
+            {{- end }}
             {{- with .Values.ota.signingKeys }}
             - name: OTA_SIGNING_KEYS
               value: {{ . | toJson | quote }}
@@ -145,6 +150,13 @@ spec:
         - name: grpc-tls
           secret:
             secretName: {{ .Values.grpcTLS.secretName }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+              - key: server.crt
+                path: server.crt
+              - key: server.key
+                path: server.key
       {{- end }}
 ---
 apiVersion: policy/v1

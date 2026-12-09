@@ -96,13 +96,22 @@ func TestFailedWebhookRedelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Old unclaimed events survive for the configured destination only.
+	// An unscoped or differently scoped cleaner must preserve a registered destination.
+	if err := s.RegisterFleetWebhook(ctx, &FleetWebhook{tenant: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RegisterFleetWebhook(ctx, &FleetWebhook{tenant: "other"}); err != nil {
+		t.Fatal(err)
+	}
 	var untouched int64
 	if err := s.db.QueryRowContext(ctx, `INSERT INTO fleet_webhook_outbox(tenant_id,alarm_id,event,body,created_at)
 		SELECT tenant_id,alarm_id,'recovered','{}',created_at FROM fleet_webhook_outbox WHERE id=$1 RETURNING id`, id).Scan(&untouched); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.cleanupFleetWebhook(ctx, "t"); err != nil {
+	if err := s.cleanupFleetWebhook(ctx, []string{"other"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.cleanupFleetWebhook(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	var retained int
@@ -112,7 +121,16 @@ func TestFailedWebhookRedelivery(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, "UPDATE fleet_webhook_outbox SET attempts=7 WHERE id=$1", id); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.cleanupFleetWebhook(ctx, ""); err != nil {
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM fleet_webhook_destinations WHERE tenant_id='t'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.cleanupFleetWebhook(ctx, []string{"other"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT id FROM fleet_webhook_outbox WHERE id=$1", untouched).Scan(&untouched); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.cleanupFleetWebhook(ctx, []string{"t"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.db.QueryRowContext(ctx, "SELECT id FROM fleet_webhook_outbox WHERE id=$1", untouched).Scan(&untouched); !errors.Is(err, sql.ErrNoRows) {
@@ -154,7 +172,7 @@ func TestFailedWebhookRedelivery(t *testing.T) {
 	if _, err = s.db.ExecContext(ctx, "UPDATE fleet_webhook_outbox SET available_at=now() WHERE id=$1", id); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.cleanupFleetWebhook(ctx, ""); err != nil {
+	if err = s.cleanupFleetWebhook(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	mustList("t", 0, 1)
@@ -183,7 +201,7 @@ func TestFailedWebhookRedelivery(t *testing.T) {
 	if accepted != 1 || conflicts != 1 {
 		t.Fatalf("accepted=%d conflicts=%d", accepted, conflicts)
 	}
-	if err = s.cleanupFleetWebhook(ctx, ""); err != nil {
+	if err = s.cleanupFleetWebhook(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	if claimed, err := s.deliverFleetWebhook(ctx, hook); !claimed || err != nil {
@@ -193,7 +211,7 @@ func TestFailedWebhookRedelivery(t *testing.T) {
 		t.Fatalf("requests: %+v", requests)
 	}
 	mustList("t", 0, 0)
-	if err = s.cleanupFleetWebhook(ctx, "t"); err != nil {
+	if err = s.cleanupFleetWebhook(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	var sent bool
@@ -203,7 +221,7 @@ func TestFailedWebhookRedelivery(t *testing.T) {
 	if _, err = s.db.ExecContext(ctx, "UPDATE fleet_webhook_outbox SET sent_at=now()-interval '8 days' WHERE id=$1", id); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.cleanupFleetWebhook(ctx, "t"); err != nil {
+	if err = s.cleanupFleetWebhook(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.db.QueryRowContext(ctx, "SELECT true FROM fleet_webhook_outbox WHERE id=$1", id).Scan(&sent); !errors.Is(err, sql.ErrNoRows) {

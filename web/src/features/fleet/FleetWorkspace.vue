@@ -254,7 +254,7 @@ async function openAlarmHistory(alarm: Alarm) {
           <button type="button" :disabled="busy || selected.revoked" @click="confirm('确认吊销此设备的凭据？') && run(()=>updateDevice({revoke:true}))">吊销凭据</button>
         </form>
       </template>
-      <DeviceAccess v-if="access" :profile="access" :metrics="deviceModel?.metrics ?? []"
+      <DeviceAccess v-if="access" :profile="access" :metrics="deviceModel?.metrics"
         :editable="!!(grant.registerDevices && selected.lifecycle && selected.lifecycle !== 'retired')" :busy="busy"
         @save="profile => run(() => saveAccess(profile))" />
       <h3 v-if="shadow">设备影子</h3>

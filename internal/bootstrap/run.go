@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,12 +22,13 @@ import (
 )
 
 type runtimeResources struct {
-	store        *platform.PostgresStore
-	worker       *platform.Worker
-	bridge       *platform.MQTTBridge
-	metrics      *platform.Metrics
-	fleetWebhook *platform.FleetWebhook
-	closers      []func() error
+	store         *platform.PostgresStore
+	worker        *platform.Worker
+	bridge        *platform.MQTTBridge
+	metrics       *platform.Metrics
+	fleetWebhook  *platform.FleetWebhook
+	workerTenants []string
+	closers       []func() error
 }
 
 func Run(serviceName string) error {
@@ -63,7 +65,7 @@ func Run(serviceName string) error {
 		}()
 	}
 	if resources.worker != nil {
-		background.Go(func() { resources.store.RunFleetMaintenance(ctx, resources.fleetWebhook) })
+		background.Go(func() { resources.store.RunFleetMaintenance(ctx, resources.workerTenants) })
 		if resources.fleetWebhook != nil {
 			background.Go(func() { resources.store.RunFleetWebhook(ctx, resources.fleetWebhook) })
 		}
@@ -189,6 +191,23 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 		if err != nil {
 			return nil, err
 		}
+		res.workerTenants = runtimeconfig.SplitCSV(os.Getenv("DEVICE_WORKER_TENANT_IDS"))
+		for _, tenant := range res.workerTenants {
+			if !contracts.IsValidTenantID(tenant) {
+				return nil, fmt.Errorf("invalid DEVICE_WORKER_TENANT_IDS")
+			}
+		}
+		if webhook != nil {
+			if len(res.workerTenants) > 0 && !slices.Contains(res.workerTenants, os.Getenv("FLEET_WEBHOOK_TENANT")) {
+				return nil, fmt.Errorf("FLEET_WEBHOOK_TENANT is outside DEVICE_WORKER_TENANT_IDS")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			err = store.RegisterFleetWebhook(ctx, webhook)
+			cancel()
+			if err != nil {
+				return nil, fmt.Errorf("register fleet webhook: %w", err)
+			}
+		}
 		res.fleetWebhook = webhook
 		tdWriter, closer, err := buildTDengineWriter(res.metrics)
 		if err != nil {
@@ -214,13 +233,8 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 			MQTTClientID:     mqttClientID("EMQX_DEVICE_WORKER_CLIENT_ID", "iot-device-worker"),
 			MQTTUsername:     os.Getenv("EMQX_USERNAME"),
 			MQTTPassword:     os.Getenv("EMQX_PASSWORD"),
-			// Optional tenant allowlist. Empty means every tenant is processed,
-			// which is the previous behaviour; setting it makes this worker drop
-			// telemetry and commands for tenants it is not responsible for. The
-			// subscription stays a wildcard, so enforcement happens here, not in
-			// the broker ACL.
-			TenantIDs:  runtimeconfig.SplitCSV(os.Getenv("DEVICE_WORKER_TENANT_IDS")),
-			AckTimeout: runtimeconfig.Duration("COMMAND_ACK_TIMEOUT", 5*time.Minute),
+			TenantIDs:        res.workerTenants,
+			AckTimeout:       runtimeconfig.Duration("COMMAND_ACK_TIMEOUT", 5*time.Minute),
 			// The DLQ writer already uses RequireAll, so the topics must tolerate
 			// it: min.insync.replicas has to match what the producers require.
 			TopicConfig:    topicConfigFromEnv(),

@@ -18,6 +18,7 @@ import {
   X,
 } from "@lucide/vue";
 import { createConsoleRequest } from "./request";
+import OTAWorkspace from "./features/fleet/OTAWorkspace.vue";
 import FleetWorkspace from "./features/fleet/FleetWorkspace.vue";
 import DevicePage from "./features/devices/DevicePage.vue";
 import CommandPage from "./features/commands/CommandPage.vue";
@@ -124,10 +125,12 @@ const section = computed(
   () => nav.find((n) => n.key === path.value[1])?.key || "overview",
 );
 const id = computed(() => path.value[2] || "");
+const rolloutId = computed(() => section.value === "fleet" && id.value === "ota" && path.value[3] === "jobs" ? path.value[4] || "" : "");
 const commandView = computed(() => section.value === "commands" && !!id.value);
 const title = computed(() =>
   commandView.value
     ? "命令详情"
+    : rolloutId.value ? "OTA 固件升级"
     : section.value === "devices" && id.value
       ? "设备详情"
       : nav.find((n) => n.key === section.value)!.label,
@@ -211,7 +214,7 @@ function navigate(section: string, id?: string) {
   go(tenant.value, section, id);
 }
 const pageKey = computed(() =>
-  JSON.stringify([session.value?.user, tenant.value, section.value, id.value]),
+  JSON.stringify([session.value?.user, tenant.value, section.value, id.value, rolloutId.value]),
 );
 const permissionError = computed(() => {
   if (!grant.value) return "当前账号无权访问此租户";
@@ -339,6 +342,7 @@ const permissionError = computed(() => {
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <DevicePage
           v-if="section === 'devices'"
+          :tenant="tenant"
           :access-enabled="!!session.deviceAccess"
           :fleet-enabled="!!session.fleet"
           ref="activePage"
@@ -380,6 +384,16 @@ const permissionError = computed(() => {
           :monitoring="section === 'monitoring'"
           :grafanaURL="session.grafanaURL"
           :api="api"
+          :refresh-key="refreshKey"
+        />
+        <OTAWorkspace
+          v-else-if="rolloutId"
+          ref="activePage"
+          :key="pageKey"
+          :job-id="rolloutId"
+          :base="sub + '/fleet'"
+          :api="api"
+          :editable="!!(grant.write && grant.registerDevices)"
           :refresh-key="refreshKey"
         />
         <FleetWorkspace

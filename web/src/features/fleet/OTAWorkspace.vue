@@ -31,14 +31,15 @@ type Job = {
 };
 type Target = { device: string; batch: number; status: string; detail: string };
 type Detail = { rollout: Job; targets: Target[] };
-const props = defineProps<{
+const props = withDefaults(defineProps<{
+  jobId?: string;
   api: Request;
   base: string;
   editable: boolean;
   uploadOrigin?: string;
   refreshKey: number;
-  modelLabel: (id: string) => string;
-}>();
+  modelLabel?: (id: string) => string;
+}>(), { modelLabel: (id: string) => id });
 const releases = ref<Entry[]>([]),
   inventory = ref<Device[]>([]),
   jobs = ref<Job[]>([]),
@@ -115,6 +116,7 @@ async function refreshJobs() {
   if (detail.value) await open(detail.value.rollout.id);
 }
 async function refresh() {
+  if (props.jobId) return open(props.jobId);
   // Keep the loaded pages and ordered selection together while editing a rollout.
   if (selection.value) return refreshJobs();
   await Promise.all([page("firmware"), page("inventory"), refreshJobs()]);
@@ -220,8 +222,9 @@ async function control(action: string) {
     revision: j.revision,
   });
   await open(j.id);
-  await page("jobs");
+  if (!props.jobId) await page("jobs");
 }
+defineExpose({ refreshDisabled: busy });
 onMounted(() => act(refresh));
 watch(
   () => props.refreshKey,
@@ -229,8 +232,11 @@ watch(
 );
 </script>
 <template>
-  <section class="ota-panel">
-    <h2>固件发布</h2>
+  <p v-if="error" role="alert" class="error">{{ error }}</p>
+  <p v-if="notice" role="status">{{ notice }}</p>
+  <p v-if="jobId && busy" role="status">正在读取发布任务…</p>
+  <section v-if="!jobId" class="ota-panel">
+    <h2>OTA 固件升级</h2>
     <form
       v-if="editable"
       class="filterbar lookup"
@@ -264,8 +270,6 @@ watch(
         {{ upload ? "上传并登记" : "验签并登记" }}
       </button>
     </form>
-    <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <p v-if="notice" role="status">{{ notice }}</p>
     <table v-if="releases.length">
       <thead>
         <tr>
@@ -384,51 +388,52 @@ watch(
     >
       加载更多任务
     </button>
-    <template v-if="detail"
-      ><h3>
-        {{ modelLabel(detail.rollout.product) }} · {{ detail.rollout.version }} ·
-        {{ states[detail.rollout.status] }}
-      </h3>
-      <div v-if="editable" class="filterbar">
-        <button
-          v-if="detail.rollout.status === 'running'"
-          :disabled="busy"
-          @click="act(() => control('pause'))"
-        >
-          暂停发布</button
-        ><button
-          v-if="detail.rollout.status === 'paused'"
-          :disabled="busy"
-          @click="act(() => control('resume'))"
-        >
-          继续发布</button
-        ><button
-          v-if="['running', 'paused'].includes(detail.rollout.status)"
-          :disabled="busy"
-          @click="act(() => control('cancel'))"
-        >
-          取消未领取任务
-        </button>
-      </div>
-      <table>
-        <thead>
-          <tr>
-            <th>设备</th>
-            <th>批次</th>
-            <th>结果</th>
-            <th>说明</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="t in detail.targets" :key="t.device">
-            <td>{{ t.device }}</td>
-            <td>{{ t.batch }}</td>
-            <td>{{ states[t.status] }}</td>
-            <td>{{ t.detail || "—" }}</td>
-          </tr>
-        </tbody>
-      </table></template
-    >
+  </section>
+  <section v-if="detail" class="ota-panel">
+    <h3>
+      {{ modelLabel(detail.rollout.product) }} · {{ detail.rollout.version }} ·
+      {{ states[detail.rollout.status] }}
+    </h3>
+    <p class="muted">任务 {{ detail.rollout.id }} · 当前第 {{ detail.rollout.batch }} 批</p>
+    <div v-if="editable" class="filterbar">
+      <button
+        v-if="detail.rollout.status === 'running'"
+        :disabled="busy"
+        @click="act(() => control('pause'))"
+      >
+        暂停发布</button
+      ><button
+        v-if="detail.rollout.status === 'paused'"
+        :disabled="busy"
+        @click="act(() => control('resume'))"
+      >
+        继续发布</button
+      ><button
+        v-if="['running', 'paused'].includes(detail.rollout.status)"
+        :disabled="busy"
+        @click="act(() => control('cancel'))"
+      >
+        取消未领取任务
+      </button>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>设备</th>
+          <th>批次</th>
+          <th>结果</th>
+          <th>说明</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="t in detail.targets" :key="t.device">
+          <td>{{ t.device }}</td>
+          <td>{{ t.batch }}</td>
+          <td>{{ states[t.status] }}</td>
+          <td>{{ t.detail || "—" }}</td>
+        </tr>
+      </tbody>
+    </table>
   </section>
 </template>
 <style scoped>

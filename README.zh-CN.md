@@ -22,7 +22,7 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 
 使用内置 `connected-vehicle` 注册车载终端后，可以在设备详情查看当日里程、车速、电量、油量与告警。车辆助手复用共享语言模型回答单车数据问题。告警可按配置通过签名 Webhook 发送。[车辆助手使用说明](docs/console.md#车辆助手)
 
-产品物模型可启用 OTA，车联网与储能内置模型默认支持。平台按硬件与固件版本匹配设备，分批升级，达到失败阈值自动暂停。[固件发布与设备接入](docs/ota.md) 本地可选用 Docker 版 JFrog 存放固件。[本地启动步骤](docs/local-development.zh-CN.md#本地固件仓库)
+产品物模型可启用 OTA，车联网与储能内置模型默认支持。平台按硬件与固件版本匹配设备，分批升级，达到失败阈值自动暂停。[OTA 固件升级与设备接入](docs/ota.md) 本地可选用 Docker 版 JFrog 存放固件。[本地启动步骤](docs/local-development.zh-CN.md#本地固件仓库)
 
 ## 控制台
 

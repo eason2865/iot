@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { Activity, BellRing, Cpu, Download, Layers3 } from "@lucide/vue";
 import DeviceAccess from "../devices/DeviceAccess.vue";
-import { otaStates } from "./ota";
+import DeviceFirmware from "./DeviceFirmware.vue";
 import OTAWorkspace from "./OTAWorkspace.vue";
 import VehicleAssistant from "./VehicleAssistant.vue";
 import InsightPanel from "./InsightPanel.vue";
@@ -34,11 +34,6 @@ const csv = ref<File>(), csvInput = ref<HTMLInputElement>();
 const metric = ref(""), interval = ref(24), window = ref({ from: "", to: "" });
 const history = ref<{ points: FleetPoint[]; metric: Metric }>();
 const deviceModel = ref<Model>();
-const firmware = ref<{hardware:string;version:string;lastJob:string;status:string;targetVersion:string}>();
-async function readFirmware(id:string) {
- const state = await request<NonNullable<typeof firmware.value>>(devicePath(id,"/firmware"));
- if (selected.value?.deviceId===id) firmware.value=state;
-}
 const supportsVehicle = computed(() => deviceModel.value?.metrics.some(m => m.key === "speedKmh" && m.unit === "km/h")
   && deviceModel.value.metrics.some(m => m.key === "odometerKm" && m.unit === "km"));
 const alarmFocus = ref<number>();
@@ -140,7 +135,6 @@ async function importDevices() {
   await loadDevices();
 }
 async function selectDevice(device: Device, alarm?: Alarm) {
-  firmware.value = undefined;
   deviceModel.value = undefined;
   selected.value=device;
   siteEdit.value=device.siteId;
@@ -212,7 +206,7 @@ async function openAlarmHistory(alarm: Alarm) {
     <button :aria-pressed="tab==='devices'" :disabled="busy" @click="run(()=>openTab('devices'))"><Cpu/>设备与影子</button>
     <button :aria-pressed="tab==='models'" :disabled="busy" @click="run(()=>openTab('models'))"><Layers3/>产品物模型</button>
     <button :aria-pressed="tab==='alarms'" :disabled="busy" @click="run(()=>openTab('alarms'))"><BellRing/>设备告警</button>
-    <button :aria-pressed="tab==='ota'" :disabled="busy" @click="run(()=>openTab('ota'))"><Download/>固件升级</button>
+    <button :aria-pressed="tab==='ota'" :disabled="busy" @click="run(()=>openTab('ota'))"><Download/>OTA 固件升级</button>
     <button :aria-pressed="tab==='sites'" :disabled="busy" @click="run(()=>openTab('sites'))"><Activity/>能源站点</button>
   </div>
   <p v-if="failure" role="alert" class="error">{{ failure }}</p>
@@ -249,9 +243,7 @@ async function openAlarmHistory(alarm: Alarm) {
     <section v-if="selected">
       <h2>{{ selected.deviceId }}</h2>
       <p v-if="deviceModel" class="muted">{{ deviceModel.label }} · v{{ deviceModel.version }}</p>
-      <details v-if="deviceModel?.supportsOta" :key="selected.deviceId" @toggle="($event.target as HTMLDetailsElement).open && run(()=>readFirmware(selected!.deviceId))"><summary>终端固件状态</summary>
-        <p v-if="firmware">{{firmware.version ? firmware.hardware+' · 当前版本 '+firmware.version : '尚未收到终端的 OTA 登记'}}<span v-if="firmware.lastJob"> · 最近升级至 {{firmware.targetVersion}} · {{otaStates[firmware.status]}}</span></p>
-      </details>
+      <DeviceFirmware v-if="deviceModel?.supportsOta" :key="selected.deviceId" :api="api" :tenant="tenant" :device="selected.deviceId" :refresh-key="refreshKey" />
       <template v-if="grant.registerDevices && selected.lifecycle && selected.lifecycle!=='retired'">
         <form class="filterbar lookup" @submit.prevent="run(()=>updateDevice({siteId:siteEdit.trim()}))">
           <label>所属站点<input v-model="siteEdit" maxlength="64"></label><button :disabled="busy">保存站点</button>

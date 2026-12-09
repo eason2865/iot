@@ -41,7 +41,7 @@ function publish() {
   <section class="grid">
     <h2 class="padded">已发布物模型</h2>
     <table>
-      <thead><tr><th>产品</th><th>版本</th><th>测点</th><th>固件升级</th><th>定义</th></tr></thead>
+      <thead><tr><th>产品</th><th>版本</th><th>测点</th><th>OTA 固件升级</th><th>定义</th></tr></thead>
       <tbody>
         <tr v-for="model in models" :key="model.id + '@' + model.version">
           <td>{{ model.label }} · {{ model.id }}</td>

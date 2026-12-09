@@ -45,7 +45,7 @@ const diagrams = {
       ["告警报告", "保存证据，可选模型建议"], ["报告渠道", "控制台、钉钉、HTTPS Webhook"],
     ] },
   ],
-  固件升级: [
+  "OTA 固件升级": [
     { title: "固件入库", steps: [
       ["发布方", "按产品和硬件版本上传固件"], ["JFrog Artifactory", "保存不可覆盖的发布版本"],
     ] },
@@ -59,7 +59,7 @@ const diagrams = {
 } satisfies Record<string, Lane[]>;
 
 type Scenario = keyof typeof diagrams;
-const scenarioIcons = { 上行遥测: Radio, 下行命令: Send, 告警分析: BellRing, 固件升级: Layers3 };
+const scenarioIcons = { 上行遥测: Radio, 下行命令: Send, 告警分析: BellRing, "OTA 固件升级": Layers3 };
 const laneIcons: Record<string, typeof Network> = {
   "Modbus 现场采集": Cable, 设备接入: Cable, 异步写入: Database, 创建与派发: GitBranch,
   设备执行: Cpu, 设备回执: CheckCheck, 原始通知: BellRing,

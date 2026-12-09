@@ -1,6 +1,6 @@
-# 按产品物模型分批升级固件
+# OTA 固件升级
 
-「设备工作台 → 固件升级」包含固件、发布批次和逐台结果。具备租户读取权限可以查看，登记固件和控制发布同时需要该租户的设备注册权限及写权限。设备详情的「终端固件状态」展示实际运行版本和最近升级结果。
+「设备工作台 → OTA 固件升级」包含固件、发布批次和逐台结果。具备租户读取权限可以查看，登记固件和控制发布同时需要该租户的设备注册权限及写权限。设备详情的「固件状态」展示实际运行版本和最近任务的目标版本、状态。点击「查看发布任务」可直接核对批次和逐台结果。
 
 车联网终端（`connected-vehicle`）和储能系统（`energy-storage`）的内置物模型已启用 OTA。虚拟电厂聚合资源默认关闭。每个任务发布一份签名清单，各产品和硬件型号分别建任务，可并行发布。
 
@@ -50,7 +50,7 @@ curl --fail --cacert monitoring/ota/local/ca.pem --range 0-63 \
 
 ![本地 JFrog 中的车载固件、发布账号、储能目录和文件信息](images/firmware-repository.webp)
 
-储能文件示例为 `depot/energy-storage/EMS-GW/2.1.0/gateway.bin`。在后面的签名命令中填入相应的 HTTPS 下载地址，在「设备工作台 → 固件升级」上传生成的 JSON。Linux 模拟终端可通过 `SSL_CERT_FILE=/path/to/ca.pem` 信任该测试 CA，然后执行 `ota-tool stage`。现场部署应使用设备信任的证书和专属域名；逐台鉴权的项目还需接入下载授权。
+储能文件示例为 `depot/energy-storage/EMS-GW/2.1.0/gateway.bin`。在后面的签名命令中填入相应的 HTTPS 下载地址，在「设备工作台 → OTA 固件升级」上传生成的 JSON。Linux 模拟终端可通过 `SSL_CERT_FILE=/path/to/ca.pem` 信任该测试 CA，然后执行 `ota-tool stage`。现场部署应使用设备信任的证书和专属域名；逐台鉴权的项目还需接入下载授权。
 
 停止本次固件服务可执行 `make ota-local-stop`。重建 Artifactory 容器会重新连接原数据库和数据卷。备份时同时保存 Artifactory 元数据库、数据卷及其中的加密密钥，签名密钥由发布方另行备份。
 

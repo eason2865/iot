@@ -113,7 +113,7 @@ test("signed firmware selection separates products and preserves batch order", a
   });
   page.on("dialog", (dialog) => dialog.accept());
   await page.goto("./#/field/fleet");
-  await page.getByRole("button", { name: "固件升级" }).click();
+  await page.getByRole("button", { name: "OTA 固件升级" }).click();
   await page
     .getByLabel("签名固件清单")
     .setInputFiles({
@@ -197,4 +197,53 @@ test("operators can enable OTA when publishing a custom product model", async ({
   await page.getByRole("button", { name: "查看定义" }).click();
   await page.getByRole("button", { name: "载入定义" }).click();
   await expect(capability).toBeChecked();
+});
+
+test("device firmware links to its tenant's latest rollout independently of publish permissions", async ({ page }) => {
+  const job = "191c02b7-dcb5-4106-9d80-371e00d12a96";
+  const device = {deviceId: "ota", productId: "sensor", modelVersion: 3, lifecycle: "active"};
+  const model = {id: "sensor", version: 3, label: "网关", metrics: [], supportsOta: true};
+  let lastJob = job;
+  await page.route("**/console/api/**", route => {
+    const path = new URL(route.request().url()).pathname.replace("/console/api", "");
+    const json = (value: unknown) => route.fulfill({ json: value });
+    if (path === "/session") return json({user: "viewer", tenants: {field: {}}, fleet: true});
+    if (!path.startsWith("/tenants/field/")) throw Error("Unexpected tenant " + path);
+    if (path.endsWith("/ota/jobs/" + job)) return json({
+      rollout: {id: job, product: "sensor", version: "2.1", status: "paused", batch: 2},
+      targets: [{device: "ota", batch: 1, status: "failed", detail: "自检失败"}],
+    });
+    if (path.endsWith("/ota/firmware")) return json({
+      version: "2.0", hardware: "T1", lastJob, status: "failed", targetVersion: "2.1",
+    });
+    if (path.endsWith("/versions/3")) return json(model);
+    if (path.endsWith("/models") || path.endsWith("/telemetry")) return json({items: []});
+    if (path.endsWith("/devices")) return json({items: [device]});
+    if (path.endsWith("/devices/ota")) return json(device);
+    if (path.endsWith("/access")) return json({productId: "sensor", protocol: "modbus-tcp"});
+    if (path.endsWith("/status")) return json({online: true});
+    throw Error("Unexpected request " + path);
+  });
+  for (const section of ["devices", "fleet"]) {
+    await page.goto("./#/field/" + section + "/ota");
+    await page.getByText("固件状态", {exact:true}).click();
+    await expect(page.getByText("T1 · 当前运行版本 2.0")).toBeVisible();
+    await expect(page.getByText(/最近任务 · 目标版本 2.1 · 失败/)).toBeVisible();
+    await page.getByRole("link", {name: "查看发布任务"}).click();
+    await expect(page).toHaveURL(new RegExp("/field/fleet/ota/jobs/" + job + "$"));
+    await expect(page.getByRole("row", {name: /ota.*失败.*自检失败/})).toBeVisible();
+    await expect(page.getByRole("button", {name:"继续发布"})).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByText("自检失败")).toBeVisible();
+    await page.goBack();
+    await expect(page.getByText("固件状态", {exact:true})).toBeVisible();
+  }
+  lastJob = "";
+  await page.getByText("固件状态", {exact:true}).click();
+  await expect(page.getByText("T1 · 当前运行版本 2.0")).toBeVisible();
+  await expect(page.getByRole("link", {name: "查看发布任务"})).toHaveCount(0);
+  model.supportsOta = false;
+  await page.goto("./#/field/devices/ota");
+  await expect(page.getByRole("heading", {name: "ota",exact:true})).toBeVisible();
+  await expect(page.getByText("固件状态", {exact:true})).toHaveCount(0);
 });

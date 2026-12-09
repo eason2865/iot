@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { Command as CommandIcon, Plus, Search } from "@lucide/vue";
+import DeviceFirmware from "../fleet/DeviceFirmware.vue";
 import DeviceAccess from "./DeviceAccess.vue";
 import type { AccessProfile } from "./accessProfile";
 import { modelVersionPath } from "../fleet/modelCatalog";
@@ -20,6 +21,7 @@ import {
 import { usePageRequest } from "../../usePageRequest";
 const props = defineProps<{
   base: string;
+  tenant: string;
   accessEnabled: boolean;
   fleetEnabled: boolean;
   id: string;
@@ -39,7 +41,7 @@ const telemetry = ref<Sample[]>([]),
 const lookup = ref(""),
   tab = ref<"commands" | "telemetry">("telemetry");
 const profile = ref<AccessProfile>();
-const accessModel = ref<Model>();
+const boundModel = ref<Model>();
 const registering = ref(false),
   editing = ref(false),
   sending = ref(false),
@@ -117,19 +119,23 @@ async function registerDevice(input: {
     emit("navigate", "devices", created.deviceId);
   }
 }
+const { busy: loadingModel, error: modelError, run: readModel } = usePageRequest();
+function loadBoundModel() {
+  if (!props.fleetEnabled || !props.id) return;
+  return readModel(async current => {
+    const fleet = props.base + "/fleet";
+    const bound = await props.api<FleetDevice>(fleet + "/devices/" + encodeURIComponent(props.id));
+    const model = bound.modelVersion > 0
+      ? await props.api<Model>(fleet + modelVersionPath(bound.productId, bound.modelVersion))
+      : undefined;
+    if (current()) boundModel.value = model;
+  });
+}
+watch(() => props.refreshKey, loadBoundModel, { immediate: true });
 function accessProfile(update?: AccessProfile) {
   const path = props.base + "/devices/" + encodeURIComponent(props.id) + "/access";
   return run(async current => {
     if (update) await props.api(path, "PUT", update);
-    if (!profile.value && props.fleetEnabled) {
-      const fleet = props.base + "/fleet";
-      const bound = await props.api<FleetDevice>(fleet + "/devices/" + encodeURIComponent(props.id));
-      const model = bound.modelVersion > 0
-        ? await props.api<Model>(fleet + modelVersionPath(bound.productId, bound.modelVersion))
-        : undefined;
-      if (!current()) return;
-      accessModel.value = model;
-    }
     const result = await props.api<AccessProfile>(path);
     if (current()) profile.value = result;
   });
@@ -222,9 +228,11 @@ watch(
       <dd>{{ stamp(health?.lastSeenAt) }}</dd>
     </dl>
     <button v-if="fleetEnabled" @click="emit('navigate', 'fleet', device.deviceId)">测点历史与影子</button>
-    <details v-if="accessEnabled" @toggle="event => { if ((event.target as HTMLDetailsElement).open) accessProfile(); }">
+    <p v-if="modelError" role="alert">读取设备物模型失败：{{ modelError }} <button @click="loadBoundModel">重试</button></p>
+    <DeviceFirmware v-if="!modelError && boundModel?.supportsOta" :api="api" :tenant="tenant" :device="id" :refresh-key="refreshKey" />
+    <details v-if="accessEnabled && !loadingModel && !modelError" @toggle="event => { if ((event.target as HTMLDetailsElement).open) accessProfile(); }">
       <summary>接入配置</summary>
-      <DeviceAccess v-if="profile" :profile="profile" :metrics="accessModel?.metrics" :editable="grant.registerDevices === true" :busy="busy" @save="accessProfile" />
+      <DeviceAccess v-if="profile" :profile="profile" :metrics="boundModel?.metrics" :editable="grant.registerDevices === true" :busy="busy" @save="accessProfile" />
     </details>
     <form v-if="editing" class="compose" @submit.prevent="send">
       <label

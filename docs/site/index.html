@@ -803,7 +803,7 @@
       </div>
       <h1>连接现场设备，<span class="grad">统一运营</span>每一组数据</h1>
       <p class="hero-lead">
-        IoT Platform 把设备接入、遥测采集、命令下发、物模型与固件升级收进同一套平台。
+        IoT Platform 把设备接入、遥测采集、命令下发、物模型与 OTA 固件升级收进同一套平台。
         原生 MQTT 直连与 Modbus 边缘采集并行，配套 Vue 控制台、REST API 与可观测链路，
         让仪表、传感器和工业设备进入统一的可运营体系。
       </p>
@@ -912,7 +912,7 @@
           <div class="card-ico">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
           </div>
-          <h3>分批签名固件升级</h3>
+          <h3>OTA 固件升级</h3>
           <p>物模型声明 supportsOta 后按硬件与固件版本匹配设备。签名清单约束发布，分批推进并在失败达到阈值时暂停；设备经认证 HTTPS 领取、验签、断点续传并回报安装结果。</p>
         </article>
         <article class="card reveal">
@@ -972,7 +972,7 @@
           <div class="flowline" aria-label="遥测数据链路">
             <span>设备</span><span class="arw">→</span><b>EMQX</b><span class="arw">→</span><span>ingestor</span><span class="arw">→</span><b>Kafka</b><span class="arw">→</span><span>worker</span><span class="arw">→</span><b>TDengine</b>
           </div>
-          <div class="flowline" aria-label="固件升级链路">
+          <div class="flowline" aria-label="OTA 固件升级链路">
             <span>发布方</span><span class="arw">→</span><b>ota-tool 签名</b><span class="arw">→</span><span>清单登记</span><span class="arw">→</span><b>Core 分批</b><span class="arw">→</span><span>设备领取</span><span class="arw">→</span><span>HTTPS 验签</span><span class="arw">→</span><b>回报版本</b>
           </div>
         </div>
@@ -1050,7 +1050,7 @@
           <button class="tab" role="tab" id="tab-audit" aria-controls="panel-audit" aria-selected="false">操作审计</button>
           <button class="tab" role="tab" id="tab-device" aria-controls="panel-device" aria-selected="false">设备详情</button>
           <button class="tab" role="tab" id="tab-monitoring" aria-controls="panel-monitoring" aria-selected="false">平台监控</button>
-          <button class="tab" role="tab" id="tab-ota" aria-controls="panel-ota" aria-selected="false">固件发布</button>
+          <button class="tab" role="tab" id="tab-ota" aria-controls="panel-ota" aria-selected="false">OTA 固件升级</button>
           <button class="tab" role="tab" id="tab-alert" aria-controls="panel-alert" aria-selected="false">告警助手</button>
         </div>
         <div class="shot-panel active" id="panel-insights" role="tabpanel" aria-labelledby="tab-insights">
@@ -1086,7 +1086,7 @@
               <span class="dot"></span><span class="dot"></span><span class="dot"></span>
               <span class="browser-url">/console/ · 设备详情</span>
             </div>
-            <img src="assets/console-device.webp" width="1440" height="940" alt="设备详情页展示 MQTT 接入配置、遥测记录和测点历史与影子入口" loading="lazy" />
+            <img src="assets/console-device.webp" width="1440" height="964" alt="设备详情页展示固件状态、最近发布任务、接入配置与遥测记录" loading="lazy" />
           </div>
         </div>
         <div class="shot-panel" id="panel-monitoring" role="tabpanel" aria-labelledby="tab-monitoring">
@@ -1102,9 +1102,9 @@
           <div class="browser">
             <div class="browser-bar" aria-hidden="true">
               <span class="dot"></span><span class="dot"></span><span class="dot"></span>
-              <span class="browser-url">/console/ · 固件发布</span>
+              <span class="browser-url">/console/ · OTA 固件升级</span>
             </div>
-            <img src="assets/ota-rollout.webp" width="1440" height="1288" alt="固件发布页：分批推进、失败阈值与逐设备安装结果" loading="lazy" />
+            <img src="assets/ota-rollout.webp" width="1440" height="1384" alt="OTA 固件升级页：分批推进、失败阈值与逐设备安装结果" loading="lazy" />
           </div>
         </div>
         <div class="shot-panel" id="panel-alert" role="tabpanel" aria-labelledby="tab-alert">
@@ -1263,7 +1263,7 @@
           <p>不会。补传样本保留原始事件时间并进入历史查询，同时跳过当前状态更新与实时告警评估，因此不会用旧数据触发新的告警。</p>
         </details>
         <details>
-          <summary>固件升级如何保证可控？</summary>
+          <summary>OTA 固件升级如何保证可控？</summary>
           <p>物模型显式声明 supportsOta 后才会启用升级，平台按硬件与源固件版本匹配设备。发布使用签名清单，按批次推进，失败达到阈值自动暂停；设备通过认证 HTTPS 领取、验签与断点续传，重启后回报实际运行版本。本地可用 <code>make ota-local</code> 启动 Artifactory 仓库验证完整链路。</p>
         </details>
         <details>

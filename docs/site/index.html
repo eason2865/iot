@@ -1,0 +1,1388 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>IoT Platform — 开源多租户物联网平台</title>
+<meta name="description" content="IoT Platform 是开源多租户物联网平台：MQTT 直连与 Modbus 边缘采集、可靠遥测链路、有回执的设备命令、可发布产品物模型、分批签名 OTA、测点预测与 AI 运维诊断，提供 Vue 控制台与 REST API。" />
+<meta name="theme-color" content="#0a1019" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a1019'/%3E%3Cpath d='M9 22V13m7 11V9m7 13v-6' stroke='%2357ddcb' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E" />
+<style>
+  :root {
+    --canvas: #0a1019;
+    --nav: #0c141e;
+    --panel: #121e2b;
+    --raised: #1a2a3a;
+    --border: #29394a;
+    --line: #3c5064;
+    --ink: #edf4fc;
+    --soft: #c3d1df;
+    --muted: #9bafc2;
+    --dim: #7d92a6;
+    --accent: #57ddcb;
+    --accent-wash: #193c41;
+    --blue: #83bbff;
+    --violet: #baa4ff;
+    --amber: #f7c27a;
+    --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --max: 1200px;
+    --radius: 16px;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+
+  body {
+    margin: 0;
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: 16px;
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(720px 420px at 18% -6%, rgba(87, 221, 203, 0.13), transparent 68%),
+      radial-gradient(820px 520px at 88% 2%, rgba(131, 187, 255, 0.09), transparent 70%),
+      radial-gradient(760px 560px at 50% 102%, rgba(186, 164, 255, 0.07), transparent 72%);
+  }
+
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+    background-size: 64px 64px;
+    mask-image: radial-gradient(ellipse 100% 55% at 50% 0%, #000 30%, transparent 100%);
+    -webkit-mask-image: radial-gradient(ellipse 100% 55% at 50% 0%, #000 30%, transparent 100%);
+  }
+
+  a { color: inherit; text-decoration: none; }
+  img { max-width: 100%; display: block; }
+  ::selection { background: rgba(87, 221, 203, 0.28); }
+
+  .wrap { width: 100%; max-width: var(--max); margin: 0 auto; padding: 0 24px; }
+  header, main, footer { position: relative; z-index: 1; }
+
+  a:focus-visible, button:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 6px;
+  }
+
+  /* ---------- 导航 ---------- */
+  .site-header {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    background: rgba(10, 16, 25, 0.72);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid transparent;
+    transition: border-color 0.3s ease, background 0.3s ease;
+  }
+  .site-header.scrolled {
+    background: rgba(10, 16, 25, 0.92);
+    border-bottom-color: var(--border);
+  }
+  .nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    height: 70px;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 11px;
+    font-weight: 660;
+    font-size: 16.5px;
+    letter-spacing: -0.015em;
+    white-space: nowrap;
+  }
+  .brand-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: linear-gradient(150deg, #16323a, #0e1d28);
+    border: 1px solid rgba(87, 221, 203, 0.42);
+    display: grid;
+    place-items: center;
+    box-shadow: 0 0 22px rgba(87, 221, 203, 0.16);
+    flex: none;
+  }
+  .brand-mark svg { width: 17px; height: 17px; }
+  .nav-links {
+    display: flex;
+    gap: 30px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .nav-links a { transition: color 0.2s ease; }
+  .nav-links a:hover { color: var(--ink); }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 18px;
+    border-radius: 9px;
+    font-size: 14px;
+    font-weight: 560;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: transform 0.18s ease, background 0.2s ease, border-color 0.2s ease, box-shadow 0.22s ease;
+    white-space: nowrap;
+  }
+  .btn svg { width: 15px; height: 15px; }
+  .btn-primary {
+    background: linear-gradient(140deg, #6ee7d8, var(--accent) 55%, #3fc3b2);
+    color: #06231f;
+    box-shadow: 0 10px 28px -14px rgba(87, 221, 203, 0.9);
+  }
+  .btn-primary:hover { transform: translateY(-1.5px); box-shadow: 0 16px 34px -14px rgba(87, 221, 203, 0.95); }
+  .btn-ghost {
+    background: rgba(255, 255, 255, 0.035);
+    border-color: var(--line);
+    color: var(--ink);
+  }
+  .btn-ghost:hover { background: rgba(87, 221, 203, 0.09); border-color: rgba(87, 221, 203, 0.45); transform: translateY(-1.5px); }
+
+  /* ---------- 首屏 ---------- */
+  .hero { padding: 88px 0 54px; text-align: center; }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    height: 30px;
+    padding: 0 13px 0 6px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.03);
+    font-size: 12.5px;
+    color: var(--soft);
+    margin-bottom: 28px;
+  }
+  .eyebrow b {
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: var(--accent-wash);
+    border: 1px solid rgba(87, 221, 203, 0.45);
+    color: var(--accent);
+    font-size: 10.5px;
+    font-weight: 650;
+    letter-spacing: 0.08em;
+  }
+  .eyebrow .sep { color: var(--dim); }
+  .eyebrow .live {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 3px rgba(87, 221, 203, 0.16);
+    margin-right: 2px;
+  }
+
+  h1 {
+    margin: 0 auto;
+    max-width: 18ch;
+    font-size: clamp(2.3rem, 5.6vw, 4rem);
+    line-height: 1.1;
+    letter-spacing: -0.035em;
+    font-weight: 680;
+  }
+  h1 .grad {
+    background: linear-gradient(96deg, #6ee7d8 0%, var(--accent) 40%, var(--blue) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .hero-lead {
+    margin: 24px auto 0;
+    max-width: 62ch;
+    font-size: clamp(0.98rem, 1.6vw, 1.08rem);
+    color: var(--muted);
+  }
+  .hero-actions {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 32px;
+  }
+  .hero-meta {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 26px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.022);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--soft);
+    letter-spacing: 0.01em;
+  }
+  .chip i {
+    width: 5px;
+    height: 5px;
+    border-radius: 1.5px;
+    background: var(--accent);
+    opacity: 0.85;
+  }
+
+  /* ---------- 控制台截图 ---------- */
+  .shot {
+    margin-top: 62px;
+    position: relative;
+  }
+  .shot::before {
+    content: "";
+    position: absolute;
+    inset: -10% -6% -18%;
+    background: radial-gradient(ellipse at 50% 40%, rgba(87, 221, 203, 0.16), transparent 62%);
+    filter: blur(30px);
+    z-index: 0;
+    pointer-events: none;
+  }
+  .browser {
+    position: relative;
+    z-index: 1;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    background: #0b131d;
+    overflow: hidden;
+    box-shadow: 0 50px 110px -50px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.03);
+  }
+  .browser-bar {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 42px;
+    padding: 0 15px;
+    border-bottom: 1px solid var(--border);
+    background: #0d1823;
+  }
+  .browser-bar .dot { width: 9px; height: 9px; border-radius: 50%; background: #2f4356; }
+  .browser-bar .dot:nth-child(1) { background: #3d5266; }
+  .browser-url {
+    margin-left: 10px;
+    flex: 1;
+    max-width: 420px;
+    height: 25px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 11px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--dim);
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .browser-url svg { width: 10px; height: 10px; flex: none; color: var(--accent); }
+  .browser img { width: 100%; height: auto; }
+  .browser-caption {
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    margin-top: 14px;
+    font-size: 12.5px;
+    color: var(--dim);
+  }
+
+  /* ---------- 通用区块 ---------- */
+  section { padding: 88px 0; }
+  .sec-head { max-width: 660px; margin-bottom: 48px; }
+  .sec-no {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    letter-spacing: 0.14em;
+    color: var(--accent);
+    margin-bottom: 14px;
+  }
+  .sec-no::before {
+    content: "";
+    width: 22px;
+    height: 1px;
+    background: linear-gradient(90deg, var(--accent), transparent);
+  }
+  h2 {
+    margin: 0;
+    font-size: clamp(1.7rem, 3.3vw, 2.4rem);
+    line-height: 1.18;
+    letter-spacing: -0.028em;
+    font-weight: 660;
+  }
+  .sec-head p { margin: 15px 0 0; color: var(--muted); font-size: 1rem; }
+  .sec-head.wide { max-width: 760px; }
+
+  /* ---------- 技术栈条 ---------- */
+  .stack {
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.016);
+  }
+  .stack-inner {
+    display: flex;
+    align-items: center;
+    gap: 26px;
+    flex-wrap: wrap;
+    padding: 22px 0;
+  }
+  .stack-label {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    color: var(--dim);
+    text-transform: uppercase;
+    flex: none;
+  }
+  .stack-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 26px;
+    font-size: 13.5px;
+    color: var(--soft);
+  }
+  .stack-list span { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .stack-list span::before {
+    content: "";
+    width: 4px;
+    height: 4px;
+    border-radius: 1px;
+    background: var(--line);
+  }
+
+  /* ---------- 能力卡片 ---------- */
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card {
+    position: relative;
+    padding: 27px 25px 29px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: linear-gradient(170deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.012));
+    transition: transform 0.3s cubic-bezier(.2, .8, .3, 1), border-color 0.3s ease, background 0.3s ease;
+    overflow: hidden;
+  }
+  .card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(340px 180px at 12% 0%, rgba(87, 221, 203, 0.11), transparent 70%);
+    opacity: 0;
+    transition: opacity 0.35s ease;
+    pointer-events: none;
+  }
+  .card:hover {
+    transform: translateY(-4px);
+    border-color: rgba(87, 221, 203, 0.42);
+    background: linear-gradient(170deg, rgba(87, 221, 203, 0.07), rgba(255, 255, 255, 0.015));
+  }
+  .card:hover::after { opacity: 1; }
+  .card-ico {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    border: 1px solid rgba(87, 221, 203, 0.32);
+    background: rgba(87, 221, 203, 0.09);
+    color: var(--accent);
+    margin-bottom: 17px;
+  }
+  .card-ico svg { width: 18px; height: 18px; }
+  .card h3 { margin: 0 0 8px; font-size: 1.03rem; font-weight: 620; letter-spacing: -0.01em; }
+  .card p { margin: 0; color: var(--muted); font-size: 0.92rem; line-height: 1.68; }
+
+  /* ---------- 架构 ---------- */
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+    gap: 52px;
+    align-items: center;
+  }
+  .split.rev { grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); }
+  .svc-list { display: grid; gap: 2px; margin-top: 28px; }
+  .svc {
+    display: grid;
+    grid-template-columns: 128px 1fr;
+    gap: 18px;
+    padding: 17px 0;
+    border-top: 1px solid var(--border);
+  }
+  .svc:last-child { border-bottom: 1px solid var(--border); }
+  .svc code {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--accent);
+    padding-top: 2px;
+    overflow-wrap: anywhere;
+  }
+  .svc p { margin: 0; font-size: 0.9rem; color: var(--muted); }
+  .svc p b { color: var(--soft); font-weight: 560; }
+
+  .diagram {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: #0b141e;
+    padding: 14px;
+    box-shadow: 0 30px 70px -45px rgba(0, 0, 0, 0.9);
+  }
+  .diagram img { width: 100%; height: auto; border-radius: 8px; }
+  .diagram figcaption {
+    margin-top: 12px;
+    padding: 0 2px;
+    font-size: 12px;
+    color: var(--dim);
+    line-height: 1.6;
+  }
+
+  .flowline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 26px;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.02);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--soft);
+  }
+  .flowline b { color: var(--accent); font-weight: 500; }
+  .flowline .arw { color: var(--dim); }
+
+  /* ---------- 命令闭环 ---------- */
+  .steps { display: grid; gap: 2px; margin-top: 26px; }
+  .step {
+    display: grid;
+    grid-template-columns: 30px 1fr;
+    gap: 16px;
+    padding: 15px 0;
+    border-top: 1px solid var(--border);
+  }
+  .step:last-child { border-bottom: 1px solid var(--border); }
+  .step-num {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    border: 1px solid rgba(87, 221, 203, 0.32);
+    background: rgba(87, 221, 203, 0.08);
+    color: var(--accent);
+    display: grid;
+    place-items: center;
+    font-family: var(--mono);
+    font-size: 11px;
+    margin-top: 2px;
+  }
+  .step h4 { margin: 0 0 3px; font-size: 0.96rem; font-weight: 600; }
+  .step p { margin: 0; font-size: 0.89rem; color: var(--muted); }
+  .step code, .check code {
+    font-family: var(--mono);
+    font-size: 0.85em;
+    color: var(--soft);
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 5px;
+    overflow-wrap: anywhere;
+  }
+
+  /* ---------- 控制台标签页 ---------- */
+  .tabs {
+    display: inline-flex;
+    gap: 4px;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.022);
+    margin-bottom: 20px;
+    flex-wrap: wrap;
+  }
+  .tab {
+    height: 34px;
+    padding: 0 15px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+  }
+  .tab:hover { color: var(--ink); }
+  .tab[aria-selected="true"] {
+    background: rgba(87, 221, 203, 0.1);
+    border-color: rgba(87, 221, 203, 0.36);
+    color: var(--accent);
+  }
+  .shot-panel { display: none; }
+  .shot-panel.active { display: block; }
+
+  /* ---------- 行业方案 ---------- */
+  .solutions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  .solution {
+    display: grid;
+    grid-template-columns: 46px 1fr;
+    gap: 18px;
+    padding: 26px 24px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.022);
+    transition: border-color 0.3s ease, background 0.3s ease;
+  }
+  .solution:hover { border-color: rgba(131, 187, 255, 0.4); background: rgba(131, 187, 255, 0.045); }
+  .sol-ico {
+    width: 44px;
+    height: 44px;
+    border-radius: 11px;
+    display: grid;
+    place-items: center;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border);
+    color: var(--soft);
+  }
+  .sol-ico svg { width: 20px; height: 20px; }
+  .solution h3 { margin: 1px 0 6px; font-size: 1.01rem; font-weight: 620; }
+  .solution p { margin: 0; font-size: 0.9rem; color: var(--muted); }
+  .solution .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 13px; }
+  .solution .tags span {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--dim);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 2px 7px;
+  }
+
+  /* ---------- 快速开始 ---------- */
+  .start-grid { display: grid; grid-template-columns: 1fr 1.05fr; gap: 48px; align-items: start; }
+  .checks { display: grid; gap: 14px; margin-top: 26px; }
+  .check { display: grid; grid-template-columns: 20px 1fr; gap: 12px; font-size: 0.92rem; color: var(--muted); }
+  .check svg { width: 16px; height: 16px; margin-top: 5px; color: var(--accent); }
+  .check b { color: var(--soft); font-weight: 560; }
+
+  .code-card {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: #0b141e;
+    overflow: hidden;
+    box-shadow: 0 30px 70px -50px rgba(0, 0, 0, 0.9);
+  }
+  .code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 42px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.022);
+  }
+  .code-head span { font-family: var(--mono); font-size: 11.5px; color: var(--dim); }
+  .code-head button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font);
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: color 0.2s ease, border-color 0.2s ease;
+  }
+  .code-head button:hover { color: var(--accent); border-color: rgba(87, 221, 203, 0.4); }
+  pre {
+    margin: 0;
+    padding: 20px 18px 22px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    line-height: 1.95;
+    color: var(--soft);
+  }
+  pre .c { color: var(--dim); }
+  pre .k { color: var(--accent); }
+  pre .s { color: var(--amber); }
+  pre .p { color: var(--violet); }
+
+  /* ---------- FAQ ---------- */
+  .faq { border-top: 1px solid var(--border); }
+  .faq details { border-bottom: 1px solid var(--border); }
+  .faq summary {
+    position: relative;
+    list-style: none;
+    cursor: pointer;
+    padding: 21px 44px 21px 0;
+    font-size: 0.99rem;
+    font-weight: 550;
+    transition: color 0.2s ease;
+  }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary:hover { color: var(--accent); }
+  .faq summary::after {
+    content: "";
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    width: 8px;
+    height: 8px;
+    border-right: 1.6px solid var(--muted);
+    border-bottom: 1.6px solid var(--muted);
+    transform: translateY(-70%) rotate(45deg);
+    transition: transform 0.25s ease;
+  }
+  .faq details[open] summary::after { transform: translateY(-30%) rotate(-135deg); }
+  .faq details p { margin: 0 0 22px; max-width: 80ch; color: var(--muted); font-size: 0.93rem; }
+
+  /* ---------- CTA ---------- */
+  .cta {
+    position: relative;
+    overflow: hidden;
+    padding: 58px 44px;
+    border-radius: 20px;
+    border: 1px solid rgba(87, 221, 203, 0.3);
+    background:
+      radial-gradient(560px 240px at 50% -10%, rgba(87, 221, 203, 0.2), transparent 70%),
+      linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0.012));
+    text-align: center;
+  }
+  .cta h2 { max-width: 24ch; margin: 0 auto; }
+  .cta p { margin: 15px auto 0; max-width: 52ch; color: var(--muted); }
+  .cta .hero-actions { margin-top: 28px; }
+
+  /* ---------- 页脚 ---------- */
+  .site-footer {
+    margin-top: 36px;
+    border-top: 1px solid var(--border);
+    padding: 48px 0 54px;
+  }
+  .foot-grid {
+    display: grid;
+    grid-template-columns: 1.5fr 1fr 1fr 1fr;
+    gap: 36px;
+  }
+  .foot-brand p { margin: 14px 0 0; max-width: 34ch; font-size: 13px; color: var(--dim); line-height: 1.7; }
+  .foot-col h4 {
+    margin: 0 0 13px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: 0.14em;
+    color: var(--dim);
+    font-weight: 500;
+  }
+  .foot-col a { display: block; font-size: 13px; color: var(--muted); padding: 4px 0; transition: color 0.2s ease; }
+  .foot-col a:hover { color: var(--accent); }
+  .foot-bottom {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 40px;
+    padding-top: 22px;
+    border-top: 1px solid var(--border);
+    font-size: 12.5px;
+    color: var(--dim);
+  }
+  .foot-bottom .lic { font-family: var(--mono); font-size: 11.5px; }
+
+  /* ---------- 入场动画 ---------- */
+  .reveal { opacity: 0; transform: translateY(18px); transition: opacity 0.7s cubic-bezier(.2, .8, .3, 1), transform 0.7s cubic-bezier(.2, .8, .3, 1); }
+  .reveal.in { opacity: 1; transform: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .reveal { opacity: 1; transform: none; transition: none; }
+    * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+  }
+
+  /* ---------- 响应式 ---------- */
+  @media (max-width: 1000px) {
+    .nav-links { display: none; }
+    .grid-3 { grid-template-columns: repeat(2, 1fr); }
+    .split, .split.rev, .start-grid { grid-template-columns: 1fr; gap: 34px; }
+    .foot-grid { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 680px) {
+    .hero { padding: 58px 0 40px; }
+    section { padding: 64px 0; }
+    .grid-3, .solutions { grid-template-columns: 1fr; }
+    .svc { grid-template-columns: 1fr; gap: 6px; }
+    .foot-grid { grid-template-columns: 1fr; gap: 28px; }
+    .cta { padding: 42px 22px; }
+    .wrap { padding: 0 18px; }
+    .browser-caption { display: none; }
+    .stack-inner { gap: 12px; }
+    .brand span.full { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="site-header" id="siteHeader">
+  <div class="wrap nav">
+    <a class="brand" href="#top" aria-label="IoT Platform 首页">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+          <path d="M6 18V12M12 18V7M18 18v-4" color="#57ddcb" stroke="#57ddcb"/>
+        </svg>
+      </span>
+      <span>IoT Platform<span class="full"> · 开源物联网平台</span></span>
+    </a>
+    <nav class="nav-links" aria-label="主导航">
+      <a href="#capabilities">产品能力</a>
+      <a href="#architecture">服务架构</a>
+      <a href="#console">控制台</a>
+      <a href="#solutions">行业方案</a>
+      <a href="#quickstart">快速开始</a>
+    </nav>
+    <a class="btn btn-ghost" href="https://github.com/eason2865/iot" target="_blank" rel="noopener">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.4c.58.1.79-.25.79-.55v-2.1c-3.2.7-3.88-1.35-3.88-1.35-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.04 1.78 2.73 1.27 3.4.97.1-.75.4-1.27.73-1.56-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.12 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.7 5.4-5.27 5.69.41.36.78 1.06.78 2.14v3.17c0 .3.2.66.8.55A11.5 11.5 0 0 0 12 .5Z"/></svg>
+      GitHub
+    </a>
+  </div>
+</header>
+
+<main id="top">
+
+  <!-- 首屏 -->
+  <div class="wrap">
+    <section class="hero" style="padding-bottom:0">
+      <div class="eyebrow">
+        <b>OPEN SOURCE</b>
+        <span>Apache 2.0</span>
+        <span class="sep">/</span>
+        <span class="live" aria-hidden="true"></span>
+        <span>多租户 · 可私有化部署</span>
+      </div>
+      <h1>连接现场设备，<span class="grad">统一运营</span>每一组数据</h1>
+      <p class="hero-lead">
+        IoT Platform 把设备接入、遥测采集、命令下发、物模型与固件升级收进同一套平台。
+        原生 MQTT 直连与 Modbus 边缘采集并行，配套 Vue 控制台、REST API 与可观测链路，
+        让仪表、传感器和工业设备进入统一的可运营体系。
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="#quickstart">
+          查看快速开始
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </a>
+        <a class="btn btn-ghost" href="https://github.com/eason2865/iot" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.4c.58.1.79-.25.79-.55v-2.1c-3.2.7-3.88-1.35-3.88-1.35-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.04 1.78 2.73 1.27 3.4.97.1-.75.4-1.27.73-1.56-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.12 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.7 5.4-5.27 5.69.41.36.78 1.06.78 2.14v3.17c0 .3.2.66.8.55A11.5 11.5 0 0 0 12 .5Z"/></svg>
+          浏览仓库
+        </a>
+      </div>
+      <div class="hero-meta">
+        <span class="chip"><i></i>MQTT 直连</span>
+        <span class="chip"><i></i>Modbus TCP 边缘采集</span>
+        <span class="chip"><i></i>命令回执闭环</span>
+        <span class="chip"><i></i>租户级隔离</span>
+        <span class="chip"><i></i>可发布产品物模型</span>
+        <span class="chip"><i></i>分批签名 OTA</span>
+      </div>
+
+      <div class="shot reveal">
+        <div class="browser">
+          <div class="browser-bar" aria-hidden="true">
+            <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+            <span class="browser-url">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="4" y="10" width="16" height="10" rx="2.4"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+              http://127.0.0.1:18080/console/
+            </span>
+          </div>
+          <img src="assets/console-overview.webp" width="1440" height="1071"
+               alt="IoT Platform 控制台工作台总览：注册设备、遥测趋势、最近命令与服务抓取状态" />
+        </div>
+        <div class="browser-caption">
+          <span>租户工作台 · 设备数量、遥测趋势、最近命令与服务健康一屏可见</span>
+          <span>Vue 控制台 / 内置 REST API</span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 技术栈 -->
+  <div class="stack">
+    <div class="wrap stack-inner">
+      <span class="stack-label">技术底座</span>
+      <div class="stack-list">
+        <span>EMQX</span><span>Kafka</span><span>PostgreSQL</span><span>TDengine</span>
+        <span>Kubernetes / Helm</span><span>Prometheus</span><span>Grafana</span><span>OpenTelemetry</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 产品能力 -->
+  <div class="wrap">
+    <section id="capabilities">
+      <div class="sec-head reveal">
+        <div class="sec-no">01 / CAPABILITIES</div>
+        <h2>从接入到升级，一条完整的设备运营链</h2>
+        <p>不是零散的工具拼装，而是围绕租户、设备、遥测、命令与固件五个核心对象设计的一体化平台。</p>
+      </div>
+      <div class="grid-3">
+        <article class="card reveal">
+          <div class="card-ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 7v5c0 4.5 3.4 7.7 8 9 4.6-1.3 8-4.5 8-9V7z"/><path d="m9 12 2 2 4-4"/></svg>
+          </div>
+          <h3>多租户隔离与审计</h3>
+          <p>每台 MQTT 设备使用独立凭据，topic 权限限定到所属租户与设备。控制台支持人员账号、租户授权与平台角色，并可启用持久化人员目录与操作审计。</p>
+        </article>
+        <article class="card reveal">
+          <div class="card-ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18V9M9.3 18V5M14.7 18v-6M20 18v-9"/></svg>
+          </div>
+          <h3>MQTT 与工业边缘采集</h3>
+          <p>原生 MQTT 设备接入 EMQX；只读 Modbus TCP 采集器配置寄存器映射，断网时用缓存配置继续采样并落盘，恢复后按原采样时间补传。</p>
+        </article>
+        <article class="card reveal">
+          <div class="card-ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V6"/><path d="M4.5 12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3"/></svg>
+          </div>
+          <h3>可恢复的遥测链路</h3>
+          <p>PostgreSQL 收件记录与 Kafka 解耦接收和处理，Worker 可补写未完成的时序数据。失败消息可从死信队列检查并按阶段重放，历史补传不污染当前状态。</p>
+        </article>
+        <article class="card reveal">
+          <div class="card-ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/><path d="M21 3v6h-6"/><path d="m9 12 2 2 4-4"/></svg>
+          </div>
+          <h3>有回执的设备命令</h3>
+          <p>从 REST API 或控制台下发命令，跟踪派发、设备回执、失败或超时与审计记录。客户端可复用幂等键安全重试创建请求。</p>
+        </article>
+        <article class="card reveal">
+          <div class="card-ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3M12 18v3M4.8 7.5l2.6 1.5M16.6 15l2.6 1.5M4.8 16.5l2.6-1.5M16.6 9l2.6-1.5"/><circle cx="12" cy="12" r="3.4"/></svg>
+          </div>
+          <h3>可观测与 AI 运维</h3>
+          <p>Prometheus 指标、Grafana 看板告警、OpenTelemetry 采样链路。只读 Ops Agent 结合告警窗口的 Pod 日志、死信、命令状态与设备影子给出诊断，写操作需值班人员确认。</p>
+        </article>
+        <article class="card reveal">
+          <div class="card-ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="M12 3v18M4 7.5l8 4.5 8-4.5"/></svg>
+          </div>
+          <h3>可发布的产品物模型</h3>
+          <p>租户可发布模型版本，定义数值测点、单位、有效范围与指令参数。已绑定模型的设备共用测点曲线、CSV 导出、阈值与离线告警，MQTT 设备支持采样周期影子。</p>
+        </article>
+        <article class="card reveal">
+          <div class="card-ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+          </div>
+          <h3>分批签名固件升级</h3>
+          <p>物模型声明 supportsOta 后按硬件与固件版本匹配设备。签名清单约束发布，分批推进并在失败达到阈值时暂停；设备经认证 HTTPS 领取、验签、断点续传并回报安装结果。</p>
+        </article>
+        <article class="card reveal">
+          <div class="card-ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18V6"/><path d="M4 18h16"/><path d="m7 14 4-4 3 3 5-6"/></svg>
+          </div>
+          <h3>测点预测与储能建议</h3>
+          <p>按租户、设备与绑定测点配置预测，支持本地同类日或独立时序 API。储能建议结合站点负荷、电池映射与分段购电价求解，目标日结束后用实测数据回算。</p>
+        </article>
+        <article class="card reveal">
+          <div class="card-ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16h14"/><path d="M6.5 16l1.2-4.5A2 2 0 0 1 9.6 10h4.8a2 2 0 0 1 1.9 1.5L17.5 16"/><circle cx="8" cy="18" r="1.6"/><circle cx="16" cy="18" r="1.6"/></svg>
+          </div>
+          <h3>车联网日报与助手</h3>
+          <p>内置 connected-vehicle 模型，按日汇总里程、车速、电量、油量与告警，估算下一趟里程耗电；车辆助手复用共享语言模型回答单车数据问题。</p>
+        </article>
+      </div>
+    </section>
+  </div>
+
+  <!-- 服务架构 -->
+  <div class="wrap">
+    <section id="architecture" style="padding-top:24px">
+      <div class="sec-head reveal">
+        <div class="sec-no">02 / ARCHITECTURE</div>
+        <h2>四个服务，一条清晰的数据与命令路径</h2>
+        <p>管理与控制、设备数据与运维诊断各自独立部署，通过 gRPC 与 Kafka 解耦，按需水平扩展。</p>
+      </div>
+      <div class="split">
+        <div class="reveal">
+          <div class="svc-list">
+            <div class="svc">
+              <code>management-api</code>
+              <p><b>管理与控制。</b>对外提供 Vue 控制台与 REST API，通过 gRPC 调用 <code>iot-core</code>，处理租户、设备与命令创建等操作。</p>
+            </div>
+            <div class="svc">
+              <code>iot-core</code>
+              <p><b>核心业务。</b>承载租户、设备身份、产品物模型、遥测查询、命令状态与 ACK，以及测点洞察和固件发布编排。</p>
+            </div>
+            <div class="svc">
+              <code>telemetry-ingestor</code>
+              <p><b>设备数据入口。</b>从 EMQX 接收 MQTT 遥测，校验信封与设备标识，持久化收件记录并向 Kafka 发布事件。</p>
+            </div>
+            <div class="svc">
+              <code>device-worker</code>
+              <p><b>数据处理与下行。</b>消费 Kafka 事件写入 TDengine，处理命令投递与 ACK 更新，并评估离线规则、投递签名告警 Webhook。</p>
+            </div>
+            <div class="svc">
+              <code>ops-agent</code>
+              <p><b>可选运维诊断。</b>经网关读取命令状态，从 Prometheus 与 Tempo 获取指标与链路证据，支持自部署或云端模型接入。</p>
+            </div>
+            <div class="svc">
+              <code>modbus-edge</code>
+              <p><b>现场采集。</b>运行在设备侧的只读 Modbus TCP 进程，持久化最近配置与未确认遥测，断网恢复后按原采样时间补传。</p>
+            </div>
+          </div>
+          <div class="flowline" aria-label="遥测数据链路">
+            <span>设备</span><span class="arw">→</span><b>EMQX</b><span class="arw">→</span><span>ingestor</span><span class="arw">→</span><b>Kafka</b><span class="arw">→</span><span>worker</span><span class="arw">→</span><b>TDengine</b>
+          </div>
+          <div class="flowline" aria-label="固件升级链路">
+            <span>发布方</span><span class="arw">→</span><b>ota-tool 签名</b><span class="arw">→</span><span>清单登记</span><span class="arw">→</span><b>Core 分批</b><span class="arw">→</span><span>设备领取</span><span class="arw">→</span><span>HTTPS 验签</span><span class="arw">→</span><b>回报版本</b>
+          </div>
+        </div>
+        <figure class="diagram reveal">
+          <img src="assets/architecture.svg" width="1120" height="1204"
+               alt="IoT 平台服务部署总图：现场设备、应用服务、消息与存储组件以及可观测系统" loading="lazy" />
+          <figcaption>服务部署总图：展示现场设备、应用服务、消息与存储组件，以及监控、诊断与告警通知链路。</figcaption>
+        </figure>
+      </div>
+    </section>
+  </div>
+
+  <!-- 命令闭环 -->
+  <div class="wrap">
+    <section id="commands" style="padding-top:24px">
+      <div class="sec-head reveal">
+        <div class="sec-no">03 / COMMAND LIFECYCLE</div>
+        <h2>每一次下发，都有状态与结果</h2>
+        <p>命令从创建到设备回执全程留痕，超时与失败同样可查、可审计、可重试。</p>
+      </div>
+      <div class="split rev">
+        <figure class="diagram reveal">
+          <img src="assets/command-cycle.svg" width="1240" height="810"
+               alt="命令从创建、派发到设备回执或超时，以及诊断查询的时序图" loading="lazy" />
+          <figcaption>命令时序：创建 → 派发 → 设备回执或超时 → 诊断查询。</figcaption>
+        </figure>
+        <div class="reveal">
+          <div class="steps">
+            <div class="step">
+              <span class="step-num">1</span>
+              <div>
+                <h4>创建与落库</h4>
+                <p>通过 REST API 或控制台创建命令，写入 PostgreSQL 状态，可复用幂等键安全重试。</p>
+              </div>
+            </div>
+            <div class="step">
+              <span class="step-num">2</span>
+              <div>
+                <h4>派发到设备</h4>
+                <p>经 Kafka 与 device-worker 投递到 MQTT，topic 为 <code>tenant/{tenantId}/device/{deviceId}/ack</code> 的上行回执随之返回。</p>
+              </div>
+            </div>
+            <div class="step">
+              <span class="step-num">3</span>
+              <div>
+                <h4>回执与超时</h4>
+                <p>记录 acked / failed、错误码与 payload，状态、结果和审计原子持久化；超时命令在控制台可直接识别。</p>
+              </div>
+            </div>
+            <div class="step">
+              <span class="step-num">4</span>
+              <div>
+                <h4>诊断与取证</h4>
+                <p>Ops Agent 汇总命令状态、Worker 抓取健康度与采样链路，必要时在授权后重下发或调整采样周期。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 控制台 -->
+  <div class="wrap">
+    <section id="console" style="padding-top:24px">
+      <div class="sec-head wide reveal">
+        <div class="sec-no">04 / CONSOLE</div>
+        <h2>为值班与运维而设计的控制台</h2>
+        <p>租户工作台、设备台账、命令诊断、测点预测与平台监控在同一入口完成，权限与审计跟随账号。</p>
+      </div>
+      <div class="reveal">
+        <div class="tabs" role="tablist" aria-label="控制台页面">
+          <button class="tab" role="tab" id="tab-insights" aria-controls="panel-insights" aria-selected="true">AI 测点助手</button>
+          <button class="tab" role="tab" id="tab-device" aria-controls="panel-device" aria-selected="false">设备详情</button>
+          <button class="tab" role="tab" id="tab-monitoring" aria-controls="panel-monitoring" aria-selected="false">平台监控</button>
+          <button class="tab" role="tab" id="tab-ota" aria-controls="panel-ota" aria-selected="false">固件发布</button>
+          <button class="tab" role="tab" id="tab-alert" aria-controls="panel-alert" aria-selected="false">告警助手</button>
+        </div>
+        <div class="shot-panel active" id="panel-insights" role="tabpanel" aria-labelledby="tab-insights">
+          <div class="browser">
+            <div class="browser-bar" aria-hidden="true">
+              <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+              <span class="browser-url">/console/ · 测点预测与 AI 助手</span>
+            </div>
+            <img src="assets/insights-assistant.png" width="1400" height="920" alt="AI 测点助手：车速预测曲线、基线对比与 AI 解读" loading="lazy" />
+          </div>
+        </div>
+        <div class="shot-panel" id="panel-device" role="tabpanel" aria-labelledby="tab-device">
+          <div class="browser">
+            <div class="browser-bar" aria-hidden="true">
+              <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+              <span class="browser-url">/console/ · 设备详情</span>
+            </div>
+            <img src="assets/console-device.webp" width="1400" height="920" alt="设备详情页：设备影子、测点曲线与命令记录" loading="lazy" />
+          </div>
+        </div>
+        <div class="shot-panel" id="panel-monitoring" role="tabpanel" aria-labelledby="tab-monitoring">
+          <div class="browser">
+            <div class="browser-bar" aria-hidden="true">
+              <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+              <span class="browser-url">/console/ · 平台监控</span>
+            </div>
+            <img src="assets/console-monitoring.webp" width="1400" height="920" alt="平台监控页：服务抓取状态与运行指标" loading="lazy" />
+          </div>
+        </div>
+        <div class="shot-panel" id="panel-ota" role="tabpanel" aria-labelledby="tab-ota">
+          <div class="browser">
+            <div class="browser-bar" aria-hidden="true">
+              <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+              <span class="browser-url">/console/ · 固件发布</span>
+            </div>
+            <img src="assets/ota-rollout.webp" width="1138" height="981" alt="固件发布页：分批推进、失败阈值与逐设备安装结果" loading="lazy" />
+          </div>
+        </div>
+        <div class="shot-panel" id="panel-alert" role="tabpanel" aria-labelledby="tab-alert">
+          <div class="browser">
+            <div class="browser-bar" aria-hidden="true">
+              <span class="dot"></span><span class="dot"></span><span class="dot"></span>
+              <span class="browser-url">/console/ · AI 告警助手</span>
+            </div>
+            <img src="assets/alert-assistant.webp" width="1400" height="920" alt="AI 告警助手：死信来源、分区偏移与单条重放预览" loading="lazy" />
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 行业方案 -->
+  <div class="wrap">
+    <section id="solutions" style="padding-top:24px">
+      <div class="sec-head reveal">
+        <div class="sec-no">05 / SOLUTIONS</div>
+        <h2>同一套平台，适配多种现场</h2>
+        <p>内置车联网、储能与虚拟电厂模型，也可发布自有产品物模型，把不同协议的设备收进同一套曲线、告警与固件策略。</p>
+      </div>
+      <div class="solutions">
+        <article class="solution reveal">
+          <div class="sol-ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16h14"/><path d="M6.5 16l1.2-4.5A2 2 0 0 1 9.6 10h4.8a2 2 0 0 1 1.9 1.5L17.5 16"/><circle cx="8" cy="18" r="1.6"/><circle cx="16" cy="18" r="1.6"/></svg>
+          </div>
+          <div>
+            <h3>车联网</h3>
+            <p>车载终端按日汇总里程、车速、电量与油量，串起低电量区间与关联告警；车辆助手基于实测数据回答行程与补能问题。</p>
+            <div class="tags"><span>车辆日报</span><span>行程电量</span><span>车辆助手</span></div>
+          </div>
+        </article>
+        <article class="solution reveal">
+          <div class="sol-ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="15" height="10" rx="2.5"/><path d="M21 10.5v3M7 12h5"/></svg>
+          </div>
+          <div>
+            <h3>储能电站</h3>
+            <p>按测点汇总功率、可用能量与调节容量，站点视图直观看清每台设备的贡献与新鲜度。</p>
+            <div class="tags"><span>储能模型</span><span>站点汇总</span><span>调节容量</span></div>
+          </div>
+        </article>
+        <article class="solution reveal">
+          <div class="sol-ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4.5 13.5H11l-1 8.5L19 10h-6.5z"/></svg>
+          </div>
+          <div>
+            <h3>虚拟电厂</h3>
+            <p>内置虚拟电厂模板，把分散设备聚合成可观测的调节资源，统一跟踪当前出力与可调空间。</p>
+            <div class="tags"><span>VPP 模板</span><span>聚合视图</span><span>多站点</span></div>
+          </div>
+        </article>
+        <article class="solution reveal">
+          <div class="sol-ico">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>
+          </div>
+          <div>
+            <h3>工业设备</h3>
+            <p>现场 Modbus TCP 只读采集，寄存器映射到统一测点；网络中断时本地缓存继续采样，恢复后补传不丢点。</p>
+            <div class="tags"><span>Modbus TCP</span><span>断网续采</span><span>按时间补传</span></div>
+          </div>
+        </article>
+      </div>
+    </section>
+  </div>
+
+  <!-- 快速开始 -->
+  <div class="wrap">
+    <section id="quickstart">
+      <div class="sec-head reveal">
+        <div class="sec-no">06 / QUICK START</div>
+        <h2>在 Kubernetes 上跑起来</h2>
+        <p>先用 Docker 启动依赖、在集群中部署 EMQX 与应用服务，再打开控制台接入第一台设备。</p>
+      </div>
+      <div class="start-grid">
+        <div class="reveal">
+          <div class="checks">
+            <div class="check">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
+              <div><b>依赖独立托管。</b>EMQX、Kafka、PostgreSQL、TDengine 与应用分开管理，按需连接外部实例。</div>
+            </div>
+            <div class="check">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
+              <div><b>Helm Chart 部署。</b>应用服务由一个 Chart 发布，支持生产环境的 TLS、资源与副本配置。</div>
+            </div>
+            <div class="check">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
+              <div><b>模拟器生成流量。</b>启动 <code>demo</code> 即可创建多租户多设备拓扑，验证遥测、命令与回执全链路。</div>
+            </div>
+            <div class="check">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
+              <div><b>可选固件仓库。</b><code>make ota-local</code> 启动本地 Artifactory 与只读下载代理，用于验证签名清单、断点续传与安装回报。</div>
+            </div>
+            <div class="check">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
+              <div><b>Apache 2.0。</b>可私有化部署，可二次开发；开发检查为 <code>make fmt-check</code>、<code>make test</code>、<code>make build</code>。</div>
+            </div>
+          </div>
+          <p style="margin:26px 0 0;font-size:13.5px;color:var(--dim)">
+            完整步骤见
+            <a href="https://github.com/eason2865/iot/blob/main/docs/local-development.zh-CN.md" target="_blank" rel="noopener" style="color:var(--accent);border-bottom:1px solid rgba(87,221,203,.35)">本地开发与部署指南</a>
+            与
+            <a href="https://github.com/eason2865/iot/blob/main/docs/production-deployment.zh-CN.md" target="_blank" rel="noopener" style="color:var(--accent);border-bottom:1px solid rgba(87,221,203,.35)">生产部署指南</a>。
+          </p>
+        </div>
+        <div class="code-card reveal">
+          <div class="code-head">
+            <span>terminal · 本地验证</span>
+            <button type="button" id="copyBtn">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
+              复制
+            </button>
+          </div>
+          <pre id="codeBlock"><span class="c"># 1. 检查网关就绪状态</span>
+<span class="k">curl</span> -fsS <span class="s">http://127.0.0.1:18080/readyz</span>
+
+<span class="c"># 2. 配置人员账号后打开控制台</span>
+<span class="k">open</span> <span class="s">http://127.0.0.1:18080/console/</span>
+
+<span class="c"># 3. 启动模拟器，生成遥测与命令记录</span>
+<span class="k">./bin/demo</span>
+
+<span class="c"># 4. 运行开发检查</span>
+<span class="k">make</span> fmt-check
+<span class="k">make</span> test
+<span class="k">make</span> build</pre>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- FAQ -->
+  <div class="wrap">
+    <section id="faq" style="padding-top:24px">
+      <div class="sec-head reveal">
+        <div class="sec-no">07 / FAQ</div>
+        <h2>常见问题</h2>
+      </div>
+      <div class="faq reveal">
+        <details open>
+          <summary>支持哪些设备接入方式？</summary>
+          <p>原生 MQTT 设备通过 EMQX 直连，使用独立凭据与租户级 topic 权限；现场工业设备可通过只读 Modbus TCP 边缘采集器映射寄存器；本地调试可用内置 demo 模拟器生成多租户设备流量。</p>
+        </details>
+        <details>
+          <summary>需要准备哪些基础设施？</summary>
+          <p>消息与存储依赖为 EMQX、Kafka、PostgreSQL 和 TDengine，应用服务通过 Helm Chart 部署在 Kubernetes 上。Prometheus、Grafana、Tempo 等可观测组件可选接入；Modbus 采集器运行在设备现场。</p>
+        </details>
+        <details>
+          <summary>AI 运维会直接修改设备吗？</summary>
+          <p>不会。Ops Agent 默认只读，诊断结果包含命令状态、Worker 抓取健康度与采样链路证据。任何写操作都需要值班人员在会话中确认，管理网关会校验当前租户的写权限后，才下发物模型指令、修改 MQTT 采样周期或重放所选死信。</p>
+        </details>
+        <details>
+          <summary>历史补传的数据会影响实时告警吗？</summary>
+          <p>不会。补传样本保留原始事件时间并进入历史查询，同时跳过当前状态更新与实时告警评估，因此不会用旧数据触发新的告警。</p>
+        </details>
+        <details>
+          <summary>固件升级如何保证可控？</summary>
+          <p>物模型显式声明 supportsOta 后才会启用升级，平台按硬件与源固件版本匹配设备。发布使用签名清单，按批次推进，失败达到阈值自动暂停；设备通过认证 HTTPS 领取、验签与断点续传，重启后回报实际运行版本。本地可用 <code>make ota-local</code> 启动 Artifactory 仓库验证完整链路。</p>
+        </details>
+        <details>
+          <summary>可以用于商业项目吗？</summary>
+          <p>可以。项目采用 Apache 2.0 许可证，支持私有化部署与二次开发，仓库中包含 Helm Chart、部署资源与监控配置。</p>
+        </details>
+      </div>
+    </section>
+  </div>
+
+  <!-- CTA -->
+  <div class="wrap">
+    <section style="padding-top:24px">
+      <div class="cta reveal">
+        <h2>把第一台设备，接进统一的可运营体系</h2>
+        <p>克隆仓库、启动依赖、打开控制台，然后看着遥测开始流动。</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/eason2865/iot" target="_blank" rel="noopener">
+            前往 GitHub
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
+          </a>
+          <a class="btn btn-ghost" href="https://github.com/eason2865/iot/blob/main/README.zh-CN.md" target="_blank" rel="noopener">阅读项目文档</a>
+        </div>
+      </div>
+    </section>
+  </div>
+
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="foot-grid">
+      <div class="foot-brand">
+        <a class="brand" href="#top">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#57ddcb" stroke-width="2.4" stroke-linecap="round"><path d="M6 18V12M12 18V7M18 18v-4"/></svg>
+          </span>
+          <span>IoT Platform</span>
+        </a>
+        <p>开源、多租户的通用物联网平台。设备接入、遥测、命令与诊断，集中在一套系统里。</p>
+      </div>
+      <div class="foot-col">
+        <h4>文档</h4>
+        <a href="https://github.com/eason2865/iot/blob/main/docs/local-development.zh-CN.md" target="_blank" rel="noopener">本地开发与部署</a>
+        <a href="https://github.com/eason2865/iot/blob/main/docs/production-deployment.zh-CN.md" target="_blank" rel="noopener">生产部署</a>
+        <a href="https://github.com/eason2865/iot/blob/main/docs/console.md" target="_blank" rel="noopener">控制台指南</a>
+        <a href="https://github.com/eason2865/iot/blob/main/docs/api-contract.md" target="_blank" rel="noopener">管理 API 契约</a>
+      </div>
+      <div class="foot-col">
+        <h4>接入</h4>
+        <a href="https://github.com/eason2865/iot/blob/main/docs/mqtt-envelope.schema.json" target="_blank" rel="noopener">MQTT 消息 Schema</a>
+        <a href="https://github.com/eason2865/iot/blob/main/docs/modbus-edge.md" target="_blank" rel="noopener">Modbus 边缘采集</a>
+        <a href="https://github.com/eason2865/iot/blob/main/deploy/emqx/README.zh-CN.md" target="_blank" rel="noopener">EMQX 部署</a>
+        <a href="https://github.com/eason2865/iot/tree/main/proto" target="_blank" rel="noopener">gRPC 契约</a>
+      </div>
+      <div class="foot-col">
+        <h4>项目</h4>
+        <a href="https://github.com/eason2865/iot" target="_blank" rel="noopener">GitHub 仓库</a>
+        <a href="https://github.com/eason2865/iot/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">贡献指南</a>
+        <a href="https://github.com/eason2865/iot/blob/main/SECURITY.md" target="_blank" rel="noopener">安全策略</a>
+      </div>
+    </div>
+    <div class="foot-bottom">
+      <span>© 2026 IoT Platform · 项目介绍站点</span>
+      <span class="lic">Apache License 2.0</span>
+    </div>
+  </div>
+</footer>
+
+<script>
+  (function () {
+    var header = document.getElementById('siteHeader');
+    var onScroll = function () {
+      header.classList.toggle('scrolled', window.scrollY > 8);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+
+    // 滚动入场
+    var reveals = document.querySelectorAll('.reveal');
+    if ('IntersectionObserver' in window) {
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('in');
+            io.unobserve(entry.target);
+          }
+        });
+      }, { threshold: 0.1, rootMargin: '0px 0px -40px 0px' });
+      reveals.forEach(function (el, i) {
+        el.style.transitionDelay = Math.min(i % 3, 2) * 60 + 'ms';
+        io.observe(el);
+      });
+    } else {
+      reveals.forEach(function (el) { el.classList.add('in'); });
+    }
+
+    // 控制台截图标签页
+    var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
+    var panels = Array.prototype.slice.call(document.querySelectorAll('.shot-panel'));
+    tabs.forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        tabs.forEach(function (t) { t.setAttribute('aria-selected', String(t === tab)); });
+        panels.forEach(function (p) {
+          p.classList.toggle('active', p.id === tab.getAttribute('aria-controls'));
+        });
+      });
+    });
+
+    // 复制命令
+    var copyBtn = document.getElementById('copyBtn');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function () {
+        var text = [
+          'curl -fsS http://127.0.0.1:18080/readyz',
+          '',
+          'open http://127.0.0.1:18080/console/',
+          '',
+          './bin/demo',
+          '',
+          'make fmt-check',
+          'make test',
+          'make build'
+        ].join('\n');
+        var done = function () {
+          var old = copyBtn.innerHTML;
+          copyBtn.textContent = '已复制';
+          setTimeout(function () { copyBtn.innerHTML = old; }, 1600);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done, done);
+        } else {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); } catch (e) {}
+          document.body.removeChild(ta);
+          done();
+        }
+      });
+    }
+  })();
+</script>
+</body>
+</html>

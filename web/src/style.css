@@ -137,6 +137,10 @@ small {
   min-height: 100dvh;
 }
 aside {
+  background: var(--nav);
+  border-right: 1px solid var(--border);
+}
+.sidebar-content {
   background: linear-gradient(180deg, #152332 0, var(--nav) 200px);
   color: var(--ink);
   position: sticky;
@@ -846,7 +850,7 @@ pre {
   .shell {
     display: block;
   }
-  aside {
+  .sidebar-content {
     position: static;
     height: auto;
     padding: 10px 15px;
@@ -924,9 +928,6 @@ pre {
   }
 }
 
-aside {
-  border-right: 1px solid var(--border);
-}
 nav a {
   color: var(--accent);
   padding: 8px 12px;

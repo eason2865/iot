@@ -225,62 +225,64 @@ const permissionError = computed(() => {
   </div>
   <div v-else class="shell">
     <aside :class="{ expanded: menuOpen }">
-      <div class="brand">
-        <span class="mark"><Network /></span><span>IoT Console</span
-        ><button
-          class="mobile-menu"
-          aria-label="导航菜单"
-          :aria-expanded="menuOpen"
-          @click="menuOpen = !menuOpen"
-        >
-          <component :is="menuOpen ? X : Menu" />
-        </button>
-      </div>
-      <div class="aside-body">
-        <TenantSwitcher
-          :current="tenant"
-          :tenants="Object.keys(session.tenants)"
-          @select="go($event, 'overview')"
-        />
-        <nav aria-label="主导航">
-          <template
-            v-for="group in ['工作空间', '平台运维', '访问管理']"
-            :key="group"
+      <div class="sidebar-content">
+        <div class="brand">
+          <span class="mark"><Network /></span><span>IoT Console</span
+          ><button
+            class="mobile-menu"
+            aria-label="导航菜单"
+            :aria-expanded="menuOpen"
+            @click="menuOpen = !menuOpen"
           >
-            <div
-              class="nav-group"
-              v-if="visibleNav.some((n) => n.group === group)"
-            >
-              <small>{{ group }}</small>
-              <button
-                v-for="n in visibleNav.filter((n) => n.group === group)"
-                :key="n.key"
-                :class="{ active: section === n.key }"
-                :aria-current="section === n.key ? 'page' : undefined"
-                @click="
-                  menuOpen = false;
-                  go(tenant, n.key);
-                "
-              >
-                <component :is="n.icon" />{{ n.label }}
-              </button>
-            </div> </template
-          ><a
-            v-if="session.grafanaURL && !session.platformAlerts"
-            :href="session.grafanaURL"
-            target="_blank"
-            rel="noopener noreferrer"
-            >Grafana 监控 ↗</a
-          >
-        </nav>
-        <div class="account">
-          <span class="avatar">{{
-            session.user.slice(0, 1).toUpperCase()
-          }}</span
-          ><span>{{ session.user }}</span
-          ><button aria-label="退出" title="退出" @click="logout">
-            <LogOut />
+            <component :is="menuOpen ? X : Menu" />
           </button>
+        </div>
+        <div class="aside-body">
+          <TenantSwitcher
+            :current="tenant"
+            :tenants="Object.keys(session.tenants)"
+            @select="go($event, 'overview')"
+          />
+          <nav aria-label="主导航">
+            <template
+              v-for="group in ['工作空间', '平台运维', '访问管理']"
+              :key="group"
+            >
+              <div
+                class="nav-group"
+                v-if="visibleNav.some((n) => n.group === group)"
+              >
+                <small>{{ group }}</small>
+                <button
+                  v-for="n in visibleNav.filter((n) => n.group === group)"
+                  :key="n.key"
+                  :class="{ active: section === n.key }"
+                  :aria-current="section === n.key ? 'page' : undefined"
+                  @click="
+                    menuOpen = false;
+                    go(tenant, n.key);
+                  "
+                >
+                  <component :is="n.icon" />{{ n.label }}
+                </button>
+              </div> </template
+            ><a
+              v-if="session.grafanaURL && !session.platformAlerts"
+              :href="session.grafanaURL"
+              target="_blank"
+              rel="noopener noreferrer"
+              >Grafana 监控 ↗</a
+            >
+          </nav>
+          <div class="account">
+            <span class="avatar">{{
+              session.user.slice(0, 1).toUpperCase()
+            }}</span
+            ><span>{{ session.user }}</span
+            ><button aria-label="退出" title="退出" @click="logout">
+              <LogOut />
+            </button>
+          </div>
         </div>
       </div>
     </aside>

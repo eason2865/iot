@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/zeromicro/go-zero/core/logx"
+
+	"iot/internal/observability"
 )
 
 // Access logs have an explicit allowlist. Never read/copy bodies, headers,
@@ -25,7 +27,7 @@ func SafeHTTPLoggingMiddleware(next http.Handler) http.Handler {
 			fields := []logx.LogField{
 				logx.Field("method", r.Method), logx.Field("route", routeLabel(r.URL.Path)),
 				logx.Field("status", response.status), logx.Field("durationMs", time.Since(start).Milliseconds()),
-				logx.Field("requestId", RequestIDFromContext(r.Context())),
+				logx.Field("requestId", observability.RequestIDFromContext(r.Context())),
 			}
 			if response.status >= 500 {
 				logx.WithContext(r.Context()).Errorw("http request", fields...)

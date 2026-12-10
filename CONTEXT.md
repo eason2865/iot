@@ -40,5 +40,6 @@ Core also coordinates firmware releases for devices whose bound product model de
 - `internal/adminapi`: Management API 的 REST 网关，负责 HTTP 到 IoT Core 的协议转换。
 - `internal/platform`: 运行时适配和平台能力，包含仓储、消息、指标、device-worker、MQTT bridge、TDengine writer 等实现。PostgreSQL methods are grouped by tenants and devices, telemetry, and commands inside the package.
 - `internal/console` provides authenticated console routes and serves the Vue console. Vue pages live under `web/src/features/` by workspace, including devices, commands, fleet operations, access management and platform monitoring.
-- `internal/bootstrap`: `telemetry-ingestor` 和 `device-worker` 的运行时装配。
+- `internal/bootstrap`: Core、接入服务和 Worker 共用的 PostgreSQL 与 Kafka 启动配置，以及接入服务和 Worker 的运行时装配。
+- `internal/observability`: 跨服务的结构化日志、请求 ID 传播、追踪配置及导出器生命周期。
 - `internal/demo`: Demo 造流运行时和模拟业务。

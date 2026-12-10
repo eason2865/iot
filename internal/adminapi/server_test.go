@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"iot/internal/core"
+	"iot/internal/observability"
 	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
@@ -88,7 +89,7 @@ func TestZRPCClientPreservesStatusCode(t *testing.T) {
 
 	conf := zrpc.NewDirectClientConf([]string{listener.Addr().String()}, "management-api", "")
 	conf.Timeout = 5000
-	client, err := zrpc.NewClient(conf, zrpc.WithUnaryClientInterceptor(platform.UnaryClientRequestIDInterceptor()))
+	client, err := zrpc.NewClient(conf, zrpc.WithUnaryClientInterceptor(observability.UnaryClientRequestIDInterceptor()))
 	if err != nil {
 		t.Fatalf("zrpc.NewClient: %v", err)
 	}
@@ -158,7 +159,7 @@ func TestRealCoreStatusCodesThroughGateway(t *testing.T) {
 
 	conf := zrpc.NewDirectClientConf([]string{listener.Addr().String()}, "management-api", "")
 	conf.Timeout = 5000
-	client, err := zrpc.NewClient(conf, zrpc.WithUnaryClientInterceptor(platform.UnaryClientRequestIDInterceptor()))
+	client, err := zrpc.NewClient(conf, zrpc.WithUnaryClientInterceptor(observability.UnaryClientRequestIDInterceptor()))
 	if err != nil {
 		t.Fatalf("zrpc.NewClient: %v", err)
 	}

@@ -23,8 +23,15 @@ func TestPublisherInitializationFailurePropagates(t *testing.T) {
 	t.Setenv("KAFKA_BROKERS", "127.0.0.1:1")
 	t.Setenv("KAFKA_TOPIC_REPLICATION_FACTOR", "1")
 	t.Setenv("KAFKA_TOPIC_MIN_INSYNC_REPLICAS", "2")
-	p, close, err := buildPublisher(nil)
+	p, close, err := OpenPublisher(nil)
 	if err == nil || p != nil || close != nil {
 		t.Fatalf("startup ignored invalid durability config: %v", err)
+	}
+}
+
+func TestTopicConfigHonorsPartitionCount(t *testing.T) {
+	t.Setenv("KAFKA_TOPIC_PARTITIONS", "6")
+	if got := topicConfigFromEnv().NumPartitions; got != 6 {
+		t.Fatalf("topic partitions = %d, want 6", got)
 	}
 }

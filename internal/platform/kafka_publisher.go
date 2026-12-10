@@ -42,40 +42,24 @@ func NewKafkaPublisher(cfg KafkaPublisherConfig, metrics *Metrics) (*KafkaPublis
 		return nil, err
 	}
 	return &KafkaPublisher{
-		telemetryWriter: &kafka.Writer{
-			Addr:     kafka.TCP(cfg.Brokers...),
-			Topic:    telemetryTopic,
-			Balancer: &kafka.Hash{},
-			// RequireAll: this producer carries events that PostgreSQL already
-			// considers committed, so a leader crash after an un-replicated ack
-			// would lose an event the database believes it published — the DLQ
-			// cannot cover that, it only covers consumer-side failures. BatchSize
-			// is 1, so each message already pays a full round trip; RequireAll
-			// only adds waiting for the slowest in-sync replica.
-			RequiredAcks:           kafka.RequireAll,
-			BatchSize:              1,
-			BatchTimeout:           10 * time.Millisecond,
-			BatchBytes:             businessBatchBytes,
-			AllowAutoTopicCreation: false,
-		},
-		commandWriter: &kafka.Writer{
-			Addr:     kafka.TCP(cfg.Brokers...),
-			Topic:    commandTopic,
-			Balancer: &kafka.Hash{},
-			// RequireAll: this producer carries events that PostgreSQL already
-			// considers committed, so a leader crash after an un-replicated ack
-			// would lose an event the database believes it published — the DLQ
-			// cannot cover that, it only covers consumer-side failures. BatchSize
-			// is 1, so each message already pays a full round trip; RequireAll
-			// only adds waiting for the slowest in-sync replica.
-			RequiredAcks:           kafka.RequireAll,
-			BatchSize:              1,
-			BatchTimeout:           10 * time.Millisecond,
-			BatchBytes:             businessBatchBytes,
-			AllowAutoTopicCreation: false,
-		},
-		metrics: metrics,
+		telemetryWriter: newBusinessWriter(cfg.Brokers, telemetryTopic),
+		commandWriter:   newBusinessWriter(cfg.Brokers, commandTopic),
+		metrics:         metrics,
 	}, nil
+}
+
+func newBusinessWriter(brokers []string, topic string) *kafka.Writer {
+	// Acknowledge durable business events only after the in-sync replicas agree.
+	return &kafka.Writer{
+		Addr:                   kafka.TCP(brokers...),
+		Topic:                  topic,
+		Balancer:               &kafka.Hash{},
+		RequiredAcks:           kafka.RequireAll,
+		BatchSize:              1,
+		BatchTimeout:           10 * time.Millisecond,
+		BatchBytes:             businessBatchBytes,
+		AllowAutoTopicCreation: false,
+	}
 }
 
 func (p *KafkaPublisher) Close() error {
@@ -105,9 +89,7 @@ func (p *KafkaPublisher) PublishTelemetry(ctx context.Context, record TelemetryR
 	}
 	value, err := json.Marshal(record)
 	if err != nil {
-		if p.metrics != nil {
-			p.metrics.IncKafkaPublish("telemetry", "error")
-		}
+		p.metrics.IncKafkaPublish("telemetry", "error")
 		return err
 	}
 	err = writeKafkaMessageWithRetry(ctx, p.telemetryWriter, kafka.Message{
@@ -115,14 +97,10 @@ func (p *KafkaPublisher) PublishTelemetry(ctx context.Context, record TelemetryR
 		Value: value,
 	})
 	if err != nil {
-		if p.metrics != nil {
-			p.metrics.IncKafkaPublish("telemetry", "error")
-		}
+		p.metrics.IncKafkaPublish("telemetry", "error")
 		return err
 	}
-	if p.metrics != nil {
-		p.metrics.IncKafkaPublish("telemetry", "ok")
-	}
+	p.metrics.IncKafkaPublish("telemetry", "ok")
 	return nil
 }
 
@@ -134,9 +112,7 @@ func (p *KafkaPublisher) PublishCommand(ctx context.Context, cmd Command) (retEr
 	defer func() { endCommandSpan(span, retErr) }()
 	value, err := json.Marshal(cmd)
 	if err != nil {
-		if p.metrics != nil {
-			p.metrics.IncKafkaPublish("command", "error")
-		}
+		p.metrics.IncKafkaPublish("command", "error")
 		return err
 	}
 	msg := kafka.Message{Key: []byte(cmd.DeviceID), Value: value}
@@ -145,14 +121,10 @@ func (p *KafkaPublisher) PublishCommand(ctx context.Context, cmd Command) (retEr
 	}
 	err = writeKafkaMessageWithRetry(ctx, p.commandWriter, msg)
 	if err != nil {
-		if p.metrics != nil {
-			p.metrics.IncKafkaPublish("command", "error")
-		}
+		p.metrics.IncKafkaPublish("command", "error")
 		return err
 	}
-	if p.metrics != nil {
-		p.metrics.IncKafkaPublish("command", "ok")
-	}
+	p.metrics.IncKafkaPublish("command", "ok")
 	return nil
 }
 

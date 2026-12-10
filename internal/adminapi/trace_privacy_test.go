@@ -11,6 +11,7 @@ import (
 	"github.com/zeromicro/go-zero/rest"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"iot/internal/observability"
 	"iot/internal/platform"
 )
 
@@ -51,8 +52,8 @@ func TestManagementTracingNeverExportsRawURLSecrets(t *testing.T) {
 	t.Setenv("OTEL_SAMPLER", "1")
 	old := otel.GetTracerProvider()
 	defer otel.SetTracerProvider(old)
-	platform.StartTracing("management-api")
-	defer platform.StopTracing()
+	observability.StartTracing("management-api")
+	defer observability.StopTracing()
 	h := boundManagementHandler(t)
 	for _, route := range []string{"/api/v1/tenants", "/unknown/fictional-path-secret"} {
 		for _, authorized := range []bool{false, true} {

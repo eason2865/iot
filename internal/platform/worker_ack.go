@@ -14,6 +14,13 @@ import (
 	"iot/internal/contracts"
 )
 
+// ACK store retry policy: short and bounded, because the ACK handler runs on
+// the MQTT client's callback goroutine and must not block it for long.
+const (
+	ackStoreAttempts = 3
+	ackStoreBackoff  = 200 * time.Millisecond
+)
+
 type workerAckState struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -140,9 +147,7 @@ func (w *Worker) handleAckMessage(_ mqtt.Client, msg mqtt.Message) {
 	}
 	if err != nil {
 		log.Printf("command ack store error after retries: %v", err)
-		if w.metrics != nil {
-			w.metrics.IncDeviceWorker("ack", "error")
-		}
+		w.metrics.IncDeviceWorker("ack", "error")
 		dlqCtx, cancel := context.WithTimeout(w.acks.ctx, 5*time.Second)
 		dlqErr := publishDeadLetter(dlqCtx, w.dlqWriter, kafka.Message{Topic: msg.Topic(), Key: []byte(ack.CommandID), Value: msg.Payload()}, StageCommandAck, err, w.metrics)
 		cancel()
@@ -159,9 +164,7 @@ func (w *Worker) handleAckMessage(_ mqtt.Client, msg mqtt.Message) {
 
 func (w *Worker) rejectAck(msg mqtt.Message, reason string) {
 	log.Printf("command ack rejected: %s", reason)
-	if w.metrics != nil {
-		w.metrics.IncDeviceWorker("ack", "error")
-	}
+	w.metrics.IncDeviceWorker("ack", "error")
 	msg.Ack() // Permanent invalid input must not become a redelivery loop.
 }
 

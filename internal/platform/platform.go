@@ -3,6 +3,8 @@ package platform
 import (
 	"context"
 	"net/http"
+
+	"iot/internal/observability"
 )
 
 type Config struct {
@@ -43,5 +45,5 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("/healthz", a.healthHandler)
 	mux.HandleFunc("/readyz", a.readyHandler)
 	mux.Handle("/metrics", a.metrics.Handler())
-	return RequestIDHTTPMiddleware(a.metrics.HTTPMiddleware()(mux))
+	return observability.RequestIDHTTPMiddleware(a.metrics.HTTPMiddleware()(mux))
 }

@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -17,6 +16,7 @@ import (
 	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
+	"iot/internal/observability"
 	"iot/internal/platform"
 	"iot/internal/runtimeconfig"
 )
@@ -32,9 +32,9 @@ type runtimeResources struct {
 }
 
 func Run(serviceName string) error {
-	platform.ConfigureStdLogger(serviceName)
-	platform.StartTracing(serviceName)
-	defer platform.StopTracing()
+	observability.ConfigureStdLogger(serviceName)
+	observability.StartTracing(serviceName)
+	defer observability.StopTracing()
 
 	resources, err := buildRuntime(serviceName)
 	if err != nil {
@@ -153,18 +153,16 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 			}
 		}
 	}()
-	store, closer, err := buildStore(ttl)
+	store, err := OpenStore(ttl)
 	if err != nil {
 		return nil, err
 	}
 	res.store = store
-	if closer != nil {
-		res.closers = append(res.closers, closer)
-	}
+	res.closers = append(res.closers, store.Close)
 
 	switch serviceName {
 	case "telemetry-ingestor":
-		publisher, closer, err := buildPublisher(res.metrics)
+		publisher, closer, err := OpenPublisher(res.metrics)
 		if err != nil {
 			return nil, err
 		}
@@ -246,62 +244,12 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 	return res, nil
 }
 
-// topicConfigFromEnv carries the topic durability settings every service shares.
-// They only apply when this service creates a missing topic; an existing topic
-// keeps its configuration, so raising these on a live cluster is an operational
-// change.
-func topicConfigFromEnv() platform.KafkaTopicConfig {
-	return platform.KafkaTopicConfig{
-		ReplicationFactor: runtimeconfig.KafkaTopicReplicationFactor(),
-		MinInsyncReplicas: runtimeconfig.KafkaTopicMinInsyncReplicas(),
-		NumPartitions:     runtimeconfig.KafkaTopicPartitions(),
-	}
-}
-
-// dlqTopicConfigFromEnv is topicConfigFromEnv plus the dead-letter retention
-// policy, so bounding the DLQ does not truncate the telemetry topics.
-func dlqTopicConfigFromEnv() platform.KafkaTopicConfig {
-	cfg := topicConfigFromEnv()
-	cfg.RetentionMs = runtimeconfig.KafkaDLQRetentionMs()
-	return cfg
-}
-
 func mqttClientID(key, fallback string) string {
 	clientID := runtimeconfig.EnvOrDefault(key, fallback)
 	if suffix := strings.TrimSpace(os.Getenv("EMQX_CLIENT_ID_SUFFIX")); suffix != "" {
 		return clientID + "-" + suffix
 	}
 	return clientID
-}
-
-func buildStore(ttl time.Duration) (*platform.PostgresStore, func() error, error) {
-	dsn := runtimeconfig.EnvOrDefault("POSTGRES_DSN", "postgres://iot:iot123@localhost:5432/iot?sslmode=disable")
-	autoMigrate, err := strconv.ParseBool(runtimeconfig.EnvOrDefault("POSTGRES_AUTO_MIGRATE", "true"))
-	if err != nil {
-		return nil, nil, fmt.Errorf("POSTGRES_AUTO_MIGRATE must be true or false")
-	}
-	store, err := platform.OpenPostgresStore(dsn, ttl, autoMigrate)
-	if err != nil {
-		return nil, nil, err
-	}
-	return store, store.Close, nil
-}
-
-func buildPublisher(metrics *platform.Metrics) (platform.MessagePublisher, func() error, error) {
-	brokers := runtimeconfig.SplitCSV(runtimeconfig.EnvOrDefault("KAFKA_BROKERS", "localhost:9092"))
-	publisher, err := platform.NewKafkaPublisher(platform.KafkaPublisherConfig{
-		Brokers:        brokers,
-		TelemetryTopic: runtimeconfig.EnvOrDefault("KAFKA_TELEMETRY_TOPIC", "iot.telemetry"),
-		CommandTopic:   runtimeconfig.EnvOrDefault("KAFKA_COMMAND_TOPIC", "iot.command"),
-		TopicConfig:    topicConfigFromEnv(),
-	}, metrics)
-	if err != nil {
-		return nil, nil, err
-	}
-	if publisher == nil {
-		return nil, nil, nil
-	}
-	return publisher, publisher.Close, nil
 }
 
 func buildTDengineWriter(metrics *platform.Metrics) (*platform.TDengineWriter, func() error, error) {

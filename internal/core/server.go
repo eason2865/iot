@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -17,7 +16,9 @@ import (
 	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc"
 
+	"iot/internal/bootstrap"
 	"iot/internal/insights"
+	"iot/internal/observability"
 	"iot/internal/platform"
 	"iot/internal/runtimeconfig"
 	corev1 "iot/proto/core/v1"
@@ -29,9 +30,9 @@ import (
 const auxShutdownTimeout = 2 * time.Second
 
 func Run() error {
-	platform.ConfigureStdLogger("iot-core")
-	platform.StartTracing("iot-core")
-	defer platform.StopTracing()
+	observability.ConfigureStdLogger("iot-core")
+	observability.StartTracing("iot-core")
+	defer observability.StopTracing()
 	metrics := platform.NewMetrics()
 
 	// Background workers, not request handlers, are tied to SIGINT/SIGTERM so
@@ -39,16 +40,12 @@ func Run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	store, storeCloser, err := buildStore(5 * time.Minute)
+	store, err := bootstrap.OpenStore(5 * time.Minute)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if storeCloser != nil {
-			_ = storeCloser()
-		}
-	}()
-	publisher, publisherCloser, err := buildPublisher()
+	defer store.Close()
+	publisher, publisherCloser, err := bootstrap.OpenPublisher(nil)
 	if err != nil {
 		return err
 	}
@@ -77,7 +74,7 @@ func Run() error {
 		corev1.RegisterFleetServiceServer(grpcServer, NewFleetService(store))
 		corev1.RegisterInsightServiceServer(grpcServer, insights.New(store, providers))
 	})
-	server.AddUnaryInterceptors(platform.UnaryServerRequestIDInterceptor(), metrics.UnaryServerInterceptor())
+	server.AddUnaryInterceptors(observability.UnaryServerRequestIDInterceptor(), metrics.UnaryServerInterceptor())
 	tlsCreds, err := platform.GRPCServerTLSCredentials()
 	if err != nil {
 		return err
@@ -222,7 +219,7 @@ func rpcServerConf() zrpc.RpcServerConf {
 	return zrpc.RpcServerConf{
 		ServiceConf: service.ServiceConf{
 			Name:      "iot-core",
-			Telemetry: platform.TraceConfig("iot-core"),
+			Telemetry: observability.TraceConfig("iot-core"),
 		},
 		ListenOn: rpcListenOn(),
 		Middlewares: zrpc.ServerMiddlewaresConf{
@@ -233,48 +230,6 @@ func rpcServerConf() zrpc.RpcServerConf {
 			Prometheus: true,
 			Breaker:    true,
 		},
-	}
-}
-
-func buildStore(ttl time.Duration) (*platform.PostgresStore, func() error, error) {
-	dsn := runtimeconfig.EnvOrDefault("POSTGRES_DSN", "postgres://iot:iot123@localhost:5432/iot?sslmode=disable")
-	autoMigrate, err := strconv.ParseBool(runtimeconfig.EnvOrDefault("POSTGRES_AUTO_MIGRATE", "true"))
-	if err != nil {
-		return nil, nil, fmt.Errorf("POSTGRES_AUTO_MIGRATE must be true or false")
-	}
-	store, err := platform.OpenPostgresStore(dsn, ttl, autoMigrate)
-	if err != nil {
-		return nil, nil, err
-	}
-	return store, store.Close, nil
-}
-
-func buildPublisher() (platform.MessagePublisher, func() error, error) {
-	brokers := runtimeconfig.SplitCSV(runtimeconfig.EnvOrDefault("KAFKA_BROKERS", "localhost:9092"))
-	publisher, err := platform.NewKafkaPublisher(platform.KafkaPublisherConfig{
-		Brokers:        brokers,
-		TelemetryTopic: runtimeconfig.EnvOrDefault("KAFKA_TELEMETRY_TOPIC", "iot.telemetry"),
-		CommandTopic:   runtimeconfig.EnvOrDefault("KAFKA_COMMAND_TOPIC", "iot.command"),
-		TopicConfig:    topicConfigFromEnv(),
-	}, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	if publisher == nil {
-		return nil, nil, nil
-	}
-	return publisher, publisher.Close, nil
-}
-
-// topicConfigFromEnv carries the topic durability settings every service shares.
-// They only apply when this service creates a missing topic; an existing topic
-// keeps its configuration, so raising these on a live cluster is an operational
-// change.
-func topicConfigFromEnv() platform.KafkaTopicConfig {
-	return platform.KafkaTopicConfig{
-		ReplicationFactor: runtimeconfig.KafkaTopicReplicationFactor(),
-		MinInsyncReplicas: runtimeconfig.KafkaTopicMinInsyncReplicas(),
-		NumPartitions:     runtimeconfig.KafkaTopicPartitions(),
 	}
 }
 

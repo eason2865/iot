@@ -222,6 +222,9 @@ func (m *Metrics) observeManagementWrite(route string, status int) {
 }
 
 func (m *Metrics) IncKafkaPublish(kind, result string) {
+	if m == nil {
+		return
+	}
 	incCounterVec(m.kafkaPublishTotal, kind, result)
 }
 
@@ -236,6 +239,9 @@ func (m *Metrics) IncMQTTBridge(result string) {
 }
 
 func (m *Metrics) IncDeviceWorker(kind, result string) {
+	if m == nil {
+		return
+	}
 	incCounterVec(m.deviceWorkerTotal, kind, result)
 }
 

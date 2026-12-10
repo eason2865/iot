@@ -19,14 +19,15 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	oteltrace "go.opentelemetry.io/otel/trace"
+	"iot/internal/observability"
 	"iot/internal/platform"
 	"iot/internal/runtimeconfig"
 )
 
 func Run() error {
-	platform.ConfigureStdLogger("demo")
-	platform.StartTracing("demo")
-	defer platform.StopTracing()
+	observability.ConfigureStdLogger("demo")
+	observability.StartTracing("demo")
+	defer observability.StopTracing()
 
 	metrics := platform.NewMetrics()
 	cfg := Config{
@@ -134,7 +135,7 @@ func (c *httpManagementAPIClient) CreateCommand(ctx context.Context, tenantID, d
 }
 
 func (c *httpManagementAPIClient) postJSON(ctx context.Context, url string, body any, out any, okStatuses ...int) error {
-	ctx, requestID := platform.EnsureRequestID(ctx, "")
+	ctx, requestID := observability.EnsureRequestID(ctx, "")
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return err

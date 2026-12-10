@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"iot/internal/console"
+	"iot/internal/observability"
 	"log"
 	"net/http"
 	"os"
@@ -57,9 +58,9 @@ func Run() error {
 	}
 	defer client.Conn().Close()
 
-	platform.ConfigureStdLogger("management-api")
-	platform.StartTracing("management-api")
-	defer platform.StopTracing()
+	observability.ConfigureStdLogger("management-api")
+	observability.StartTracing("management-api")
+	defer observability.StopTracing()
 	metrics := platform.NewMetrics()
 	// MANAGEMENT_API_TOKEN is the global service token. MANAGEMENT_API_TOKENS
 	// optionally adds tenant-bound tokens as a JSON map {"token":"tenantId"};
@@ -96,7 +97,7 @@ func Run() error {
 	}
 	httpServer := managementServer(routes)
 	httpServer.Use(rest.ToMiddleware(limitRequestBodyMiddleware))
-	httpServer.Use(rest.ToMiddleware(platform.RequestIDHTTPMiddleware))
+	httpServer.Use(rest.ToMiddleware(observability.RequestIDHTTPMiddleware))
 	httpServer.Use(rest.ToMiddleware(platform.SafeHTTPLoggingMiddleware))
 	httpServer.Use(rest.ToMiddleware(metrics.HTTPMiddleware()))
 	httpServer.Use(rest.ToMiddleware(platform.BearerTokenMiddlewareWithTenants(globalToken, tenantTokens, commandReads)))
@@ -131,7 +132,7 @@ func managementHTTPConf() rest.RestConf {
 	return rest.RestConf{
 		ServiceConf: service.ServiceConf{
 			Name:      "management-api",
-			Telemetry: platform.TraceConfig("management-api"),
+			Telemetry: observability.TraceConfig("management-api"),
 		},
 		Host:    listenHost(),
 		Port:    listenPort(),
@@ -155,7 +156,7 @@ func newRPCClient() (zrpc.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	clientOpts := []zrpc.ClientOption{zrpc.WithUnaryClientInterceptor(platform.UnaryClientRequestIDInterceptor())}
+	clientOpts := []zrpc.ClientOption{zrpc.WithUnaryClientInterceptor(observability.UnaryClientRequestIDInterceptor())}
 	if tlsCreds != nil {
 		clientOpts = append(clientOpts, zrpc.WithTransportCredentials(tlsCreds))
 	}
@@ -217,7 +218,7 @@ func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
 // pod out of the Service endpoints instead of letting it black-hole requests
 // behind a static "ok".
 func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(platform.ProbeContext(r.Context()), 2*time.Second)
+	ctx, cancel := context.WithTimeout(observability.ProbeContext(r.Context()), 2*time.Second)
 	defer cancel()
 	if _, err := s.rpc.ListTenants(ctx, &corev1.ListTenantsRequest{PageSize: 1}); err != nil {
 		writeError(w, http.StatusServiceUnavailable, "iot-core unreachable: "+status.Convert(err).Message())

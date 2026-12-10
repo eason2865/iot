@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"iot/internal/contracts"
+	"iot/internal/observability"
 	"iot/internal/platform"
 )
 
@@ -120,7 +121,7 @@ func (s *Service) EnsureTopology(ctx context.Context) error {
 			ID:   tenantID,
 			Name: fmt.Sprintf("Demo Tenant %d", ti+1),
 		}
-		tenantCtx := platform.ContextWithRequestID(ctx, platform.NewRequestID())
+		tenantCtx := observability.ContextWithRequestID(ctx, observability.NewRequestID())
 		if s.managementAPI != nil {
 			if err := s.managementAPI.CreateTenant(tenantCtx, tenant.ID, tenant.Name); err != nil {
 				if s.metrics != nil {
@@ -142,7 +143,7 @@ func (s *Service) EnsureTopology(ctx context.Context) error {
 			}
 			tenant.Devices = append(tenant.Devices, dev)
 			if s.managementAPI != nil {
-				deviceCtx := platform.ContextWithRequestID(ctx, platform.NewRequestID())
+				deviceCtx := observability.ContextWithRequestID(ctx, observability.NewRequestID())
 				if err := s.managementAPI.CreateDevice(deviceCtx, dev.TenantID, dev.DeviceID, dev.ProductID); err != nil {
 					if s.metrics != nil {
 						s.metrics.IncDemo("topology", "error")
@@ -266,7 +267,7 @@ func (s *Service) EmitCommand(ctx context.Context) error {
 		return nil
 	}
 	payload := json.RawMessage(fmt.Sprintf(`{"switch":"toggle","nonce":%d}`, s.rng.Int63()))
-	commandCtx := platform.ContextWithRequestID(ctx, platform.NewRequestID())
+	commandCtx := observability.ContextWithRequestID(ctx, observability.NewRequestID())
 	_, err := s.managementAPI.CreateCommand(commandCtx, tenant.ID, device.DeviceID, payload)
 	if err != nil {
 		if s.metrics != nil {

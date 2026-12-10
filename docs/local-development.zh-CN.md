@@ -82,7 +82,9 @@ curl --fail-with-body -u "admin:${GRAFANA_ADMIN_PASSWORD}" \
 
 ## 全链路验证
 
-在独立联调环境运行以下命令。用例会创建租户、设备、命令和遥测，运行结束后数据仍保存在测试库中。宿主机上的 `POSTGRES_DSN` 应连接部署使用的业务库，`KAFKA_BROKERS` 和 `EMQX_URL` 应连接同一套消息服务；使用自定义凭据时，同时设置 `MANAGEMENT_API_TOKEN` 和 `EMQX_PASSWORD`。当前补写用例写入 `iot.telemetry_v2`，整套测试请使用独立 TDengine 实例，保持 Worker 的默认库表，并将宿主机 `TDENGINE_DSN` 指向该实例的 `/iot`。
+要在本地复现版本标签的发布检查，先执行 `make image`，再执行 `scripts/test-release-e2e.sh`。脚本在独立 Compose 网络中启动四个业务服务和 EMQX、Kafka、PostgreSQL、TDengine，运行下述四项用例，退出时清理测试容器和卷。GitHub Actions 中可单独查看 **Release E2E** 的结果。
+
+要复用已经启动的独立联调环境，可运行以下命令。用例会创建租户、设备、命令和遥测，运行结束后数据仍保存在测试库中。宿主机上的 `POSTGRES_DSN` 应连接部署使用的业务库，`KAFKA_BROKERS` 和 `EMQX_URL` 应连接同一套消息服务；使用自定义凭据时，同时设置 `MANAGEMENT_API_TOKEN` 和 `EMQX_PASSWORD`。当前补写用例写入 `iot.telemetry_v2`，整套测试请使用独立 TDengine 实例，保持 Worker 的默认库表，并将宿主机 `TDENGINE_DSN` 指向该实例的 `/iot`。
 
 ```sh
 export IOT_E2E_API_URL=http://127.0.0.1:18080

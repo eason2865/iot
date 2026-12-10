@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+export APP_IMAGE="${APP_IMAGE:-$(make -s image-name)}"
+arch=$(docker image inspect "$APP_IMAGE" --format '{{.Architecture}}')
+test_dir=$(mktemp -d)
+compose=(docker compose -p "iot-release-$$" -f deploy/e2e/compose.yml)
+
+cleanup() {
+  status=$?
+  if ((status != 0)); then
+    "${compose[@]}" ps -a >&2
+    "${compose[@]}" logs --no-color --tail 60 >&2
+  fi
+  "${compose[@]}" down --volumes --remove-orphans
+  rm -rf "$test_dir"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+for package in internal/platform cmd/dlq-replay; do
+  GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go test -c -o "$test_dir/${package##*/}.test" "./$package"
+done
+
+"${compose[@]}" up -d --wait --wait-timeout 150 postgres kafka tdengine
+"${compose[@]}" run --rm migrate
+"${compose[@]}" up -d --wait --wait-timeout 150 iot-core emqx
+"${compose[@]}" up -d management-api telemetry-ingestor device-worker
+for service in management-api telemetry-ingestor device-worker; do
+  "${compose[@]}" exec -T postgres sh -ec '
+    for i in $(seq 1 60); do
+      wget -q -T 2 -O /dev/null "http://$1:8080/readyz" && exit 0
+      sleep 1
+    done
+    echo "$1 did not become ready" >&2
+    exit 1
+  ' sh "$service"
+done
+
+for suite in platform dlq-replay; do
+  "${compose[@]}" run --rm -T -v "$test_dir:/tests:ro" tests "/tests/$suite.test" \
+    -test.run '^TestE2E' -test.v -test.timeout 5m
+done

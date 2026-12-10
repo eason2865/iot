@@ -125,7 +125,7 @@ WHERE NOT tdengine_written AND received_at <= now() - interval '2 minutes';
 
 每设备子表以原始毫秒时间戳和消息 ID 为复合主键。同毫秒不同消息分别保留，同一消息补写仍只有一行。启动时 Worker 检查超级表的复合主键。全新部署使用空时序库。数值列、数据生命周期与高可用容量按业务规划。
 
-容量验收时，在持续写入的同时查询租户总览、设备曲线并导出 CSV，记录各自的 P95 以及遥测表和索引的增长量。[混合负载测试步骤](../CONTRIBUTING.md#console-and-database-regression-tests)
+租户总览、设备历史曲线与 CSV 均读取 PostgreSQL。以目标设备数、实际采样率和留存天数准备数据，在持续写入时并发查询总览、长时间窗曲线并导出 CSV。对照既有 216 万行基线，核实实际写入速率、各项 P95 及表和索引增长是否符合部署目标。[混合负载测试步骤](../CONTRIBUTING.md#console-and-database-regression-tests)
 
 使用仅具备业务读写权限的账号实际重放 `command.ack` 时，需同时注入
 `POSTGRES_AUTO_MIGRATE=false` 和 `POSTGRES_DSN`；CLI 为兼容本地环境默认开启迁移。

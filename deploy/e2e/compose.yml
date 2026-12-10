@@ -1,0 +1,117 @@
+# No host ports or external volumes. The release check owns its Compose project.
+x-app: &app
+  image: ${APP_IMAGE:?set the application image to verify}
+  pull_policy: never
+
+x-env: &env
+  POSTGRES_DSN: postgres://iot:e2e@postgres:5432/iot?sslmode=disable
+  POSTGRES_AUTO_MIGRATE: "false"
+  KAFKA_BROKERS: kafka:9092
+  TDENGINE_DSN: root:taosdata@http(tdengine:6041)/iot
+  EMQX_URL: tcp://emqx:1883
+  EMQX_USERNAME: iot-service
+  EMQX_PASSWORD: release-mqtt
+  EMQX_CLIENT_ID_SUFFIX: release
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: iot
+      POSTGRES_PASSWORD: e2e
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "iot"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  kafka:
+    image: bitnamilegacy/kafka:4.0.0@sha256:f45d5b813412e1ef7ce67b467309a84e4c6dc03d7626a0b6da867db9b69bd107
+    environment:
+      KAFKA_CFG_NODE_ID: "1"
+      KAFKA_CFG_PROCESS_ROLES: broker,controller
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CFG_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_CFG_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+    healthcheck:
+      test: ["CMD", "/opt/bitnami/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--list"]
+      interval: 5s
+      timeout: 10s
+      retries: 24
+
+  tdengine:
+    image: tdengine/tdengine:3.3.6.13@sha256:79d32ce8a42f64c7dbfc33946a36b3e176ea23c0cd695a1bc9e8aa889ca03b88
+    healthcheck:
+      test: ["CMD", "taos", "-s", "select server_version()"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  migrate:
+    <<: *app
+    command: /usr/local/bin/migrate
+    environment: *env
+
+  iot-core:
+    <<: *app
+    command: /usr/local/bin/iot-core
+    environment:
+      <<: *env
+      EMQX_INTERNAL_PASSWORD: release-mqtt
+      IOT_CORE_MQTT_AUTH_TOKEN: release-callback
+
+  emqx:
+    image: emqx/emqx-enterprise:6.3.1
+    configs:
+      - source: broker
+        target: /opt/emqx/etc/base.hocon
+      - source: acl
+        target: /opt/emqx/etc/acl.conf
+    healthcheck:
+      test: ["CMD", "/opt/emqx/bin/emqx", "ping"]
+      interval: 4s
+      timeout: 5s
+      retries: 30
+
+  management-api:
+    <<: *app
+    command: /usr/local/bin/management-api
+    environment:
+      IOT_CORE_ENDPOINTS: iot-core:9001
+      MANAGEMENT_API_TOKEN: release-management
+
+  telemetry-ingestor:
+    <<: *app
+    command: /usr/local/bin/telemetry-ingestor
+    environment: *env
+
+  device-worker:
+    <<: *app
+    command: /usr/local/bin/device-worker
+    environment: *env
+
+  tests:
+    <<: *app
+    environment:
+      <<: *env
+      IOT_E2E: "1"
+      IOT_E2E_LOAD: "1"
+      IOT_E2E_API_URL: http://management-api:8080
+      MANAGEMENT_API_TOKEN: release-management
+
+configs:
+  broker:
+    content: |
+      authentication = [{
+        mechanism = password_based
+        backend = http
+        method = post
+        url = "http://iot-core:9090/internal/mqtt/authenticate"
+        headers = {"content-type" = "application/json", "x_iot_auth_token" = "release-callback"}
+        body = {username = "$${username}", password = "$${password}", clientid = "$${clientid}"}
+      }]
+      authorization.no_match = deny
+  acl:
+    content: "{deny, all}."

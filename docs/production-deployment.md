@@ -142,7 +142,7 @@ FROM telemetry_records
 WHERE NOT tdengine_written AND received_at <= now() - interval '2 minutes';
 ```
 
-For capacity testing, overlap tenant overviews, device charts and CSV exports with sustained writes. Record each P95 and growth of the telemetry table and indexes. [Mixed-load benchmark](../CONTRIBUTING.md#console-and-database-regression-tests)
+Tenant overviews, device history and CSV exports read from PostgreSQL. Size the dataset for the target device count, sampling rate and retention. Run sustained writes alongside concurrent overviews, long-range charts and CSV exports. Compare achieved write throughput, each P95 and table/index growth with the 2.16-million-row baseline and the deployment targets. [Mixed-load benchmark](../CONTRIBUTING.md#console-and-database-regression-tests)
 
 For actual `command.ack` DLQ replay with a DML-only account, inject
 `POSTGRES_AUTO_MIGRATE=false` together with `POSTGRES_DSN`. The CLI defaults to

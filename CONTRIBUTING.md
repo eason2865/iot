@@ -18,7 +18,9 @@ make test
 make build
 ```
 
-The opt-in MQTT end-to-end tests use a running four-service deployment. Set
+The [Release E2E workflow](.github/workflows/release-e2e.yml) builds the tagged image and runs all four deployment tests on a fresh Compose network. To reproduce it locally, run `make image` followed by `scripts/test-release-e2e.sh`. The script removes its containers and volumes on exit.
+
+To run the same tests against an existing four-service test deployment, configure the endpoints. Set
 `IOT_E2E_API_URL` (default `http://127.0.0.1:8080`) and `MANAGEMENT_API_TOKEN`
 for its management gateway, and point `EMQX_URL`, `KAFKA_BROKERS`, `POSTGRES_DSN`,
 and `TDENGINE_DSN` at the same test stack. Use `IOT_E2E=1` for the single-device

@@ -1,0 +1,26 @@
+name: Release E2E
+
+on:
+  push:
+    tags: ['[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mqtt:
+    name: MQTT telemetry, commands and recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@11.25.0
+      - run: make image
+      - run: scripts/test-release-e2e.sh

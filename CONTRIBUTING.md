@@ -26,9 +26,7 @@ for its management gateway, and point `EMQX_URL`, `KAFKA_BROKERS`, `POSTGRES_DSN
 and `TDENGINE_DSN` at the same test stack. Use `IOT_E2E=1` for the single-device
 flow and recovery tests, or `IOT_E2E_LOAD=1` for five tenants and fifty devices. [Run all four checks](docs/local-development.md#end-to-end-verification)
 
-Local validation artifacts belong in `outputs/`. Its nested Go module keeps
-archived runners out of the project's package scan. To rebuild a standalone
-runner with the project dependencies, run `go build -o /tmp/runner ./outputs/<case>/main.go` from the repository root.
+Use `outputs/` for temporary local runs. Its nested Go module keeps one-off runners out of `go test ./...`. Delete review documents, acceptance reports and their temporary attachments after use. Keep them out of commits.
 
 ## Console and database regression tests
 

@@ -295,8 +295,8 @@ func (s *Service) Run(ctx context.Context) error {
 
 	retry := time.NewTicker(5 * time.Second)
 	defer retry.Stop()
+	_ = s.runBurst(ctx)
 	for {
-		_ = s.runBurst(ctx)
 		select {
 		case <-ctx.Done():
 			return nil
@@ -307,6 +307,7 @@ func (s *Service) Run(ctx context.Context) error {
 				}
 			}
 		case <-ticker.C:
+			_ = s.runBurst(ctx)
 		}
 	}
 }

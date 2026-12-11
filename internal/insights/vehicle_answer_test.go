@@ -34,3 +34,11 @@ func TestVehicleAnswerUsesCalculatedCharge(t *testing.T) {
 		t.Fatal(answer)
 	}
 }
+
+func TestVehicleAlarmClosureDoesNotImplyRetirement(t *testing.T) {
+	report := &pb.VehicleReportResult{Alarms: []*pb.VehicleAlarmEvent{{Metric: "speedKmh", Opened: "2026-12-11T01:00:00Z", Retired: "2026-12-11T02:00:00Z"}}}
+	answer := renderVehicleAnswer(report, 480, `{"topics":["alarms"]}`)
+	if strings.Contains(answer, "退役") || !strings.Contains(answer, "关闭于 12-11 10:00 +08:00") {
+		t.Fatal(answer)
+	}
+}

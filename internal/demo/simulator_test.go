@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"iot/internal/contracts"
 	"iot/internal/platform"
@@ -222,4 +224,43 @@ func TestAckOutboxSurvivesRestartAndChecksDevice(t *testing.T) {
 	if err != nil || len(page) != 0 {
 		t.Fatalf("pending after receipt=%v %v", page, err)
 	}
+}
+
+func TestAckRetryDoesNotGenerateBusinessTraffic(t *testing.T) {
+	db, err := bolt.Open(filepath.Join(t.TempDir(), "acks.db"), 0600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	synctest.Test(t, func(t *testing.T) {
+		api, buses := newRecordingManagementAPI(), newRecordingBusFactory()
+		box := ackOutbox{db}
+		svc := newService(Config{TenantCount: 1, DevicesPerTenant: 1, TickInterval: time.Minute}, box, api, buses, rand.New(rand.NewSource(7)))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- svc.Run(ctx) }()
+		synctest.Wait()
+		time.Sleep(6 * time.Second) // The first ACK retry has an empty outbox.
+		if _, err := box.save(platform.CommandAckMessage{TenantID: "demo-tenant-0", DeviceID: "d", CommandID: "c", Status: "acked"}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(55 * time.Second)
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		var telemetry, acks int
+		for _, call := range buses.publishCalls {
+			switch {
+			case strings.HasSuffix(call.topic, "/telemetry"):
+				telemetry++
+			case strings.HasSuffix(call.topic, "/ack"):
+				acks++
+			}
+		}
+		if telemetry != 2 || len(api.commands) != 2 || acks != 11 {
+			t.Fatalf("after 61s: telemetry=%d commands=%d ACK retries=%d, want 2, 2, 11", telemetry, len(api.commands), acks)
+		}
+	})
 }

@@ -29,7 +29,8 @@ const sites = ref<Site[]>([]), devices = ref<Device[]>([]);
 const message = ref(""), failure = ref(""), busy = ref(false);
 const site = ref(""), product = ref(""), nextDevice = ref("");
 const access = ref<AccessProfile>();
-const selected = ref<Device>(), shadow = ref<Shadow>(), desiredSeconds = ref(60), siteEdit = ref(""), nextSecret = ref("");
+const selected = ref<Device>(), siteEdit = ref(""), nextSecret = ref("");
+const shadow = ref<Shadow>(), shadowBase = ref<Shadow>(), desiredSeconds = ref(60);
 const csv = ref<File>(), csvInput = ref<HTMLInputElement>();
 const metric = ref(""), interval = ref(24), window = ref({ from: "", to: "" });
 const history = ref<{ points: FleetPoint[]; metric: Metric }>();
@@ -125,7 +126,7 @@ watch(()=>props.refreshKey,()=>run(async()=>{
     if (selected.value?.deviceId !== previous.deviceId) return;
     if (siteEdit.value === previous.siteId) siteEdit.value = device.siteId;
     selected.value = device;
-    await loadDeviceConfig(device.deviceId, true);
+    await loadDeviceConfig(device.deviceId);
     await readHistory();
   }
 }));
@@ -146,6 +147,7 @@ async function selectDevice(device: Device, alarm?: Alarm) {
   nextSecret.value="";
   access.value=undefined;
   shadow.value=undefined;
+  useLatestShadow();
   history.value=undefined;
   if (device.modelVersion > 0) deviceModel.value = await definition(device.productId, device.modelVersion);
   metric.value = alarm && alarm.rule.metric !== "offline"
@@ -155,11 +157,17 @@ async function selectDevice(device: Device, alarm?: Alarm) {
   await loadDeviceConfig(device.deviceId);
   await readHistory();
 }
-async function loadDeviceConfig(id: string, preserveDraft = false) {
-  const edited = preserveDraft && desiredSeconds.value !== (shadow.value?.desired.reportIntervalSeconds ?? 60);
+function useLatestShadow() {
+  shadowBase.value = shadow.value;
+  desiredSeconds.value = shadow.value?.desired.reportIntervalSeconds ?? 60;
+}
+async function loadDeviceConfig(id: string) {
   access.value = await props.api<AccessProfile>(accessPath(id));
   shadow.value = access.value.protocol === "mqtt" ? await request<Shadow>(devicePath(id, "/shadow")) : undefined;
-  if (!edited) desiredSeconds.value = shadow.value?.desired.reportIntervalSeconds ?? 60;
+  const originalSeconds = shadowBase.value?.desired.reportIntervalSeconds ?? 60;
+  if (!shadow.value || desiredSeconds.value === originalSeconds) {
+    useLatestShadow();
+  }
 }
 async function saveAccess(profile: AccessProfile) {
   if (!selected.value) return;
@@ -178,10 +186,11 @@ async function updateDevice(change: Record<string,unknown>) {
   message.value="设备已更新";
 }
 async function saveShadow() {
-  if(!selected.value || !shadow.value)return;
+  if(!selected.value || !shadowBase.value)return;
   const path=devicePath(selected.value.deviceId,"/shadow");
-  await request(path,"PUT",{version:shadow.value.version,settings:{reportIntervalSeconds:desiredSeconds.value}});
+  await request(path,"PUT",{version:shadowBase.value.version,settings:{reportIntervalSeconds:desiredSeconds.value}});
   shadow.value=await request<Shadow>(path);
+  useLatestShadow();
   message.value=shadow.value.inSync?"设备已同步":"期望配置已保存，等待设备回报";
 }
 function historyPath(field: string) {
@@ -272,8 +281,9 @@ async function openAlarmHistory(alarm: Alarm) {
         <dt>同步状态</dt><dd>{{ shadow.inSync?'已同步':shadow.version?'待同步':'未配置' }}</dd>
       </dl>
       <form v-if="shadow && grant.write && (!selected.lifecycle || selected.lifecycle==='active') && !selected.revoked" class="filterbar lookup" @submit.prevent="run(saveShadow)">
-        <label>上报周期（秒）<input v-model.number="desiredSeconds" type="number" min="1" max="3600" required></label>
+        <label>上报周期（秒）<input v-model.number="desiredSeconds" :disabled="busy" type="number" min="1" max="3600" required></label>
         <button :disabled="busy">保存期望配置</button>
+        <button v-if="shadowBase && shadowBase.version !== shadow.version" type="button" :disabled="busy" @click="useLatestShadow">使用最新期望配置</button>
       </form>
 
       <template v-if="deviceModel">

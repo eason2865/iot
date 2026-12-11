@@ -203,3 +203,48 @@ test("replacing an alarm rule submits the displayed active revision", async ({pa
   await page.getByRole("button",{name:"替换规则"}).click();
   await expect(page.getByRole("row").filter({hasText:"仪表"})).toContainText("高于 80");
 });
+
+test("shadow drafts keep the version on which editing began", async ({page}) => {
+  const device = {deviceId:"meter",productId:"meter",lifecycle:"active",siteId:"",modelVersion:0};
+  let version = 1, seconds = 60;
+  const writes: number[] = [];
+  await page.route("**/console/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if(path.endsWith("/session")) return route.fulfill({json:{user:"operator",fleet:true,tenants:{t:{write:true}}}});
+    if(path.endsWith("/devices")) return route.fulfill({json:{items:[device],next:""}});
+    if(path.endsWith("/devices/meter")) return route.fulfill({json:device});
+    if(path.endsWith("/access")) return route.fulfill({json:{productId:"meter",protocol:"mqtt",revision:0}});
+    if(path.endsWith("/shadow")){
+      if(route.request().method()==="PUT"){
+        const body=route.request().postDataJSON();
+        writes.push(body.version);
+        if(body.version!==version)return route.fulfill({status:409,body:"配置版本冲突"});
+        seconds=body.settings.reportIntervalSeconds;
+        version++;
+        return route.fulfill({status:204});
+      }
+      return route.fulfill({json:{version,desired:{reportIntervalSeconds:seconds},reported:{}}});
+    }
+    return route.fulfill({json:{items:[],hasMore:false}});
+  });
+  await page.goto("./#/t/fleet/meter");
+  const period=page.getByLabel("上报周期（秒）");
+  const save=page.getByRole("button",{name:"保存期望配置"});
+  await expect(period).toHaveValue("60");
+  await period.fill("30");
+  version=2; seconds=120;
+  await page.getByRole("button",{name:"刷新",exact:true}).click();
+  await expect(page.getByText("v2 · 120 秒", {exact:true})).toBeVisible();
+  await expect(period).toHaveValue("30");
+  await save.click();
+  await expect.poll(()=>writes.length).toBe(1);
+  expect(writes).toEqual([1]);
+  await expect(page.getByText("配置版本冲突", {exact:true})).toBeVisible();
+  expect(seconds).toBe(120);
+  await page.getByRole("button",{name:"使用最新期望配置"}).click();
+  await expect(period).toHaveValue("120");
+  await period.fill("45");
+  await save.click();
+  await expect(page.getByText("v3 · 45 秒",{exact:true})).toBeVisible();
+  expect(writes).toEqual([1,2]);
+});

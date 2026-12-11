@@ -97,13 +97,7 @@ remains separate. Local Prometheus discovers and scrapes all Pods through a
 namespace-scoped apiserver proxy role with CA verification, retaining service job
 labels. Production should use direct Pod scraping through its observability stack.
 
-The optional Ops Agent serves liveness at `/healthz`. When alert analysis is enabled and `/readyz` returns 503, run the probe query against the alert database as the Agent runtime role.
-
-```sql
-SELECT event_id, channel_count, pending_channels FROM ops_alert_jobs LIMIT 0;
-```
-
-For a missing column, check the deployed [queue schema](../deploy/ops-agent/alert-queue.sql). For a permission error, check schema usage and table read privileges. Command diagnosis alone can run without the queue.
+The optional Ops Agent exposes liveness at `/healthz`. If `/readyz` returns 503 with alert analysis enabled, check that the Agent runtime role can connect to the alert database and read the queue table. Verify the table structure against the [initialization script](../deploy/ops-agent/alert-queue.sql). Command diagnosis alone can run without the queue.
 
 Optional tenant tokens are a JSON token-to-tenant map in the runtime Secret.
 Listing tenants requires the global management token. Kafka partition count is configurable

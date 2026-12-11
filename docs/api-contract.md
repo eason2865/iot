@@ -124,7 +124,7 @@ Use `{"productId":"energy-storage","protocol":"mqtt"}` for native MQTT. The site
 
 After publishing, POST to `/device-api/v1/tenants/{tenant}/devices/{device}/telemetry/receipts` with the same device credentials and JSON such as `{"messageIds":["m1","m2"]}`. Supply 1–128 IDs. The response lists only matches in that device’s PostgreSQL inbox, for example `{"messageIds":["m2"]}`. Keep the other samples queued. TDengine completion is tracked separately.
 
-Both device endpoints return HTTP 401 for invalid or revoked credentials and HTTP 503 when the credential store is unavailable. On a profile request, the Modbus collector clears its cached mapping after a 401. On a 503, a collector with a previously validated mapping continues sampling offline. A failed receipt request leaves unconfirmed samples in the local queue for retry.
+Both device endpoints return HTTP 401 for invalid or revoked credentials. HTTP 503 indicates a temporary service failure. Retry the request with the same credentials.
 
 MQTT telemetry may carry `backfill: true` for buffered samples. The inbox preserves the event timestamp, applies normal message-ID deduplication and records receipt time. Historical delivery bypasses live status, latest-value and alarm transitions. [Edge operation](modbus-edge.md)
 

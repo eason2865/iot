@@ -66,7 +66,7 @@
 
 ### 上行遥测
 
-设备通过 EMQX 上报。接入服务先尝试持久化收件，再向 Kafka 发布遥测事件。Worker 消费 Kafka 事件时，按租户、设备和消息 ID 查找收件记录。已有记录的样本从该记录补写 TDengine，已经写完的直接确认消费。缺少记录时，Worker 校验设备和载荷并恢复收件。因此，设备退役前已经收件的样本仍能完成时序写入。
+设备通过 EMQX 上报遥测。平台收件后，可在设备详情查看上报记录，在设备工作台查看测点历史曲线。
 
 ![上行遥测场景图，展示 Modbus 现场采集、MQTT 设备接入和异步写入](images/console/flow-telemetry.webp)
 
@@ -78,7 +78,7 @@
 
 ### 告警分析
 
-Grafana 按联系人配置将原始告警发到钉钉、企业微信、邮件、Slack、Microsoft Teams 或 Webhook，也可用 Webhook 将事件交给 Agent。Agent 从专用队列领取任务，按时间窗取证并保存报告，值班人员从「AI 告警助手」查看报告。在列表的「报告投递」列查看通知进度。出现「重试已耗尽」时，打开会话即可看到仍未确认的渠道。Agent 可另行直发钉钉，或将报告交给团队的 HTTPS 通知网关分发，两种方式可以同时启用。[报告投递配置与报文](production-deployment.zh-CN.md#报告-webhook)
+Grafana 按联系人配置将原始告警发到钉钉、企业微信、邮件、Slack、Microsoft Teams 或 Webhook，也可用 Webhook 将事件交给 Agent。在「AI 告警助手」查看分析报告。如果「报告投递」显示「重试已耗尽」，打开该告警会话可查看未确认的渠道。Agent 可另行直发钉钉，或将报告交给团队的 HTTPS 通知网关分发，两种方式可以同时启用。[报告投递配置与报文](production-deployment.zh-CN.md#报告-webhook)
 
 ![告警分析场景图，展示原始通知、异步取证与报告](images/console/flow-alert.webp)
 

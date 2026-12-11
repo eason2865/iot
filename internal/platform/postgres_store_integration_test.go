@@ -45,7 +45,7 @@ func isolatedPostgresStore(t testing.TB) *PostgresStore {
 	if _, err = s.CreateTenantContext(t.Context(), Tenant{ID: "t", Name: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.CreateDeviceContext(t.Context(), Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "test-secret"}); err != nil {
+	if _, err = s.CreateDeviceContext(t.Context(), Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "example-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -290,7 +290,7 @@ func TestPostgresIdempotentCommandCreation(t *testing.T) {
 	if _, err = s.CreateCommandWithKey(t.Context(), "t", "d", "request-1", []byte(`{"switch":"off"}`)); err != ErrIdempotencyConflict {
 		t.Fatalf("changed request error=%v", err)
 	}
-	if _, err = s.CreateDeviceContext(t.Context(), Device{TenantID: "t", DeviceID: "d2", ProductID: "p", Secret: "test-secret"}); err != nil {
+	if _, err = s.CreateDeviceContext(t.Context(), Device{TenantID: "t", DeviceID: "d2", ProductID: "p", Secret: "example-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.CreateCommandWithKey(t.Context(), "t", "d2", "request-1", []byte(`{"switch":"on","value":1}`)); err != ErrIdempotencyConflict {
@@ -299,7 +299,7 @@ func TestPostgresIdempotentCommandCreation(t *testing.T) {
 	if _, err = s.CreateTenantContext(t.Context(), Tenant{ID: "t2", Name: "other"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.CreateDeviceContext(t.Context(), Device{TenantID: "t2", DeviceID: "d", ProductID: "p", Secret: "test-secret"}); err != nil {
+	if _, err = s.CreateDeviceContext(t.Context(), Device{TenantID: "t2", DeviceID: "d", ProductID: "p", Secret: "example-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
 	other, err := s.CreateCommandWithKey(t.Context(), "t2", "d", "request-1", []byte(`{}`))
@@ -344,7 +344,7 @@ func TestCurrentSchemaInitializationIsRepeatable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if ok, err := s.AuthenticateDeviceContext(t.Context(), "t", "d", "test-secret"); !ok || err != nil {
+	if ok, err := s.AuthenticateDeviceContext(t.Context(), "t", "d", "example-device-secret"); !ok || err != nil {
 		t.Fatal("initialization changed the device credential")
 	}
 	cmd, err := s.CreateCommandWithKey(t.Context(), "t", "d", "request-key", nil)

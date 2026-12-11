@@ -25,7 +25,7 @@ func TestWebhookFailureConsole(t *testing.T) {
 	if _, err := store.CreateTenantContext(t.Context(), platform.Tenant{ID: "t", Name: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateDeviceContext(t.Context(), platform.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "test-secret"}); err != nil {
+	if _, err := store.CreateDeviceContext(t.Context(), platform.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "example-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
 	var id int64

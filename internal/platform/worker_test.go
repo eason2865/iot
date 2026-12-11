@@ -155,7 +155,7 @@ func mustSeedCommand(t *testing.T, store *memoryStore, tenantID, deviceID string
 	if _, err := store.CreateTenant(Tenant{ID: tenantID, Name: tenantID}); err != nil {
 		t.Fatalf("CreateTenant() error = %v", err)
 	}
-	if _, err := store.CreateDevice(Device{TenantID: tenantID, DeviceID: deviceID, ProductID: "p", Secret: "s"}); err != nil {
+	if _, err := store.CreateDevice(Device{TenantID: tenantID, DeviceID: deviceID, ProductID: "p", Secret: "example-device-secret"}); err != nil {
 		t.Fatalf("CreateDevice() error = %v", err)
 	}
 	cmd, err := store.CreateCommand(tenantID, deviceID, json.RawMessage(`{"switch":"on"}`))

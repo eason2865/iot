@@ -27,6 +27,7 @@ type MQTTBridgeConfig struct {
 	DLQTopicConfig     KafkaTopicConfig
 	// Production injects PostgreSQL as a durable inbox. Kafka failures are then
 	// recoverable by the worker even if the ingestor is replaced during publishing.
+	DeadLetters      *PostgresStore
 	PersistTelemetry func(context.Context, TelemetryRecord) (TelemetryRecord, error)
 	PreparePublisher func(context.Context) error
 }
@@ -41,6 +42,7 @@ type MQTTBridge struct {
 	publishStalled   atomic.Bool
 	dlqWriter        *kafka.Writer
 	publisher        MessagePublisher
+	deadLetters      *PostgresStore
 	persistTelemetry func(context.Context, TelemetryRecord) (TelemetryRecord, error)
 	ctx              context.Context
 	cancel           context.CancelFunc
@@ -68,7 +70,7 @@ func NewMQTTBridge(cfg MQTTBridgeConfig, publisher MessagePublisher, metrics *Me
 		topic = "iot.dlq"
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	b := &MQTTBridge{filter: filter, metrics: metrics, publishSlots: make(chan struct{}, concurrency), publisher: publisher, persistTelemetry: cfg.PersistTelemetry, ctx: ctx, cancel: cancel, errCh: make(chan error, 1)}
+	b := &MQTTBridge{filter: filter, metrics: metrics, publishSlots: make(chan struct{}, concurrency), publisher: publisher, deadLetters: cfg.DeadLetters, persistTelemetry: cfg.PersistTelemetry, ctx: ctx, cancel: cancel, errCh: make(chan error, 1)}
 	if len(cfg.KafkaBrokers) > 0 {
 		b.dlqWriter = newDeadLetterWriter(cfg.KafkaBrokers, topic)
 	}
@@ -192,7 +194,12 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 	rec := TelemetryRecord{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts, Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: time.Now().UTC()}
 	durable := false
 	if b.persistTelemetry != nil {
-		stored, storeErr := b.persistUntilKafkaReady(rec)
+		var stored TelemetryRecord
+		storeErr := b.persistUntilKafkaReady(func(ctx context.Context) error {
+			var err error
+			stored, err = b.persistTelemetry(ctx, rec)
+			return err
+		})
 		if errors.Is(storeErr, errTelemetryRejected) {
 			msg.Ack()
 			if b.metrics != nil {
@@ -232,22 +239,22 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 // A pending Kafka startup must not strand a delivery when PostgreSQL recovers.
 // Retry within the original handler so admission stays bounded and only one
 // durable outcome is acknowledged for this delivery.
-func (b *MQTTBridge) persistUntilKafkaReady(rec TelemetryRecord) (TelemetryRecord, error) {
+func (b *MQTTBridge) persistUntilKafkaReady(write func(context.Context) error) error {
 	for delay := 250 * time.Millisecond; ; delay = min(2*delay, 5*time.Second) {
 		ctx, cancel := context.WithTimeout(b.ctx, defaultPostgresOperationTimeout)
-		stored, err := b.persistTelemetry(ctx, rec)
+		err := write(ctx)
 		cancel()
 		if err == nil || IsTelemetryDuplicate(err) || errors.Is(err, errTelemetryRejected) || IsNotFound(err) || errors.Is(err, contracts.ErrInvalidEnvelope) || b.kafkaReady == nil {
-			return stored, err
+			return err
 		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-b.kafkaReady:
 			timer.Stop()
-			return stored, err
+			return err
 		case <-b.ctx.Done():
 			timer.Stop()
-			return TelemetryRecord{}, b.ctx.Err()
+			return b.ctx.Err()
 		case <-timer.C:
 		}
 	}
@@ -283,6 +290,23 @@ func (b *MQTTBridge) deadLetter(msg mqtt.Message, stage string, cause error, dur
 		b.metrics.IncMQTTBridge("error")
 	}
 	log.Printf("mqtt bridge error: topic=%s stage=%s err=%v", msg.Topic(), stage, cause)
+	if !durable && b.deadLetters != nil {
+		record := kafka.Message{Topic: msg.Topic(), Value: msg.Payload()}
+		body, err := encodeDeadLetter(record, stage, cause)
+		if err == nil {
+			err = b.persistUntilKafkaReady(func(ctx context.Context) error {
+				return b.deadLetters.enqueueMQTTDeadLetter(ctx, record.Topic, stage, body)
+			})
+		}
+		if err == nil {
+			msg.Ack()
+			return
+		}
+		if b.ctx.Err() != nil {
+			return
+		}
+		log.Printf("mqtt dead-letter outbox insert failed: %v", err)
+	}
 	if !b.awaitKafka(durable) {
 		return
 	}
@@ -342,6 +366,12 @@ func (b *MQTTBridge) Run(ctx context.Context) error {
 		return nil
 	}
 	defer b.stop()
+	if b.deadLetters != nil && b.dlqWriter != nil {
+		drainCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); b.drainDeadLetters(drainCtx) }()
+		defer func() { cancel(); <-done }()
+	}
 	if b.prepareKafka != nil {
 		prepareCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})

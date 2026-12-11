@@ -12,10 +12,10 @@ import (
 )
 
 var ErrInvalidPayload = errors.New("invalid payload")
-var ErrInvalidDeviceSecret = errors.New("secret must contain 1..72 UTF-8 bytes")
+var ErrInvalidDeviceSecret = errors.New("secret must contain 16..72 UTF-8 bytes")
 
 func ValidateDeviceSecret(secret string) error {
-	if len(secret) == 0 || len(secret) > 72 || !utf8.ValidString(secret) {
+	if len(secret) < 16 || len(secret) > 72 || !utf8.ValidString(secret) {
 		return ErrInvalidDeviceSecret
 	}
 	return nil

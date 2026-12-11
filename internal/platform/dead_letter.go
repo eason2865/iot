@@ -74,6 +74,10 @@ type DeadLetter struct {
 	OccurredAt      string `json:"occurredAt"`
 }
 
+func encodeDeadLetter(msg kafka.Message, stage string, cause error) ([]byte, error) {
+	return json.Marshal(DeadLetter{SourceTopic: msg.Topic, SourcePartition: msg.Partition, SourceOffset: msg.Offset, Key: string(msg.Key), ValueBase64: base64.StdEncoding.EncodeToString(msg.Value), Stage: stage, Error: cause.Error(), OccurredAt: time.Now().UTC().Format(time.RFC3339Nano)})
+}
+
 // publishDeadLetter records the message in the dead-letter topic. Every outcome
 // is counted in iot_dlq_publish_total: a failure here means the message was NOT
 // dead-lettered, which is the state that turns a bad record into a stuck
@@ -85,7 +89,7 @@ func publishDeadLetter(ctx context.Context, writer *kafka.Writer, msg kafka.Mess
 		}
 		return fmt.Errorf("dead-letter writer is not configured")
 	}
-	payload, err := json.Marshal(DeadLetter{SourceTopic: msg.Topic, SourcePartition: msg.Partition, SourceOffset: msg.Offset, Key: string(msg.Key), ValueBase64: base64.StdEncoding.EncodeToString(msg.Value), Stage: stage, Error: cause.Error(), OccurredAt: time.Now().UTC().Format(time.RFC3339Nano)})
+	payload, err := encodeDeadLetter(msg, stage, cause)
 	if err != nil {
 		if metrics != nil {
 			metrics.IncDLQPublish(stage, "error")

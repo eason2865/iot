@@ -27,7 +27,7 @@ func TestServiceRejectsInvalidMQTTTopicIdentifiers(t *testing.T) {
 		TenantId:  "tenant-a",
 		DeviceId:  "device/+",
 		ProductId: "product-x",
-		Secret:    "secret-1",
+		Secret:    "example-device-secret",
 	}); err == nil || !strings.Contains(err.Error(), "invalid MQTT topic") {
 		t.Fatalf("CreateDevice() error = %v, want invalid MQTT topic", err)
 	}
@@ -46,7 +46,7 @@ func TestServiceRejectsNoncanonicalIdentifiers(t *testing.T) {
 		if _, err := svc.CreateTenant(t.Context(), &corev1.CreateTenantRequest{Id: id, Name: "test"}); status.Code(err) != codes.InvalidArgument {
 			t.Errorf("tenant %q: %v", id, err)
 		}
-		if _, err := svc.CreateDevice(t.Context(), &corev1.CreateDeviceRequest{TenantId: "t", DeviceId: id, ProductId: "p", Secret: "s"}); status.Code(err) != codes.InvalidArgument {
+		if _, err := svc.CreateDevice(t.Context(), &corev1.CreateDeviceRequest{TenantId: "t", DeviceId: id, ProductId: "p", Secret: "example-device-secret"}); status.Code(err) != codes.InvalidArgument {
 			t.Errorf("device %q: %v", id, err)
 		}
 		if _, err := svc.CreateCommand(t.Context(), &corev1.CreateCommandRequest{TenantId: "t", DeviceId: id}); status.Code(err) != codes.InvalidArgument {
@@ -60,7 +60,7 @@ func TestServiceRejectsColonInTenantID(t *testing.T) {
 	if _, err := svc.CreateTenant(t.Context(), &corev1.CreateTenantRequest{Id: "factory:line1", Name: "factory"}); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("ambiguous MQTT tenant accepted: %v", err)
 	}
-	if _, err := svc.CreateDevice(t.Context(), &corev1.CreateDeviceRequest{TenantId: "factory:line1", DeviceId: "d", ProductId: "p", Secret: "s"}); status.Code(err) != codes.InvalidArgument {
+	if _, err := svc.CreateDevice(t.Context(), &corev1.CreateDeviceRequest{TenantId: "factory:line1", DeviceId: "d", ProductId: "p", Secret: "example-device-secret"}); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("ambiguous device tenant accepted: %v", err)
 	}
 }

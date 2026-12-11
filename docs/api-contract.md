@@ -6,7 +6,7 @@ Management REST resources under `/api/v1/tenants` require `Authorization: Bearer
 the global administration token can access every tenant. Path identities are
 parsed once for authorization and reused by the handlers. `tenantId` is never
 accepted in a query or write body. For an existing device, `deviceId` is also
-in the path; creating a device takes its new `deviceId` in the body.
+in the path; creating a device takes its new `deviceId` in the body. Device registration, batch import and credential rotation require a device secret of 16–72 UTF-8 bytes.
 
 | Method | Path | Body / query |
 | --- | --- | --- |

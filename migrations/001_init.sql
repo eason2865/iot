@@ -132,3 +132,13 @@ CREATE INDEX IF NOT EXISTS idx_telemetry_event_page ON telemetry_records(tenant_
 CREATE INDEX IF NOT EXISTS idx_commands_filter_page ON commands(tenant_id,created_at DESC,id DESC);
 
 CREATE INDEX IF NOT EXISTS idx_telemetry_tenant_received ON telemetry_records(tenant_id, received_at);
+
+-- MQTT acknowledgements can precede Kafka availability once the complete DLQ record is durable.
+CREATE TABLE IF NOT EXISTS mqtt_dead_letter_outbox (
+    id BIGSERIAL PRIMARY KEY,
+    source_topic TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    body BYTEA NOT NULL,
+    available_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_mqtt_dead_letter_outbox_ready ON mqtt_dead_letter_outbox (available_at, id);

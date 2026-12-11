@@ -51,8 +51,12 @@ wait_ready telemetry-ingestor
 cold_test TestColdStartIngestorWithoutKafka
 cold_test TestColdStartInboxRecoversAfterDeviceLock
 cold_test TestColdStartCoreWithoutKafka
+cold_test TestColdStartDeadLettersLeaveInboxAvailable
+"${compose[@]}" up -d --force-recreate --no-deps telemetry-ingestor
+wait_ready telemetry-ingestor
 "${compose[@]}" up -d --wait --wait-timeout 150 kafka
 wait_ready device-worker
+cold_test TestColdStartDeadLettersReachKafkaAfterRestart
 cold_test TestColdStartWorkerWithoutTDengine
 cold_test TestPrepareRunningKafkaOutage
 "${compose[@]}" stop device-worker

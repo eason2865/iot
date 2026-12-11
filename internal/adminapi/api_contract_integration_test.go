@@ -120,7 +120,7 @@ func TestCanonicalAPIContract(t *testing.T) {
 	}
 	for _, scope := range []string{"t", "u"} {
 		for _, device := range []string{"d", "other"} {
-			contractRequest(t, h, "POST", "/api/v1/tenants/"+scope+"/devices", "admin", fmt.Sprintf(`{"deviceId":%q,"productId":"p","secret":"test"}`, device), 201)
+			contractRequest(t, h, "POST", "/api/v1/tenants/"+scope+"/devices", "admin", fmt.Sprintf(`{"deviceId":%q,"productId":"p","secret":"example-device-secret"}`, device), 201)
 		}
 	}
 	list := contractRequest(t, h, "GET", "/api/v1/tenants/t/devices?pageSize=1", "tenant-t", "", 200)
@@ -139,8 +139,8 @@ func TestCanonicalAPIContract(t *testing.T) {
 	for _, query := range []string{"tenantId=u", "pageSize=0", "pageSize=1&pageSize=2", "cursor=", "bad=%zz", "unknown=value"} {
 		contractRequest(t, h, "GET", "/api/v1/tenants/t/devices?"+query, "tenant-t", "", 400)
 	}
-	contractRequest(t, h, "POST", "/api/v1/tenants/t/devices", "tenant-t", `{"tenantId":"t","deviceId":"new","productId":"p","secret":"x"}`, 400)
-	for _, body := range []string{`{"deviceId":"x","deviceId":"y","productId":"p","secret":"x"}`, `{"deviceId":"x","productId":"   ","secret":"x"}`} {
+	contractRequest(t, h, "POST", "/api/v1/tenants/t/devices", "tenant-t", `{"tenantId":"t","deviceId":"new","productId":"p","secret":"example-device-secret"}`, 400)
+	for _, body := range []string{`{"deviceId":"x","deviceId":"y","productId":"p","secret":"example-device-secret"}`, `{"deviceId":"x","productId":"   ","secret":"example-device-secret"}`} {
 		contractRequest(t, h, "POST", "/api/v1/tenants/t/devices", "tenant-t", body, 400)
 	}
 	contractRequest(t, h, "POST", "/api/v1/tenants", "admin", `{"id":"bad-name","name":"   "}`, 400)
@@ -237,5 +237,19 @@ func TestCanonicalAPIContract(t *testing.T) {
 	}
 	if acknowledgements != 1 || events != 1 {
 		t.Fatalf("duplicate audit: %d/%d", acknowledgements, events)
+	}
+}
+
+func TestRegisterDeviceSecretBoundaries(t *testing.T) {
+	h, _, _ := contractIntegrationServer(t)
+	contractRequest(t, h, "POST", "/api/v1/tenants", "admin", `{"id":"t","name":"Test"}`, 201)
+	for _, tc := range []struct {
+		secret string
+		status int
+	}{
+		{"a", 400}, {strings.Repeat("a", 15), 400}, {strings.Repeat("密", 5) + "a", 201},
+		{strings.Repeat("密", 24), 201}, {strings.Repeat("密", 24) + "a", 400},
+	} {
+		contractRequest(t, h, "POST", "/api/v1/tenants/t/devices", "admin", fmt.Sprintf(`{"deviceId":"d%d","productId":"p","secret":%q}`, len(tc.secret), tc.secret), tc.status)
 	}
 }

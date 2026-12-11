@@ -142,7 +142,7 @@ func TestE2EAckReplayPostgres(t *testing.T) {
 	if _, err := store.CreateTenantContext(t.Context(), platform.Tenant{ID: tenant, Name: tenant}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateDeviceContext(t.Context(), platform.Device{TenantID: tenant, DeviceID: "d", ProductID: "p", Secret: "s"}); err != nil {
+	if _, err := store.CreateDeviceContext(t.Context(), platform.Device{TenantID: tenant, DeviceID: "d", ProductID: "p", Secret: "example-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
 	cmd, err := store.CreateCommandWithKey(t.Context(), tenant, "d", "", json.RawMessage(`{}`))

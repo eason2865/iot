@@ -52,7 +52,7 @@ async function submit() {
       /></label>
       <label>产品 ID<input v-model.trim="productId" required /></label>
       <label
-        >设备密钥<input
+        >设备密钥（16～72 个 UTF-8 字节）<input
           v-model="secret"
           type="password"
           required

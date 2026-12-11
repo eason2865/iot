@@ -2,6 +2,7 @@ package demo
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -117,7 +118,7 @@ func (c *httpManagementAPIClient) CreateDevice(ctx context.Context, tenantID, de
 	return c.postJSON(ctx, c.baseURL+"/api/v1/tenants/"+url.PathEscape(tenantID)+"/devices", map[string]any{
 		"deviceId":  deviceID,
 		"productId": productID,
-		"secret":    "demo-secret",
+		"secret":    cryptorand.Text(),
 	}, nil, http.StatusConflict)
 }
 

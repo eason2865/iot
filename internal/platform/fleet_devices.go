@@ -42,7 +42,7 @@ func (s *PostgresStore) ImportFleetDevices(ctx context.Context, tenant string, d
 		if !validFleetID(device.DeviceID) || !validFleetID(device.SiteID) || seen[device.DeviceID] {
 			return contracts.ErrInvalidPayload
 		}
-		if contracts.ValidateProductID(device.ProductID) != nil || len(device.Secret) < 16 {
+		if contracts.ValidateProductID(device.ProductID) != nil {
 			return contracts.ErrInvalidPayload
 		}
 		hash, err := HashDeviceSecret(device.Secret)
@@ -125,7 +125,7 @@ func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, device st
 	var nextHash *string
 	if update.Secret != "" {
 		hash, err := HashDeviceSecret(update.Secret)
-		if err != nil || len(update.Secret) < 16 {
+		if err != nil {
 			return contracts.ErrInvalidPayload
 		}
 		nextHash = &hash

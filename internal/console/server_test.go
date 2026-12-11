@@ -82,7 +82,7 @@ func TestConsoleTenantSession(t *testing.T) {
 	call("POST", "tenants/factory/alerts/"+strings.Repeat("a", 64)+"/messages", "{}", true, 403)
 	login = call("POST", "session", fmt.Sprintf(`{"user":"registrar","key":%q}`, key), true, 204)
 	cookie = login.Result().Cookies()[0]
-	call("POST", "tenants/factory/devices", `{"deviceId":"new-device","productId":"p","secret":"device-secret"}`, true, 201)
+	call("POST", "tenants/factory/devices", `{"deviceId":"new-device","productId":"p","secret":"example-device-secret"}`, true, 201)
 	call("POST", "tenants/other/devices", "{}", true, 403)
 	call("POST", "tenants/factory/devices/d/commands", "{}", true, 403)
 	cookie.Value += "x"

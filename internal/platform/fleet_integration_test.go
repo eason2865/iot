@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -337,4 +338,35 @@ func TestOfflineGraceAfterAccessIsRestored(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(2)
+}
+
+func TestFleetImportAndRotationUseDeviceSecretBounds(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	short := strings.Repeat("密", 5)
+	device := FleetRegistration{DeviceID: "meter", ProductID: "p", SiteID: "station", Secret: short}
+	if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{device}); !errors.Is(err, contracts.ErrInvalidPayload) {
+		t.Fatalf("15-byte import: %v", err)
+	}
+	device.Secret = short + "a"
+	if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{device}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateFleetDevice(ctx, "t", "meter", FleetDeviceUpdate{Secret: short}); !errors.Is(err, contracts.ErrInvalidPayload) {
+		t.Fatalf("15-byte rotation: %v", err)
+	}
+	check := func(secret string, want bool) {
+		t.Helper()
+		got, err := s.AuthenticateDeviceContext(ctx, "t", "meter", secret)
+		if err != nil || got != want {
+			t.Fatalf("authentication of %d bytes: %t %v", len(secret), got, err)
+		}
+	}
+	check(device.Secret, true)
+	check(short, false)
+	if err := s.UpdateFleetDevice(ctx, "t", "meter", FleetDeviceUpdate{Secret: short + "b"}); err != nil {
+		t.Fatal(err)
+	}
+	check(short+"b", true)
+	check(device.Secret, false)
 }

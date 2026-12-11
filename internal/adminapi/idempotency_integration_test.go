@@ -55,7 +55,7 @@ func TestCommandIdempotencyThroughRESTAndGRPC(t *testing.T) {
 	if _, err = store.CreateTenantContext(t.Context(), platform.Tenant{ID: "t", Name: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.CreateDeviceContext(t.Context(), platform.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "secret"}); err != nil {
+	if _, err = store.CreateDeviceContext(t.Context(), platform.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "example-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -230,7 +230,7 @@ func testByteBoundedRPCPages(t *testing.T, store *platform.PostgresStore, server
 		if _, err := store.CreateTenantContext(t.Context(), platform.Tenant{ID: fmt.Sprintf("page-%d", i), Name: "historical tenant"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.CreateDeviceContext(t.Context(), platform.Device{TenantID: "t", DeviceID: fmt.Sprintf("large-%d", i), ProductID: "historical-product", Secret: "secret"}); err != nil {
+		if _, err := store.CreateDeviceContext(t.Context(), platform.Device{TenantID: "t", DeviceID: fmt.Sprintf("large-%d", i), ProductID: "historical-product", Secret: "example-device-secret"}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := admin.Exec("UPDATE "+schema+".tenants SET name=$1 WHERE id=$2", large, fmt.Sprintf("page-%d", i)); err != nil {

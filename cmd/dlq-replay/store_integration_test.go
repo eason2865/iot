@@ -50,7 +50,7 @@ func TestAckReplayWithDMLOnlyRole(t *testing.T) {
 	if _, err = owner.CreateTenantContext(t.Context(), platform.Tenant{ID: "t", Name: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = owner.CreateDeviceContext(t.Context(), platform.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "s"}); err != nil {
+	if _, err = owner.CreateDeviceContext(t.Context(), platform.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "example-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
 	command, err := owner.CreateCommandWithKey(t.Context(), "t", "d", "", nil)

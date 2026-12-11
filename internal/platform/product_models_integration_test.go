@@ -60,7 +60,7 @@ func TestPublishedProductModelDrivesTelemetryAndAlarms(t *testing.T) {
 	model.Version = 2
 	model.Metrics = []productmodel.Metric{{Key: "odometerKm", Label: "Odometer", Unit: "km", Min: 0, Max: 50000}}
 	must(store.PublishProductModel(ctx, tenant, model))
-	_, err = store.CreateDeviceContext(ctx, Device{TenantID: tenant, DeviceID: "next", ProductID: product, Secret: "next-secret"})
+	_, err = store.CreateDeviceContext(ctx, Device{TenantID: tenant, DeviceID: "next", ProductID: product, Secret: "example-device-secret"})
 	must(err)
 	device, err := store.FleetDevice(ctx, tenant, "next")
 	must(err)

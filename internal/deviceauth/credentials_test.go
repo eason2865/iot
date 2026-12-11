@@ -12,7 +12,7 @@ import (
 )
 
 func TestAuthenticationErrorClassification(t *testing.T) {
-	credentials := &pb.DeviceCredentials{TenantId: "t", DeviceId: "sensor", Secret: "credential"}
+	credentials := &pb.DeviceCredentials{TenantId: "t", DeviceId: "sensor", Secret: "example-device-secret"}
 	for _, tc := range []struct {
 		name  string
 		valid bool

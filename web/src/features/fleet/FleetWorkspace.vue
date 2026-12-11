@@ -271,7 +271,7 @@ async function openAlarmHistory(alarm: Alarm) {
           <button type="button" :disabled="busy" @click="confirm('确认退役此设备？退役后无法恢复。') && run(()=>updateDevice({lifecycle:'retired'}))">退役</button>
         </form>
         <form class="filterbar lookup" @submit.prevent="run(()=>updateDevice({secret:nextSecret}))">
-          <label>新设备密钥<input v-model="nextSecret" type="password" minlength="16" maxlength="72" autocomplete="new-password"></label>
+          <label>新设备密钥（16～72 个 UTF-8 字节）<input v-model="nextSecret" type="password" required autocomplete="new-password"></label>
           <button :disabled="busy || !nextSecret">轮换密钥</button>
           <button type="button" :disabled="busy || selected.revoked" @click="confirm('确认吊销此设备的凭据？') && run(()=>updateDevice({revoke:true}))">吊销凭据</button>
         </form>

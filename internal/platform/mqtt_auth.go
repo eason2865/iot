@@ -188,7 +188,7 @@ func HashDeviceSecret(secret string) (string, error) {
 }
 
 func VerifyDeviceSecret(hash, secret string) bool {
-	return hash != "" && secret != "" && bcrypt.CompareHashAndPassword([]byte(hash), []byte(secret)) == nil
+	return hash != "" && contracts.ValidateDeviceSecret(secret) == nil && bcrypt.CompareHashAndPassword([]byte(hash), []byte(secret)) == nil
 }
 
 // Service identity is authorized before this check. Ordinary device credentials

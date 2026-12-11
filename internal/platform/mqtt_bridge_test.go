@@ -263,3 +263,29 @@ func TestBridgeRetriesInboxWhileKafkaIsStarting(t *testing.T) {
 		t.Fatalf("inbox was not retried: %d attempts, %d ACKs", len(receipts), msg.acked.Load())
 	}
 }
+
+func TestBridgeNormalReceiptBehindColdDeadLetters(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	b := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://localhost:1", PublishConcurrency: 1, DeadLetters: s, PersistTelemetry: s.PersistTelemetryContext, PreparePublisher: func(context.Context) error { return nil }}, noopPublisher{}, nil)
+	defer b.stop()
+	valid := telemetryBridgeMessage(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 3 {
+			b.handleMessage(nil, &bridgeMessage{payload: []byte("incomplete")})
+		}
+		b.handleMessage(nil, valid)
+		b.pending.Wait()
+	}()
+	select {
+	case <-done:
+		if valid.acked.Load() != 1 {
+			t.Fatal("valid delivery was not acknowledged")
+		}
+	case <-time.After(3 * time.Second):
+		b.cancel()
+		<-done
+		t.Fatal("dead letters blocked a valid delivery while Kafka was offline")
+	}
+}

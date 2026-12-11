@@ -90,7 +90,7 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	if _, err = store.CreateTenantContext(ctx, platform.Tenant{ID: tenant, Name: tenant}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.CreateDeviceContext(ctx, platform.Device{TenantID: tenant, DeviceID: "d", ProductID: "p", Secret: "s"}); err != nil {
+	if _, err = store.CreateDeviceContext(ctx, platform.Device{TenantID: tenant, DeviceID: "d", ProductID: "p", Secret: "example-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
 	var ids []string

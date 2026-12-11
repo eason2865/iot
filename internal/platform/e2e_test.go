@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"github.com/segmentio/kafka-go"
 	_ "github.com/taosdata/driver-go/v3/taosRestful"
 
 	"iot/internal/contracts"
@@ -89,6 +91,94 @@ func TestColdStartIngestorWithoutKafka(t *testing.T) {
 	}
 }
 
+const coldDLQCount = 80
+
+func coldDLQSample(i int) (string, string) {
+	if i%2 == 0 {
+		return fmt.Sprintf("incomplete-%d", i), platform.StageMQTTDecode
+	}
+	return fmt.Sprintf(`{"msgId":"m-%d","tenantId":"cold-dlq","deviceId":"other","ts":1735689600000,"type":"telemetry","version":"v1","payload":{}}`, i), platform.StageMQTTIdentity
+}
+
+func TestColdStartDeadLettersLeaveInboxAvailable(t *testing.T) {
+	if os.Getenv("IOT_COLD_START") != "1" {
+		t.Skip("requires Kafka to remain offline")
+	}
+	const tenant, device = "cold-dlq", "meter"
+	base := e2eManagementURL()
+	e2eCreateTenant(t, base, tenant, tenant)
+	e2eCreateDevice(t, base, tenant, device, "product-x")
+	client := mustMQTTDeviceClient(t, os.Getenv("EMQX_URL"), "cold-dlq-meter", tenant, device)
+	defer client.Disconnect(250)
+	topic := contractsMustTopic(t, tenant, device, contracts.TopicSuffixTelemetry)
+	for i := range coldDLQCount {
+		value, _ := coldDLQSample(i)
+		token := client.Publish(topic, 1, false, []byte(value))
+		if !token.WaitTimeout(3*time.Second) || token.Error() != nil {
+			t.Fatalf("sample %d: %v", i, token.Error())
+		}
+	}
+	publishMQTTJSON(t, client, topic, map[string]any{"msgId": "after-invalid", "tenantId": tenant, "deviceId": device, "ts": time.Now().UnixMilli(), "type": "telemetry", "version": "v1", "payload": map[string]int{"n": 1}})
+	db, err := sql.Open("pgx", os.Getenv("POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	waitFor(t, 10*time.Second, func() bool {
+		var queued, received int
+		return db.QueryRow(`SELECT (SELECT count(*) FROM mqtt_dead_letter_outbox WHERE source_topic=$1),
+			(SELECT count(*) FROM telemetry_records WHERE tenant_id=$2 AND device_id=$3 AND msg_id='after-invalid')`, topic, tenant, device).Scan(&queued, &received) == nil && queued == coldDLQCount && received == 1
+	})
+}
+
+func TestColdStartDeadLettersReachKafkaAfterRestart(t *testing.T) {
+	if os.Getenv("IOT_COLD_START") != "1" {
+		t.Skip("requires the preceding cold-start DLQ exercise")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: strings.Split(os.Getenv("KAFKA_BROKERS"), ","), Topic: "iot.dlq", GroupID: "release-cold-dlq", StartOffset: kafka.FirstOffset, MaxWait: time.Second})
+	defer reader.Close()
+	expected := make(map[string]string)
+	for i := range coldDLQCount {
+		value, stage := coldDLQSample(i)
+		expected[value] = stage
+	}
+	topic := contractsMustTopic(t, "cold-dlq", "meter", contracts.TopicSuffixTelemetry)
+	for len(expected) > 0 {
+		msg, err := reader.FetchMessage(ctx)
+		if err != nil {
+			t.Fatalf("%d dead letters missing: %v", len(expected), err)
+		}
+		var d platform.DeadLetter
+		if err = json.Unmarshal(msg.Value, &d); err != nil {
+			t.Fatal(err)
+		}
+		if d.SourceTopic != topic {
+			continue
+		}
+		raw, err := base64.StdEncoding.DecodeString(d.ValueBase64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stage, ok := expected[string(raw)]; ok {
+			if stage != d.Stage || string(msg.Key) != topic || d.Error == "" || d.OccurredAt == "" {
+				t.Fatalf("incomplete dead letter: %+v", d)
+			}
+			delete(expected, string(raw))
+		}
+	}
+	db, err := sql.Open("pgx", os.Getenv("POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	waitFor(t, 5*time.Second, func() bool {
+		var n int
+		return db.QueryRow(`SELECT count(*) FROM mqtt_dead_letter_outbox WHERE source_topic=$1`, topic).Scan(&n) == nil && n == 0
+	})
+}
+
 func TestColdStartInboxRecoversAfterDeviceLock(t *testing.T) {
 	if os.Getenv("IOT_COLD_START") != "1" {
 		t.Skip("requires Kafka to remain offline")
@@ -153,7 +243,7 @@ func TestColdStartOfflineAlarmWithoutEMQX(t *testing.T) {
 	if _, err = store.CreateTenantContext(t.Context(), platform.Tenant{ID: tenant, Name: tenant}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.CreateDeviceContext(t.Context(), platform.Device{TenantID: tenant, DeviceID: "meter", ProductID: productmodel.StorageProduct, Secret: "s"}); err != nil {
+	if _, err = store.CreateDeviceContext(t.Context(), platform.Device{TenantID: tenant, DeviceID: "meter", ProductID: productmodel.StorageProduct, Secret: "example-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
 	db, err := sql.Open("pgx", dsn)
@@ -454,7 +544,7 @@ func TestE2EDeviceReceiptsDistinguishRejectedSamples(t *testing.T) {
 			t.Fatal(err)
 		}
 		req.Header.Set("Content-Type", "application/json")
-		req.SetBasicAuth(tenant, "secret-1")
+		req.SetBasicAuth(tenant, "example-device-secret")
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			return false
@@ -520,7 +610,7 @@ func mustMQTTDeviceClient(t *testing.T, brokerURL, clientID, tenantID, deviceID 
 	opts := mqtt.NewClientOptions().AddBroker(brokerURL)
 	opts.SetClientID(clientID)
 	opts.SetUsername(tenantID + ":" + deviceID)
-	opts.SetPassword("secret-1")
+	opts.SetPassword("example-device-secret")
 	opts.SetConnectTimeout(5 * time.Second)
 	opts.SetAutoReconnect(false)
 	client := mqtt.NewClient(opts)
@@ -567,7 +657,7 @@ func e2eCreateDevice(t *testing.T, baseURL, tenantID, deviceID, productID string
 	e2ePostJSON(t, baseURL+"/api/v1/tenants/"+tenantID+"/devices", map[string]any{
 		"deviceId":  deviceID,
 		"productId": productID,
-		"secret":    "secret-1",
+		"secret":    "example-device-secret",
 	})
 }
 
@@ -674,7 +764,7 @@ func TestE2ETelemetryCompensation(t *testing.T) {
 	if _, err := store.CreateTenantContext(t.Context(), platform.Tenant{ID: tenant, Name: tenant}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateDeviceContext(t.Context(), platform.Device{TenantID: tenant, DeviceID: device, ProductID: "p", Secret: "s"}); err != nil {
+	if _, err := store.CreateDeviceContext(t.Context(), platform.Device{TenantID: tenant, DeviceID: device, ProductID: "p", Secret: "example-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
 	first, err := store.RestoreTelemetryContext(t.Context(), platform.TelemetryRecord{MsgID: "comp-" + suffix, TenantID: tenant, DeviceID: device, Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{"z":1,"a":2.00}`), ReceivedAt: time.Now().UTC()})

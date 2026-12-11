@@ -293,21 +293,37 @@ func (s *Service) Run(ctx context.Context) error {
 	ticker := time.NewTicker(s.cfg.TickInterval)
 	defer ticker.Stop()
 
-	retry := time.NewTicker(5 * time.Second)
-	defer retry.Stop()
+	var retries sync.WaitGroup
+	retries.Go(func() { s.runAckRetries(ctx) })
+	defer retries.Wait()
+
 	_ = s.runBurst(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-retry.C:
+		case <-ticker.C:
+			_ = s.runBurst(ctx)
+		}
+	}
+}
+
+func (s *Service) runAckRetries(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
 			for _, agent := range s.agents {
-				if err := agent.retryAcks(ctx); err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				if err := agent.retryAcks(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("demo retry ack: %v", err)
 				}
 			}
-		case <-ticker.C:
-			_ = s.runBurst(ctx)
 		}
 	}
 }
@@ -475,7 +491,7 @@ func (a *tenantAgent) retryAcks(ctx context.Context) error {
 			return err
 		}
 	}
-	if len(rows) < 32 {
+	if len(rows) < ackRetryPageSize {
 		a.cursor = ""
 	}
 	return nil

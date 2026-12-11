@@ -75,29 +75,18 @@ func Run() error {
 	serverErr := make(chan error, 1)
 	go func() {
 		serverErr <- runHealthServer(ctx, addr, metrics)
+		cancel()
 	}()
 
-	runErr := make(chan error, 1)
-	go func() {
-		runErr <- service.Run(ctx)
-	}()
-
-	select {
-	case err := <-runErr:
-		cancel()
-		if err != nil {
-			return err
-		}
-		return nil
-	case err := <-serverErr:
-		cancel()
-		if err == nil || errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
+	runErr := service.Run(ctx)
+	cancel()
+	if err := <-serverErr; err != nil {
 		return err
-	case <-ctx.Done():
+	}
+	if errors.Is(runErr, context.Canceled) {
 		return nil
 	}
+	return runErr
 }
 
 type httpManagementAPIClient struct {
@@ -211,7 +200,7 @@ func (f *mqttBusFactory) NewClient(ctx context.Context, tenantID string) (Bus, e
 	if f.closed {
 		return nil, fmt.Errorf("mqtt factory closed")
 	}
-	bus, err := newMQTTBus(f.cfg, tenantID)
+	bus, err := newMQTTBus(ctx, f.cfg, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -233,13 +222,14 @@ func (f *mqttBusFactory) Close() error {
 }
 
 type mqttBus struct {
+	ctx    context.Context
 	client mqtt.Client
 	mu     sync.Mutex
 	subs   map[string]func(string, []byte)
 }
 
-func newMQTTBus(cfg MQTTBusFactoryConfig, tenantID string) (*mqttBus, error) {
-	bus := &mqttBus{subs: map[string]func(string, []byte){}}
+func newMQTTBus(ctx context.Context, cfg MQTTBusFactoryConfig, tenantID string) (*mqttBus, error) {
+	bus := &mqttBus{ctx: ctx, subs: map[string]func(string, []byte){}}
 	opts := mqtt.NewClientOptions().AddBroker(cfg.BrokerURL)
 	opts.SetClientID(fmt.Sprintf("%s-%s-%d", cfg.ClientPref, strings.ReplaceAll(tenantID, "/", "-"), time.Now().UnixNano()))
 	opts.SetOrderMatters(false)
@@ -257,13 +247,16 @@ func newMQTTBus(cfg MQTTBusFactoryConfig, tenantID string) (*mqttBus, error) {
 			token := client.Subscribe(topic, 1, func(_ mqtt.Client, msg mqtt.Message) {
 				bus.handle(msg.Topic(), msg.Payload())
 			})
-			token.Wait()
+			select {
+			case <-ctx.Done():
+				return
+			case <-token.Done():
+			}
 		}
 	}
 	bus.client = mqtt.NewClient(opts)
-	token := bus.client.Connect()
-	token.Wait()
-	if err := token.Error(); err != nil {
+	if err := waitMQTTToken(ctx, bus.client.Connect()); err != nil {
+		_ = bus.Close()
 		return nil, err
 	}
 	return bus, nil
@@ -285,8 +278,16 @@ func (b *mqttBus) Subscribe(topic string, handler func(topic string, payload []b
 	token := b.client.Subscribe(topic, 1, func(_ mqtt.Client, msg mqtt.Message) {
 		b.handle(msg.Topic(), msg.Payload())
 	})
-	token.Wait()
-	return token.Error()
+	return waitMQTTToken(b.ctx, token)
+}
+
+func waitMQTTToken(ctx context.Context, token mqtt.Token) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-token.Done():
+		return token.Error()
+	}
 }
 
 func (b *mqttBus) handle(topic string, payload []byte) {

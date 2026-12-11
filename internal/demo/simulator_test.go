@@ -8,6 +8,8 @@ import (
 	"math/rand"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -117,6 +119,7 @@ func (r *recordingManagementAPI) CreateCommand(ctx context.Context, tenantID, de
 }
 
 type recordingBusFactory struct {
+	publishMu    sync.Mutex
 	buses        map[string]*recordingBus
 	publishCalls []struct {
 		topic   string
@@ -131,6 +134,8 @@ func newRecordingBusFactory() *recordingBusFactory {
 func (f *recordingBusFactory) NewClient(ctx context.Context, tenantID string) (Bus, error) {
 	bus := &recordingBus{subscriptions: map[string]func(string, []byte){}}
 	bus.onPublish = func(topic string, payload []byte) {
+		f.publishMu.Lock()
+		defer f.publishMu.Unlock()
 		f.publishCalls = append(f.publishCalls, struct {
 			topic   string
 			payload []byte
@@ -261,6 +266,60 @@ func TestAckRetryDoesNotGenerateBusinessTraffic(t *testing.T) {
 		}
 		if telemetry != 2 || len(api.commands) != 2 || acks != 11 {
 			t.Fatalf("after 61s: telemetry=%d commands=%d ACK retries=%d, want 2, 2, 11", telemetry, len(api.commands), acks)
+		}
+	})
+}
+
+func TestSlowAckRetriesDoNotStallBusinessTraffic(t *testing.T) {
+	db, err := bolt.Open(filepath.Join(t.TempDir(), "acks.db"), 0600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	box := ackOutbox{db}
+	const tenant = "demo-tenant-0"
+	for i := range 8 {
+		if _, err := box.save(platform.CommandAckMessage{TenantID: tenant, DeviceID: "d", CommandID: fmt.Sprint(i), Status: "acked"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		api, buses := newRecordingManagementAPI(), newRecordingBusFactory()
+		svc := newService(Config{TenantCount: 1, DevicesPerTenant: 1, TickInterval: time.Second}, box, api, buses, nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		if err := svc.EnsureTopology(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		var activeRetries, completedRetries atomic.Int32
+		var telemetry int
+		buses.busForTenant(tenant).onPublish = func(topic string, _ []byte) {
+			if strings.HasSuffix(topic, "/telemetry") {
+				telemetry++
+				return
+			}
+			if activeRetries.Add(1) != 1 {
+				t.Error("ACK retries overlap")
+			}
+			time.Sleep(2 * time.Second)
+			completedRetries.Add(1)
+			activeRetries.Add(-1)
+		}
+
+		done := make(chan error, 1)
+		go func() { done <- svc.Run(ctx) }()
+		synctest.Wait()
+		time.Sleep(18500 * time.Millisecond) // Between business ticks, during the seventh ACK.
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if got := len(api.commands); got != 19 || telemetry != 19 {
+			t.Errorf("after 18.5s: commands=%d telemetry=%d, want 19 each", got, telemetry)
+		}
+		if activeRetries.Load() != 0 || completedRetries.Load() != 7 {
+			t.Errorf("at shutdown: active retries=%d completed=%d, want 0 and 7", activeRetries.Load(), completedRetries.Load())
 		}
 	})
 }

@@ -9,6 +9,8 @@ import (
 	"iot/internal/platform"
 )
 
+const ackRetryPageSize = 32
+
 // One bucket per simulated tenant. Keys are ordered command IDs, so a bounded
 // sweep can resume after its last attempt without holding a transaction over MQTT.
 type ackOutbox struct{ db *bolt.DB }
@@ -65,7 +67,7 @@ func (o ackOutbox) page(tenant, after string) ([]platform.CommandAckMessage, err
 		if after != "" && string(key) == after {
 			key, raw = c.Next()
 		}
-		for ; key != nil && len(out) < 32; key, raw = c.Next() {
+		for ; key != nil && len(out) < ackRetryPageSize; key, raw = c.Next() {
 			var ack platform.CommandAckMessage
 			if err := json.Unmarshal(raw, &ack); err != nil {
 				return err

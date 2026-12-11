@@ -133,9 +133,14 @@ function loadBoundModel() {
 }
 watch(() => props.refreshKey, loadBoundModel, { immediate: true });
 function accessProfile(update?: AccessProfile) {
+  // An in-flight load or save already reads the current profile before it finishes.
+  if (loadingAccess.value) return;
   const path = props.base + "/devices/" + encodeURIComponent(props.id) + "/access";
   return readAccess(async current => {
-    if (update) await props.api(path, "PUT", update);
+    if (update) {
+      await props.api(path, "PUT", update);
+      if (!current()) return;
+    }
     const result = await props.api<AccessProfile>(path);
     if (current()) profile.value = result;
   });

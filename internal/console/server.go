@@ -175,7 +175,8 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 	}
 	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/alerts/{id}/replay-previews", g.previewReplay)
 	commandHandler := metrics.ManagementWriteHandler(g.createDeviceCommand)
-	tracedCommand := platform.SafeHTTPTracingMiddleware("management-api")(observability.RequestIDHTTPMiddleware(metrics.HTTPMiddleware()(commandHandler)))
+	loggedCommand := platform.SafeHTTPLoggingMiddleware(metrics.HTTPMiddleware()(commandHandler))
+	tracedCommand := platform.SafeHTTPTracingMiddleware("management-api")(observability.RequestIDHTTPMiddleware(loggedCommand))
 	handleCommand := tracedCommand.ServeHTTP
 	if db != nil {
 		handleCommand = g.audited("command.create", handleCommand)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
 	"iot/internal/platform"
 	"iot/internal/productmodel"
@@ -162,4 +164,57 @@ func TestInsightWorkspace(t *testing.T) {
 	}
 	call("GET", root+"temperatureC/runs/"+secondRun.Summary.Id, "", 404)
 
+}
+
+type delayedReviewClient struct{ pb.InsightServiceClient }
+
+func (delayedReviewClient) ReviewRun(ctx context.Context, in *pb.ReadInsightRun, _ ...grpc.CallOption) (*pb.InsightReview, error) {
+	if in.Id == "timeout" {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(3600 * time.Millisecond):
+		return &pb.InsightReview{Actual: []float64{17, 21}, Mae: 2}, nil
+	}
+}
+
+func TestForecastReviewOutlivesDefaultWriteDeadline(t *testing.T) {
+	g := gateway{mux: http.NewServeMux(), insights: delayedReviewClient{}}
+	g.registerInsights()
+	reader := person{account: account{Access: Access{Tenants: map[string]Grant{"factory": {}}}}}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), personKey{}, reader)))
+	}))
+	server.Config.WriteTimeout = 3300 * time.Millisecond
+	server.Start()
+	t.Cleanup(server.Close)
+	client := server.Client()
+	client.Timeout = 8 * time.Second
+
+	for _, tc := range []struct {
+		id     string
+		status int
+	}{{"slow", http.StatusOK}, {"timeout", http.StatusServiceUnavailable}} {
+		t.Run(tc.id, func(t *testing.T) {
+			t.Parallel()
+			res, err := client.Get(server.URL + "/console/api/tenants/factory/fleet/devices/meter/insights/power/runs/" + tc.id + "/review")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			body, err := io.ReadAll(res.Body)
+			if err != nil || res.StatusCode != tc.status {
+				t.Fatalf("response=%d %q err=%v", res.StatusCode, body, err)
+			}
+			if tc.status == http.StatusOK {
+				var review pb.InsightReview
+				if err := protojson.Unmarshal(body, &review); err != nil || len(review.Actual) != 2 || review.Actual[0] != 17 || review.Actual[1] != 21 || review.Mae != 2 {
+					t.Fatalf("invalid review: %q err=%v", body, err)
+				}
+			}
+		})
+	}
 }

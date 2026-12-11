@@ -1,6 +1,7 @@
 package console
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -65,10 +66,13 @@ func (g *gateway) registerInsights() {
 		out, err := g.insights.GetRun(r.Context(), readRun(r))
 		protoResult(w, out, err)
 	})
-	g.fleetRoute("GET", base+"/runs/{id}/review", "", read, func(w http.ResponseWriter, r *http.Request) {
-		out, err := g.insights.ReviewRun(r.Context(), readRun(r))
+	const reviewTimeout = 5 * time.Second
+	g.tenantRoute("GET", fleetPrefix+base+"/runs/{id}/review", "", read, func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), reviewTimeout)
+		defer cancel()
+		out, err := g.insights.ReviewRun(ctx, readRun(r))
 		protoResult(w, out, err)
-	})
+	}, reviewTimeout+2*time.Second)
 	g.tenantRoute("POST", fleetPrefix+base+"/runs/{id}/suggestions", "insight.scenario.suggest", write, func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Question string `json:"question"`

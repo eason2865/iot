@@ -297,13 +297,13 @@ func (s *Service) Run(ctx context.Context) error {
 	retries.Go(func() { s.runAckRetries(ctx) })
 	defer retries.Wait()
 
-	_ = s.runBurst(ctx)
+	s.runBurst(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			_ = s.runBurst(ctx)
+			s.runBurst(ctx)
 		}
 	}
 }
@@ -347,21 +347,26 @@ func (s *Service) waitForTopology(ctx context.Context) error {
 	}
 }
 
-func (s *Service) runBurst(ctx context.Context) error {
+func (s *Service) runBurst(ctx context.Context) {
 	telemetryBurst := burstInRange(s.rng, s.cfg.TelemetryBurstMin, s.cfg.TelemetryBurstMax)
 	commandBurst := burstInRange(s.rng, s.cfg.CommandBurstMin, s.cfg.CommandBurstMax)
 
 	for i := 0; i < telemetryBurst; i++ {
+		if ctx.Err() != nil {
+			return
+		}
 		if err := s.EmitTelemetry(ctx); err != nil {
 			log.Printf("demo telemetry error: %v", err)
 		}
 	}
 	for i := 0; i < commandBurst; i++ {
+		if ctx.Err() != nil {
+			return
+		}
 		if err := s.EmitCommand(ctx); err != nil {
 			log.Printf("demo command error: %v", err)
 		}
 	}
-	return nil
 }
 
 func burstInRange(rng *rand.Rand, min, max int) int {

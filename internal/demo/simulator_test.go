@@ -95,9 +95,10 @@ func TestServiceSeedsTopologyAndEmitsTraffic(t *testing.T) {
 }
 
 type recordingManagementAPI struct {
-	tenants  []struct{ id, name string }
-	devices  []struct{ tenantID, deviceID, productID string }
-	commands []platform.Command
+	tenants   []struct{ id, name string }
+	devices   []struct{ tenantID, deviceID, productID string }
+	commands  []platform.Command
+	onCommand func()
 }
 
 func newRecordingManagementAPI() *recordingManagementAPI { return &recordingManagementAPI{} }
@@ -115,6 +116,9 @@ func (r *recordingManagementAPI) CreateDevice(ctx context.Context, tenantID, dev
 func (r *recordingManagementAPI) CreateCommand(ctx context.Context, tenantID, deviceID string, payload json.RawMessage) (platform.Command, error) {
 	cmd := platform.Command{ID: fmt.Sprintf("cmd-%d", len(r.commands)+1), TenantID: tenantID, DeviceID: deviceID, Payload: payload}
 	r.commands = append(r.commands, cmd)
+	if r.onCommand != nil {
+		r.onCommand()
+	}
 	return cmd, nil
 }
 
@@ -322,4 +326,41 @@ func TestSlowAckRetriesDoNotStallBusinessTraffic(t *testing.T) {
 			t.Errorf("at shutdown: active retries=%d completed=%d, want 0 and 7", activeRetries.Load(), completedRetries.Load())
 		}
 	})
+}
+
+func TestCancelDuringBurstStopsRemainingSends(t *testing.T) {
+	for _, phase := range []string{"telemetry", "command"} {
+		t.Run(phase, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			api, buses := newRecordingManagementAPI(), newRecordingBusFactory()
+			svc := newService(Config{
+				TenantCount: 1, DevicesPerTenant: 1,
+				TelemetryBurstMin: 5, CommandBurstMin: 5,
+			}, ackOutbox{}, api, buses, nil)
+			if err := svc.EnsureTopology(ctx); err != nil {
+				t.Fatal(err)
+			}
+			var telemetry int
+			buses.busForTenant("demo-tenant-0").onPublish = func(topic string, _ []byte) {
+				if strings.HasSuffix(topic, "/telemetry") {
+					telemetry++
+					if phase == "telemetry" && telemetry == 1 {
+						cancel() // Shutdown while the first publish is still in flight.
+					}
+				}
+			}
+			if phase == "command" {
+				api.onCommand = cancel
+			}
+			svc.runBurst(ctx)
+			wantTelemetry, wantCommands := 1, 0
+			if phase == "command" {
+				wantTelemetry, wantCommands = 5, 1
+			}
+			if telemetry != wantTelemetry || len(api.commands) != wantCommands {
+				t.Fatalf("telemetry=%d commands=%d, want %d and %d", telemetry, len(api.commands), wantTelemetry, wantCommands)
+			}
+		})
+	}
 }

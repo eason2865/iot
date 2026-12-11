@@ -25,16 +25,23 @@ func (w *Worker) consumeCommands(ctx context.Context) error {
 	return w.consume(ctx, w.commandReader, "command", w.handleCommand)
 }
 
-func (w *Worker) handleCommand(ctx context.Context, msg kafka.Message) error {
+func decodeCommandEvent(value []byte) (Command, error) {
 	var cmd Command
-	if err := json.Unmarshal(msg.Value, &cmd); err != nil {
-		log.Printf("command unmarshal error: %v", err)
-		w.metrics.IncDeviceWorker("command", "error")
-		return commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, StageCommandDecode, err, w.metrics)
+	if err := json.Unmarshal(value, &cmd); err != nil {
+		return Command{}, err
 	}
 	if cmd.DispatchAttempts < 0 {
+		return Command{}, errors.New("negative command dispatchAttempts")
+	}
+	return cmd, nil
+}
+
+func (w *Worker) handleCommand(ctx context.Context, msg kafka.Message) error {
+	cmd, err := decodeCommandEvent(msg.Value)
+	if err != nil {
+		log.Printf("command decode error: %v", err)
 		w.metrics.IncDeviceWorker("command", "error")
-		return commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, StageCommandDecode, errors.New("negative command dispatchAttempts"), w.metrics)
+		return commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, StageCommandDecode, err, w.metrics)
 	}
 	if !w.tenantAllowed(cmd.TenantID) {
 		// See the telemetry path: an allowlisted worker still receives other

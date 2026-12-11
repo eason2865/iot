@@ -172,6 +172,14 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 	}
 	next := cmd.Status
 	event := string(normalized.Status)
+	// The database observed this ACK when its locking SELECT began. Apply the
+	// same inclusive deadline as the expiry scan, even if no scanner has run.
+	if next == contracts.CommandStatusSent && deadline.Valid && !observedAt.Before(deadline.Time) {
+		next = contracts.CommandStatusTimeout
+		if _, err = tx.ExecContext(ctx, `INSERT INTO command_events(command_id,event_type) VALUES($1,'timeout')`, id); err != nil {
+			return Command{}, err
+		}
+	}
 	if next == contracts.CommandStatusTimeout || next == contracts.CommandStatusFailed {
 		event = "late_ack"
 	} else {

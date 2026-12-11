@@ -42,7 +42,7 @@ func NewCommandDispatcher(store CommandDispatchStore, publisher MessagePublisher
 	return &CommandDispatcher{store: store, publisher: publisher, timeout: timeout, pollEvery: time.Second, lease: 30 * time.Second, batchSize: 100}
 }
 
-func (d *CommandDispatcher) Run(ctx context.Context) {
+func (d *CommandDispatcher) Run(ctx context.Context, preparePublisher func(context.Context) error) {
 	if d == nil || d.store == nil || d.publisher == nil {
 		return
 	}
@@ -65,6 +65,14 @@ func (d *CommandDispatcher) Run(ctx context.Context) {
 		}
 	}()
 	defer func() { cancel(); <-scansDone }()
+	if preparePublisher != nil {
+		if err := preparePublisher(ctx); err != nil {
+			if ctx.Err() == nil {
+				log.Printf("command publisher: %v", err)
+			}
+			return
+		}
+	}
 	ticker := time.NewTicker(d.pollEvery)
 	defer ticker.Stop()
 	for {

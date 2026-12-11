@@ -55,7 +55,7 @@ func lockedCommandDoesNotBlockDispatcher(t *testing.T, status string) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan struct{})
-	go func() { dispatcher.Run(ctx); close(done) }()
+	go func() { dispatcher.Run(ctx, nil); close(done) }()
 	select {
 	case <-published:
 	case <-time.After(400 * time.Millisecond):
@@ -91,7 +91,7 @@ func TestDispatcherCancellationInterruptsDatabaseWait(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan struct{})
-	go func() { dispatcher.Run(ctx); close(done) }()
+	go func() { dispatcher.Run(ctx, nil); close(done) }()
 	waiting := func() bool {
 		t.Helper()
 		var count int

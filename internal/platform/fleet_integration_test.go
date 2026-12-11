@@ -66,9 +66,11 @@ func TestFleetWorkspaceLifecycle(t *testing.T) {
 	must(record("hot-2", "battery", `{"batteryTemperatureC":60}`, now.Add(-4*time.Second)))
 	must(record("hot-3", "battery", `{"batteryTemperatureC":61}`, now.Add(-3*time.Second)))
 	must(record("normal", "battery", `{"batteryTemperatureC":42,"availableEnergyKwh":80,"activePowerKw":12}`, now.Add(-2*time.Second)))
-	if _, err := store.db.ExecContext(ctx, `UPDATE devices SET updated_at=now()-interval '30 seconds' WHERE device_id='aggregator'`); err != nil {
+	if _, err := store.db.ExecContext(ctx, `UPDATE devices SET created_at=now()-interval '30 seconds' WHERE device_id='aggregator'`); err != nil {
 		t.Fatal(err)
 	}
+	newSite := "station-2"
+	must(store.UpdateFleetDevice(ctx, "t", "aggregator", FleetDeviceUpdate{SiteID: &newSite, Lifecycle: "active"}))
 	must(store.EvaluateFleetOffline(ctx, nil))
 	must(record("online", "aggregator", `{"availableUpKw":18,"availableDownKw":9,"activePowerKw":30}`, time.Now().UTC()))
 	alarms, err := store.FleetAlarms(ctx, "t", 0, 0)
@@ -220,7 +222,7 @@ func TestRetirementClosesOfflineAlarm(t *testing.T) {
 	if err := store.SaveFleetRule(ctx, "t", 0, FleetRule{ProductID: productmodel.VehicleProduct, Metric: "offline", DurationSec: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`UPDATE devices SET updated_at=now()-interval '1 minute'; UPDATE fleet_rules SET created_at=now()-interval '1 minute'`); err != nil {
+	if _, err := store.db.Exec(`UPDATE devices SET created_at=now()-interval '1 minute'; UPDATE fleet_rules SET created_at=now()-interval '1 minute'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.EvaluateFleetOffline(ctx, []string{"other"}); err != nil {
@@ -291,4 +293,48 @@ func TestFleetRuleReplacementPreservesAlarmHistory(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT count(*) FROM fleet_webhook_outbox WHERE event='rule_replaced'`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("outbox: %d %v", count, err)
 	}
+}
+
+func TestOfflineGraceAfterAccessIsRestored(t *testing.T) {
+	store := isolatedPostgresStore(t)
+	ctx := t.Context()
+	const secret = "example-local-device-secret"
+	if err := store.ImportFleetDevices(ctx, "t", []FleetRegistration{{"disabled", productmodel.VehicleProduct, "depot", secret}, {"revoked", productmodel.VehicleProduct, "depot", secret}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveFleetRule(ctx, "t", 0, FleetRule{ProductID: productmodel.VehicleProduct, Metric: "offline", DurationSec: 60}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE devices SET created_at=now()-interval '1 hour'; UPDATE fleet_rules SET created_at=now()-interval '1 hour'`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id              string
+		disable, enable FleetDeviceUpdate
+	}{
+		{"disabled", FleetDeviceUpdate{Lifecycle: "disabled"}, FleetDeviceUpdate{Lifecycle: "active"}},
+		{"revoked", FleetDeviceUpdate{Revoke: true}, FleetDeviceUpdate{Secret: secret}},
+	} {
+		if err := store.UpdateFleetDevice(ctx, "t", tc.id, tc.disable); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.UpdateFleetDevice(ctx, "t", tc.id, tc.enable); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want int) {
+		t.Helper()
+		if err := store.EvaluateFleetOffline(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+		alarms, err := store.FleetAlarms(ctx, "t", 0, 0)
+		if err != nil || len(alarms) != want {
+			t.Fatalf("alarms=%v want=%d err=%v", alarms, want, err)
+		}
+	}
+	check(0)
+	if _, err := store.db.Exec(`UPDATE devices SET reactivated_at=now()-interval '61 seconds' WHERE reactivated_at IS NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
+	check(2)
 }

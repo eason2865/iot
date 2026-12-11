@@ -43,6 +43,21 @@ func TestColdStartCoreWithoutKafka(t *testing.T) {
 	if err := e2eGetJSON(base+"/api/v1/tenants/cold-core/commands/"+created.ID, &got); err != nil || got.Status != platform.CommandStatusCreated {
 		t.Fatalf("command=%+v err=%v", got, err)
 	}
+
+	// Seed a previously delivered command to simulate a Core restart with Kafka down.
+	var expired platform.Command
+	e2ePostJSON(t, base+"/api/v1/tenants/cold-core/devices/meter/commands", map[string]any{"payload": map[string]any{"switch": "off"}}, &expired)
+	db, err := sql.Open("pgx", os.Getenv("POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE commands SET status='sent',deadline_at=now()-interval '10 minutes' WHERE id=$1`, expired.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 10*time.Second, func() bool {
+		return e2eGetJSON(base+"/api/v1/tenants/cold-core/commands/"+expired.ID, &got) == nil && got.Status == platform.CommandStatusTimeout
+	})
 }
 
 func TestColdStartWorkerWithoutTDengine(t *testing.T) {
@@ -56,7 +71,7 @@ func TestColdStartWorkerWithoutTDengine(t *testing.T) {
 	}
 	defer db.Close()
 	var dispatched bool
-	if err = db.QueryRow(`SELECT status IN ('published','sent','acked') FROM commands WHERE tenant_id='cold-core'`).Scan(&dispatched); err != nil || !dispatched {
+	if err = db.QueryRow(`SELECT status IN ('published','sent','acked') FROM commands WHERE tenant_id='cold-core' AND status<>'timeout'`).Scan(&dispatched); err != nil || !dispatched {
 		t.Fatalf("queued command did not resume: %v", err)
 	}
 	res, err := db.Exec(`UPDATE telemetry_records SET received_at=NOW()-interval '3 minutes' WHERE tenant_id='cold-worker' AND NOT tdengine_written`)

@@ -35,8 +35,15 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	}
 	writer := kafka.Writer{Addr: kafka.TCP(broker), Topic: topic, RequiredAcks: kafka.RequireAll, BatchSize: 1}
 	defer writer.Close()
-	for _, stage := range []string{platform.StageMQTTDecode, platform.StageMQTTIdentity, platform.StageCommandMQTT} {
-		body, err := json.Marshal(platform.DeadLetter{SourceTopic: target, Stage: stage, ValueBase64: base64.StdEncoding.EncodeToString([]byte("{}"))})
+	const recoverable = `{"id":"replay","tenantId":"t","deviceId":"d"}`
+	for _, record := range []struct{ stage, value string }{
+		{platform.StageMQTTDecode, "{}"},
+		{platform.StageMQTTIdentity, "{}"},
+		{platform.StageCommandDecode, "not JSON"},
+		{platform.StageCommandDecode, `{"dispatchAttempts":-1}`},
+		{platform.StageCommandMQTT, recoverable},
+	} {
+		body, err := json.Marshal(platform.DeadLetter{SourceTopic: target, Stage: record.stage, ValueBase64: base64.StdEncoding.EncodeToString([]byte(record.value))})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +59,22 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 			t.Fatalf("CLI output=%s err=%v want=%s", out, err, want)
 		}
 	}
-	run("planned=1 replayed=0 skipped=2 dryRun=true", "-dry-run")
-	run("planned=1 replayed=1 skipped=2 dryRun=false")
+	run("planned=1 replayed=0 skipped=4 dryRun=true", "-dry-run")
+	run("planned=1 replayed=1 skipped=4 dryRun=false")
 	run("scanned=0 planned=0 replayed=0")
+	dest, err := kafka.DialLeader(ctx, "tcp", broker, target, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dest.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		dest.SetDeadline(deadline)
+	}
+	if n, err := dest.ReadLastOffset(); err != nil || n != 1 {
+		t.Fatalf("destination end offset=%d want 1: %v", n, err)
+	}
+	msg, err := dest.ReadMessage(1 << 20)
+	if err != nil || string(msg.Value) != recoverable {
+		t.Fatalf("republished payload=%q err=%v", msg.Value, err)
+	}
 }

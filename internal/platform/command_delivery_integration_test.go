@@ -207,3 +207,36 @@ func TestIdempotentCreateSurvivesDeviceDisable(t *testing.T) {
 		t.Fatalf("disabled device accepted a new command: %v", err)
 	}
 }
+
+func TestLateResultBeforeExpiryScan(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	for _, status := range []contracts.CommandStatus{CommandStatusAcked, CommandStatusFailed} {
+		t.Run(string(status), func(t *testing.T) {
+			cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd, err = s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = s.MarkCommandSentContext(ctx, cmd, time.Now().Add(-10*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				got, err := s.AckCommandResultContext(ctx, cmd.ID, "t", "d", contracts.CommandResult{Status: status})
+				if err != nil || got.Status != CommandStatusTimeout || got.Result == nil || got.Result.Status != status {
+					t.Fatalf("late result: %+v err=%v", got, err)
+				}
+			}
+			if n, err := s.ExpireCommandsContext(ctx, time.Now()); err != nil || n != 0 {
+				t.Fatalf("subsequent expiry transitioned %d commands: %v", n, err)
+			}
+			var events string
+			if err := s.db.QueryRow(`SELECT string_agg(event_type,',' ORDER BY id) FROM command_events WHERE command_id=$1`, cmd.ID).Scan(&events); err != nil || events != "created,delivered,timeout,late_ack" {
+				t.Fatalf("events=%q err=%v", events, err)
+			}
+		})
+	}
+}

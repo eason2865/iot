@@ -112,7 +112,7 @@ func TestTimeoutScanContinuesDuringSlowPublish(t *testing.T) {
 	d.pollEvery = 20 * time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
-	go func() { defer close(done); d.Run(ctx) }()
+	go func() { defer close(done); d.Run(ctx, nil) }()
 	defer func() { cancel(); close(release); <-done }()
 	select {
 	case <-entered:
@@ -161,7 +161,7 @@ func TestExpiryCommitsWhileRealPostgresPublisherIsBlocked(t *testing.T) {
 	d.pollEvery = 20 * time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
-	go func() { defer close(done); d.Run(ctx) }()
+	go func() { defer close(done); d.Run(ctx, nil) }()
 	defer func() { cancel(); close(release); <-done }()
 	select {
 	case <-entered:

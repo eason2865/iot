@@ -180,3 +180,26 @@ func TestPlanRejectsPermanentRecordsBeforeExecution(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandDecodeReplayUsesWorkerDecoder(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		payload string
+		replay  bool
+	}{
+		{"invalid JSON", "{", false},
+		{"invalid attempt", `{"dispatchAttempts":-1}`, false},
+		{"decodable command", `{"id":"cmd-1","tenantId":"tenant","deviceId":"meter","dispatchAttempts":1}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := platform.DeadLetter{Stage: platform.StageCommandDecode, SourceTopic: "iot.command", ValueBase64: base64.StdEncoding.EncodeToString([]byte(tc.payload))}
+			plan, err := planReplay(item)
+			if (err == nil) != tc.replay {
+				t.Fatalf("plan=%+v err=%v", plan, err)
+			}
+			if tc.replay && (plan.topic != item.SourceTopic || string(plan.payload) != tc.payload) {
+				t.Fatalf("changed replay: %+v", plan)
+			}
+		})
+	}
+}

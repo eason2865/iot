@@ -168,7 +168,7 @@ func (s *PostgresStore) EvaluateFleetOffline(ctx context.Context, tenants []stri
 		FROM fleet_rules r JOIN devices d USING (tenant_id,product_id,model_version)
 		LEFT JOIN device_state st USING(tenant_id,device_id)
 		WHERE (coalesce(cardinality($1::text[]),0)=0 OR d.tenant_id=ANY($1)) AND r.disabled_at IS NULL AND r.metric='offline' AND d.lifecycle='active' AND d.secret_hash<>''
-		AND GREATEST(COALESCE(st.last_seen_at,d.updated_at),r.created_at)<=now()-make_interval(secs=>r.duration_seconds)
+		AND GREATEST(st.last_seen_at,d.created_at,d.reactivated_at,r.created_at)<=now()-make_interval(secs=>r.duration_seconds)
 		AND NOT EXISTS(SELECT 1 FROM fleet_alarms a WHERE a.rule_id=r.id AND a.device_id=d.device_id AND a.recovered_at IS NULL AND a.retired_at IS NULL)
 		ORDER BY d.tenant_id,d.device_id LIMIT 100 FOR UPDATE OF d SKIP LOCKED FOR SHARE OF r SKIP LOCKED`, tenants)
 	if err != nil {

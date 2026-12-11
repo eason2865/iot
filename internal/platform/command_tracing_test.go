@@ -47,7 +47,7 @@ func TestCommandTraceAcrossDispatchDeliveryAckAndTimeout(t *testing.T) {
 	dispatcher := NewCommandDispatcher(store, publisher, time.Minute)
 	dispatcher.pollEvery = 50 * time.Millisecond
 	done := make(chan struct{})
-	go func() { defer close(done); dispatcher.Run(ctx) }()
+	go func() { defer close(done); dispatcher.Run(ctx, nil) }()
 	defer func() { cancel(); <-done }()
 	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 2 << 20})
 	defer reader.Close()

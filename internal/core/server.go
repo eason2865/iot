@@ -128,13 +128,8 @@ func Run() error {
 	dispatchDone := make(chan struct{})
 	go func() {
 		defer close(dispatchDone)
-		if err := publisher.Prepare(ctx); err != nil {
-			if ctx.Err() == nil {
-				log.Printf("command publisher: %v", err)
-			}
-			return
-		}
-		platform.NewCommandDispatcher(store, publisher, runtimeconfig.Duration("COMMAND_ACK_TIMEOUT", 5*time.Minute)).Run(ctx)
+		dispatcher := platform.NewCommandDispatcher(store, publisher, runtimeconfig.Duration("COMMAND_ACK_TIMEOUT", 5*time.Minute))
+		dispatcher.Run(ctx, publisher.Prepare)
 	}()
 	defer func() { stop(); <-dispatchDone }()
 	server.Start()

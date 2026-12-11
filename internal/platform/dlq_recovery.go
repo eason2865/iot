@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"iot/internal/contracts"
 	"time"
+
+	"iot/internal/contracts"
 )
 
 func DecodeReplayAck(item DeadLetter, value []byte) (CommandAckMessage, contracts.CommandResult, error) {
@@ -23,12 +24,17 @@ func DecodeReplayAck(item DeadLetter, value []byte) (CommandAckMessage, contract
 	}
 	return ack, result, nil
 }
+
 func ReplayKafkaPayload(item DeadLetter, value []byte, telemetryTopic string) (string, []byte, error) {
 	if item.Stage == StageMQTTDecode || item.Stage == StageMQTTIdentity {
 		return "", nil, fmt.Errorf("invalid MQTT messages must be corrected at their source")
 	}
 	if item.Stage != StageMQTTKafka {
 		switch item.Stage {
+		case StageCommandDecode, StageCommandTopic, StageCommandEncode, StageCommandMQTT:
+			if _, err := decodeCommandEvent(value); err != nil {
+				return "", nil, err
+			}
 		case StageTelemetryDecode, StageTelemetryPostgres, StageTelemetryTDengine:
 			if _, err := DecodeTelemetryRecord(value); err != nil {
 				return "", nil, err

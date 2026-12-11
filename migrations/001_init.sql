@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS devices (
   CONSTRAINT fk_devices_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
 );
 
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS reactivated_at TIMESTAMPTZ;
+
 CREATE INDEX IF NOT EXISTS idx_devices_site ON devices(tenant_id,site_id,device_id);
 
 -- MQTT devices need no fieldbus configuration. Only an explicitly bound device

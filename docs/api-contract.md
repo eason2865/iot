@@ -97,7 +97,7 @@ REST acknowledgement body:
   `status`, `errorCode` and `payload`.
 - Repeating the same result is idempotent and returns 200 with no additional
   ACK or audit event. A different result after a recorded result returns 409.
-  A late result preserves the timeout or dispatch failure and records the device result and a single `late_ack` event.
+  A result received at or after a sent command’s deadline records a timeout even if the expiry scan has not run. A late result preserves the timeout or dispatch failure and records the device result and a single `late_ack` event.
 - MQTT ACKs retain `commandId`, `tenantId`, `deviceId` matching the source topic,
   and require the same `status`/`errorCode`/`payload` fields. Invalid results are
   rejected and confirmed without applying business state. Valid results receive

@@ -140,6 +140,9 @@ func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, device st
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, `UPDATE devices SET site_id=COALESCE($3,site_id),lifecycle=COALESCE(NULLIF($4,''),lifecycle),
+		reactivated_at=CASE WHEN (lifecycle<>'active' OR secret_hash='')
+			AND COALESCE(NULLIF($4,''),lifecycle)='active' AND COALESCE($5,secret_hash)<>''
+			THEN now() ELSE reactivated_at END,
 		secret_hash=COALESCE($5,secret_hash),updated_at=now()
 		WHERE tenant_id=$1 AND device_id=$2 AND lifecycle<>'retired'`, tenant, device, update.SiteID, update.Lifecycle, nextHash)
 	if err != nil {
@@ -152,13 +155,16 @@ func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, device st
 	if n == 0 {
 		return ErrNotFound
 	}
-	if nextHash != nil || (update.Lifecycle != "" && update.Lifecycle != "active") {
-		_, err = tx.ExecContext(ctx, `UPDATE device_state SET connected=false,last_seen_at=NULL,updated_at=now() WHERE tenant_id=$1 AND device_id=$2`, tenant, device)
+	withdrawn := update.Revoke || update.Lifecycle == "disabled" || update.Lifecycle == "retired"
+	if nextHash != nil || withdrawn {
+		_, err = tx.ExecContext(ctx, `UPDATE device_state SET connected=false,
+			last_seen_at=CASE WHEN $3 THEN NULL ELSE last_seen_at END,updated_at=now()
+			WHERE tenant_id=$1 AND device_id=$2`, tenant, device, withdrawn)
 		if err != nil {
 			return err
 		}
 	}
-	if update.Revoke || update.Lifecycle == "disabled" || update.Lifecycle == "retired" {
+	if withdrawn {
 		if err := ota.WithdrawDevice(ctx, tx, tenant, device); err != nil {
 			return err
 		}
@@ -168,7 +174,7 @@ func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, device st
 			return err
 		}
 	}
-	if update.Revoke || update.Lifecycle == "disabled" || update.Lifecycle == "retired" {
+	if withdrawn {
 		if err := revokeCommandDelivery(ctx, tx, tenant, device); err != nil {
 			return err
 		}

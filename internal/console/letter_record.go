@@ -75,15 +75,11 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 		rec.Source = item.SourceTopic
 		switch item.Stage {
 		case platform.StageMQTTKafka:
-			if suffix == contracts.TopicSuffixTelemetry && envErr == nil && env.TenantID == owner && env.DeviceID == device && contracts.ValidateEnvelope(env) == nil {
-				message, err := platform.ReplayKafkaMessage(item, value, b.telemetry)
-				if err != nil {
-					return recoveryRecord{}, false
-				}
+			if message, err := platform.ReplayKafkaMessage(item, value, b.telemetry); err == nil {
 				rec.topic, rec.key, rec.value = message.Topic, string(message.Key), message.Value
 			}
 		case platform.StageCommandAck:
-			ack, result, err := platform.DecodeReplayAck(item, value)
+			ack, result, err := platform.DecodeCommandAck(item.SourceTopic, value)
 			if err == nil {
 				rec.ack = &pb.AckCommandRequest{Id: ack.CommandID, TenantId: owner, DeviceId: device, Result: &pb.CommandResult{Status: string(result.Status), ErrorCode: result.ErrorCode, Payload: result.Payload}}
 			}
@@ -109,20 +105,12 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 			return recoveryRecord{}, false
 		}
 		rec.Device = env.DeviceID
-		if item.Key == env.DeviceID {
-			switch {
-			case item.SourceTopic == b.telemetry && strings.HasPrefix(item.Stage, "telemetry."):
-				if _, err := platform.DecodeTelemetryRecord(value); err == nil && contracts.ValidateEnvelope(env) == nil {
-					rec.topic = b.telemetry
-				}
-			case item.SourceTopic == b.commands && strings.HasPrefix(item.Stage, "command.") && item.Stage != platform.StageCommandAck:
-				var cmd platform.Command
-				if json.Unmarshal(value, &cmd) == nil && contracts.ValidateCommandID(cmd.ID) == nil && cmd.DispatchAttempts >= 0 {
-					rec.topic = b.commands
-				}
+		telemetry := item.SourceTopic == b.telemetry && strings.HasPrefix(item.Stage, "telemetry.")
+		command := item.SourceTopic == b.commands && strings.HasPrefix(item.Stage, "command.") && item.Stage != platform.StageCommandAck
+		if item.Key == env.DeviceID && (telemetry || command) {
+			if message, err := platform.ReplayKafkaMessage(item, value, b.telemetry); err == nil {
+				rec.topic, rec.key, rec.value = message.Topic, string(message.Key), message.Value
 			}
-			rec.key = item.Key
-			rec.value = value
 		}
 	}
 	switch {

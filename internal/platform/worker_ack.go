@@ -100,33 +100,40 @@ func (w *Worker) admitMQTTMessage() bool {
 	return true
 }
 
+func DecodeCommandAck(topic string, value []byte) (CommandAckMessage, contracts.CommandResult, error) {
+	var ack CommandAckMessage
+	if err := contracts.DecodeRequestJSON(bytes.NewReader(value), &ack); err != nil {
+		return ack, contracts.CommandResult{}, err
+	}
+	tenant, device, suffix, ok := contracts.ParseDeviceTopic(topic)
+	if !ok || suffix != contracts.TopicSuffixAck || tenant != ack.TenantID || device != ack.DeviceID || contracts.ValidateCommandID(ack.CommandID) != nil {
+		return ack, contracts.CommandResult{}, fmt.Errorf("ACK identity does not match source topic")
+	}
+	result, err := contracts.NormalizeCommandResult(contracts.CommandResult{Status: contracts.CommandStatus(ack.Status), ErrorCode: ack.ErrorCode, Payload: ack.Payload})
+	if err != nil {
+		return ack, contracts.CommandResult{}, err
+	}
+	return ack, result, nil
+}
+
 func (w *Worker) handleAckMessage(client mqtt.Client, msg mqtt.Message) {
 	if !w.admitMQTTMessage() {
 		return
 	}
 	defer w.acks.pending.Done()
-	var ack CommandAckMessage
-	if err := contracts.DecodeRequestJSON(bytes.NewReader(msg.Payload()), &ack); err != nil {
-		w.rejectAck(msg, "invalid JSON")
+	ack, result, err := DecodeCommandAck(msg.Topic(), msg.Payload())
+	if err != nil {
+		w.rejectAck(msg, "invalid command acknowledgement")
 		return
 	}
-	tenant, device, suffix, ok := contracts.ParseDeviceTopic(msg.Topic())
-	if !ok || suffix != contracts.TopicSuffixAck || tenant != ack.TenantID || device != ack.DeviceID || ack.CommandID == "" {
-		w.rejectAck(msg, "invalid identity or commandId")
-		return
-	}
-	if !w.tenantAllowed(tenant) {
+	if !w.tenantAllowed(ack.TenantID) {
 		msg.Ack()
 		return
 	}
-	if _, err := contracts.NormalizeCommandResult(contracts.CommandResult{Status: contracts.CommandStatus(ack.Status), ErrorCode: ack.ErrorCode, Payload: ack.Payload}); err != nil {
-		w.rejectAck(msg, "invalid execution result")
-		return
-	}
-	err := errors.New("ACK store is not configured")
+	err = errors.New("ACK store is not configured")
 	if w.store != nil {
 		for attempt := 0; attempt < ackStoreAttempts; attempt++ {
-			err = w.applyAck(ack)
+			err = w.applyAck(ack, result)
 			if err == nil || IsNotFound(err) || errors.Is(err, ErrAcknowledgementConflict) {
 				break
 			}
@@ -172,7 +179,7 @@ func (w *Worker) handleAckMessage(client mqtt.Client, msg mqtt.Message) {
 	// A transport PUBACK or a DLQ copy is insufficient for device-side cleanup.
 	// A lost receipt is regenerated on the next idempotent result submission.
 	if err == nil && client != nil {
-		topic, _ := contracts.BuildDeviceTopic(tenant, device, contracts.TopicSuffixAckReceipt)
+		topic, _ := contracts.BuildDeviceTopic(ack.TenantID, ack.DeviceID, contracts.TopicSuffixAckReceipt)
 		body, _ := json.Marshal(contracts.CommandReceipt{CommandID: ack.CommandID})
 		token := client.Publish(topic, 1, false, body)
 		if !token.WaitTimeout(mqttPublishTimeout) || token.Error() != nil {
@@ -187,10 +194,10 @@ func (w *Worker) rejectAck(msg mqtt.Message, reason string) {
 	msg.Ack() // Permanent invalid input must not become a redelivery loop.
 }
 
-func (w *Worker) applyAck(ack CommandAckMessage) error {
+func (w *Worker) applyAck(ack CommandAckMessage, result contracts.CommandResult) error {
 	ctx, cancel := context.WithTimeout(w.acks.ctx, 2*time.Second)
 	defer cancel()
-	_, err := w.store.AckCommandResultContext(ctx, ack.CommandID, ack.TenantID, ack.DeviceID, contracts.CommandResult{Status: contracts.CommandStatus(ack.Status), ErrorCode: ack.ErrorCode, Payload: ack.Payload})
+	_, err := w.store.AckCommandResultContext(ctx, ack.CommandID, ack.TenantID, ack.DeviceID, result)
 	return err
 }
 

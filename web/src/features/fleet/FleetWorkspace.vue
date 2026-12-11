@@ -30,6 +30,7 @@ const message = ref(""), failure = ref(""), busy = ref(false);
 const site = ref(""), product = ref("");
 const devicePage = ref({ site: "", product: "", next: "" });
 const access = ref<AccessProfile>();
+const configError = ref(""), historyError = ref("");
 const selected = ref<Device>(), siteEdit = ref(""), nextSecret = ref("");
 const shadow = ref<Shadow>(), shadowBase = ref<Shadow>(), desiredSeconds = ref(60);
 const csv = ref<File>(), csvInput = ref<HTMLInputElement>();
@@ -131,8 +132,7 @@ watch(()=>props.refreshKey,()=>run(async()=>{
     if (selected.value?.deviceId !== previous.deviceId) return;
     if (siteEdit.value === previous.siteId) siteEdit.value = device.siteId;
     selected.value = device;
-    await loadDeviceConfig(device.deviceId);
-    await readHistory();
+    await loadDevicePanels(device.deviceId);
   }
 }));
 
@@ -159,19 +159,24 @@ async function selectDevice(device: Device, alarm?: Alarm) {
     ? alarm.rule.metric
     : deviceModel.value?.metrics[0]?.key ?? "";
   alarmFocus.value = alarm ? Date.parse(alarm.openedAt) : undefined;
-  await loadDeviceConfig(device.deviceId);
-  await readHistory();
+  await loadDevicePanels(device.deviceId);
 }
 function useLatestShadow() {
   shadowBase.value = shadow.value;
   desiredSeconds.value = shadow.value?.desired.reportIntervalSeconds ?? 60;
 }
+async function loadDevicePanels(id: string) {
+  await Promise.all([loadDeviceConfig(id), readHistory()]);
+}
 async function loadDeviceConfig(id: string) {
-  access.value = await props.api<AccessProfile>(accessPath(id));
-  shadow.value = access.value.protocol === "mqtt" ? await request<Shadow>(devicePath(id, "/shadow")) : undefined;
-  const originalSeconds = shadowBase.value?.desired.reportIntervalSeconds ?? 60;
-  if (!shadow.value || desiredSeconds.value === originalSeconds) {
-    useLatestShadow();
+  configError.value = "";
+  try {
+    access.value = await props.api<AccessProfile>(accessPath(id));
+    shadow.value = access.value.protocol === "mqtt" ? await request<Shadow>(devicePath(id, "/shadow")) : undefined;
+    const originalSeconds = shadowBase.value?.desired.reportIntervalSeconds ?? 60;
+    if (!shadow.value || desiredSeconds.value === originalSeconds) useLatestShadow();
+  } catch (error) {
+    configError.value = (error as Error).message;
   }
 }
 async function saveAccess(profile: AccessProfile) {
@@ -206,12 +211,17 @@ function historyPath(field: string) {
   return devicePath(selected.value!.deviceId, "/history") + "?" + params;
 }
 async function readHistory() {
+  historyError.value = "";
   history.value=undefined;
   if(!selected.value || !metric.value)return;
   const end=alarmFocus.value===undefined?Date.now():alarmFocus.value+15*60_000;
   const start=alarmFocus.value===undefined?end-interval.value*3600_000:alarmFocus.value-15*60_000;
   window.value={from:new Date(start).toISOString(),to:new Date(end).toISOString()};
-  history.value=await request<{metric:Metric;points:FleetPoint[]}>(historyPath(metric.value));
+  try {
+    history.value = await request<{metric:Metric;points:FleetPoint[]}>(historyPath(metric.value));
+  } catch (error) {
+    historyError.value = (error as Error).message;
+  }
 }
 async function openAlarmHistory(alarm: Alarm) {
   site.value=product.value="";
@@ -276,20 +286,26 @@ async function openAlarmHistory(alarm: Alarm) {
           <button type="button" :disabled="busy || selected.revoked" @click="confirm('确认吊销此设备的凭据？') && run(()=>updateDevice({revoke:true}))">吊销凭据</button>
         </form>
       </template>
-      <DeviceAccess v-if="access" :key="selected.deviceId" @reload="run(() => loadDeviceConfig(selected!.deviceId))" :profile="access" :metrics="deviceModel?.metrics"
-        :editable="!!(grant.registerDevices && selected.lifecycle && selected.lifecycle !== 'retired')" :busy="busy"
-        @save="profile => run(() => saveAccess(profile))" />
-      <h3 v-if="shadow">设备影子</h3>
-      <dl v-if="shadow">
-        <dt>期望配置</dt><dd>v{{ shadow.version }} · {{ shadow.desired.reportIntervalSeconds ?? '未配置' }}{{ shadow.desired.reportIntervalSeconds ? ' 秒' : '' }}</dd>
-        <dt>设备回报</dt><dd>v{{ shadow.reportedVersion }} · {{ shadow.reported.reportIntervalSeconds ?? '暂无' }}{{ shadow.reported.reportIntervalSeconds ? ' 秒' : '' }}</dd>
-        <dt>同步状态</dt><dd>{{ shadow.inSync?'已同步':shadow.version?'待同步':'未配置' }}</dd>
-      </dl>
-      <form v-if="shadow && grant.write && (!selected.lifecycle || selected.lifecycle==='active') && !selected.revoked" class="filterbar lookup" @submit.prevent="run(saveShadow)">
-        <label>上报周期（秒）<input v-model.number="desiredSeconds" :disabled="busy" type="number" min="1" max="3600" required></label>
-        <button :disabled="busy">保存期望配置</button>
-        <button v-if="shadowBase && shadowBase.version !== shadow.version" type="button" :disabled="busy" @click="useLatestShadow">使用最新期望配置</button>
-      </form>
+      <p v-if="configError" role="alert" class="error">接入配置加载失败：{{ configError }}
+        <button :disabled="busy" @click="run(() => loadDeviceConfig(selected!.deviceId))">重试接入配置</button>
+      </p>
+      <div v-show="!configError">
+        <DeviceAccess v-if="access" :key="selected.deviceId" @reload="run(() => loadDeviceConfig(selected!.deviceId))" :profile="access" :metrics="deviceModel?.metrics"
+          :editable="!!(grant.registerDevices && selected.lifecycle && selected.lifecycle !== 'retired')" :busy="busy"
+          @save="profile => run(() => saveAccess(profile))" />
+        <h3 v-if="shadow">设备影子</h3>
+        <dl v-if="shadow">
+          <dt>期望配置</dt><dd>v{{ shadow.version }} · {{ shadow.desired.reportIntervalSeconds ?? '未配置' }}{{ shadow.desired.reportIntervalSeconds ? ' 秒' : '' }}</dd>
+          <dt>设备回报</dt><dd>v{{ shadow.reportedVersion }} · {{ shadow.reported.reportIntervalSeconds ?? '暂无' }}{{ shadow.reported.reportIntervalSeconds ? ' 秒' : '' }}</dd>
+          <dt>同步状态</dt><dd>{{ shadow.inSync?'已同步':shadow.version?'待同步':'未配置' }}</dd>
+        </dl>
+        <form v-if="shadow && grant.write && (!selected.lifecycle || selected.lifecycle==='active') && !selected.revoked" class="filterbar lookup" @submit.prevent="run(saveShadow)">
+          <label>上报周期（秒）<input v-model.number="desiredSeconds" :disabled="busy" type="number" min="1" max="3600" required></label>
+          <button :disabled="busy">保存期望配置</button>
+          <button v-if="shadowBase && shadowBase.version !== shadow.version" type="button" :disabled="busy" @click="useLatestShadow">使用最新期望配置</button>
+        </form>
+
+      </div>
 
       <template v-if="deviceModel">
         <VehicleAssistant v-if="supportsVehicle" :key="root+selected.deviceId" :api="api"
@@ -301,6 +317,9 @@ async function openAlarmHistory(alarm: Alarm) {
           <button :disabled="busy">查询</button>
           <a v-if="history" class="button-link" :href="'/console/api'+root+historyPath(history.metric.key)+'&format=csv'"><Download/>导出 CSV</a>
         </form>
+        <p v-if="historyError" role="alert" class="error">测点历史加载失败：{{ historyError }}
+          <button :disabled="busy" @click="run(readHistory)">重试历史查询</button>
+        </p>
         <p v-if="history" class="muted">{{ history.metric.label }} · {{ history.metric.unit }}<span v-if="alarmFocus!==undefined"> · 告警前后 15 分钟</span></p>
         <MeasurementHistory v-if="history" :points="history.points" :from="window.from" :to="window.to" :unit="history.metric.unit"/>
         <InsightPanel v-for="m in deviceModel.metrics.filter(field=>field.key===metric)" :key="root+selected.deviceId+'/'+m.key"

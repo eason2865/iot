@@ -282,3 +282,10 @@ func TestScopedWorkerAckSubscriptionsAndAdmission(t *testing.T) {
 		t.Fatal("out-of-scope ACK entered persistence path")
 	}
 }
+
+func TestWorkerRequiresCompensationStoreWithTDengine(t *testing.T) {
+	w := NewWorker(WorkerConfig{}, &failingAckStore{}, &TDengineWriter{}, nil)
+	if err := w.Run(t.Context()); err == nil {
+		t.Fatal("TDengine worker started without compensation support")
+	}
+}

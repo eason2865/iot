@@ -6,7 +6,7 @@
 
 ## 启动依赖与应用
 
-应用使用当前 SQL 初始化的数据库。已有旧版本联调环境时，将 `IOT_POSTGRES_DSN` 指向一个空的应用数据库。
+应用使用当前 SQL 初始化的数据库。已有旧版本联调环境时，将 `IOT_POSTGRES_DSN` 指向一个空的应用数据库。本地预检和 PostgreSQL 初始化容器使用该 DSN 的主机与端口。部署前可运行 `scripts/helm-deploy-local.sh --template` 查看最终清单。
 
 准备启用了 Kubernetes 的 Docker Desktop、Docker Compose、kubectl、Helm、Python 3、项目规定的 [Go 工具链](../go.mod)、Node.js 24 和 pnpm 11.25.0。镜像默认使用宿主机 CPU 架构，用 `make image GOARCH=amd64` 或 `make image GOARCH=arm64` 可指定目标架构。Compose 使用外部 `kind` 网络。Kafka 向 Kubernetes 客户端公布 `192.168.65.254:29092`，向宿主机客户端公布 `localhost:9092`。实际网关地址不同时，同时调整 Kafka 公布地址和部署脚本的 `DOCKER_GATEWAY_HOST`。
 

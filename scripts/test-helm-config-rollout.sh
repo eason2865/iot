@@ -23,3 +23,14 @@ for values in charts/iot/values.yaml charts/iot/values-production.yaml; do
     exit 1
   fi
 done
+
+check_local_postgres() {
+  local host=$1 port=$2 rendered
+  rendered=$(scripts/helm-deploy-local.sh --template)
+  [[ $(grep -Fc "until nc -z $host $port" <<< "$rendered") == 3 ]] || {
+    echo "Expected all three local PostgreSQL waits to use $host:$port" >&2
+    return 1
+  }
+}
+DOCKER_GATEWAY_HOST=gateway.test IOT_POSTGRES_DSN= check_local_postgres gateway.test 5432
+DOCKER_GATEWAY_HOST=gateway.test IOT_POSTGRES_DSN=postgres://db.test:5544/iot check_local_postgres db.test 5544

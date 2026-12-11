@@ -38,8 +38,26 @@ wait_ready() {
     exit 1
   ' sh "$service"
 }
+require_passes() {
+  local name
+  for name in "$@"; do
+    if ! awk -v name="$name" '$1 == "---" && $2 == "PASS:" && $3 == name { passed=1 } END { exit !passed }' "$test_dir/results.log"; then
+      echo "Expected release test did not pass: $name" >&2
+      return 1
+    fi
+  done
+}
 cold_test() {
-  "${compose[@]}" run --rm -T -e IOT_COLD_START=1 -v "$test_dir:/tests:ro" tests /tests/platform.test -test.run "^$1$" -test.v -test.timeout 2m
+  local name=$1
+  "${compose[@]}" run --rm -T -e IOT_COLD_START=1 -v "$test_dir:/tests:ro" tests /tests/platform.test -test.run "^$name$" -test.v -test.timeout 2m | tee "$test_dir/results.log"
+  require_passes "$name"
+}
+suite_test() {
+  local suite=$1
+  shift
+  "${compose[@]}" run --rm -T -v "$test_dir:/tests:ro" tests "/tests/$suite.test" \
+    -test.run '^TestE2E' -test.v -test.timeout 5m | tee "$test_dir/results.log"
+  require_passes "$@"
 }
 
 "${compose[@]}" up -d device-worker
@@ -68,10 +86,9 @@ cold_test TestMQTTDuringRunningKafkaOutage
 "${compose[@]}" up -d --wait --wait-timeout 150 tdengine
 cold_test TestColdStartSinkRecovery
 
-for suite in platform dlq-replay; do
-  "${compose[@]}" run --rm -T -v "$test_dir:/tests:ro" tests "/tests/$suite.test" \
-    -test.run '^TestE2E' -test.v -test.timeout 5m
-done
+suite_test platform TestE2ELoadMultiTenantMultiDevice TestE2ESchemeTelemetryCommandAck \
+  TestE2EDeviceReceiptsDistinguishRejectedSamples TestE2ETelemetryCompensation TestE2ECompensateLargePayloads
+suite_test dlq-replay TestE2EBatchReplaySkipsPermanentRecords
 
 "${compose[@]}" stop emqx
 "${compose[@]}" up -d --force-recreate --no-deps device-worker

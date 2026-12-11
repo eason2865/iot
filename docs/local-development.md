@@ -6,7 +6,7 @@ This setup uses Docker Desktop with kind-based Kubernetes. Docker Compose runs P
 
 ## Start the dependencies and application
 
-The application expects a database initialized from the current SQL. Set `IOT_POSTGRES_DSN` to an empty application database when deploying alongside an older local environment.
+The application expects a database initialized from the current SQL. Set `IOT_POSTGRES_DSN` to an empty application database when deploying alongside an older local environment. The local preflight and PostgreSQL init containers use the host and port in the configured DSN. Run `scripts/helm-deploy-local.sh --template` to inspect the rendered manifests before deploying.
 
 Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, Python 3, and the project's [Go toolchain](../go.mod), Node.js 24 and pnpm 11.25.0. The image targets the host CPU by default. Use `make image GOARCH=amd64` or `make image GOARCH=arm64` to target a different CPU. The Compose file expects an external `kind` Docker network and advertises Kafka at `192.168.65.254:29092` for Kubernetes and `localhost:9092` for host clients. If your cluster uses a different Docker gateway, update both the Kafka advertised listener and the deploy script's `DOCKER_GATEWAY_HOST`.
 

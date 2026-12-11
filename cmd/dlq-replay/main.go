@@ -214,7 +214,7 @@ func planReplay(item platform.DeadLetter) (replayPlan, error) {
 		return plan, err
 	}
 	if item.Stage == platform.StageCommandAck {
-		ack, result, err := platform.DecodeReplayAck(item, value)
+		ack, result, err := platform.DecodeCommandAck(item.SourceTopic, value)
 		if err != nil {
 			return plan, err
 		}

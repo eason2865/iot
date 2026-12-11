@@ -23,6 +23,11 @@ GRPC_TLS_ENABLED="${GRPC_TLS_ENABLED:-1}"
 GRPC_TLS_SECRET="${GRPC_TLS_SECRET:-iot-grpc-tls}"
 GRPC_TLS_DIR="${GRPC_TLS_DIR:-$PROJECT_ROOT/deploy/grpc-certs}"
 
+endpoints=$(cd "$PROJECT_ROOT" && POSTGRES_DSN="$POSTGRES_DSN" TDENGINE_DSN="$TDENGINE_DSN" go run ./scripts/local-dependency-endpoints)
+read -r POSTGRES_HOST POSTGRES_PORT TDENGINE_HOST TDENGINE_PORT <<EOF
+$endpoints
+EOF
+
 wait_for_docker_deps() {
   kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   kubectl run iot-docker-netcheck \
@@ -33,13 +38,15 @@ wait_for_docker_deps() {
     -n "$NAMESPACE" \
     --env="DOCKER_GATEWAY_HOST=$DOCKER_GATEWAY_HOST" \
     --env="DOCKER_GATEWAY_KAFKA_PORT=$DOCKER_GATEWAY_KAFKA_PORT" \
+    --env="POSTGRES_HOST=$POSTGRES_HOST" --env="POSTGRES_PORT=$POSTGRES_PORT" \
+    --env="TDENGINE_HOST=$TDENGINE_HOST" --env="TDENGINE_PORT=$TDENGINE_PORT" \
     --env="EMQX_HOST=$EMQX_HOST" \
     --env="EMQX_PORT=$EMQX_PORT" \
     -- sh -c 'set -e
-      nc -z "$DOCKER_GATEWAY_HOST" 5432
+      nc -z "$POSTGRES_HOST" "$POSTGRES_PORT"
       nc -z "$DOCKER_GATEWAY_HOST" "$DOCKER_GATEWAY_KAFKA_PORT"
       nc -z "$EMQX_HOST" "$EMQX_PORT"
-      nc -z "$DOCKER_GATEWAY_HOST" 6041
+      nc -z "$TDENGINE_HOST" "$TDENGINE_PORT"
       echo external-deps-ok'
 }
 
@@ -84,6 +91,28 @@ wait_for_deployment() {
     kubectl rollout status "deployment/$name" -n "$NAMESPACE" --timeout="$TIMEOUT"
   fi
 }
+
+run_chart() {
+  if [ -n "${IOT_VALUES_FILE:-}" ]; then
+    set -- "$@" -f "$IOT_VALUES_FILE"
+  fi
+  if [ "$GRPC_TLS_ENABLED" = "1" ]; then
+    set -- "$@" --set grpcTLS.enabled=true --set-string "grpcTLS.secretName=$GRPC_TLS_SECRET"
+  fi
+  helm "$@" -n "$NAMESPACE" \
+    --set-string "images.app=$DEPLOY_APP_IMAGE" \
+    --set-string "externalDependencies.kafkaBrokers=$DOCKER_GATEWAY_HOST:$DOCKER_GATEWAY_KAFKA_PORT" \
+    --set-string "externalDependencies.emqxUrl=tcp://$EMQX_HOST:$EMQX_PORT" \
+    --set-string "externalDependencies.wait.emqxHost=$EMQX_HOST" \
+    --set "externalDependencies.wait.emqxPort=$EMQX_PORT" \
+    --set-string "externalDependencies.wait.postgresHost=$POSTGRES_HOST" \
+    --set "externalDependencies.wait.postgresPort=$POSTGRES_PORT"
+}
+
+if [ "${1:-}" = "--template" ]; then
+  run_chart template "$RELEASE" "$CHART"
+  exit
+fi
 
 # Pin the context for every operation, including image distribution.
 KUBE_CONTEXT="${IOT_KUBE_CONTEXT:-$(kubectl config current-context)}"
@@ -131,31 +160,7 @@ if [ "$GRPC_TLS_ENABLED" = "1" ]; then
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 fi
 
-COMMON_HELM_ARGS="
-  --set images.app=${DEPLOY_APP_IMAGE}
-  --set externalDependencies.kafkaBrokers=${DOCKER_GATEWAY_HOST}:${DOCKER_GATEWAY_KAFKA_PORT}
-  --set externalDependencies.emqxUrl=tcp://${EMQX_HOST}:${EMQX_PORT}
-  --set externalDependencies.wait.emqxHost=${EMQX_HOST}
-  --set externalDependencies.wait.emqxPort=${EMQX_PORT}
-"
-
-if [ "$GRPC_TLS_ENABLED" = "1" ]; then
-  COMMON_HELM_ARGS="$COMMON_HELM_ARGS
-    --set grpcTLS.enabled=true
-    --set grpcTLS.secretName=${GRPC_TLS_SECRET}
-  "
-fi
-
-set --
-if [ -n "${IOT_VALUES_FILE:-}" ]; then
-  set -- -f "$IOT_VALUES_FILE"
-fi
-helm --kube-context "$KUBE_CONTEXT" upgrade --install "$RELEASE" "$CHART" \
-  -n "$NAMESPACE" \
-  --create-namespace \
-  --wait \
-  --timeout "$TIMEOUT" \
-  "$@" $COMMON_HELM_ARGS
+run_chart --kube-context "$KUBE_CONTEXT" upgrade --install "$RELEASE" "$CHART" --wait --timeout "$TIMEOUT" --create-namespace
 
 kubectl rollout restart deployment/management-api deployment/iot-core deployment/telemetry-ingestor deployment/device-worker -n "$NAMESPACE"
 

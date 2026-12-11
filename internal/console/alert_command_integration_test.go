@@ -3,7 +3,9 @@ package console
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -15,8 +17,11 @@ import (
 	"iot/internal/platform"
 	pb "iot/proto/core/v1"
 
+	"github.com/zeromicro/go-zero/rest/router"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 )
 
 func TestConfirmedModelCommand(t *testing.T) {
@@ -108,4 +113,55 @@ func testCoreConnection(t testing.TB, store *platform.PostgresStore, extra ...fu
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	return conn
+}
+
+type missingCommandDevice struct{ pb.FleetServiceClient }
+
+func (missingCommandDevice) GetFleetDevice(ctx context.Context, in *pb.FleetDeviceRequest, _ ...grpc.CallOption) (*pb.FleetDevice, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		return nil, status.Error(codes.Internal, "missing confirmation deadline")
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(3600 * time.Millisecond):
+		return nil, status.Error(codes.NotFound, "device not found")
+	}
+}
+
+func TestSlowAlertCommandConfirmation(t *testing.T) {
+	db, _ := isolatedConsoleDB(t)
+	routes, err := Wrap(router.NewRouter(), "", "", nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := routes.(*gateway)
+	g.db, g.fleet = db, missingCommandDevice{}
+	g.core, g.access = pb.NewCoreServiceClient(nil), pb.NewDeviceAccessServiceClient(nil)
+	g.SessionKey = strings.Repeat("s", 32)
+	actor := person{name: "operator", account: account{Access: Access{PlatformAlerts: true, Tenants: map[string]Grant{"field": {Write: true}}}}}
+	a := alertAction{Kind: contracts.ProposeDeviceCommand, Actor: actor.name, Tenant: "field", Device: "meter", Alert: strings.Repeat("a", 64), Expires: time.Now().Add(time.Minute).Unix()}
+	body, err := json.Marshal(map[string]string{"token": g.signAlertAction(a, actor)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), personKey{}, actor)))
+	}))
+	server.Config.WriteTimeout = 3300 * time.Millisecond
+	server.Start()
+	defer server.Close()
+	res, err := server.Client().Post(server.URL+"/console/api/tenants/field/alerts/"+a.Alert+"/confirmations", "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != http.StatusNotFound || !strings.Contains(string(data), "不存在") {
+		t.Fatalf("response=%d %q err=%v", res.StatusCode, data, err)
+	}
+	var code int
+	if err := db.QueryRow(`SELECT http_status FROM console_audit WHERE actor='operator' AND action='command.create' AND tenant='field' AND target='meter' AND finished_at IS NOT NULL`).Scan(&code); err != nil || code != res.StatusCode {
+		t.Fatalf("audit status=%d err=%v", code, err)
+	}
 }

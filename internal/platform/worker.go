@@ -60,6 +60,7 @@ type Worker struct {
 	prepareConsumers func(context.Context) error
 	dlqReady         chan struct{}
 	store            WorkerStore
+	compensation     telemetryCompensationStore
 	tdengine         *TDengineWriter
 	mqtt             mqtt.Client
 	telemetryReader  *kafka.Reader
@@ -86,6 +87,14 @@ func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine *TDengineWriter, me
 		tenantAllowlist: tenantAllowlist(cfg.TenantIDs),
 		ackTimeout:      ackTimeout,
 		acks:            newWorkerAckState(),
+	}
+	if tdengine != nil {
+		var ok bool
+		w.compensation, ok = store.(telemetryCompensationStore)
+		if !ok {
+			w.startupErr = errors.New("TDengine worker requires a store that can claim telemetry and mark writes complete")
+			return w
+		}
 	}
 	if len(cfg.KafkaBrokers) > 0 {
 		telemetryTopic := cfg.TelemetryTopic

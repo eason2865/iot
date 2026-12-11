@@ -46,6 +46,15 @@ func TestDeadLetterVisibilityAndScope(t *testing.T) {
 	if _, ok = describe(); ok {
 		t.Fatal("other tenant")
 	}
+	item.Key = "meter"
+	item.ValueBase64 = base64.StdEncoding.EncodeToString([]byte(`{"tenantId":"alpha","deviceId":"meter","msgId":"old","ts":1,"type":"sample","version":"1","payload":{},"receivedAt":"2026-01-01T00:00:00Z"}`))
+	if recovered, visible := describe(); !visible || !recovered.Replayable || recovered.key != item.Key {
+		t.Fatal("valid historical Kafka telemetry must be replayable")
+	}
+	item.Key = "other-device"
+	if recovered, visible := describe(); !visible || recovered.Replayable {
+		t.Fatal("mismatched source key must not authorize replay")
+	}
 	item.Stage = platform.StageCommandAck
 	scope.Stage = item.Stage
 	item.SourceTopic = "tenant/alpha/device/meter/ack"

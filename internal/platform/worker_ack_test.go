@@ -97,16 +97,18 @@ func TestWorkerConfirmsOnlyAfterDLQPersistence(t *testing.T) {
 func TestWorkerConfirmsRejectedAckWithoutRetryLoop(t *testing.T) {
 	for _, test := range []struct{ topic, payload string }{
 		{"tenant/t/device/d/ack", "invalid"},
+		{"tenant/t/device/d/ack", `{"status":"acked","commandId":"bad/id","tenantId":"t","deviceId":"d"}`},
 		{"tenant/foreign/device/d/ack", `{"status":"acked","commandId":"cmd","tenantId":"t","deviceId":"d"}`},
 		{"tenant/t/device/d/ack", `{"tenantId":"t","deviceId":"d"}`},
 		{"tenant/t/device/d/telemetry", `{"status":"acked","commandId":"cmd","tenantId":"t","deviceId":"d"}`},
 	} {
-		w := NewWorker(WorkerConfig{}, nil, nil, nil)
+		store := &flakyAckStore{memoryStore: newMemoryStore()}
+		w := NewWorker(WorkerConfig{}, store, nil, nil)
 		msg := &countedAckMessage{fakeMQTTMessage: fakeMQTTMessage{topic: test.topic, payload: []byte(test.payload)}}
 		w.handleAckMessage(nil, msg)
 		w.acks.cancel()
-		if msg.acks.Load() != 1 {
-			t.Errorf("permanent invalid ACK not rejected: %+v", test)
+		if msg.acks.Load() != 1 || store.calls != 0 {
+			t.Errorf("permanent invalid ACK: acknowledgements=%d store calls=%d input=%+v", msg.acks.Load(), store.calls, test)
 		}
 	}
 }

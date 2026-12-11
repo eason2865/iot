@@ -23,16 +23,6 @@ const (
 // kills the main consumers. The tenant allowlist applies here too — a scoped
 // worker must not write another tenant's rows.
 func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
-	scanner, ok := w.store.(interface {
-		ClaimUnwrittenTelemetry(context.Context, time.Time, int64, []string, int) ([]TelemetryRecord, int64, error)
-	})
-	if !ok || scanner == nil {
-		return
-	}
-	marker, ok := w.store.(telemetryCompletionMarker)
-	if !ok || marker == nil {
-		return
-	}
 	// The command and MQTT loops can run while this sink is offline.
 	for w.tdengine.schemaPending.Load() {
 		if err := w.tdengine.prepare(ctx); err == nil {
@@ -63,7 +53,7 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 		cutoff := time.Now().UTC().Add(-tdengineCompensateMinAge)
 		for remaining := tdengineCompensateBatch; remaining > 0 && ctx.Err() == nil; {
 			scanCtx, cancelScan := context.WithTimeout(ctx, 5*time.Second)
-			rows, nextID, err := scanner.ClaimUnwrittenTelemetry(scanCtx, cutoff, afterID, tenants, remaining)
+			rows, nextID, err := w.compensation.ClaimUnwrittenTelemetry(scanCtx, cutoff, afterID, tenants, remaining)
 			cancelScan()
 			if err != nil {
 				log.Printf("tdengine compensation scan error: %v", err)
@@ -76,7 +66,7 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 			}
 			// Finish or abandon this page before its database lease expires.
 			writeCtx, cancel := context.WithTimeout(ctx, time.Minute)
-			finished := w.compensateTelemetryRows(writeCtx, rows, marker)
+			finished := w.compensateTelemetryRows(writeCtx, rows, w.compensation)
 			cancel()
 			if !finished {
 				break
@@ -86,6 +76,13 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 		}
 	}
 }
+
+type telemetryCompensationStore interface {
+	telemetryCompletionMarker
+	ClaimUnwrittenTelemetry(context.Context, time.Time, int64, []string, int) ([]TelemetryRecord, int64, error)
+}
+
+var _ telemetryCompensationStore = (*PostgresStore)(nil)
 
 type telemetryCompletionMarker interface {
 	MarkTelemetryTDengineWrittenContext(ctx context.Context, msgID, tenantID, deviceID string) error

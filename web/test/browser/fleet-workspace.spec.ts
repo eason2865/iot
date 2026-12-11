@@ -282,3 +282,51 @@ test("device pages use only the applied site and product filters", async ({page}
   await expect(page.getByRole("button",{name:"B-z",exact:true})).toBeVisible();
   expect(calls.slice(-4)).toEqual([["A","meter",""],["A","meter","A-m"],["B","sensor",""],["B","sensor","B-a"]]);
 });
+
+test("access and measurement history load and recover independently", async ({page}) => {
+  const metric = {key:"temp", label:"温度", unit:"°C", min:0, max:100};
+  const device = {deviceId:"meter", productId:"sensor", modelVersion:1, lifecycle:"active"};
+  let accessOK = false, historyOK = true;
+  let accessReads = 0, historyReads = 0;
+  await page.route("**/console/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session")) return route.fulfill({json:{user:"reader",fleet:true,tenants:{field:{}}}});
+    if (path.endsWith("/models")) return route.fulfill({json:{items:[],hasMore:false}});
+    if (path.endsWith("/devices")) return route.fulfill({json:{items:[device],next:""}});
+    if (path.endsWith("/devices/meter")) return route.fulfill({json:device});
+    if (path.endsWith("/versions/1")) return route.fulfill({json:{id:"sensor",version:1,label:"传感器",metrics:[metric]}});
+    if (path.endsWith("/access")) {
+      accessReads++;
+      return accessOK ? route.fulfill({json:{productId:"sensor",protocol:"mqtt"}}) : route.fulfill({status:503,body:"access unavailable"});
+    }
+    if (path.endsWith("/history")) {
+      historyReads++;
+      return historyOK ? route.fulfill({json:{metric,points:[{at:new Date().toISOString(),value:17}]}}) : route.fulfill({status:503,body:"history unavailable"});
+    }
+    if (path.endsWith("/shadow")) return route.fulfill({json:{version:1,desired:{},reported:{}}});
+    if (path.endsWith("/insights/temp")) return route.fulfill({json:{profile:{revision:0},recent:[]}});
+    throw Error("Unexpected route "+path);
+  });
+  await page.goto("./#/field/fleet/meter");
+  const chart = page.getByRole("img",{name:"测点历史曲线，单位 °C"});
+  const retryConfig = page.getByRole("button",{name:"重试接入配置"});
+  await expect(chart).toBeVisible();
+  await expect(retryConfig).toBeEnabled();
+  await page.getByRole("button",{name:"刷新",exact:true}).click();
+  await expect.poll(() => [accessReads, historyReads]).toEqual([2,2]);
+  accessOK = true;
+  await retryConfig.click();
+  await expect(page.getByRole("heading",{name:"设备影子"})).toBeVisible();
+  expect(historyReads).toBe(2);
+
+  historyOK = false;
+  await page.getByRole("button",{name:"刷新",exact:true}).click();
+  const retryHistory = page.getByRole("button",{name:"重试历史查询"});
+  await expect(retryHistory).toBeEnabled();
+  await expect(page.getByRole("heading",{name:"设备影子"})).toBeVisible();
+  const accessBeforeRetry = accessReads;
+  historyOK = true;
+  await retryHistory.click();
+  await expect(chart).toBeVisible();
+  expect(accessReads).toBe(accessBeforeRetry);
+});

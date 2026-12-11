@@ -1,7 +1,6 @@
 package platform
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -9,22 +8,6 @@ import (
 	"github.com/segmentio/kafka-go"
 	"iot/internal/contracts"
 )
-
-func DecodeReplayAck(item DeadLetter, value []byte) (CommandAckMessage, contracts.CommandResult, error) {
-	var ack CommandAckMessage
-	if err := contracts.DecodeRequestJSON(bytes.NewReader(value), &ack); err != nil {
-		return ack, contracts.CommandResult{}, err
-	}
-	tenant, device, suffix, ok := contracts.ParseDeviceTopic(item.SourceTopic)
-	if !ok || suffix != contracts.TopicSuffixAck || tenant != ack.TenantID || device != ack.DeviceID || contracts.ValidateCommandID(ack.CommandID) != nil {
-		return ack, contracts.CommandResult{}, fmt.Errorf("ACK identity does not match source topic")
-	}
-	result, err := contracts.NormalizeCommandResult(contracts.CommandResult{Status: contracts.CommandStatus(ack.Status), ErrorCode: ack.ErrorCode, Payload: ack.Payload})
-	if err != nil {
-		return ack, contracts.CommandResult{}, err
-	}
-	return ack, result, nil
-}
 
 // ReplayKafkaMessage uses the same device key as a live business event.
 func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (kafka.Message, error) {

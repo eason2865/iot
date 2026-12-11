@@ -104,12 +104,12 @@ func (g *gateway) previewDeviceCommand(w http.ResponseWriter, r *http.Request, t
 }
 
 func (g *gateway) confirmDeviceCommand(w http.ResponseWriter, r *http.Request, a alertAction) {
-	payload, ok := g.commandPayload(w, r, &a)
-	if !ok {
-		return
-	}
 	r.SetPathValue("device", a.Device)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload, ok := g.commandPayload(w, r, &a)
+		if !ok {
+			return
+		}
 		cmd, err := g.submitCommand(r, a.ID, payload)
 		if err != nil {
 			tenantRPCError(w, err)

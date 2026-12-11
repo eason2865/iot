@@ -1,6 +1,7 @@
 package console
 
 import (
+	"context"
 	"crypto/hmac"
 	"encoding/base64"
 	"encoding/json"
@@ -181,6 +182,12 @@ func (g *gateway) confirmAlertAction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "没有此租户的写权限", 403)
 		return
 	}
+	if !extendAgentDeadline(w) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), agentRequestTimeout)
+	defer cancel()
+	r = r.WithContext(ctx)
 	var input struct {
 		Token string `json:"token"`
 	}
@@ -207,9 +214,6 @@ func (g *gateway) confirmAlertAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Kind == "replay" {
-		if !extendAgentDeadline(w) {
-			return
-		}
 		r.SetPathValue("device", a.Device)
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.confirmReplay(w, r, a) })
 		if g.db != nil {

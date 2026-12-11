@@ -56,10 +56,8 @@ func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
 			return commitAfterDeadLetter(ctx, w.dlqWriter, w.telemetryReader, msg, StageTelemetryTDengine, err, w.metrics)
 		}
 		// Persist TDengine completion so a later replay does not rewrite it.
-		if marker, ok := w.store.(telemetryCompletionMarker); ok {
-			if err := marker.MarkTelemetryTDengineWrittenContext(ctx, storedRec.MsgID, storedRec.TenantID, storedRec.DeviceID); err != nil {
-				log.Printf("tdengine completion mark error: %v", err)
-			}
+		if err := w.compensation.MarkTelemetryTDengineWrittenContext(ctx, storedRec.MsgID, storedRec.TenantID, storedRec.DeviceID); err != nil {
+			log.Printf("tdengine completion mark error: %v", err)
 		}
 	}
 	w.metrics.IncDeviceWorker("telemetry", "ok")

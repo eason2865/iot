@@ -97,7 +97,11 @@ func (g *gateway) confirmReplay(w http.ResponseWriter, r *http.Request, a alertA
 	}
 	// The browser may disconnect after the durable claim. Never automatically send
 	// again after an ambiguous broker/RPC result or gateway crash.
-	exec, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+	deadline := time.Now().Add(8 * time.Second)
+	if parent, ok := ctx.Deadline(); ok && parent.Before(deadline) {
+		deadline = parent
+	}
+	exec, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 	defer cancel()
 	if rec.ack != nil {
 		_, err = g.core.AckCommand(exec, rec.ack)

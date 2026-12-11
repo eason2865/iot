@@ -13,7 +13,7 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
 | POST | `/api/v1/tenants` | `{ "id": "t", "name": "Factory" }`; global token |
 | GET | `/api/v1/tenants` | `pageSize`, `cursor`; global token |
 | GET | `/api/v1/tenants/{tenantId}/overview` | Device count, command count and failed/timeout count for commands created in the rolling 24-hour window, plus 24 hourly telemetry counts by receipt time. `windowStart` is inclusive. |
-| POST | `/api/v1/tenants/{tenantId}/devices` | `{ "deviceId": "d", "productId": "p", "secret": "..." }` |
+| POST | `/api/v1/tenants/{tenantId}/devices` | `{ "deviceId": "d", "productId": "p", "secret": "<unique-device-secret>" }` |
 | GET | `/api/v1/tenants/{tenantId}/devices` | `pageSize`, `cursor`; tenant-scoped |
 | GET | `/api/v1/tenants/{tenantId}/devices/{deviceId}` | None |
 | GET | `/api/v1/tenants/{tenantId}/devices/{deviceId}/status` | None |
@@ -35,7 +35,8 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
 - Unknown query keys, repeated query keys, empty explicit values, malformed
   percent encoding and repeated `Idempotency-Key` headers return 400.
 - Tenant/device identifiers keep the MQTT identity constraints: 1–64 UTF-8
-  bytes, no control characters, leading/trailing whitespace or `/#+`; tenant
+  bytes, excluding the path segments `.` and `..`. They cannot contain control
+  characters, leading/trailing whitespace or `/#+`. Tenant
   identifiers additionally forbid `:`. Invalid or missing gRPC identities are
   `InvalidArgument` as well.
 - Tenant `name` is 1–256 UTF-8 bytes, cannot be blank or contain control
@@ -99,9 +100,10 @@ REST acknowledgement body:
   ACK or audit event. A different result after a recorded result returns 409.
   A result received at or after a sent command’s deadline records a timeout even if the expiry scan has not run. A late result preserves the timeout or dispatch failure and records the device result and a single `late_ack` event.
 - MQTT ACKs retain `commandId`, `tenantId`, `deviceId` matching the source topic,
-  and require the same `status`/`errorCode`/`payload` fields. Invalid results are
-  rejected and confirmed without applying business state. Valid results receive
-  MQTT confirmation only after PostgreSQL or DLQ persistence. DLQ replay retains
+  and require the same `status`/`errorCode`/`payload` fields. The worker acknowledges malformed ACKs, unknown commands and conflicting
+  results to the broker and discards them. For accepted ACKs it acknowledges
+  the broker after the result commits to PostgreSQL or a retryable storage
+  failure has been recorded in the DLQ. DLQ replay retains
   the full result and applies it directly, without another device action.
   Subscribe to `tenant/{tenant}/device/{device}/ack-receipt` at QoS 1 before
   sending results. Store each execution result durably and republish the same

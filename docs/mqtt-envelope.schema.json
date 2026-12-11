@@ -73,7 +73,8 @@
           "pattern": "^(?!\\s)(?!.*\\s$)[^/#+]+$"
         }
       ],
-      "description": "Canonical identifier: no leading/trailing whitespace, controls, slash or MQTT wildcards; at most 64 UTF-8 bytes."
+      "not": { "enum": [".", ".."] },
+      "description": "Canonical identifier: excludes the path segments . and ..; no leading/trailing whitespace, controls, slash or MQTT wildcards; at most 64 UTF-8 bytes."
     },
     "tenantIdentifier": {
       "allOf": [

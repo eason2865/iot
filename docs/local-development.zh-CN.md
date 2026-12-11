@@ -87,11 +87,13 @@ curl --fail-with-body -u "admin:${GRAFANA_ADMIN_PASSWORD}" \
 要复用已经启动的独立联调环境，可运行以下命令。用例会创建租户、设备、命令和遥测，运行结束后数据仍保存在测试库中。宿主机上的 `POSTGRES_DSN` 应连接部署使用的业务库，`KAFKA_BROKERS` 和 `EMQX_URL` 应连接同一套消息服务；使用自定义凭据时，同时设置 `MANAGEMENT_API_TOKEN` 和 `EMQX_PASSWORD`。当前补写用例写入 `iot.telemetry_v2`，整套测试请使用独立 TDengine 实例，保持 Worker 的默认库表，并将宿主机 `TDENGINE_DSN` 指向该实例的 `/iot`。
 
 ```sh
+go build -o bin/dlq-replay ./cmd/dlq-replay
+export PATH="$PWD/bin:$PATH"
 export IOT_E2E_API_URL=http://127.0.0.1:18080
 IOT_E2E=1 IOT_E2E_LOAD=1 go test -count=1 -v -run '^TestE2E' ./internal/platform ./cmd/dlq-replay
 ```
 
-应看到四项用例通过，覆盖 MQTT 遥测与命令回执、五个租户和 50 台设备的负载（300 条遥测、50 条命令）、TDengine 补写和 PostgreSQL 回执恢复。若就绪检查通过，但命令 POST 在本地端口转发上出现 EOF 或超时，可通过临时 NodePort 访问管理网关，将 `IOT_E2E_API_URL` 改为测试机可达的入口。若前面还有 HTTP 代理，可关闭上下游连接复用后重试。测试完移除临时入口。
+这些用例覆盖设备回执与物模型拒绝、多租户造流、TDengine 积压补写和批量死信重放。大载荷补写用例会向业务库写入 500 条样本，载荷合计 375 MiB。若就绪检查通过，但命令 POST 在本地端口转发上出现 EOF 或超时，可通过临时 NodePort 访问管理网关，将 `IOT_E2E_API_URL` 改为测试机可达的入口。若前面还有 HTTP 代理，可关闭上下游连接复用后重试。测试完移除临时入口。
 
 AI 告警助手需单独联调。用 Grafana 测试规则触发并恢复一次告警，在会话中核对服务和时间窗口。验证设备指令时，确认后按命令 ID 核对模拟设备的 ACK；验证单条死信重放时，先修复原因，再重复确认同一记录，核对下游只处理一次。[告警会话操作与权限](console.md#ai-告警助手)
 

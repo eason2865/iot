@@ -1,29 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 846" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, 'PingFang SC', sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 882" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, 'PingFang SC', sans-serif">
 <title id="title">IoT 命令生命周期</title><desc id="desc">命令创建、异步派发、设备回执或超时，以及独立的只读诊断。</desc>
 <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#70c1bd"/></marker></defs>
-<rect width="1240" height="846" rx="12" fill="#101b29"/>
+<rect width="1240" height="882" rx="12" fill="#101b29"/>
 <text x="24" y="44" text-anchor="start" font-size="28" font-weight="700" fill="#e7f0fa">IoT  /  命令生命周期</text>
 <rect x="8" y="65" width="144" height="38" rx="7" fill="#1a3448" stroke="#3f6b89"/>
 <text x="80" y="89" text-anchor="middle" font-size="15" font-weight="650" fill="#e7f0fa">Client</text>
-<path d="M80 104 L80 635" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4"/>
+<path d="M80 104 L80 671" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4"/>
 <rect x="194" y="65" width="144" height="38" rx="7" fill="#1a3448" stroke="#3f6b89"/>
 <text x="266" y="89" text-anchor="middle" font-size="15" font-weight="650" fill="#e7f0fa">management-api</text>
-<path d="M266 104 L266 635" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4"/>
+<path d="M266 104 L266 671" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4"/>
 <rect x="376" y="65" width="144" height="38" rx="7" fill="#1a3448" stroke="#3f6b89"/>
 <text x="448" y="89" text-anchor="middle" font-size="15" font-weight="650" fill="#e7f0fa">iot-core</text>
-<path d="M448 104 L448 635" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4"/>
+<path d="M448 104 L448 671" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4"/>
 <rect x="554" y="65" width="144" height="38" rx="7" fill="#1a3448" stroke="#3f6b89"/>
 <text x="626" y="89" text-anchor="middle" font-size="15" font-weight="650" fill="#e7f0fa">PostgreSQL</text>
-<path d="M626 104 L626 635" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4"/>
+<path d="M626 104 L626 671" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4"/>
 <rect x="736" y="65" width="144" height="38" rx="7" fill="#1a3448" stroke="#3f6b89"/>
 <text x="808" y="89" text-anchor="middle" font-size="15" font-weight="650" fill="#e7f0fa">Kafka</text>
-<path d="M808 104 L808 635" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4"/>
+<path d="M808 104 L808 671" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4"/>
 <rect x="915" y="65" width="144" height="38" rx="7" fill="#1a3448" stroke="#3f6b89"/>
 <text x="987" y="89" text-anchor="middle" font-size="15" font-weight="650" fill="#e7f0fa">device-worker</text>
-<path d="M987 104 L987 635" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4"/>
+<path d="M987 104 L987 671" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4"/>
 <rect x="1090" y="65" width="144" height="38" rx="7" fill="#1a3448" stroke="#3f6b89"/>
 <text x="1162" y="89" text-anchor="middle" font-size="15" font-weight="650" fill="#e7f0fa">EMQX / Device</text>
-<path d="M1162 104 L1162 635" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4"/>
+<path d="M1162 104 L1162 671" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4"/>
 <path d="M80 144 L266 144" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
 <text x="173.0" y="138" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">POST …/commands</text>
 <path d="M266 181 L448 181" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
@@ -53,11 +53,13 @@
 <path d="M1162 581 L987 581" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
 <text x="1074.5" y="575" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">设备通过 ACK topic 回执</text>
 <path d="M987 617 L626 617" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<text x="806.5" y="611" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">持久化 acked 或 failed</text>
-<text x="26" y="651" text-anchor="start" font-size="15" font-weight="400" fill="#e7f0fa">若没有设备 ACK，iot-core 将到期的 sent 命令置为 timeout。快速回执可能先于 sent 更新。</text>
-<rect x="22" y="675" width="1195" height="109" rx="10" fill="#153331" stroke="#437975"/>
-<text x="40" y="704" text-anchor="start" font-size="18" font-weight="650" fill="#83e2d3">创建命令后的只读诊断</text>
-<text x="40" y="734" text-anchor="start" font-size="16" font-weight="400" fill="#e7f0fa">控制台 → management-api → ops-agent · 租户命令 GET、Prometheus 抓取状态与 Tempo 命令阶段</text>
-<text x="40" y="761" text-anchor="start" font-size="14" font-weight="400" fill="#e7f0fa">控制台分别呈现命令状态和已观测的时间线阶段。配置模型后可查看模型建议。</text>
-<text x="27" y="814" font-size="15" fill="#bcd0df">OTA 的 ota.check 命令回执仅确认收到了检查通知。安装和重启结果经设备 HTTPS 接口单独上报。</text>
+<text x="806.5" y="611" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">提交设备执行结果</text>
+<path d="M987 653 L1162 653" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
+<text x="1074.5" y="647" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">ack-receipt</text>
+<text x="26" y="687" text-anchor="start" font-size="15" font-weight="400" fill="#e7f0fa">设备收到 ack-receipt 后才清除本地执行结果。迟到的 ACK 保留执行结果，命令仍显示超时。</text>
+<rect x="22" y="711" width="1195" height="109" rx="10" fill="#153331" stroke="#437975"/>
+<text x="40" y="740" text-anchor="start" font-size="18" font-weight="650" fill="#83e2d3">创建命令后的只读诊断</text>
+<text x="40" y="770" text-anchor="start" font-size="16" font-weight="400" fill="#e7f0fa">控制台 → management-api → ops-agent · 租户命令 GET、Prometheus 抓取状态与 Tempo 命令阶段</text>
+<text x="40" y="797" text-anchor="start" font-size="14" font-weight="400" fill="#e7f0fa">控制台分别呈现命令状态和已观测的时间线阶段。配置模型后可查看模型建议。</text>
+<text x="27" y="850" font-size="15" fill="#bcd0df">OTA 的 ota.check 命令回执仅确认收到了检查通知。安装和重启结果经设备 HTTPS 接口单独上报。</text>
 </svg>

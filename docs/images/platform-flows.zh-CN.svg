@@ -69,7 +69,7 @@
   <rect x="214" y="457" width="228" height="43" rx="8" fill="#382f28" stroke="#846445"/>
   <text x="328" y="483" font-size="13" font-weight="450" fill="#cedae7" text-anchor="middle">PostgreSQL · 命令状态与租约</text>
   <text x="467" y="482" font-size="14" font-weight="450" fill="#cedae7">设备 ACK → EMQX → device-worker → PostgreSQL（结果与审计）</text>
-  <text x="467" y="505" font-size="14" font-weight="450" fill="#cedae7">回执截止时仍无 ACK，由 iot-core 将命令标记为超时。</text>
+  <text x="467" y="505" font-size="14" font-weight="450" fill="#cedae7">结果入库后，Worker 经 EMQX 发回 ack-receipt，设备停止重发该结果。</text>
   <rect x="24" y="547" width="1232" height="327" rx="14" fill="#111d2b" stroke="#2a4255"/>
   <text x="47" y="579" font-size="21" font-weight="650" fill="#83e2d3">控制台、租户访问与诊断</text>
   <rect x="47" y="600" width="242" height="70" rx="10" fill="#183338" stroke="#397a7d"/>

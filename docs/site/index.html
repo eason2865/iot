@@ -899,7 +899,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3M12 18v3M4.8 7.5l2.6 1.5M16.6 15l2.6 1.5M4.8 16.5l2.6-1.5M16.6 9l2.6-1.5"/><circle cx="12" cy="12" r="3.4"/></svg>
           </div>
           <h3>可观测与 AI 运维</h3>
-          <p>Prometheus 指标、Grafana 看板告警、OpenTelemetry 采样链路。只读 Ops Agent 结合告警窗口的 Pod 日志、死信、命令状态与设备影子给出诊断，写操作需值班人员确认。</p>
+          <p>Prometheus 指标、Grafana 看板告警、OpenTelemetry 采样链路。Ops Agent 根据命令状态、指标和采样链路生成诊断。控制台网关按权限读取 Pod 日志、检查死信，并执行值班人员确认的处置操作。</p>
         </article>
         <article class="card reveal">
           <div class="card-ico">
@@ -938,8 +938,8 @@
     <section id="architecture" style="padding-top:24px">
       <div class="sec-head reveal">
         <div class="sec-no">02 / ARCHITECTURE</div>
-        <h2>四个服务，一条清晰的数据与命令路径</h2>
-        <p>管理与控制、设备数据与运维诊断各自独立部署，通过 gRPC 与 Kafka 解耦，按需水平扩展。</p>
+        <h2>平台服务与现场采集</h2>
+        <p>管理网关、核心服务、遥测接入和设备处理独立部署。运维 Agent 和现场 Modbus 采集器按需启用。</p>
       </div>
       <div class="split">
         <div class="reveal">
@@ -973,11 +973,11 @@
             <span>设备</span><span class="arw">→</span><b>EMQX</b><span class="arw">→</span><span>ingestor</span><span class="arw">→</span><b>Kafka</b><span class="arw">→</span><span>worker</span><span class="arw">→</span><b>TDengine</b>
           </div>
           <div class="flowline" aria-label="OTA 固件升级链路">
-            <span>发布方</span><span class="arw">→</span><b>ota-tool 签名</b><span class="arw">→</span><span>清单登记</span><span class="arw">→</span><b>Core 分批</b><span class="arw">→</span><span>设备领取</span><span class="arw">→</span><span>HTTPS 验签</span><span class="arw">→</span><b>回报版本</b>
+            <span>发布方</span><span class="arw">→</span><b>ota-tool 签名</b><span class="arw">→</span><span>清单登记</span><span class="arw">→</span><b>Core 分批</b><span class="arw">→</span><span>设备领取</span><span class="arw">→</span><span>设备验签与下载校验</span><span class="arw">→</span><b>回报版本</b>
           </div>
         </div>
         <figure class="diagram reveal">
-          <img src="assets/architecture.svg" width="1120" height="1204"
+          <img src="assets/architecture.svg" width="1120" height="1400"
                alt="IoT 平台服务部署总图：现场设备、应用服务、消息与存储组件以及可观测系统" loading="lazy" />
           <figcaption>服务部署总图：展示现场设备、应用服务、消息与存储组件，以及监控、诊断与告警通知链路。</figcaption>
         </figure>
@@ -991,11 +991,11 @@
       <div class="sec-head reveal">
         <div class="sec-no">03 / COMMAND LIFECYCLE</div>
         <h2>每一次下发，都有状态与结果</h2>
-        <p>命令从创建到设备回执全程留痕，超时与失败同样可查、可审计、可重试。</p>
+        <p>命令中心可查看派发状态、执行结果、超时和迟到的设备回执。</p>
       </div>
       <div class="split rev">
         <figure class="diagram reveal">
-          <img src="assets/command-cycle.svg" width="1240" height="810"
+          <img src="assets/command-cycle.svg" width="1240" height="882"
                alt="命令从创建、派发到设备回执或超时，以及诊断查询的时序图" loading="lazy" />
           <figcaption>命令时序：创建 → 派发 → 设备回执或超时 → 诊断查询。</figcaption>
         </figure>
@@ -1012,21 +1012,21 @@
               <span class="step-num">2</span>
               <div>
                 <h4>派发到设备</h4>
-                <p>经 Kafka 与 device-worker 投递到 MQTT，topic 为 <code>tenant/{tenantId}/device/{deviceId}/ack</code> 的上行回执随之返回。</p>
+                <p>经 Kafka 与 device-worker 投递到 MQTT，设备执行后，通过 <code>tenant/{tenantId}/device/{deviceId}/ack</code> 上报结果。</p>
               </div>
             </div>
             <div class="step">
               <span class="step-num">3</span>
               <div>
                 <h4>回执与超时</h4>
-                <p>记录 acked / failed、错误码与 payload，状态、结果和审计原子持久化；超时命令在控制台可直接识别。</p>
+                <p>Worker 将设备结果与命令事件一并提交到 PostgreSQL，再发送 <code>ack-receipt</code>。设备收到业务回执后停止重发结果。</p>
               </div>
             </div>
             <div class="step">
               <span class="step-num">4</span>
               <div>
                 <h4>诊断与取证</h4>
-                <p>Ops Agent 汇总命令状态、Worker 抓取健康度与采样链路，必要时在授权后重下发或调整采样周期。</p>
+                <p>Ops Agent 汇总命令状态、Worker 抓取健康度与采样链路。需要处置时，有租户写权限的操作员可在告警会话中确认设备指令或采样周期变更。</p>
               </div>
             </div>
           </div>
@@ -1227,7 +1227,7 @@
 <span class="k">open</span> <span class="s">http://127.0.0.1:18080/console/</span>
 
 <span class="c"># 3. 启动模拟器，生成遥测与命令记录</span>
-<span class="k">./bin/demo</span>
+<span class="k">docker compose</span> -f monitoring/docker-compose.yml up -d demo
 
 <span class="c"># 4. 运行开发检查</span>
 <span class="k">make</span> fmt-check

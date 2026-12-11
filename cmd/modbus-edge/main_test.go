@@ -265,14 +265,18 @@ func TestPartialPlatformReceiptKeepsUnconfirmedSamples(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	sends := 0
+	err = c.store.Sync(t.Context(), contracts.Envelope{}, func(_ context.Context, s edge.Sample, backfill bool) error {
+		sends++
+		if s.Envelope.MsgID != "first" || !backfill {
+			t.Fatalf("unexpected replay: %+v", s)
+		}
+		return nil
+	}, c.lookupReceipts)
+	if err == nil || sends != 1 {
+		t.Fatalf("sends=%d err=%v", sends, err)
+	}
 	batch, _, err := c.store.RecoveryBatches(2, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if missing, err := c.confirm(t.Context(), batch); err != nil || missing != 1 {
-		t.Fatalf("missing=%d err=%v", missing, err)
-	}
-	batch, _, err = c.store.RecoveryBatches(2, 0)
 	if err != nil || len(batch) != 1 || batch[0].Envelope.MsgID != "first" {
 		t.Fatalf("remaining=%v err=%v", batch, err)
 	}

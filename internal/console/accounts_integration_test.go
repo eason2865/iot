@@ -1,10 +1,13 @@
 package console
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"google.golang.org/grpc"
+	pb "iot/proto/core/v1"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -55,6 +58,12 @@ func isolatedConsoleDB(t testing.TB) (*sql.DB, string) {
 	return db, u.String()
 }
 
+type testCommandClient struct{ pb.CoreServiceClient }
+
+func (testCommandClient) CreateCommand(_ context.Context, req *pb.CreateCommandRequest, _ ...grpc.CallOption) (*pb.CreateCommandResponse, error) {
+	return &pb.CreateCommandResponse{Command: &pb.Command{Id: "cmd-1", TenantId: req.TenantId, DeviceId: req.DeviceId, Payload: req.Payload}}, nil
+}
+
 func TestManagedConsole(t *testing.T) {
 	db, _ := isolatedConsoleDB(t)
 	key := strings.Repeat("k", 48)
@@ -64,11 +73,12 @@ func TestManagedConsole(t *testing.T) {
 		raw, _ := json.Marshal(cfg)
 		r := router.NewRouter()
 		r.Handle("POST", "/api/v1/tenants/t/devices", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(201) }))
-		r.Handle("POST", "/api/v1/tenants/t/devices/d/commands", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(201); fmt.Fprint(w, `{"id":"cmd-1"}`) }))
-		g, err := Wrap(r, string(raw), "", map[string]string{"tenant-credential": "t"}, db, nil)
+
+		g, err := Wrap(r, string(raw), "", map[string]string{"tenant-credential": "t"}, db, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
+		g.(*gateway).core = testCommandClient{}
 		return g
 	}
 	a, b := makeGateway(), makeGateway()
@@ -149,6 +159,10 @@ func TestManagedConsole(t *testing.T) {
 	filtered := call(b, root, "GET", "audit-events?actor=member&tenant=t&target=d&action=command.create&outcome=success", "", 200)
 	if json.Unmarshal(filtered.Body.Bytes(), &result) != nil || len(result.Items) != 1 || result.Items[0].Command != "cmd-1" {
 		t.Fatal("incorrect filtered command audit")
+	}
+	denied := call(b, root, "GET", "audit-events?actor=member&tenant=t&target=d&action=command.create&outcome=failed", "", 200)
+	if json.Unmarshal(denied.Body.Bytes(), &result) != nil || len(result.Items) != 1 || result.Items[0].Status == nil || *result.Items[0].Status != 403 || result.Items[0].Command != "" {
+		t.Fatal("missing denied command audit")
 	}
 	if !strings.Contains(all, `"before"`) || !strings.Contains(all, `"after"`) {
 		t.Fatal("missing grant history")

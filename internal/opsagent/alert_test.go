@@ -304,8 +304,20 @@ func TestPlatformAlertConversation(t *testing.T) {
 	}
 	call("GET", "", "grafana-only", "", 401)
 	var resp struct{ Items []consoleAlert }
-	if err = json.Unmarshal(call("GET", "", token, "", 200).Body.Bytes(), &resp); err != nil || len(resp.Items) != 1 || resp.Items[0].Service != "device-worker" {
+	if err = json.Unmarshal(call("GET", "", token, "", 200).Body.Bytes(), &resp); err != nil || len(resp.Items) != 1 || resp.Items[0].Service != "device-worker" || resp.Items[0].Delivery != "console" {
 		t.Fatal("missing scoped evidence", err)
+	}
+	for _, state := range []struct {
+		pending  string
+		finished bool
+		delivery string
+	}{{"{webhook}", false, "pending"}, {"{webhook}", true, "exhausted"}, {"{}", true, "delivered"}} {
+		if _, err := server.alerts.db.Exec("UPDATE ops_alert_jobs SET channel_count=2,pending_channels=$1::text[],finished_at=CASE WHEN $2 THEN now() END", state.pending, state.finished); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(call("GET", "", token, "", 200).Body.Bytes(), &resp); err != nil || len(resp.Items) != 1 || resp.Items[0].Delivery != state.delivery || (state.pending != "{}" && (len(resp.Items[0].Pending) != 1 || resp.Items[0].Pending[0] != "webhook")) {
+			t.Fatalf("delivery: %+v %v", resp, err)
+		}
 	}
 	path := "/" + resp.Items[0].ID + "/messages"
 	call("POST", path, token, `{"messages":[{"role":"system","content":"x"}]}`, 400)

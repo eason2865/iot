@@ -138,3 +138,40 @@ func TestConcurrentTelemetryCannotRegressDeviceState(t *testing.T) {
 		t.Fatalf("late older transaction regressed state: time=%s msg=%s, newer=%s", seen, msg, newer.ReceivedAt)
 	}
 }
+
+func TestReplayUsesReceiptAfterRetirement(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	env := contracts.Envelope{TenantID: "t", DeviceID: "d", MsgID: "accepted", Ts: time.Now().UnixMilli(), Type: "temp", Version: "v1", Payload: []byte(`{"v":1}`)}
+	rec, err := s.RecordTelemetryContext(ctx, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.UpdateFleetDevice(ctx, "t", "d", FleetDeviceUpdate{Lifecycle: "retired"}); err != nil {
+		t.Fatal(err)
+	}
+	rec.Payload = []byte(`{"v":2}`)
+	rec.TDengineWritten = true
+	for _, written := range []bool{false, true} {
+		stored, err := s.RestoreTelemetryContext(ctx, rec)
+		var payload struct{ V int }
+		if !IsTelemetryDuplicate(err) || json.Unmarshal(stored.Payload, &payload) != nil || payload.V != 1 || stored.TDengineWritten != written {
+			t.Fatalf("receipt=%+v err=%v", stored, err)
+		}
+		if !written {
+			if err = s.MarkTelemetryTDengineWrittenContext(ctx, rec.MsgID, "t", "d"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	state, err := s.GetDeviceStatusContext(ctx, "t", "d")
+	if err != nil || state.Online || !state.LastSeenAt.IsZero() {
+		t.Fatalf("replay changed device state: %+v %v", state, err)
+	}
+	rec.MsgID = "not-received"
+	if _, err = s.RestoreTelemetryContext(ctx, rec); !IsNotFound(err) {
+		t.Fatalf("accepted new telemetry on retired device: %v", err)
+	}
+	if _, err = s.RecordTelemetryContext(ctx, env); !IsNotFound(err) {
+		t.Fatalf("public ingress bypassed admission: %v", err)
+	}
+}

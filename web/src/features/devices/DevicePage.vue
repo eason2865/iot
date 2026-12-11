@@ -11,7 +11,6 @@ import CommandTable from "../commands/CommandTable.vue";
 import RecordButton from "../../RecordButton.vue";
 import type { Request } from "../../request";
 import {
-  messageOf as msg,
   stamp,
   type CommandRecord,
   type Device,
@@ -44,10 +43,11 @@ const profile = ref<AccessProfile>();
 const boundModel = ref<Model>();
 const registering = ref(false),
   editing = ref(false),
-  sending = ref(false),
   payload = ref("{}");
 let pending: { path: string; body: string; key: string } | undefined;
 const { busy, error, run, guard } = usePageRequest();
+const { busy: sending, error: sendError, run: submit } = usePageRequest();
+const { busy: loadingAccess, error: accessError, run: readAccess } = usePageRequest();
 defineExpose({
   refreshDisabled: computed(
     () => busy.value || sending.value || registering.value,
@@ -134,7 +134,7 @@ function loadBoundModel() {
 watch(() => props.refreshKey, loadBoundModel, { immediate: true });
 function accessProfile(update?: AccessProfile) {
   const path = props.base + "/devices/" + encodeURIComponent(props.id) + "/access";
-  return run(async current => {
+  return readAccess(async current => {
     if (update) await props.api(path, "PUT", update);
     const result = await props.api<AccessProfile>(path);
     if (current()) profile.value = result;
@@ -146,10 +146,7 @@ function switchTab(value: "commands" | "telemetry") {
 }
 async function send() {
   if (sending.value) return;
-  const current = guard();
-  sending.value = true;
-  error.value = "";
-  try {
+  return submit(async current => {
     const data = JSON.parse(payload.value);
     if (!data || Array.isArray(data) || typeof data !== "object")
       throw Error("请输入 JSON 对象");
@@ -168,11 +165,7 @@ async function send() {
       pending = undefined;
       emit("navigate", "commands", c.id);
     }
-  } catch (e) {
-    if (current()) error.value = msg(e);
-  } finally {
-    if (current()) sending.value = false;
-  }
+  });
 }
 watch(
   () => props.refreshKey,
@@ -232,9 +225,11 @@ watch(
     <DeviceFirmware v-if="!modelError && boundModel?.supportsOta" :api="api" :tenant="tenant" :device="id" :refresh-key="refreshKey" />
     <details v-if="accessEnabled && !loadingModel && !modelError" @toggle="event => { if ((event.target as HTMLDetailsElement).open) accessProfile(); }">
       <summary>接入配置</summary>
-      <DeviceAccess v-if="profile" :profile="profile" :metrics="boundModel?.metrics" :editable="grant.registerDevices === true" :busy="busy" @save="accessProfile" />
+      <p v-if="accessError" role="alert">{{ accessError }}</p>
+      <DeviceAccess v-if="profile" :profile="profile" :metrics="boundModel?.metrics" :editable="grant.registerDevices === true" :busy="loadingAccess" @save="accessProfile" />
     </details>
     <form v-if="editing" class="compose" @submit.prevent="send">
+      <p v-if="sendError" class="error" role="alert">{{ sendError }}</p>
       <label
         >发给 {{ device.deviceId }} 的命令载荷<textarea
           v-model="payload"

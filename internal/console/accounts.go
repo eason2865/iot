@@ -241,7 +241,7 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changes, _ := json.Marshal(map[string]any{"before": old, "after": in.Access, "keyChanged": in.Key != ""})
-	id := ctx.Value(auditKey{}).(int64)
+	id := ctx.Value(auditKey{}).(*auditScope).id
 	if _, err = tx.ExecContext(ctx, "UPDATE console_audit SET finished_at=clock_timestamp(),http_status=$2,changes=$3,target=$4 WHERE id=$1", id, code, changes, name); err != nil {
 		http.Error(w, "保存审计失败", 503)
 		return

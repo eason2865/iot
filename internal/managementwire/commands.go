@@ -1,0 +1,51 @@
+// Package managementwire maps Core RPC results to management HTTP contracts.
+package managementwire
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"iot/internal/contracts"
+	corev1 "iot/proto/core/v1"
+)
+
+func SubmitCommand(ctx context.Context, client corev1.CoreServiceClient, tenant, device, key string, payload json.RawMessage) (contracts.CommandResponse, error) {
+	res, err := client.CreateCommand(ctx, &corev1.CreateCommandRequest{TenantId: tenant, DeviceId: device, IdempotencyKey: key, Payload: payload})
+	if err != nil {
+		return contracts.CommandResponse{}, err
+	}
+	return Command(res.GetCommand()), nil
+}
+
+func Command(command *corev1.Command) contracts.CommandResponse {
+	if command == nil {
+		return contracts.CommandResponse{}
+	}
+	return contracts.CommandResponse{
+		ID:        command.GetId(),
+		TenantID:  command.GetTenantId(),
+		DeviceID:  command.GetDeviceId(),
+		Status:    contracts.CommandStatus(command.GetStatus()),
+		Payload:   json.RawMessage(command.GetPayload()),
+		CreatedAt: Timestamp(command.GetCreatedAt()),
+		UpdatedAt: Timestamp(command.GetUpdatedAt()),
+		Result:    resultFromPB(command.GetResult()),
+	}
+}
+
+func resultFromPB(result *corev1.CommandResult) *contracts.CommandResult {
+	if result == nil {
+		return nil
+	}
+	return &contracts.CommandResult{Status: contracts.CommandStatus(result.Status), ErrorCode: result.ErrorCode, Payload: json.RawMessage(result.Payload)}
+}
+
+func Timestamp(ts *timestamppb.Timestamp) time.Time {
+	if ts == nil {
+		return time.Time{}
+	}
+	return ts.AsTime()
+}

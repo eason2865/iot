@@ -42,11 +42,11 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 	h, db, schema := contractServerWithFleetGateway(t, func(conn grpc.ClientConnInterface) *rest.Server {
 		cfg := fmt.Sprintf(`{"alertToken":%q,"sessionKey":"local-test-signing-key-12345678901234","users":{"operator":{"keyHash":"%x","tenants":{"t":{"registerDevices":true,"write":true,"diagnose":true}}},"reader":{"keyHash":"%x","tenants":{"t":{}}}},"tenants":{"t":{"management":"tenant-t","operator":"diagnosis-only"}}}`,
 			strings.Repeat("a", 32), sha256.Sum256([]byte(consoleTestKey)), sha256.Sum256([]byte(consoleTestKey)))
-		routes, err := console.Wrap(router.NewRouter(), cfg, agent.URL, map[string]string{"tenant-t": "t"}, nil, conn)
+		routes, err := console.Wrap(router.NewRouter(), cfg, agent.URL, map[string]string{"tenant-t": "t"}, nil, conn, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		deviceGateway, err = console.Wrap(router.NewRouter(), "", "", nil, nil, conn)
+		deviceGateway, err = console.Wrap(router.NewRouter(), "", "", nil, nil, conn, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,6 +135,14 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 	}
 	checkDeviceAccess(h, "other", secret, 401)
 	checkDeviceAccess(h, "t", "invalid-secret", 401)
+	// Only this test owns the schema. Make the credential query fail independently of the device.
+	if _, err := db.Exec("ALTER TABLE " + schema + ".devices RENAME TO unavailable_devices"); err != nil {
+		t.Fatal(err)
+	}
+	checkDeviceAccess(deviceGateway, "t", secret, 503)
+	if _, err := db.Exec("ALTER TABLE " + schema + ".unavailable_devices RENAME TO devices"); err != nil {
+		t.Fatal(err)
+	}
 	checkDeviceAccess(deviceGateway, "t", secret, 200)
 	request("GET", devicePath+"/shadow", "", 404)
 	request("PUT", "/console/api/tenants/t/devices/battery/access", profile, 204)

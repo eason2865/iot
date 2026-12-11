@@ -8,7 +8,6 @@ import (
 	"iot/internal/fleetwire"
 	"iot/internal/productmodel"
 	pb "iot/proto/core/v1"
-	"log"
 	"net/http"
 	"time"
 )
@@ -111,13 +110,12 @@ func (g *gateway) confirmDeviceCommand(w http.ResponseWriter, r *http.Request, a
 	}
 	r.SetPathValue("device", a.Device)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		res, err := g.core.CreateCommand(r.Context(), &pb.CreateCommandRequest{TenantId: a.Tenant, DeviceId: a.Device, IdempotencyKey: a.ID, Payload: payload})
+		cmd, err := g.submitCommand(r, a.ID, payload)
 		if err != nil {
 			tenantRPCError(w, err)
 			return
 		}
-		log.Printf("console confirmed device command user=%q tenant=%q device=%q event=%q command=%q", a.Actor, a.Tenant, a.Device, a.Alert, res.GetCommand().GetId())
-		reply(w, map[string]any{"id": res.GetCommand().GetId(), "status": res.GetCommand().GetStatus()})
+		reply(w, map[string]any{"id": cmd.ID, "status": cmd.Status})
 	})
 	if g.db != nil {
 		handler = g.audited("command.create", handler)

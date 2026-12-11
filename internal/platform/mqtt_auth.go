@@ -24,7 +24,7 @@ const internalMQTTUsername = "iot-service"
 const AuthCallbackTokenHeader = "X_Iot_Auth_Token"
 
 type DeviceAuthenticator interface {
-	AuthenticateDevice(tenantID, deviceID, secret string) bool
+	AuthenticateDeviceContext(ctx context.Context, tenantID, deviceID, secret string) (bool, error)
 }
 
 type MQTTAuthRequest struct {
@@ -87,13 +87,8 @@ func MQTTAuthenticationHandler(authenticator DeviceAuthenticator, internalPasswo
 		tenantID, deviceID, ok := contracts.ParseDeviceUsername(req.Username)
 		authenticated := false
 		if ok && authenticator != nil {
-			if scoped, yes := authenticator.(interface {
-				AuthenticateDeviceContext(context.Context, string, string, string) bool
-			}); yes {
-				authenticated = scoped.AuthenticateDeviceContext(r.Context(), tenantID, deviceID, req.Password)
-			} else {
-				authenticated = authenticator.AuthenticateDevice(tenantID, deviceID, req.Password)
-			}
+			valid, err := authenticator.AuthenticateDeviceContext(r.Context(), tenantID, deviceID, req.Password)
+			authenticated = err == nil && valid
 		}
 		if !authenticated {
 			writeJSON(w, http.StatusOK, MQTTAuthResponse{Result: "deny"})

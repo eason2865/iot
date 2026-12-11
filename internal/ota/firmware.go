@@ -30,11 +30,11 @@ type Service struct {
 	db            *sql.DB
 	keys          map[string]map[string]string
 	builtinModels []byte
-	authenticate  func(context.Context, string, string, string) bool
+	authenticate  func(context.Context, string, string, string) (bool, error)
 	notify        func(context.Context, string, string, string) error
 }
 
-func New(db *sql.DB, keys string, authenticate func(context.Context, string, string, string) bool, notify func(context.Context, string, string, string) error) (*Service, error) {
+func New(db *sql.DB, keys string, authenticate func(context.Context, string, string, string) (bool, error), notify func(context.Context, string, string, string) error) (*Service, error) {
 	versions := make(map[string]int)
 	for _, model := range productmodel.Templates() {
 		if model.SupportsOTA {

@@ -18,6 +18,10 @@ func postgresOperationContext(ctx context.Context) (context.Context, context.Can
 	return context.WithTimeout(ctx, defaultPostgresOperationTimeout)
 }
 
+type rowQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 type PostgresStore struct {
 	db  *sql.DB
 	ttl time.Duration

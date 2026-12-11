@@ -114,7 +114,7 @@ func (c *collector) collect(ctx context.Context) error {
 	}
 	env, readErr := c.sample(ctx, profile)
 	if online {
-		return errors.Join(readErr, c.syncQueue(ctx, env))
+		return errors.Join(readErr, c.store.Sync(ctx, env, c.publish, c.lookupReceipts))
 	}
 	if readErr != nil {
 		return readErr

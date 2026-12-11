@@ -484,3 +484,18 @@ func scanCommandRow(rows interface{ Scan(...any) error }, extra ...any) (Command
 	}
 	return cmd, nil
 }
+
+func revokeCommandDelivery(ctx context.Context, tx *sql.Tx, tenant, device string) error {
+	// An admitted publish might already have reached the broker. Keep its
+	// ACK path open, but never submit another delivery after revocation.
+	if _, err := tx.ExecContext(ctx, `UPDATE commands SET delivery_revoked=true WHERE tenant_id=$1 AND device_id=$2
+			AND status IN ('created','published') AND delivery_attempt>0`, tenant, device); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `WITH canceled AS (
+			UPDATE commands SET status='failed',updated_at=now() WHERE tenant_id=$1 AND device_id=$2
+			AND status IN ('created','published') AND delivery_attempt=0 RETURNING id)
+			INSERT INTO command_events(command_id,event_type,detail)
+			SELECT id,'failed','{"reason":"device_access_disabled"}'::jsonb FROM canceled`, tenant, device)
+	return err
+}

@@ -180,18 +180,17 @@ func (s *PostgresStore) GetDeviceContext(ctx context.Context, tenantID, deviceID
 	return d, nil
 }
 
-func (s *PostgresStore) AuthenticateDevice(tenantID, deviceID, secret string) bool {
-	return s.AuthenticateDeviceContext(context.Background(), tenantID, deviceID, secret)
-}
-
-func (s *PostgresStore) AuthenticateDeviceContext(ctx context.Context, tenantID, deviceID, secret string) bool {
+func (s *PostgresStore) AuthenticateDeviceContext(ctx context.Context, tenantID, deviceID, secret string) (bool, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	var hash string
 	if err := s.db.QueryRowContext(ctx, `SELECT secret_hash FROM devices WHERE tenant_id = $1 AND device_id = $2 AND lifecycle = 'active'`, tenantID, deviceID).Scan(&hash); err != nil {
-		return false
+		if err == sql.ErrNoRows {
+			return false, nil
+		}
+		return false, err
 	}
-	return VerifyDeviceSecret(hash, secret)
+	return VerifyDeviceSecret(hash, secret), nil
 }
 
 func (s *PostgresStore) GetDeviceStatusContext(ctx context.Context, tenantID, deviceID string) (DeviceStatus, error) {

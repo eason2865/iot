@@ -162,31 +162,12 @@ func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, device st
 		if err := ota.RetireDevice(ctx, tx, tenant, device); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `WITH closed AS (
-			UPDATE fleet_alarms SET retired_at=statement_timestamp()
-			WHERE tenant_id=$1 AND device_id=$2 AND recovered_at IS NULL AND retired_at IS NULL
-			RETURNING id,tenant_id,device_id,rule_id,retired_at)
-			INSERT INTO fleet_webhook_outbox(tenant_id,alarm_id,event,body)
-			SELECT c.tenant_id,c.id,'retired',jsonb_build_object('alarmId',c.id,'tenantId',c.tenant_id,'deviceId',c.device_id,
-				'metric',r.metric,'productId',r.product_id,'at',c.retired_at,'reason','device_retired')
-			FROM closed c JOIN fleet_rules r ON r.id=c.rule_id`, tenant, device)
-		if err != nil {
+		if err := retireDeviceAlarms(ctx, tx, tenant, device); err != nil {
 			return err
 		}
 	}
 	if update.Revoke || update.Lifecycle == "disabled" || update.Lifecycle == "retired" {
-		// An admitted publish might already have reached the broker. Keep its
-		// ACK path open, but never submit another delivery after revocation.
-		if _, err := tx.ExecContext(ctx, `UPDATE commands SET delivery_revoked=true WHERE tenant_id=$1 AND device_id=$2
-			AND status IN ('created','published') AND delivery_attempt>0`, tenant, device); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `WITH canceled AS (
-			UPDATE commands SET status='failed',updated_at=now() WHERE tenant_id=$1 AND device_id=$2
-			AND status IN ('created','published') AND delivery_attempt=0 RETURNING id)
-			INSERT INTO command_events(command_id,event_type,detail)
-			SELECT id,'failed','{"reason":"device_access_disabled"}'::jsonb FROM canceled`, tenant, device)
-		if err != nil {
+		if err := revokeCommandDelivery(ctx, tx, tenant, device); err != nil {
 			return err
 		}
 	}

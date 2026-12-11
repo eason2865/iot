@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"iot/internal/managementwire"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -79,8 +80,8 @@ func TestCommandIdempotencyThroughRESTAndGRPC(t *testing.T) {
 			} else {
 				_, err = server.rpc.IngestTelemetry(t.Context(), &corev1.IngestTelemetryRequest{MsgId: "invalid-payload", TenantId: "t", DeviceId: "d", Ts: time.Now().UnixMilli(), Type: "temp", Version: "v1", Payload: []byte(payload)})
 			}
-			if httpStatusFromGRPC(err) != 400 {
-				t.Errorf("payload %q record=%v status=%d error=%v", payload, recordRPC, httpStatusFromGRPC(err), err)
+			if managementwire.HTTPStatus(err) != 400 {
+				t.Errorf("payload %q record=%v status=%d error=%v", payload, recordRPC, managementwire.HTTPStatus(err), err)
 			}
 		}
 	}
@@ -212,7 +213,7 @@ func TestCommandIdempotencyThroughRESTAndGRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	response, err := server.rpc.GetDevice(t.Context(), &corev1.GetDeviceRequest{TenantId: "t", DeviceId: "d"})
-	if response != nil || httpStatusFromGRPC(err) != 500 {
+	if response != nil || managementwire.HTTPStatus(err) != 500 {
 		t.Fatalf("database failure should not become 404: %+v %v", response, err)
 	}
 }

@@ -11,7 +11,9 @@ import (
 )
 
 func (s *PostgresStore) RecordTelemetryContext(ctx context.Context, env contracts.Envelope) (TelemetryRecord, error) {
-	return s.RestoreTelemetryContext(ctx, TelemetryRecord{
+	ctx, cancel := postgresOperationContext(ctx)
+	defer cancel()
+	return s.insertTelemetry(ctx, TelemetryRecord{
 		MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts,
 		Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: time.Now().UTC(),
 	})
@@ -20,15 +22,51 @@ func (s *PostgresStore) RecordTelemetryContext(ctx context.Context, env contract
 // RestoreTelemetryContext preserves the server receive time from a trusted
 // Kafka record. Public ingress stamps its own time via RecordTelemetryContext.
 func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec TelemetryRecord) (TelemetryRecord, error) {
-	if err := contracts.ValidateTelemetryPayload(rec.Payload); err != nil {
-		return TelemetryRecord{}, err
-	}
 	if rec.ReceivedAt.IsZero() {
 		return TelemetryRecord{}, fmt.Errorf("%w: original receive time is required", contracts.ErrInvalidEnvelope)
 	}
-	rec.TDengineWritten = false
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
+	stored, err := readTelemetryReceipt(ctx, s.db, rec)
+	if err == nil {
+		return stored, ErrDuplicateTelemetry
+	}
+	if err != sql.ErrNoRows {
+		return TelemetryRecord{}, err
+	}
+	stored, err = s.insertTelemetry(ctx, rec)
+	// Ingress may commit a receipt and retire the device between our initial
+	// lookup and acquiring the device lock. That receipt still needs delivery.
+	if IsNotFound(err) {
+		receipt, lookupErr := readTelemetryReceipt(ctx, s.db, rec)
+		if lookupErr == nil {
+			return receipt, ErrDuplicateTelemetry
+		}
+		if lookupErr != sql.ErrNoRows {
+			return TelemetryRecord{}, lookupErr
+		}
+	}
+	return stored, err
+}
+
+func readTelemetryReceipt(ctx context.Context, query rowQuerier, rec TelemetryRecord) (TelemetryRecord, error) {
+	var stored TelemetryRecord
+	var payload []byte
+	if err := query.QueryRowContext(ctx, `SELECT msg_id, tenant_id, device_id, ts, type, version, payload, received_at, backfill, tdengine_written
+			FROM telemetry_records WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
+		rec.MsgID, rec.TenantID, rec.DeviceID).
+		Scan(&stored.MsgID, &stored.TenantID, &stored.DeviceID, &stored.Ts, &stored.Type, &stored.Version, &payload, &stored.ReceivedAt, &stored.Backfill, &stored.TDengineWritten); err != nil {
+		return TelemetryRecord{}, err
+	}
+	stored.Payload = json.RawMessage(payload)
+	return stored, nil
+}
+
+func (s *PostgresStore) insertTelemetry(ctx context.Context, rec TelemetryRecord) (TelemetryRecord, error) {
+	if err := contracts.ValidateTelemetryPayload(rec.Payload); err != nil {
+		return TelemetryRecord{}, err
+	}
+	rec.TDengineWritten = false
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return TelemetryRecord{}, err
@@ -69,20 +107,10 @@ func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec Telemet
 	}
 	inserted, _ := res.RowsAffected()
 	if inserted == 0 {
-		// Duplicate (e.g. DLQ replay). Do NOT touch device_state here: a
-		// replayed message must not mark the device online or refresh
-		// last_seen_at, otherwise a DLQ replay lies about liveness. Return the
-		// stored row so the caller can compensate the TDengine write if it
-		// never landed.
-		var stored TelemetryRecord
-		var payload []byte
-		if err := tx.QueryRowContext(ctx, `SELECT msg_id, tenant_id, device_id, ts, type, version, payload, received_at, backfill, tdengine_written
-			FROM telemetry_records WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
-			rec.MsgID, rec.TenantID, rec.DeviceID).
-			Scan(&stored.MsgID, &stored.TenantID, &stored.DeviceID, &stored.Ts, &stored.Type, &stored.Version, &payload, &stored.ReceivedAt, &stored.Backfill, &stored.TDengineWritten); err != nil {
+		stored, err := readTelemetryReceipt(ctx, tx, rec)
+		if err != nil {
 			return TelemetryRecord{}, err
 		}
-		stored.Payload = json.RawMessage(payload)
 		return stored, ErrDuplicateTelemetry
 	}
 	// Historical samples contribute to history and sink compensation only.

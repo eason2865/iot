@@ -196,6 +196,8 @@ HTTP 202 confirms durable acceptance of the supported instances, including alrea
 
 ## Alert conversation actions
 
+For a platform operator, `GET /console/api/alerts` returns the latest 50 alert events. Each item's `delivery` describes the supplement: `console` for console-only, `pending` while external delivery is outstanding, `delivered` after all destinations acknowledge, or `exhausted` after the retry limit. `pendingChannels` lists destinations that still lack an acknowledgement. The alert's own `status` tracks firing or resolution independently.
+
 The console accepts `POST /console/api/tenants/{tenant}/alerts/{id}/messages` with alternating user and assistant messages and the latest user question last. An authenticated platform operator with access to that tenant receives an answer, an observed tool result, or a preview for a shadow update or a device command. The gateway resolves the tenant independently of the model. Each preview includes the target, operation ID, expiry and a signed token. The device command contract is selected by tenant, product and the version bound at registration. Every declared parameter is required. Integer limits are inclusive. Enumerations use a nonempty array of string `choices`.
 
 After user confirmation, `POST /console/api/tenants/{tenant}/alerts/{id}/confirmations` takes `{"token":"<preview token>"}`. A shadow update returns the operation ID and desired shadow version. A device command returns its `id` and `status`; GET the tenant command resource for subsequent device results. A stale version returns 409, an expired preview returns 410, and missing permissions or a mismatched signature or scope returns 403. Read the device shadow to check its reported version and synchronization status.

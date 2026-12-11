@@ -23,7 +23,7 @@ Core also coordinates firmware releases for devices whose bound product model de
 - IoT Core: 核心业务 gRPC 服务，负责租户、设备、遥测、命令和 ACK 的业务行为。
 - Management API: 对外 REST 网关，通过固定 gRPC endpoint 调用 IoT Core；在 Kubernetes 内使用 `iot-core` Service DNS。
 - Telemetry Ingestor: MQTT 遥测接入服务，校验信封与设备标识，持久化收件记录并向 Kafka 发布事件。
-- Device Worker: Kafka 消费和下行处理模块，负责遥测落库、TDengine 写入、命令投递和 ACK 更新。
+- Device Worker: Kafka 消费和下行处理模块，按租户、设备和消息 ID 读取 PostgreSQL 收件记录，缺失时恢复收件，随后完成 TDengine 写入。它也负责命令投递和 ACK 更新。
 - Demo: 本地造流模拟器，负责创建多租户多设备拓扑、发布 telemetry、创建 command 并回 ACK。
 
 ## Runtime Terms

@@ -145,7 +145,7 @@ func (q *alertQueue) enqueue(ctx context.Context, events []queuedEvent) error {
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO ops_alert_jobs(event_id,event,pending_channels) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING", j.id, data, channels); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO ops_alert_jobs(event_id,event,channel_count,pending_channels) VALUES ($1,$2,cardinality($3::text[]),$3) ON CONFLICT DO NOTHING", j.id, data, channels); err != nil {
 			return err
 		}
 	}

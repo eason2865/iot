@@ -128,7 +128,7 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 	if s.alerts != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()
-		if _, err := s.alerts.db.ExecContext(ctx, "SELECT event_id, pending_channels FROM ops_alert_jobs LIMIT 0"); err != nil {
+		if _, err := s.alerts.db.ExecContext(ctx, "SELECT event_id, channel_count, pending_channels FROM ops_alert_jobs LIMIT 0"); err != nil {
 			http.Error(w, "alert queue unavailable", http.StatusServiceUnavailable)
 			return
 		}

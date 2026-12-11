@@ -14,7 +14,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kafka-bootstrap: ["localhost:9092", "127.0.0.1:9092"]
+        include:
+          - kafka-bootstrap: "localhost:9092"
+            arch: amd64
+            browser: true
+          - kafka-bootstrap: "127.0.0.1:9092"
+            arch: arm64
+            browser: false
 
     services:
       kafka:
@@ -105,7 +111,7 @@ jobs:
 
       - name: Build and verify application image
         env:
-          GOARCH: ${{ matrix.kafka-bootstrap == 'localhost:9092' && 'amd64' || 'arm64' }}
+          GOARCH: ${{ matrix.arch }}
         run: |
           make image
           test "$(docker image inspect iot-app:local --format '{{.Architecture}}')" = "$GOARCH"
@@ -119,7 +125,7 @@ jobs:
         run: node --test web/test/*.test.mjs
 
       - name: Test console workflows in Chromium
-        if: matrix.kafka-bootstrap == 'localhost:9092'
+        if: matrix.browser
         working-directory: web
         run: |
           pnpm exec playwright install --with-deps chromium

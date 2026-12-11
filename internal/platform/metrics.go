@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -355,6 +356,9 @@ func routeLabel(path string) string {
 	switch path {
 	case "/healthz", "/readyz", "/metrics", "/schemas/mqtt-envelope.json":
 		return path
+	}
+	if tail, ok := strings.CutPrefix(path, "/console/api/tenants/"); ok && strings.HasSuffix(tail, "/commands") {
+		path = "/api/v1/tenants/" + tail
 	}
 	r := &http.Request{Method: http.MethodGet, URL: &url.URL{Path: path}}
 	p, err := ManagementRequest(r)

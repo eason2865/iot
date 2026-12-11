@@ -11,13 +11,9 @@ import (
 
 const maxPublishedModels = 100
 
-type modelReader interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
 // A device binds to the published version at registration. Version zero
 // represents an unmodeled device. A negative version requests the latest model.
-func lookupProductModel(ctx context.Context, db modelReader, tenant, product string, version int) (productmodel.Model, error) {
+func lookupProductModel(ctx context.Context, db rowQuerier, tenant, product string, version int) (productmodel.Model, error) {
 	if version == 0 {
 		return productmodel.Model{}, nil
 	}

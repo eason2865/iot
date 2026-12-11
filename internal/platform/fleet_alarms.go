@@ -220,3 +220,15 @@ func (s *PostgresStore) ConfirmFleetAlarm(ctx context.Context, tenant string, id
 	}
 	return err
 }
+
+func retireDeviceAlarms(ctx context.Context, tx *sql.Tx, tenant, device string) error {
+	_, err := tx.ExecContext(ctx, `WITH closed AS (
+			UPDATE fleet_alarms SET retired_at=statement_timestamp()
+			WHERE tenant_id=$1 AND device_id=$2 AND recovered_at IS NULL AND retired_at IS NULL
+			RETURNING id,tenant_id,device_id,rule_id,retired_at)
+			INSERT INTO fleet_webhook_outbox(tenant_id,alarm_id,event,body)
+			SELECT c.tenant_id,c.id,'retired',jsonb_build_object('alarmId',c.id,'tenantId',c.tenant_id,'deviceId',c.device_id,
+				'metric',r.metric,'productId',r.product_id,'at',c.retired_at,'reason','device_retired')
+			FROM closed c JOIN fleet_rules r ON r.id=c.rule_id`, tenant, device)
+	return err
+}

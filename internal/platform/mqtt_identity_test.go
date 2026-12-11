@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -11,8 +12,8 @@ import (
 
 type exactDeviceAuthenticator struct{}
 
-func (exactDeviceAuthenticator) AuthenticateDevice(tenant, device, secret string) bool {
-	return tenant == "factory" && device == "line1:d" && secret == "secret"
+func (exactDeviceAuthenticator) AuthenticateDeviceContext(_ context.Context, tenant, device, secret string) (bool, error) {
+	return tenant == "factory" && device == "line1:d" && secret == "secret", nil
 }
 
 func TestMQTTAuthenticationPreservesDeviceColons(t *testing.T) {

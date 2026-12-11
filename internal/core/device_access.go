@@ -8,12 +8,13 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"iot/internal/contracts"
+	"iot/internal/deviceauth"
 	corev1 "iot/proto/core/v1"
 )
 
 type DeviceAccessRepository interface {
 	TelemetryReceipts(context.Context, string, string, []string) ([]string, error)
-	AuthenticateDeviceContext(context.Context, string, string, string) bool
+	AuthenticateDeviceContext(context.Context, string, string, string) (bool, error)
 	DeviceAccess(context.Context, string, string) (contracts.AccessProfile, error)
 	SetDeviceAccess(context.Context, string, string, contracts.AccessProfile) error
 }
@@ -33,7 +34,7 @@ func (s *DeviceAccessService) GetDeviceAccess(ctx context.Context, req *corev1.G
 }
 
 func (s *DeviceAccessService) ReadDeviceAccess(ctx context.Context, req *corev1.DeviceCredentials) (*corev1.DeviceAccess, error) {
-	if err := s.authenticateDevice(ctx, req); err != nil {
+	if err := deviceauth.Check(ctx, req, s.repo.AuthenticateDeviceContext); err != nil {
 		return nil, err
 	}
 	return s.readAccess(ctx, req.GetTenantId(), req.GetDeviceId())
@@ -69,15 +70,6 @@ func (s *DeviceAccessService) SetDeviceAccess(ctx context.Context, req *corev1.S
 	return &emptypb.Empty{}, mapRepoError(s.repo.SetDeviceAccess(ctx, req.GetTenantId(), req.GetDeviceId(), in))
 }
 
-func (s *DeviceAccessService) authenticateDevice(ctx context.Context, credential *corev1.DeviceCredentials) error {
-	tenant, device, secret := credential.GetTenantId(), credential.GetDeviceId(), credential.GetSecret()
-	if contracts.ValidateDeviceIdentity(tenant, device) != nil || contracts.ValidateDeviceSecret(secret) != nil ||
-		!s.repo.AuthenticateDeviceContext(ctx, tenant, device, secret) {
-		return status.Error(codes.Unauthenticated, "invalid device credential")
-	}
-	return nil
-}
-
 func (s *DeviceAccessService) ReadTelemetryReceipts(ctx context.Context, req *corev1.ReadTelemetryReceiptsRequest) (*corev1.TelemetryMessageIDs, error) {
 	ids := req.GetSamples().GetMessageIds()
 	if len(ids) == 0 || len(ids) > contracts.MaxTelemetryReceiptBatch {
@@ -89,7 +81,7 @@ func (s *DeviceAccessService) ReadTelemetryReceipts(ctx context.Context, req *co
 		}
 	}
 	auth := req.GetAuth()
-	if err := s.authenticateDevice(ctx, auth); err != nil {
+	if err := deviceauth.Check(ctx, auth, s.repo.AuthenticateDeviceContext); err != nil {
 		return nil, err
 	}
 	stored, err := s.repo.TelemetryReceipts(ctx, auth.TenantId, auth.DeviceId, ids)

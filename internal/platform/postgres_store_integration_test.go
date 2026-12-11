@@ -344,7 +344,7 @@ func TestCurrentSchemaInitializationIsRepeatable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if !s.AuthenticateDevice("t", "d", "test-secret") {
+	if ok, err := s.AuthenticateDeviceContext(t.Context(), "t", "d", "test-secret"); !ok || err != nil {
 		t.Fatal("initialization changed the device credential")
 	}
 	cmd, err := s.CreateCommandWithKey(t.Context(), "t", "d", "request-key", nil)

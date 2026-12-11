@@ -18,9 +18,9 @@ import (
 	"github.com/zeromicro/go-zero/rest"
 	"github.com/zeromicro/go-zero/rest/router"
 	"github.com/zeromicro/go-zero/zrpc"
-	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	"iot/internal/managementwire"
 
 	"iot/internal/contracts"
 	"iot/internal/platform"
@@ -91,7 +91,7 @@ func Run() error {
 		consoleDB.SetMaxOpenConns(12)
 		defer consoleDB.Close()
 	}
-	routes, err := console.Wrap(router.NewRouter(), os.Getenv("CONSOLE_CONFIG"), runtimeconfig.EnvOrDefault("CONSOLE_AGENT_URL", "http://ops-agent:8084"), tenantTokens, consoleDB, client.Conn())
+	routes, err := console.Wrap(router.NewRouter(), os.Getenv("CONSOLE_CONFIG"), runtimeconfig.EnvOrDefault("CONSOLE_AGENT_URL", "http://ops-agent:8084"), tenantTokens, consoleDB, client.Conn(), metrics)
 	if err != nil {
 		return err
 	}
@@ -431,17 +431,12 @@ func (s *Server) createCommandHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	resp, err := s.rpc.CreateCommand(r.Context(), &corev1.CreateCommandRequest{
-		TenantId:       params.TenantID,
-		DeviceId:       params.DeviceID,
-		Payload:        []byte(req.Payload),
-		IdempotencyKey: r.Header.Get("Idempotency-Key"),
-	})
+	command, err := managementwire.SubmitCommand(r.Context(), s.rpc, params.TenantID, params.DeviceID, r.Header.Get("Idempotency-Key"), req.Payload)
 	if err != nil {
 		writeRPCError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, commandFromPB(resp.GetCommand()))
+	writeJSON(w, http.StatusCreated, command)
 }
 
 func (s *Server) listCommandsHandler(w http.ResponseWriter, r *http.Request) {
@@ -466,7 +461,7 @@ func (s *Server) listCommandsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	commands := make([]contracts.CommandResponse, 0, len(resp.GetCommands()))
 	for _, command := range resp.GetCommands() {
-		commands = append(commands, commandFromPB(command))
+		commands = append(commands, managementwire.Command(command))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": commands, "nextCursor": resp.GetNextCursor()})
 }
@@ -539,7 +534,7 @@ func (s *Server) getCommandHandler(w http.ResponseWriter, r *http.Request) {
 		writeRPCError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, commandFromPB(resp.GetCommand()))
+	writeJSON(w, http.StatusOK, managementwire.Command(resp.GetCommand()))
 }
 func (s *Server) ackCommandHandler(w http.ResponseWriter, r *http.Request) {
 	params, ok := requestParameters(w, r)
@@ -556,7 +551,7 @@ func (s *Server) ackCommandHandler(w http.ResponseWriter, r *http.Request) {
 		writeRPCError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, commandFromPB(resp.GetCommand()))
+	writeJSON(w, http.StatusOK, managementwire.Command(resp.GetCommand()))
 }
 
 func managementAPIMetricsHost() string {
@@ -585,7 +580,7 @@ func deviceFromPB(device *corev1.Device) platform.Device {
 		TenantID:  device.GetTenantId(),
 		DeviceID:  device.GetDeviceId(),
 		ProductID: device.GetProductId(),
-		CreatedAt: timestampToTime(device.GetCreatedAt()),
+		CreatedAt: managementwire.Timestamp(device.GetCreatedAt()),
 	}
 }
 
@@ -597,7 +592,7 @@ func deviceStatusFromPB(status *corev1.DeviceStatus) platform.DeviceStatus {
 		TenantID:   status.GetTenantId(),
 		DeviceID:   status.GetDeviceId(),
 		Online:     status.GetOnline(),
-		LastSeenAt: timestampToTime(status.GetLastSeenAt()),
+		LastSeenAt: managementwire.Timestamp(status.GetLastSeenAt()),
 	}
 }
 
@@ -613,43 +608,8 @@ func telemetryFromPB(record *corev1.TelemetryRecord) platform.TelemetryRecord {
 		Type:       record.GetType(),
 		Version:    record.GetVersion(),
 		Payload:    json.RawMessage(record.GetPayload()),
-		ReceivedAt: timestampToTime(record.GetReceivedAt()),
+		ReceivedAt: managementwire.Timestamp(record.GetReceivedAt()),
 	}
-}
-
-// commandFromPB maps the gRPC command to the REST representation. It must return
-// contracts.CommandResponse rather than platform.Command: the latter also
-// carries dispatcher bookkeeping (dispatchAttempts, deadlineAt) which is not
-// part of the management API contract and only ever reached clients as
-// always-zero values.
-func commandFromPB(command *corev1.Command) contracts.CommandResponse {
-	if command == nil {
-		return contracts.CommandResponse{}
-	}
-	return contracts.CommandResponse{
-		ID:        command.GetId(),
-		TenantID:  command.GetTenantId(),
-		DeviceID:  command.GetDeviceId(),
-		Status:    contracts.CommandStatus(command.GetStatus()),
-		Payload:   json.RawMessage(command.GetPayload()),
-		CreatedAt: timestampToTime(command.GetCreatedAt()),
-		UpdatedAt: timestampToTime(command.GetUpdatedAt()),
-		Result:    resultFromPB(command.GetResult()),
-	}
-}
-
-func resultFromPB(result *corev1.CommandResult) *contracts.CommandResult {
-	if result == nil {
-		return nil
-	}
-	return &contracts.CommandResult{Status: contracts.CommandStatus(result.Status), ErrorCode: result.ErrorCode, Payload: json.RawMessage(result.Payload)}
-}
-
-func timestampToTime(ts *timestamppb.Timestamp) time.Time {
-	if ts == nil {
-		return time.Time{}
-	}
-	return ts.AsTime()
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -667,34 +627,7 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 // turned "tenantId contains invalid MQTT topic characters" into 502 Bad Gateway
 // (no pattern matched) and "command does not belong to device" into 502 as well.
 func writeRPCError(w http.ResponseWriter, err error) {
-	writeError(w, httpStatusFromGRPC(err), status.Convert(err).Message())
-}
-
-func httpStatusFromGRPC(err error) int {
-	switch status.Code(err) {
-	case codes.OK:
-		// status.Code(nil) is codes.OK, so a nil error maps to success rather
-		// than falling through to 500.
-		return http.StatusOK
-	case codes.InvalidArgument, codes.FailedPrecondition, codes.OutOfRange:
-		return http.StatusBadRequest
-	case codes.NotFound:
-		return http.StatusNotFound
-	case codes.AlreadyExists, codes.Aborted:
-		return http.StatusConflict
-	case codes.Unauthenticated:
-		return http.StatusUnauthorized
-	case codes.PermissionDenied:
-		return http.StatusForbidden
-	case codes.ResourceExhausted:
-		return http.StatusTooManyRequests
-	case codes.DeadlineExceeded:
-		return http.StatusGatewayTimeout
-	case codes.Unavailable:
-		return http.StatusBadGateway
-	default:
-		return http.StatusInternalServerError
-	}
+	writeError(w, managementwire.HTTPStatus(err), status.Convert(err).Message())
 }
 
 func decodeJSON(r *http.Request, dst any) error { return contracts.DecodeRequestJSON(r.Body, dst) }

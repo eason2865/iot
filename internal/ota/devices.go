@@ -13,15 +13,10 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"iot/internal/contracts"
+	"iot/internal/deviceauth"
 	pb "iot/proto/core/v1"
 )
 
-func (s *Service) auth(ctx context.Context, a *pb.DeviceCredentials) error {
-	if a == nil || contracts.ValidateDeviceIdentity(a.TenantId, a.DeviceId) != nil || contracts.ValidateDeviceSecret(a.Secret) != nil || !s.authenticate(ctx, a.TenantId, a.DeviceId, a.Secret) {
-		return status.Error(codes.Unauthenticated, "设备凭据无效")
-	}
-	return nil
-}
 func (s *Service) deviceProduct(ctx context.Context, tx *sql.Tx, tenant, device string) (string, error) {
 	var product string
 	err := tx.QueryRowContext(ctx, otaModels+`SELECT d.product_id FROM devices d`+boundOTAModel+`WHERE tenant_id=$1 AND device_id=$3 AND `+eligibleDevice+` FOR SHARE OF d`, tenant, s.builtinModels, device).Scan(&product)
@@ -31,7 +26,7 @@ func (s *Service) deviceProduct(ctx context.Context, tx *sql.Tx, tenant, device 
 	return product, err
 }
 func (s *Service) PollOTA(ctx context.Context, in *pb.OTAPoll) (*pb.OTAAssignment, error) {
-	if err := s.auth(ctx, in.Auth); err != nil {
+	if err := deviceauth.Check(ctx, in.Auth, s.authenticate); err != nil {
 		return nil, err
 	}
 	if !identifier.MatchString(in.Hardware) || !identifier.MatchString(in.Version) {
@@ -99,7 +94,7 @@ func (s *Service) PollOTA(ctx context.Context, in *pb.OTAPoll) (*pb.OTAAssignmen
 	return &pb.OTAAssignment{JobId: j, Firmware: f, Deadline: deadline.UTC().Format(time.RFC3339Nano), Status: phase}, tx.Commit()
 }
 func (s *Service) ReportOTA(ctx context.Context, in *pb.OTAReport) (*emptypb.Empty, error) {
-	if err := s.auth(ctx, in.Auth); err != nil {
+	if err := deviceauth.Check(ctx, in.Auth, s.authenticate); err != nil {
 		return nil, err
 	}
 	if !utf8.ValidString(in.Detail) || len(in.Detail) > 512 || contracts.ValidateStorageField("detail", in.Detail, 512) != nil && in.Detail != "" {

@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"iot/internal/contracts"
 )
 
@@ -32,11 +33,18 @@ type consoleAlert struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	alertEvent
-	Report string `json:"report"`
+	Report   string   `json:"report"`
+	Delivery string   `json:"delivery"`
+	Pending  []string `json:"pendingChannels"`
 }
 
 func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.alerts.db.QueryContext(r.Context(), `SELECT event_id,event,message FROM ops_alert_jobs ORDER BY (event->>'at')::timestamptz DESC,event_id DESC LIMIT 50`)
+	rows, err := s.alerts.db.QueryContext(r.Context(), `SELECT event_id,event,message,pending_channels,
+        CASE WHEN channel_count=0 THEN 'console'
+             WHEN cardinality(pending_channels)=0 THEN 'delivered'
+             WHEN finished_at IS NOT NULL THEN 'exhausted'
+             ELSE 'pending' END
+        FROM ops_alert_jobs ORDER BY (event->>'at')::timestamptz DESC,event_id DESC LIMIT 50`)
 	if err != nil {
 		http.Error(w, "告警队列暂不可用", 503)
 		return
@@ -46,7 +54,7 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var item consoleAlert
 		var data []byte
-		if rows.Scan(&item.ID, &data, &item.Report) != nil || json.Unmarshal(data, &item.alertEvent) != nil {
+		if rows.Scan(&item.ID, &data, &item.Report, pgtype.NewMap().SQLScanner(&item.Pending), &item.Delivery) != nil || json.Unmarshal(data, &item.alertEvent) != nil {
 			http.Error(w, "告警记录读取失败", 500)
 			return
 		}

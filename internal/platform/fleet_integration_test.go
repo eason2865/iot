@@ -143,7 +143,7 @@ func TestFleetWorkspaceLifecycle(t *testing.T) {
 	must(store.UpdateFleetDevice(ctx, "t", "battery", FleetDeviceUpdate{Revoke: true}))
 	cmd, err = store.GetCommandContext(ctx, cmd.ID)
 	must(err)
-	if cmd.Status != contracts.CommandStatusFailed || store.AuthenticateDevice("t", "battery", secret) {
+	if ok, err := store.AuthenticateDeviceContext(ctx, "t", "battery", secret); err != nil || cmd.Status != contracts.CommandStatusFailed || ok {
 		t.Fatalf("credential revocation did not stop queued commands: %s", cmd.Status)
 	}
 }

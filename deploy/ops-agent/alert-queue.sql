@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS ops_alert_jobs (
   attempts integer NOT NULL DEFAULT 0,
   available_at timestamptz NOT NULL DEFAULT now(),
   finished_at timestamptz,
+  channel_count integer NOT NULL,
   pending_channels text[] NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ops_alert_jobs_pending ON ops_alert_jobs (available_at, event_id) WHERE finished_at IS NULL;

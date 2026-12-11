@@ -35,12 +35,8 @@ func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
 			w.metrics.IncDeviceWorker("telemetry", "error")
 			return commitAfterDeadLetter(ctx, w.dlqWriter, w.telemetryReader, msg, StageTelemetryPostgres, err, w.metrics)
 		}
-		if err != nil {
-			if stored.TDengineWritten {
-				log.Printf("telemetry replay already complete: tenant=%s device=%s msg=%s", rec.TenantID, rec.DeviceID, rec.MsgID)
-				return w.telemetryReader.CommitMessages(ctx, msg)
-			}
-			log.Printf("telemetry replay compensating tdengine: tenant=%s device=%s msg=%s", rec.TenantID, rec.DeviceID, rec.MsgID)
+		if stored.TDengineWritten {
+			return w.telemetryReader.CommitMessages(ctx, msg)
 		}
 		storedRec = stored
 	}

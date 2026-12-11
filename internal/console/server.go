@@ -13,9 +13,7 @@ import (
 	"errors"
 	"google.golang.org/grpc"
 	"io"
-	"log"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"strconv"
@@ -24,6 +22,8 @@ import (
 
 	"github.com/zeromicro/go-zero/rest/httpx"
 	"iot/internal/contracts"
+	"iot/internal/observability"
+	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
 
@@ -77,7 +77,7 @@ type gateway struct {
 	deviceMux *http.ServeMux
 }
 
-func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *sql.DB, conn grpc.ClientConnInterface) (httpx.Router, error) {
+func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *sql.DB, conn grpc.ClientConnInterface, metrics *platform.Metrics) (httpx.Router, error) {
 	g := &gateway{Router: router, db: db, mux: http.NewServeMux(), agent: strings.TrimRight(agent, "/"), client: &http.Client{Timeout: 55 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if raw != "" {
 		var err error
@@ -174,11 +174,18 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 		})
 	}
 	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/alerts/{id}/replay-previews", g.previewReplay)
-	for _, route := range []string{"GET /overview", "POST /devices", "GET /devices", "GET /devices/{device}", "GET /devices/{device}/status", "GET /devices/{device}/telemetry", "GET /devices/{device}/commands", "POST /devices/{device}/commands", "GET /commands", "GET /commands/{command}", "POST /commands/{command}/diagnoses"} {
+	commandHandler := metrics.ManagementWriteHandler(g.createDeviceCommand)
+	tracedCommand := platform.SafeHTTPTracingMiddleware("management-api")(observability.RequestIDHTTPMiddleware(metrics.HTTPMiddleware()(commandHandler)))
+	handleCommand := tracedCommand.ServeHTTP
+	if db != nil {
+		handleCommand = g.audited("command.create", handleCommand)
+	}
+	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/devices/{device}/commands", handleCommand)
+	for _, route := range []string{"GET /overview", "POST /devices", "GET /devices", "GET /devices/{device}", "GET /devices/{device}/status", "GET /devices/{device}/telemetry", "GET /devices/{device}/commands", "GET /commands", "GET /commands/{command}", "POST /commands/{command}/diagnoses"} {
 		method, suffix, _ := strings.Cut(route, " ")
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.resource(w, r, suffix) })
 		if method == "POST" && db != nil {
-			action := map[string]string{"/devices": "device.register", "/devices/{device}/commands": "command.create", "/commands/{command}/diagnoses": "command.diagnose"}[suffix]
+			action := map[string]string{"/devices": "device.register", "/commands/{command}/diagnoses": "command.diagnose"}[suffix]
 			handler = g.audited(action, handler)
 		}
 		g.mux.HandleFunc(method+" /console/api/tenants/{tenant}"+suffix, handler)
@@ -323,8 +330,7 @@ func (g *gateway) resource(w http.ResponseWriter, r *http.Request, suffix string
 	grant, ok := actor.Tenants[tenant]
 	diagnosis := strings.HasSuffix(suffix, "/diagnoses")
 	register := r.Method == "POST" && suffix == "/devices"
-	write := r.Method == "POST" && !diagnosis && !register
-	if !ok || (register && !grant.RegisterDevices) || (write && !grant.Write) || (diagnosis && !grant.Diagnose) {
+	if !ok || (register && !grant.RegisterDevices) || (diagnosis && !grant.Diagnose) {
 		http.Error(w, "没有此操作权限", 403)
 		return
 	}
@@ -356,31 +362,12 @@ func (g *gateway) resource(w http.ResponseWriter, r *http.Request, suffix string
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Content-Type", "application/json")
-	if write {
-		key := r.Header.Get("Idempotency-Key")
-		if key == "" {
-			http.Error(w, "缺少命令请求标识", 400)
-			return
-		}
-		request.Header.Set("Idempotency-Key", key)
-	}
 	if diagnosis {
 		g.forwardAgent(w, request)
 		return
 	}
 	request.RequestURI = request.URL.RequestURI()
-	if !write {
-		g.Router.ServeHTTP(w, request)
-		return
-	}
-	result := httptest.NewRecorder()
-	g.Router.ServeHTTP(result, request)
-	var cmd struct{ ID string }
-	json.Unmarshal(result.Body.Bytes(), &cmd)
-	log.Printf("console command user=%q tenant=%q device=%q command=%q status=%d", actor.name, tenant, r.PathValue("device"), cmd.ID, result.Code)
-	w.Header().Set("Content-Type", result.Header().Get("Content-Type"))
-	w.WriteHeader(result.Code)
-	w.Write(result.Body.Bytes())
+	g.Router.ServeHTTP(w, request)
 }
 
 func (g *gateway) platformOps(w http.ResponseWriter, r *http.Request) {

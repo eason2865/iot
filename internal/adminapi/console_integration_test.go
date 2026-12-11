@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/zeromicro/go-zero/rest"
 	"github.com/zeromicro/go-zero/rest/router"
+	"google.golang.org/grpc"
 	"iot/internal/console"
 	"net/http"
 	"net/http/httptest"
@@ -17,11 +19,13 @@ const consoleTestKey = "console-integration-personal-key-123456789"
 func consoleTestServer(t *testing.T, agent string) http.Handler {
 	t.Helper()
 	cfg := fmt.Sprintf(`{"sessionKey":"local-test-signing-key-12345678901234","users":{"operator":{"keyHash":"%x","tenants":{"t":{"write":true,"diagnose":true}}}},"tenants":{"t":{"management":"tenant-t","operator":"diagnosis-only"}}}`, sha256.Sum256([]byte(consoleTestKey)))
-	routes, err := console.Wrap(router.NewRouter(), cfg, agent, map[string]string{"tenant-t": "t"}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h, _, _ := contractServerWithGateway(t, managementServer(routes))
+	h, _, _ := contractServerWithFleetGateway(t, func(conn grpc.ClientConnInterface) *rest.Server {
+		routes, err := console.Wrap(router.NewRouter(), cfg, agent, map[string]string{"tenant-t": "t"}, nil, conn, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return managementServer(routes)
+	})
 	contractRequest(t, h, "POST", "/api/v1/tenants", "admin", `{"id":"t","name":"Factory"}`, 201)
 	contractRequest(t, h, "POST", "/api/v1/tenants/t/devices", "tenant-t", `{"deviceId":"sensor-17","productId":"meter","secret":"example-test-secret"}`, 201)
 	return h

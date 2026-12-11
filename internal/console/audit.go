@@ -16,6 +16,10 @@ import (
 )
 
 type auditKey struct{}
+type auditScope struct {
+	id      int64
+	command string
+}
 type auditEvent struct {
 	ID      int64           `json:"id"`
 	At      time.Time       `json:"at"`
@@ -90,18 +94,13 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 			return
 		}
 		result := httptest.NewRecorder()
-		next(result, r.WithContext(context.WithValue(r.Context(), auditKey{}, id)))
-		if action == "command.create" && result.Code < 300 {
-			var response struct{ ID string }
-			if json.Unmarshal(result.Body.Bytes(), &response) == nil && contracts.ValidateCommandID(response.ID) == nil {
-				command = response.ID
-			}
-		}
+		scope := &auditScope{id: id, command: command}
+		next(result, r.WithContext(context.WithValue(r.Context(), auditKey{}, scope)))
 		// An interrupted cross-service write retains the intent as unconfirmed.
 		// Finalize even if the browser disconnected after the upstream committed.
 		if !(action == "account.create" || action == "account.update") || result.Code >= 300 {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
-			_, err = g.db.ExecContext(ctx, "UPDATE console_audit SET http_status=$2,finished_at=clock_timestamp(),command_id=$3 WHERE id=$1 AND finished_at IS NULL", id, result.Code, command)
+			_, err = g.db.ExecContext(ctx, "UPDATE console_audit SET http_status=$2,finished_at=clock_timestamp(),command_id=$3 WHERE id=$1 AND finished_at IS NULL", id, result.Code, scope.command)
 			cancel()
 			if err != nil {
 				log.Printf("console audit result unconfirmed: event=%d", id)

@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"context"
+	"iot/internal/managementwire"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -56,19 +57,19 @@ func TestHTTPStatusFromGRPC(t *testing.T) {
 		{codes.Internal, http.StatusInternalServerError},
 		{codes.Unknown, http.StatusInternalServerError},
 	} {
-		if got := httpStatusFromGRPC(status.Error(tc.code, "boom")); got != tc.want {
-			t.Errorf("httpStatusFromGRPC(%v) = %d, want %d", tc.code, got, tc.want)
+		if got := managementwire.HTTPStatus(status.Error(tc.code, "boom")); got != tc.want {
+			t.Errorf("managementwire.HTTPStatus(%v) = %d, want %d", tc.code, got, tc.want)
 		}
 	}
 
 	// A nil error is codes.OK, so it must map to success rather than 500.
-	if got := httpStatusFromGRPC(nil); got != http.StatusOK {
-		t.Errorf("httpStatusFromGRPC(nil) = %d, want %d", got, http.StatusOK)
+	if got := managementwire.HTTPStatus(nil); got != http.StatusOK {
+		t.Errorf("managementwire.HTTPStatus(nil) = %d, want %d", got, http.StatusOK)
 	}
 
 	// A non-status error must not panic and must fall back to 500.
-	if got := httpStatusFromGRPC(context.Canceled); got != http.StatusInternalServerError {
-		t.Errorf("httpStatusFromGRPC(context.Canceled) = %d, want %d", got, http.StatusInternalServerError)
+	if got := managementwire.HTTPStatus(context.Canceled); got != http.StatusInternalServerError {
+		t.Errorf("managementwire.HTTPStatus(context.Canceled) = %d, want %d", got, http.StatusInternalServerError)
 	}
 }
 
@@ -101,16 +102,16 @@ func TestZRPCClientPreservesStatusCode(t *testing.T) {
 	if got := status.Code(err); got != codes.NotFound {
 		t.Fatalf("GetCommand() over zrpc: code = %v, want NotFound (err=%v)", got, err)
 	}
-	if httpStatusFromGRPC(err) != http.StatusNotFound {
-		t.Fatalf("GetCommand() over zrpc mapped to %d, want %d", httpStatusFromGRPC(err), http.StatusNotFound)
+	if managementwire.HTTPStatus(err) != http.StatusNotFound {
+		t.Fatalf("GetCommand() over zrpc mapped to %d, want %d", managementwire.HTTPStatus(err), http.StatusNotFound)
 	}
 
 	_, err = rpc.CreateTenant(context.Background(), &corev1.CreateTenantRequest{Id: "tenant/#", Name: "bad"})
 	if got := status.Code(err); got != codes.InvalidArgument {
 		t.Fatalf("CreateTenant() over zrpc: code = %v, want InvalidArgument (err=%v)", got, err)
 	}
-	if httpStatusFromGRPC(err) != http.StatusBadRequest {
-		t.Fatalf("CreateTenant() over zrpc mapped to %d, want %d", httpStatusFromGRPC(err), http.StatusBadRequest)
+	if managementwire.HTTPStatus(err) != http.StatusBadRequest {
+		t.Fatalf("CreateTenant() over zrpc mapped to %d, want %d", managementwire.HTTPStatus(err), http.StatusBadRequest)
 	}
 }
 
@@ -178,7 +179,7 @@ func TestRealCoreStatusCodesThroughGateway(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := rpc.GetCommand(context.Background(), tc.req)
-			if got := httpStatusFromGRPC(err); got != tc.want {
+			if got := managementwire.HTTPStatus(err); got != tc.want {
 				t.Fatalf("GetCommand(%+v) mapped to %d, want %d (err=%v)", tc.req, got, tc.want, err)
 			}
 		})
@@ -187,7 +188,7 @@ func TestRealCoreStatusCodesThroughGateway(t *testing.T) {
 	// "tenantId contains invalid MQTT topic characters" matched no substring in
 	// the old gateway mapping and surfaced as 502; it must be a 400.
 	_, err = rpc.CreateTenant(context.Background(), &corev1.CreateTenantRequest{Id: "tenant/#", Name: "bad"})
-	if got := httpStatusFromGRPC(err); got != http.StatusBadRequest {
+	if got := managementwire.HTTPStatus(err); got != http.StatusBadRequest {
 		t.Fatalf("CreateTenant() invalid topic mapped to %d, want %d (err=%v)", got, http.StatusBadRequest, err)
 	}
 }

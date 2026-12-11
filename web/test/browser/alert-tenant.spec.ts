@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
 test("a tenant change discards visible and in-flight alert previews", async ({ page }) => {
-  const alert = { id: "unit", service: "device-worker", title: "设备消息异常", status: "firing", at: "2026-01-01T00:00:00Z", report: "发现错误" };
+  const alert = { id: "unit", service: "device-worker", title: "设备消息异常", status: "firing", at: "2026-01-01T00:00:00Z", report: "发现错误", delivery: "exhausted", pendingChannels: ["webhook"] };
   const confirmations: string[] = [];
   let calls = 0;
   const delayed = Promise.withResolvers<void>();
@@ -35,7 +35,9 @@ test("a tenant change discards visible and in-flight alert previews", async ({ p
   await page.goto("./#/b/alerts");
   await page.getByRole("button", { name: alert.title }).waitFor();
   await page.goto("./#/a/alerts");
+  await expect(page.getByRole("cell", { name: "重试已耗尽" })).toBeVisible();
   await open();
+  await expect(page.getByRole("dialog")).toContainText("待送达渠道 · webhook（重试已耗尽）");
   await ask();
   await expect(confirm).toBeVisible();
   const started = page.waitForRequest("**/tenants/a/alerts/unit/messages");

@@ -13,6 +13,7 @@ import (
 
 	"github.com/segmentio/kafka-go"
 
+	"iot/internal/contracts"
 	"iot/internal/platform"
 )
 
@@ -20,7 +21,7 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	if os.Getenv("IOT_E2E") == "" {
 		t.Skip("requires Kafka and the release CLI")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	broker := splitCSV(os.Getenv("KAFKA_BROKERS"))[0]
 	conn, err := kafka.DialContext(ctx, "tcp", broker)
@@ -76,5 +77,52 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	msg, err := dest.ReadMessage(1 << 20)
 	if err != nil || string(msg.Value) != recoverable {
 		t.Fatalf("republished payload=%q err=%v", msg.Value, err)
+	}
+
+	// The immutable first ACK disagrees with the result already committed in
+	// PostgreSQL. The second one must be applied on the same partition.
+	store, err := platform.OpenPostgresStore(os.Getenv("POSTGRES_DSN"), time.Minute, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	tenant := topic
+	if _, err = store.CreateTenantContext(ctx, platform.Tenant{ID: tenant, Name: tenant}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.CreateDeviceContext(ctx, platform.Device{TenantID: tenant, DeviceID: "d", ProductID: "p", Secret: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for i := range 2 {
+		cmd, err := store.CreateCommandWithKey(ctx, tenant, "d", "", json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if _, err = store.AckCommandResultContext(ctx, cmd.ID, tenant, "d", contracts.CommandResult{Status: contracts.CommandStatusFailed, ErrorCode: "FAULT"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		raw, err := json.Marshal(platform.CommandAckMessage{CommandID: cmd.ID, TenantID: tenant, DeviceID: "d", Status: "acked"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(platform.DeadLetter{SourceTopic: "tenant/" + tenant + "/device/d/ack", Stage: platform.StageCommandAck, ValueBase64: base64.StdEncoding.EncodeToString(raw)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = writer.WriteMessages(ctx, kafka.Message{Value: body}); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, cmd.ID)
+	}
+	run("planned=1 replayed=1 skipped=1 dryRun=false")
+	run("scanned=0 planned=0 replayed=0")
+	for i, want := range []contracts.CommandStatus{contracts.CommandStatusFailed, contracts.CommandStatusAcked} {
+		got, err := store.GetCommandContext(ctx, ids[i])
+		if err != nil || got.Result == nil || got.Result.Status != want {
+			t.Fatalf("command %s result=%v want %s err=%v", ids[i], got.Result, want, err)
+		}
 	}
 }

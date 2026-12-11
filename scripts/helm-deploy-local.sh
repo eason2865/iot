@@ -135,8 +135,6 @@ COMMON_HELM_ARGS="
   --set images.app=${DEPLOY_APP_IMAGE}
   --set externalDependencies.kafkaBrokers=${DOCKER_GATEWAY_HOST}:${DOCKER_GATEWAY_KAFKA_PORT}
   --set externalDependencies.emqxUrl=tcp://${EMQX_HOST}:${EMQX_PORT}
-  --set externalDependencies.wait.kafkaHost=${DOCKER_GATEWAY_HOST}
-  --set externalDependencies.wait.kafkaPort=${DOCKER_GATEWAY_KAFKA_PORT}
   --set externalDependencies.wait.emqxHost=${EMQX_HOST}
   --set externalDependencies.wait.emqxPort=${EMQX_PORT}
 "

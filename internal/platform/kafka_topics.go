@@ -98,16 +98,6 @@ func buildTopicConfigs(topics []string, cfg KafkaTopicConfig) []kafka.TopicConfi
 	return configs
 }
 
-func initializeKafkaTopics(brokers []string, cfg KafkaTopicConfig, topics ...string) error {
-	timeout := cfg.SetupTimeout
-	if timeout <= 0 {
-		timeout = 60 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	return ensureKafkaTopicsUntil(ctx, brokers, cfg, topics...)
-}
-
 func ensureKafkaTopicsUntil(ctx context.Context, brokers []string, cfg KafkaTopicConfig, topics ...string) error {
 	if cfg.normalized().MinInsyncReplicas > cfg.normalized().ReplicationFactor {
 		return fmt.Errorf("min.insync.replicas exceeds replication factor")

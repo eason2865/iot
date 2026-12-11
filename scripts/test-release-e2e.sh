@@ -13,6 +13,7 @@ cleanup() {
     "${compose[@]}" ps -a >&2
     "${compose[@]}" logs --no-color --tail 60 >&2
   fi
+  "${compose[@]}" unpause kafka >/dev/null 2>&1 || true
   "${compose[@]}" down --volumes --remove-orphans
   rm -rf "$test_dir"
 }
@@ -51,6 +52,13 @@ cold_test TestColdStartCoreWithoutKafka
 "${compose[@]}" up -d device-worker
 wait_ready device-worker
 cold_test TestColdStartWorkerWithoutTDengine
+cold_test TestPrepareRunningKafkaOutage
+"${compose[@]}" stop device-worker
+"${compose[@]}" pause kafka
+"${compose[@]}" up -d --force-recreate --no-deps device-worker
+wait_ready device-worker
+cold_test TestMQTTDuringRunningKafkaOutage
+"${compose[@]}" unpause kafka
 "${compose[@]}" up -d --wait --wait-timeout 150 tdengine
 cold_test TestColdStartSinkRecovery
 

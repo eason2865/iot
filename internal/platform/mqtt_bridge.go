@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"iot/internal/contracts"
@@ -14,8 +15,6 @@ import (
 	"github.com/segmentio/kafka-go"
 )
 
-var errPublishBacklogFull = errors.New("mqtt bridge publish backlog full")
-
 type MQTTBridgeConfig struct {
 	BrokerURL          string
 	ClientID           string
@@ -23,7 +22,6 @@ type MQTTBridgeConfig struct {
 	Password           string
 	TopicFilter        string
 	PublishConcurrency int
-	PublishSlotTimeout time.Duration
 	KafkaBrokers       []string
 	DLQTopic           string
 	DLQTopicConfig     KafkaTopicConfig
@@ -34,22 +32,23 @@ type MQTTBridgeConfig struct {
 }
 
 type MQTTBridge struct {
-	prepareKafka func(context.Context) error
-	kafkaReady   chan struct{}
-	client       mqtt.Client
-	filter       string
-	metrics      *Metrics
-	publishSlots chan struct{}
-	dlqWriter    *kafka.Writer
-	publisher    MessagePublisher
-	inbox        TelemetryInbox
-	ctx          context.Context
-	cancel       context.CancelFunc
-	mu           sync.Mutex
-	stopping     bool
-	pending      sync.WaitGroup
-	errCh        chan error
-	readiness    mqttReadiness
+	prepareKafka   func(context.Context) error
+	kafkaReady     chan struct{}
+	client         mqtt.Client
+	filter         string
+	metrics        *Metrics
+	publishSlots   chan struct{}
+	publishStalled atomic.Bool
+	dlqWriter      *kafka.Writer
+	publisher      MessagePublisher
+	inbox          TelemetryInbox
+	ctx            context.Context
+	cancel         context.CancelFunc
+	mu             sync.Mutex
+	stopping       bool
+	pending        sync.WaitGroup
+	errCh          chan error
+	readiness      mqttReadiness
 }
 
 func NewMQTTBridge(cfg MQTTBridgeConfig, publisher MessagePublisher, metrics *Metrics) *MQTTBridge {
@@ -63,10 +62,6 @@ func NewMQTTBridge(cfg MQTTBridgeConfig, publisher MessagePublisher, metrics *Me
 	concurrency := cfg.PublishConcurrency
 	if concurrency <= 0 {
 		concurrency = 64
-	}
-	slotTimeout := cfg.PublishSlotTimeout
-	if slotTimeout <= 0 {
-		slotTimeout = 30 * time.Second
 	}
 	topic := cfg.DLQTopic
 	if topic == "" {
@@ -102,8 +97,7 @@ func NewMQTTBridge(cfg MQTTBridgeConfig, publisher MessagePublisher, metrics *Me
 		opts.SetPassword(cfg.Password)
 	}
 	opts.SetAutoReconnect(true).SetConnectRetry(true).SetConnectRetryInterval(2 * time.Second)
-	// A callback only schedules work. Its return must never acknowledge a message
-	// still held solely in process memory.
+	// A callback must explicitly acknowledge only after durable handling.
 	opts.SetAutoAckDisabled(true)
 	// IsConnectionOpen fails readiness immediately on loss. Invalidate before
 	// reconnecting; OnConnectionLost is asynchronous and may arrive too late.
@@ -113,21 +107,7 @@ func NewMQTTBridge(cfg MQTTBridgeConfig, publisher MessagePublisher, metrics *Me
 		log.Printf("mqtt bridge connected: filter=%s", filter)
 		// SubscribeMultiple keeps the wire filter as the SUBACK result key;
 		// Paho Subscribe strips $share/<group>/ from that key.
-		token := client.SubscribeMultiple(map[string]byte{filter: 1}, func(_ mqtt.Client, msg mqtt.Message) {
-			b.mu.Lock()
-			if b.stopping {
-				b.mu.Unlock()
-				return
-			}
-			b.pending.Add(1)
-			b.mu.Unlock()
-			if !acquirePublishSlotContext(b.ctx, b.publishSlots, slotTimeout) {
-				defer b.pending.Done()
-				b.deadLetter(msg, StageMQTTKafka, errPublishBacklogFull, false)
-				return
-			}
-			go func() { defer b.pending.Done(); defer func() { <-b.publishSlots }(); b.processMessage(msg) }()
-		})
+		token := client.SubscribeMultiple(map[string]byte{filter: 1}, b.handleMessage)
 		if !token.WaitTimeout(5 * time.Second) {
 			b.fail(errors.New("mqtt bridge subscribe timeout"))
 			return
@@ -152,7 +132,53 @@ func NewMQTTBridge(cfg MQTTBridgeConfig, publisher MessagePublisher, metrics *Me
 	return b
 }
 
-func (b *MQTTBridge) processMessage(msg mqtt.Message) {
+// When all Kafka publishers are busy, use the MQTT callback for bounded
+// backpressure. A committed inbox row can then go straight to compensation.
+func (b *MQTTBridge) handleMessage(_ mqtt.Client, msg mqtt.Message) {
+	b.mu.Lock()
+	if b.stopping {
+		b.mu.Unlock()
+		return
+	}
+	b.pending.Add(1)
+	b.mu.Unlock()
+	if b.reservePublisher() {
+		go func() {
+			defer b.pending.Done()
+			defer func() { <-b.publishSlots }()
+			b.processMessage(msg, true)
+		}()
+		return
+	}
+	defer b.pending.Done()
+	b.processMessage(msg, false)
+}
+
+// Let a healthy burst drain before switching to inbox-only processing.
+// Wait once per continuous stall so a broker outage cannot throttle every receipt.
+func (b *MQTTBridge) reservePublisher() bool {
+	select {
+	case b.publishSlots <- struct{}{}:
+		b.publishStalled.Store(false)
+		return true
+	default:
+	}
+	if b.publishStalled.Load() {
+		return false
+	}
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case b.publishSlots <- struct{}{}:
+		return true
+	case <-timer.C:
+		b.publishStalled.Store(true)
+	case <-b.ctx.Done():
+	}
+	return false
+}
+
+func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 	env, err := contracts.ParseEnvelope(msg.Payload())
 	if err != nil {
 		b.deadLetter(msg, StageMQTTDecode, err, false)
@@ -183,6 +209,12 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message) {
 		} else {
 			log.Printf("mqtt bridge inbox write error: msg=%s err=%v", env.MsgID, storeErr)
 		}
+	}
+	if durable && !publishImmediately {
+		if b.metrics != nil {
+			b.metrics.IncMQTTBridge("deferred")
+		}
+		return
 	}
 	if !b.awaitKafka(durable) {
 		return
@@ -251,29 +283,6 @@ func (b *MQTTBridge) fail(err error) {
 	select {
 	case b.errCh <- err:
 	default:
-	}
-}
-
-func acquirePublishSlotContext(ctx context.Context, slots chan struct{}, timeout time.Duration) bool {
-	if timeout <= 0 {
-		select {
-		case <-ctx.Done():
-			return false
-		case slots <- struct{}{}:
-			return true
-		default:
-			return false
-		}
-	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case slots <- struct{}{}:
-		return true
-	case <-timer.C:
-		return false
 	}
 }
 

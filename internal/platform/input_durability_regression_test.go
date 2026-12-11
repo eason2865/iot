@@ -45,14 +45,16 @@ func TestKafkaRetryReturnsInitializationError(t *testing.T) {
 	}
 }
 
-func TestKafkaStartupFailureStopsEagerPublisherAndWorker(t *testing.T) {
+func TestKafkaConsumerWaitIsCancellable(t *testing.T) {
 	cfg := KafkaTopicConfig{SetupTimeout: 30 * time.Millisecond}
 	p, err := NewKafkaPublisher(KafkaPublisherConfig{Brokers: []string{"127.0.0.1:1"}, TopicConfig: cfg}, nil)
 	if err == nil || p != nil {
 		t.Fatalf("publisher started without Kafka topic guarantees: %v", err)
 	}
 	w := NewWorker(WorkerConfig{KafkaBrokers: []string{"127.0.0.1:1"}, TopicConfig: cfg}, nil, nil, nil)
-	if err = w.Run(t.Context()); err == nil || w.telemetryReader != nil || w.commandReader != nil {
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err = w.Run(ctx); err != nil || ctx.Err() == nil || w.telemetryReader != nil || w.commandReader != nil {
 		t.Fatalf("worker started despite initialization failure: %v", err)
 	}
 }

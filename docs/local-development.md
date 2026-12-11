@@ -82,7 +82,7 @@ Update an existing rule with `PUT /api/v1/provisioning/alert-rules/{uid}`. For t
 
 ## End-to-end verification
 
-For the same check that runs on each version tag, run `make image` and then `scripts/test-release-e2e.sh`. It starts the four application services, EMQX, Kafka, PostgreSQL and TDengine on a private Compose network, runs the four tests below and removes the test stack and volumes. The result appears under **Release E2E** in GitHub Actions.
+For the same check that runs on each version tag, run `make image` and then `scripts/test-release-e2e.sh`. It starts the four application services, EMQX, Kafka, PostgreSQL and TDengine on a private Compose network, verifies telemetry and command recovery across dependency outages, runs the end-to-end tests and removes the test stack and volumes. The result appears under **Release E2E** in GitHub Actions.
 
 To use an existing isolated deployment instead, run the following commands. They create tenants, devices, commands and telemetry that remain in the test databases. From the test host, point `POSTGRES_DSN` at the deployed business database and `KAFKA_BROKERS` and `EMQX_URL` at the same brokers the services use. Set `MANAGEMENT_API_TOKEN` and `EMQX_PASSWORD` if you changed the local credentials. The compensation test writes to `iot.telemetry_v2`. For the full suite, use a dedicated TDengine instance, keep the worker's default database and table, and point the host's `TDENGINE_DSN` at `/iot` on that instance.
 

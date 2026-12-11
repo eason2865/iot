@@ -197,7 +197,7 @@ var findings = map[contracts.CommandStatus]string{
 	contracts.CommandStatusSent:      "平台已记录 MQTT 下发，正在等待设备回执。",
 	contracts.CommandStatusAcked:     "平台已持久化设备成功回执。",
 	contracts.CommandStatusFailed:    "命令已失败。可结合回执或派发阶段的追踪区分失败来源。",
-	contracts.CommandStatusTimeout:   "平台已记录 MQTT 下发；在 ACK 期限内未记录设备回执。",
+	contracts.CommandStatusTimeout:   "命令已超时。请核对 MQTT 下发确认和设备回执记录；仅凭超时状态无法确定设备是否收到命令。",
 }
 
 func (s *Server) fetch(ctx context.Context, method, base, path, token string, body []byte, dest any, timeout time.Duration) (int, error) {

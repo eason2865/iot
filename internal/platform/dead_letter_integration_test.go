@@ -72,7 +72,7 @@ func TestBridgeQuarantinesTelemetryWithMismatchedDevice(t *testing.T) {
 	}
 	msg := telemetryBridgeMessage(t)
 	msg.payload = bytes.Replace(msg.payload, []byte(`"deviceId":"d"`), []byte(`"deviceId":"other"`), 1)
-	bridge.processMessage(msg)
+	bridge.processMessage(msg, true)
 	if msg.acked.Load() != 1 {
 		t.Fatal("expected acknowledgement after dead-letter persistence")
 	}
@@ -123,6 +123,9 @@ func TestDeadLetterPreservesLargeOriginal(t *testing.T) {
 				_, commandTopic := regressionKafkaTopic(t)
 				worker := NewWorker(WorkerConfig{KafkaBrokers: brokers, TelemetryTopic: topic, CommandTopic: commandTopic, DLQTopic: topic}, nil, nil, nil)
 				defer worker.acks.cancel()
+				if err := worker.prepareConsumers(ctx); err != nil {
+					t.Fatal(err)
+				}
 				defer worker.telemetryReader.Close()
 				defer worker.commandReader.Close()
 				writer = worker.dlqWriter
@@ -152,7 +155,7 @@ func TestDeadLetterPreservesLargeOriginal(t *testing.T) {
 			if bridge != nil {
 				// Exercise the actual invalid-MQTT path, which has no PG inbox copy.
 				message := &bridgeMessage{payload: raw}
-				bridge.processMessage(message)
+				bridge.processMessage(message, true)
 				if message.acked.Load() != 1 {
 					t.Fatal("durable invalid MQTT message was not acknowledged")
 				}

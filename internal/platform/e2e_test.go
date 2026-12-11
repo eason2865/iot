@@ -110,6 +110,55 @@ func TestColdStartWorkerWithoutTDengine(t *testing.T) {
 	}
 }
 
+const outageTenant = "running-outage"
+const outageDevice = "meter"
+
+func TestPrepareRunningKafkaOutage(t *testing.T) {
+	if os.Getenv("IOT_COLD_START") != "1" {
+		t.Skip("requires the release outage scenario")
+	}
+	base := e2eManagementURL()
+	e2eCreateTenant(t, base, outageTenant, outageTenant)
+	e2eCreateDevice(t, base, outageTenant, outageDevice, "product-x")
+	var sent platform.Command
+	e2ePostJSON(t, base+"/api/v1/tenants/"+outageTenant+"/devices/"+outageDevice+"/commands", map[string]any{"payload": map[string]bool{"switch": true}}, &sent)
+	waitFor(t, 15*time.Second, func() bool {
+		var got platform.Command
+		return e2eGetJSON(base+"/api/v1/tenants/"+outageTenant+"/commands/"+sent.ID, &got) == nil && got.Status == platform.CommandStatusSent
+	})
+}
+
+func TestMQTTDuringRunningKafkaOutage(t *testing.T) {
+	if os.Getenv("IOT_COLD_START") != "1" {
+		t.Skip("requires paused Kafka and a replacement worker")
+	}
+	client := mustMQTTDeviceClient(t, os.Getenv("EMQX_URL"), "outage-device", outageTenant, outageDevice)
+	defer client.Disconnect(250)
+	db, err := sql.Open("pgx", os.Getenv("POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var id string
+	if err = db.QueryRow(`SELECT id FROM commands WHERE tenant_id=$1 AND device_id=$2 AND status='sent'`, outageTenant, outageDevice).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	publishMQTTJSON(t, client, contractsMustTopic(t, outageTenant, outageDevice, contracts.TopicSuffixAck), map[string]any{"commandId": id, "status": "acked", "tenantId": outageTenant, "deviceId": outageDevice})
+	waitFor(t, 10*time.Second, func() bool {
+		var acked bool
+		return db.QueryRow(`SELECT status='acked' AND result->>'status'='acked' FROM commands WHERE id=$1`, id).Scan(&acked) == nil && acked
+	})
+	topic := contractsMustTopic(t, outageTenant, outageDevice, contracts.TopicSuffixTelemetry)
+	const count = 70 // Exceeds the default 64 Kafka publishers.
+	for i := range count {
+		publishMQTTJSON(t, client, topic, map[string]any{"msgId": fmt.Sprintf("outage-%d", i), "tenantId": outageTenant, "deviceId": outageDevice, "ts": time.Now().UnixMilli(), "type": "telemetry", "version": "v1", "payload": map[string]int{"temp": i}})
+	}
+	waitFor(t, 15*time.Second, func() bool {
+		var n int
+		return db.QueryRow(`SELECT count(*) FROM telemetry_records WHERE tenant_id=$1 AND device_id=$2`, outageTenant, outageDevice).Scan(&n) == nil && n == count
+	})
+}
+
 func TestColdStartSinkRecovery(t *testing.T) {
 	if os.Getenv("IOT_COLD_START") != "1" {
 		t.Skip("requires the cold-start release stack")

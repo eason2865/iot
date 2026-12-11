@@ -212,6 +212,9 @@ func TestTimeoutDiagnosisCollectsTerminalSpan(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 				t.Fatal(err)
 			}
+			if !strings.Contains(got.Finding, "无法确定设备是否收到命令") {
+				t.Fatalf("timeout finding claims delivery: %s", got.Finding)
+			}
 			var names []string
 			for _, stage := range got.Trace.Stages {
 				names = append(names, stage.Name)

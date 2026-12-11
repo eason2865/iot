@@ -108,8 +108,8 @@ func run() error {
 			skipped++
 			continue
 		}
-		planned++
 		if *dryRun {
+			planned++
 			log.Printf("dry-run dlq=%s partition=%d offset=%d stage=%s source=%s", msg.Topic, msg.Partition, msg.Offset, item.Stage, item.SourceTopic)
 			continue
 		}
@@ -125,6 +125,14 @@ func run() error {
 				}
 			}
 			err = plan.applyAck(ctx, ackStore)
+			if errors.Is(err, platform.ErrAcknowledgementConflict) {
+				log.Printf("skip dlq=%s partition=%d offset=%d stage=%s reason=%v", msg.Topic, msg.Partition, msg.Offset, item.Stage, err)
+				if err := commitReplay(ctx, reader, msg, false); err != nil {
+					return err
+				}
+				skipped++
+				continue
+			}
 		} else {
 			writer := &kafka.Writer{Addr: kafka.TCP(splitCSV(*brokers)...), Topic: plan.topic, RequiredAcks: kafka.RequireAll, BatchSize: 1}
 			err = writer.WriteMessages(ctx, kafka.Message{Key: []byte(item.Key), Value: plan.payload, Headers: []kafka.Header{{Key: "x-replayed-from-dlq", Value: []byte("true")}}})
@@ -137,6 +145,7 @@ func run() error {
 		if err := commitReplay(ctx, reader, msg, false); err != nil {
 			return err
 		}
+		planned++
 		replayed++
 		log.Printf("replayed stage=%s topic=%s offset=%d", item.Stage, item.SourceTopic, item.SourceOffset)
 	}

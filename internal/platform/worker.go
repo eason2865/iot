@@ -12,6 +12,7 @@ import (
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/segmentio/kafka-go"
+	"golang.org/x/sync/errgroup"
 
 	"iot/internal/contracts"
 )
@@ -53,20 +54,22 @@ type WorkerStore interface {
 }
 
 type Worker struct {
-	shadow          MQTTShadowStore
-	shadowSlots     chan struct{}
-	startupErr      error
-	store           WorkerStore
-	tdengine        *TDengineWriter
-	mqtt            mqtt.Client
-	telemetryReader *kafka.Reader
-	commandReader   *kafka.Reader
-	dlqWriter       *kafka.Writer
-	metrics         *Metrics
-	tenantAllowlist map[string]struct{}
-	ackTimeout      time.Duration
-	acks            *workerAckState
-	readiness       mqttReadiness
+	shadow           MQTTShadowStore
+	shadowSlots      chan struct{}
+	startupErr       error
+	prepareConsumers func(context.Context) error
+	dlqReady         chan struct{}
+	store            WorkerStore
+	tdengine         *TDengineWriter
+	mqtt             mqtt.Client
+	telemetryReader  *kafka.Reader
+	commandReader    *kafka.Reader
+	dlqWriter        *kafka.Writer
+	metrics          *Metrics
+	tenantAllowlist  map[string]struct{}
+	ackTimeout       time.Duration
+	acks             *workerAckState
+	readiness        mqttReadiness
 }
 
 func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine *TDengineWriter, metrics *Metrics) *Worker {
@@ -97,52 +100,51 @@ func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine *TDengineWriter, me
 		if dlqTopic == "" {
 			dlqTopic = "iot.dlq"
 		}
-		// The DLQ is created separately: it carries the same durability settings
-		// but its own retention policy.
-		if err := initializeKafkaTopics(cfg.KafkaBrokers, businessTopicConfig(cfg.TopicConfig), telemetryTopic, commandTopic); err != nil {
-			w.startupErr = err
-			w.acks.cancel()
-			return w
-		}
-		if err := initializeKafkaTopics(cfg.KafkaBrokers, deadLetterTopicConfig(cfg.DLQTopicConfig), dlqTopic); err != nil {
-			w.startupErr = err
-			w.acks.cancel()
-			return w
-		}
 		w.dlqWriter = newDeadLetterWriter(cfg.KafkaBrokers, dlqTopic)
-		groupID := cfg.KafkaGroupID
-		if groupID == "" {
-			groupID = "iot-device-worker"
+		w.dlqReady = make(chan struct{})
+		w.prepareConsumers = func(ctx context.Context) error {
+			if err := ensureKafkaTopicsUntil(ctx, cfg.KafkaBrokers, deadLetterTopicConfig(cfg.DLQTopicConfig), dlqTopic); err != nil {
+				return err
+			}
+			close(w.dlqReady)
+			if err := ensureKafkaTopicsUntil(ctx, cfg.KafkaBrokers, businessTopicConfig(cfg.TopicConfig), telemetryTopic, commandTopic); err != nil {
+				return err
+			}
+			groupID := cfg.KafkaGroupID
+			if groupID == "" {
+				groupID = "iot-device-worker"
+			}
+			// Tenant-scoped workers share the topic subscription but skip (and
+			// commit past) other tenants' messages. If two workers with different
+			// allowlists shared one consumer group, whichever worker got assigned a
+			// partition would commit offsets for messages the other tenant's worker
+			// was supposed to deliver — silent data loss. Deriving the group from
+			// the allowlist gives each tenant subset its own offsets.
+			if len(w.tenantAllowlist) > 0 {
+				groupID = groupID + "-" + tenantSetHash(cfg.TenantIDs)
+			}
+			startOffset := cfg.KafkaStartOffset
+			if startOffset == 0 {
+				startOffset = kafka.FirstOffset
+			}
+			w.telemetryReader = kafka.NewReader(kafka.ReaderConfig{
+				Brokers:     cfg.KafkaBrokers,
+				Topic:       telemetryTopic,
+				GroupID:     groupID + "-telemetry",
+				StartOffset: startOffset,
+				MinBytes:    1,
+				MaxBytes:    10e6,
+			})
+			w.commandReader = kafka.NewReader(kafka.ReaderConfig{
+				Brokers:     cfg.KafkaBrokers,
+				Topic:       commandTopic,
+				GroupID:     groupID + "-command",
+				StartOffset: startOffset,
+				MinBytes:    1,
+				MaxBytes:    10e6,
+			})
+			return nil
 		}
-		// Tenant-scoped workers share the topic subscription but skip (and
-		// commit past) other tenants' messages. If two workers with different
-		// allowlists shared one consumer group, whichever worker got assigned a
-		// partition would commit offsets for messages the other tenant's worker
-		// was supposed to deliver — silent data loss. Deriving the group from
-		// the allowlist gives each tenant subset its own offsets.
-		if len(w.tenantAllowlist) > 0 {
-			groupID = groupID + "-" + tenantSetHash(cfg.TenantIDs)
-		}
-		startOffset := cfg.KafkaStartOffset
-		if startOffset == 0 {
-			startOffset = kafka.FirstOffset
-		}
-		w.telemetryReader = kafka.NewReader(kafka.ReaderConfig{
-			Brokers:     cfg.KafkaBrokers,
-			Topic:       telemetryTopic,
-			GroupID:     groupID + "-telemetry",
-			StartOffset: startOffset,
-			MinBytes:    1,
-			MaxBytes:    10e6,
-		})
-		w.commandReader = kafka.NewReader(kafka.ReaderConfig{
-			Brokers:     cfg.KafkaBrokers,
-			Topic:       commandTopic,
-			GroupID:     groupID + "-command",
-			StartOffset: startOffset,
-			MinBytes:    1,
-			MaxBytes:    10e6,
-		})
 	}
 	if cfg.MQTTBrokerURL != "" {
 		opts := mqtt.NewClientOptions().AddBroker(cfg.MQTTBrokerURL).SetWriteTimeout(mqttPublishTimeout)
@@ -244,18 +246,12 @@ func (w *Worker) Run(ctx context.Context) error {
 	defer func() {
 		w.readiness.stop()
 		cancel()
-		if w.telemetryReader != nil {
-			_ = w.telemetryReader.Close()
-		}
-		if w.commandReader != nil {
-			_ = w.commandReader.Close()
-		}
 		w.stopAckHandling()
 		if w.dlqWriter != nil {
 			_ = w.dlqWriter.Close()
 		}
 	}()
-	log.Printf("device-worker starting: telemetryReader=%t commandReader=%t mqtt=%t tenantAllowlist=%d", w.telemetryReader != nil, w.commandReader != nil, w.mqtt != nil, len(w.tenantAllowlist))
+	log.Printf("device-worker starting: kafka=%t mqtt=%t tenantAllowlist=%d", w.prepareConsumers != nil, w.mqtt != nil, len(w.tenantAllowlist))
 	if w.mqtt != nil {
 		token := w.mqtt.Connect()
 		for !token.WaitTimeout(100 * time.Millisecond) {
@@ -278,24 +274,36 @@ func (w *Worker) Run(ctx context.Context) error {
 		case <-w.acks.ready:
 		}
 	}
-	errCh := make(chan error, 2)
-	if w.telemetryReader != nil {
-		go func() { errCh <- w.consumeTelemetry(runCtx) }()
-	}
-	if w.commandReader != nil {
-		go func() { errCh <- w.consumeCommands(runCtx) }()
+	group, groupCtx := errgroup.WithContext(runCtx)
+	if w.prepareConsumers != nil {
+		group.Go(func() error {
+			if err := w.prepareConsumers(groupCtx); err != nil {
+				return err
+			}
+			defer w.telemetryReader.Close()
+			defer w.commandReader.Close()
+			consumers, consumerCtx := errgroup.WithContext(groupCtx)
+			consumers.Go(func() error { return w.consumeTelemetry(consumerCtx) })
+			consumers.Go(func() error { return w.consumeCommands(consumerCtx) })
+			return consumers.Wait()
+		})
 	}
 	if w.tdengine != nil {
-		go w.compensateUnwrittenTelemetry(runCtx)
+		group.Go(func() error { w.compensateUnwrittenTelemetry(groupCtx); return nil })
 	}
-	select {
-	case <-ctx.Done():
+	group.Go(func() error {
+		select {
+		case <-groupCtx.Done():
+			return nil
+		case err := <-w.acks.fatal:
+			return err
+		}
+	})
+	err := group.Wait()
+	if ctx.Err() != nil {
 		return nil
-	case err := <-w.acks.fatal:
-		return err
-	case err := <-errCh:
-		return err
 	}
+	return err
 }
 
 func (w *Worker) CheckReady(context.Context) error {

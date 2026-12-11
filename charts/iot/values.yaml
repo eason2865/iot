@@ -98,8 +98,6 @@ externalDependencies:
   wait:
     postgresHost: 192.168.65.254
     postgresPort: 5432
-    kafkaHost: 192.168.65.254
-    kafkaPort: 29092
     emqxHost: emqx-listeners.emqx.svc.cluster.local
     emqxPort: 1883
 

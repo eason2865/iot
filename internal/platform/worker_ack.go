@@ -149,6 +149,14 @@ func (w *Worker) handleAckMessage(client mqtt.Client, msg mqtt.Message) {
 	if err != nil {
 		log.Printf("command ack store error after retries: %v", err)
 		w.metrics.IncDeviceWorker("ack", "error")
+		if w.dlqReady != nil {
+			select {
+			case <-w.dlqReady:
+			default:
+				w.failAck(fmt.Errorf("command ACK not persisted and DLQ not ready: %w", err))
+				return
+			}
+		}
 		dlqCtx, cancel := context.WithTimeout(w.acks.ctx, 5*time.Second)
 		dlqErr := publishDeadLetter(dlqCtx, w.dlqWriter, kafka.Message{Topic: msg.Topic(), Key: []byte(ack.CommandID), Value: msg.Payload()}, StageCommandAck, err, w.metrics)
 		cancel()

@@ -180,7 +180,7 @@ func TestBridgeInboxSurvivesKafkaAndDLQFailure(t *testing.T) {
 	bridge := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://127.0.0.1:1", Inbox: store}, failedBridgePublisher{}, nil)
 	defer bridge.stop()
 	msg := telemetryBridgeMessage(t)
-	bridge.processMessage(msg)
+	bridge.processMessage(msg, true)
 	if msg.acked.Load() != 1 {
 		t.Fatalf("durable inbox was not acknowledged: %d", msg.acked.Load())
 	}
@@ -199,7 +199,7 @@ func TestBridgeDoesNotAckWhenNoSinkIsDurable(t *testing.T) {
 	bridge := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://127.0.0.1:1"}, failedBridgePublisher{}, nil)
 	defer bridge.stop()
 	msg := telemetryBridgeMessage(t)
-	bridge.processMessage(msg)
+	bridge.processMessage(msg, true)
 	if msg.acked.Load() != 0 {
 		t.Fatal("message acknowledged with neither Kafka nor DLQ persistence")
 	}
@@ -215,7 +215,7 @@ func TestBridgeShutdownDrainsPendingPublish(t *testing.T) {
 	bridge := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://127.0.0.1:1"}, pub, nil)
 	msg := telemetryBridgeMessage(t)
 	bridge.pending.Add(1)
-	go func() { defer bridge.pending.Done(); bridge.processMessage(msg) }()
+	go func() { defer bridge.pending.Done(); bridge.processMessage(msg, true) }()
 	<-pub.entered
 	stopped := make(chan struct{})
 	go func() { bridge.stop(); close(stopped) }()

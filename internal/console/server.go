@@ -185,15 +185,15 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 		handleCommand = g.audited("command.create", handleCommand)
 	}
 	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/devices/{device}/commands", handleCommand)
-	for _, route := range []string{"GET /overview", "POST /devices", "GET /devices", "GET /devices/{device}", "GET /devices/{device}/status", "GET /devices/{device}/telemetry", "GET /devices/{device}/commands", "GET /commands", "GET /commands/{command}", "POST /commands/{command}/diagnoses"} {
+	for _, route := range []string{"GET /overview", "POST /devices", "GET /devices", "GET /devices/{device}", "GET /devices/{device}/status", "GET /devices/{device}/telemetry", "GET /devices/{device}/commands", "GET /commands", "GET /commands/{command}"} {
 		method, suffix, _ := strings.Cut(route, " ")
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.resource(w, r, suffix) })
 		if method == "POST" && db != nil {
-			action := map[string]string{"/devices": "device.register", "/commands/{command}/diagnoses": "command.diagnose"}[suffix]
-			handler = g.audited(action, handler)
+			handler = g.audited("device.register", handler)
 		}
 		g.mux.HandleFunc(method+" /console/api/tenants/{tenant}"+suffix, handler)
 	}
+	g.registerCommandDiagnosis()
 	if conn != nil {
 		g.core = corev1.NewCoreServiceClient(conn)
 		g.access = corev1.NewDeviceAccessServiceClient(conn)
@@ -326,6 +326,19 @@ func (g *gateway) login(w http.ResponseWriter, r *http.Request) {
 	data := base64.RawURLEncoding.EncodeToString(payload)
 	g.cookie(w, r, data+"."+g.mac(data, a), age)
 	w.WriteHeader(204)
+}
+
+func (g *gateway) registerCommandDiagnosis() {
+	const suffix = "/commands/{command}/diagnoses"
+	handle := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.resource(w, r, suffix) })
+	if g.db != nil {
+		handle = g.audited("command.diagnose", handle)
+	}
+	g.mux.HandleFunc("POST /console/api/tenants/{tenant}"+suffix, func(w http.ResponseWriter, r *http.Request) {
+		if extendAgentDeadline(w) {
+			handle(w, r)
+		}
+	})
 }
 
 func (g *gateway) resource(w http.ResponseWriter, r *http.Request, suffix string) {

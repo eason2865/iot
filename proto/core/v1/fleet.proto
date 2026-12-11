@@ -21,7 +21,7 @@ service FleetService {
   rpc SetDesiredFleetShadow(SetDesiredFleetShadowRequest) returns (google.protobuf.Empty);
   rpc GetFleetHistory(GetFleetHistoryRequest) returns (GetFleetHistoryResponse);
   rpc ListEnergySites(ListEnergySitesRequest) returns (ListEnergySitesResponse);
-  rpc ListFleetRules(FleetTenantRequest) returns (ListFleetRulesResponse);
+  rpc ListFleetRules(ListFleetRulesRequest) returns (ListFleetRulesResponse);
   rpc CreateFleetRule(CreateFleetRuleRequest) returns (google.protobuf.Empty);
   rpc ListFleetAlarms(ListFleetAlarmsRequest) returns (ListFleetAlarmsResponse);
   rpc GetFleetAlarm(FleetAlarmRequest) returns (FleetAlarm);
@@ -30,8 +30,12 @@ service FleetService {
   rpc ConfirmFleetAlarm(ConfirmFleetAlarmRequest) returns (google.protobuf.Empty);
 }
 
-message FleetTenantRequest {
+message ListFleetRulesRequest {
   string tenant_id = 1;
+  int64 after_id = 2;
+  string product_id = 3;
+  int32 model_version = 4;
+  string metric = 5;
 }
 
 message FleetDeviceRequest {
@@ -217,6 +221,7 @@ message FleetRule {
 
 message ListFleetRulesResponse {
   repeated FleetRule rules = 1;
+  int64 next_id = 2;
 }
 
 message CreateFleetRuleRequest {

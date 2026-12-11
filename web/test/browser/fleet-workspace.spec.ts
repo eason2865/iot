@@ -12,7 +12,7 @@ test("confirming and refreshing an older alarm keeps the loaded page and its not
     switch (path) {
       case "devices": case "webhook-failures": return route.fulfill({json:{items:[], next:""}});
       case "models": return route.fulfill({json:{items:[],hasMore:false}});
-      case "rules": return route.fulfill({json:[rule]});
+      case "rules": return route.fulfill({json:{items:[rule],next:""}});
       case "alarms": return route.fulfill({json:url.searchParams.get("before")==="2"
         ? {items:[older],next:0} : {items:Array.from({length:50}, (_,i)=>alarm(51-i)),next:2}});
       case "alarms/1/confirmation":
@@ -150,7 +150,7 @@ test("model pages are fetched on demand and publication finds an off-page produc
   await page.getByRole("button",{name:"发布下一版本"}).click();
   await expect(page.getByRole("status")).toContainText("物模型已发布");
   expect(published).toBe(8);
-  expect(pages.slice(2)).toEqual(["", "?product=zeta", ""]);
+  await expect.poll(() => pages.slice(2)).toEqual(["", "?product=zeta", ""]);
 });
 
 test("refresh updates the selected device and keeps an edited site", async ({ page }) => {
@@ -192,7 +192,9 @@ test("replacing an alarm rule submits the displayed active revision", async ({pa
         rule={...rule,id:8,threshold:input.threshold};
         return route.fulfill({status:204});
       }
-      return route.fulfill({json:[rule]});
+      const query = new URL(route.request().url()).searchParams;
+      if (query.has("after") || query.has("metric")) return route.fulfill({json:{items:[rule],next:""}});
+      return route.fulfill({json:{items:[{...rule,id:3,metric:"offline"}],next:"3"}});
     }
     return route.fulfill({json:{items:[],next:0}});
   });
@@ -201,7 +203,8 @@ test("replacing an alarm rule submits the displayed active revision", async ({pa
   await page.getByLabel("阈值").fill("80");
   page.once("dialog",d=>d.accept());
   await page.getByRole("button",{name:"替换规则"}).click();
-  await expect(page.getByRole("row").filter({hasText:"仪表"})).toContainText("高于 80");
+  await page.getByRole("button",{name:"加载更多规则"}).click();
+  await expect(page.getByRole("row").filter({hasText:"高于 80"})).toContainText("仪表");
 });
 
 test("shadow drafts keep the version on which editing began", async ({page}) => {

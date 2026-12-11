@@ -102,7 +102,7 @@ func configure() (*collector, error) {
 		interval: 30 * time.Second,
 	}
 	user, err := contracts.BuildDeviceUsername(c.tenant, c.device)
-	if err != nil || c.secret == "" || c.tenant == "." || c.tenant == ".." || c.device == "." || c.device == ".." {
+	if err != nil || c.secret == "" {
 		return nil, errors.New("invalid edge device credentials or identity")
 	}
 	c.topic, _ = contracts.BuildTelemetryTopic(c.tenant, c.device)

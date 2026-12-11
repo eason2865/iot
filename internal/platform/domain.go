@@ -49,10 +49,23 @@ func DecodeTelemetryRecord(value []byte) (TelemetryRecord, error) {
 	if err := json.Unmarshal(value, &record); err != nil {
 		return TelemetryRecord{}, err
 	}
-	if record.ReceivedAt.IsZero() {
-		return TelemetryRecord{}, fmt.Errorf("%w: telemetry receivedAt is required", contracts.ErrInvalidEnvelope)
+	if err := record.validateRecoveryFields(); err != nil {
+		return TelemetryRecord{}, err
+	}
+	if err := contracts.ValidateTelemetryPayload(record.Payload); err != nil {
+		return TelemetryRecord{}, err
 	}
 	return record, nil
+}
+
+func (record TelemetryRecord) validateRecoveryFields() error {
+	if record.ReceivedAt.IsZero() {
+		return fmt.Errorf("%w: telemetry receivedAt is required", contracts.ErrInvalidEnvelope)
+	}
+	if record.Ts <= 0 {
+		return fmt.Errorf("%w: telemetry ts is required", contracts.ErrInvalidEnvelope)
+	}
+	return contracts.ValidateTelemetryFields(contracts.Envelope{TenantID: record.TenantID, DeviceID: record.DeviceID, MsgID: record.MsgID, Type: record.Type, Version: record.Version})
 }
 
 type Command struct {

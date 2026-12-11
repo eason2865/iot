@@ -21,8 +21,8 @@ func (s *PostgresStore) RecordTelemetryContext(ctx context.Context, env contract
 // RestoreTelemetryContext preserves the server receive time from a trusted
 // Kafka record. Public ingress stamps its own time via RecordTelemetryContext.
 func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec TelemetryRecord) (TelemetryRecord, error) {
-	if rec.ReceivedAt.IsZero() {
-		return TelemetryRecord{}, fmt.Errorf("%w: original receive time is required", contracts.ErrInvalidEnvelope)
+	if err := rec.validateRecoveryFields(); err != nil {
+		return TelemetryRecord{}, err
 	}
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()

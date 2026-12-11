@@ -235,4 +235,41 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 	request("POST", alarm+"/analysis", `{"question":"why"}`, 200)
 	request("PATCH", base+"/devices/battery", `{"revoke":true}`, 204)
 	checkDeviceAccess(h, "t", secret, 401)
+	// Check the management contract across real gRPC pages and a lookup beyond page one.
+	if _, err := db.Exec(`INSERT INTO ` + schema + `.fleet_rules(tenant_id,product_id,model_version,metric,threshold,direction,duration_seconds)
+		SELECT 't','test-meter',1,'metric-'||n,1,'above',1 FROM generate_series(1,120) n`); err != nil {
+		t.Fatal(err)
+	}
+	readPage := func(path string) ([]platform.FleetRule, string) {
+		t.Helper()
+		var page struct {
+			Items []platform.FleetRule
+			Next  string
+		}
+		if err := json.Unmarshal(request("GET", path, "", 200).Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		return page.Items, page.Next
+	}
+	path := base + "/rules"
+	var last int64
+	for _, size := range []int{50, 50, 22} {
+		items, next := readPage(path)
+		if len(items) != size || (next == "") != (size < 50) {
+			t.Fatalf("rules page size=%d next=%q", len(items), next)
+		}
+		for _, r := range items {
+			if r.ID <= last {
+				t.Fatalf("out-of-order rule %d after %d", r.ID, last)
+			}
+			last = r.ID
+		}
+		path = base + "/rules?after=" + next
+	}
+	items, next := readPage(base + "/rules?productId=test-meter&modelVersion=1&metric=metric-120")
+	if len(items) != 1 || items[0].ID != last || next != "" {
+		t.Fatalf("exact lookup: %+v next=%s", items, next)
+	}
+	request("GET", base+"/rules?after=-1", "", 400)
+
 }

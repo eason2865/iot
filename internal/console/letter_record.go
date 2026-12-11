@@ -76,11 +76,11 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 		switch item.Stage {
 		case platform.StageMQTTKafka:
 			if suffix == contracts.TopicSuffixTelemetry && envErr == nil && env.TenantID == owner && env.DeviceID == device && contracts.ValidateEnvelope(env) == nil {
-				rec.topic, rec.value, err = platform.ReplayKafkaPayload(item, value, b.telemetry)
+				message, err := platform.ReplayKafkaMessage(item, value, b.telemetry)
 				if err != nil {
 					return recoveryRecord{}, false
 				}
-				rec.key = device
+				rec.topic, rec.key, rec.value = message.Topic, string(message.Key), message.Value
 			}
 		case platform.StageCommandAck:
 			ack, result, err := platform.DecodeReplayAck(item, value)

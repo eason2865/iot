@@ -65,6 +65,8 @@ func run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
+	writer := platform.NewBusinessKafkaWriter(splitCSV(*brokers), "")
+	defer writer.Close()
 	var ackStore *platform.PostgresStore
 	defer func() {
 		if ackStore != nil {
@@ -125,7 +127,7 @@ func run() error {
 				}
 			}
 			err = plan.applyAck(ctx, ackStore)
-			if errors.Is(err, platform.ErrAcknowledgementConflict) {
+			if platform.IsNotFound(err) || errors.Is(err, platform.ErrAcknowledgementConflict) {
 				log.Printf("skip dlq=%s partition=%d offset=%d stage=%s reason=%v", msg.Topic, msg.Partition, msg.Offset, item.Stage, err)
 				if err := commitReplay(ctx, reader, msg, false); err != nil {
 					return err
@@ -134,9 +136,7 @@ func run() error {
 				continue
 			}
 		} else {
-			writer := &kafka.Writer{Addr: kafka.TCP(splitCSV(*brokers)...), Topic: plan.topic, RequiredAcks: kafka.RequireAll, BatchSize: 1}
-			err = writer.WriteMessages(ctx, kafka.Message{Key: []byte(item.Key), Value: plan.payload, Headers: []kafka.Header{{Key: "x-replayed-from-dlq", Value: []byte("true")}}})
-			_ = writer.Close()
+			err = writer.WriteMessages(ctx, plan.message)
 		}
 		if err != nil {
 			return fmt.Errorf("replay dlq=%s partition=%d offset=%d stage=%s failed: %w", msg.Topic, msg.Partition, msg.Offset, item.Stage, err)
@@ -198,8 +198,7 @@ func splitCSV(value string) []string {
 }
 
 type replayPlan struct {
-	topic   string
-	payload []byte
+	message kafka.Message
 	ack     *platform.CommandAckMessage
 	result  contracts.CommandResult
 }
@@ -223,18 +222,11 @@ func planReplay(item platform.DeadLetter) (replayPlan, error) {
 		plan.result = result
 		return plan, nil
 	}
-	plan.topic, plan.payload, err = replayKafkaPayload(item, value)
-	if err == nil && plan.topic == "" {
-		return plan, errors.New("missing replay destination")
-	}
+	plan.message, err = platform.ReplayKafkaMessage(item, value, runtimeconfig.EnvOrDefault("KAFKA_TELEMETRY_TOPIC", "iot.telemetry"))
 	return plan, err
 }
 
 func (p replayPlan) applyAck(ctx context.Context, store platform.CommandResultStore) error {
 	_, err := store.AckCommandResultContext(ctx, p.ack.CommandID, p.ack.TenantID, p.ack.DeviceID, p.result)
 	return err
-}
-
-func replayKafkaPayload(item platform.DeadLetter, value []byte) (string, []byte, error) {
-	return platform.ReplayKafkaPayload(item, value, runtimeconfig.EnvOrDefault("KAFKA_TELEMETRY_TOPIC", "iot.telemetry"))
 }

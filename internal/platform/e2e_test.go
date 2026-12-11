@@ -877,3 +877,28 @@ func TestE2ECompensateLargePayloads(t *testing.T) {
 		t.Fatalf("TDengine rows=%d err=%v", n, err)
 	}
 }
+
+func TestCompensationWhileMQTTOffline(t *testing.T) {
+	if os.Getenv("IOT_COLD_START") != "1" {
+		t.Skip("requires a restarted worker with EMQX offline")
+	}
+	const tenant, device = "mqtt-offline-compensation", "meter"
+	base := e2eManagementURL()
+	e2eCreateTenant(t, base, tenant, tenant)
+	e2eCreateDevice(t, base, tenant, device, "product-x")
+	db, err := sql.Open("pgx", os.Getenv("POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at) VALUES($1,$2,'missed',$3,'telemetry','v1','{"n":1}',now()-interval '3 minutes')`, tenant, device, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 70*time.Second, func() bool {
+		var written bool
+		return db.QueryRow(`SELECT tdengine_written FROM telemetry_records WHERE tenant_id=$1 AND device_id=$2 AND msg_id='missed'`, tenant, device).Scan(&written) == nil && written
+	})
+	if n, err := tdengineTelemetryCount(os.Getenv("TDENGINE_DSN"), tenant, device); err != nil || n != 1 {
+		t.Fatalf("TDengine count=%d err=%v", n, err)
+	}
+}

@@ -80,7 +80,7 @@
 - 命令创建先写 PostgreSQL `created` 状态；`iot-core` 多副本通过 `FOR UPDATE SKIP LOCKED` 领取租约，发布到 Kafka 成功后变为 `published`，Worker 收到 Broker 的 QoS 1 PUBACK 后记录 `sent` 和设备回执截止时间，达到 deadline 未 ACK 变为 `timeout`，ACK 写入 `command_ack` 和 `command_events`。命令 ID 使用 UUIDv7，便于排序和跨副本唯一。
 - Kafka 尚未就绪时，Core 仍可提供设备鉴权和基于 PostgreSQL 的接口。新命令留在数据库等待派发，REST 遥测已收件但发布失败时返回可重试的服务错误。
 - PostgreSQL 和 EMQX 可用时，Kafka 中断期间接入服务仍将有效 MQTT 遥测写入收件表，Worker 根据收件记录补写 TDengine。此时重启 Worker 也能接收已发命令的设备回执。Kafka 启动期间若 PostgreSQL 写入超时，接入服务会重试未确认的遥测。新命令等待 Kafka 恢复后派发。接入服务将格式错误或设备标识不匹配的 MQTT 消息写入 PostgreSQL 后确认收件。Kafka 恢复后，任一接入副本都可接手并投递到 `iot.dlq`，投递语义为至少一次。
-- TDengine 尚未就绪时，Worker 可下发命令、处理回执、检查离线告警和投递 Webhook。已收件遥测在 PostgreSQL 中等待补写，时序表结构验证通过后恢复写入。即使 EMQX 也未启动，Worker 仍会扫描离线设备并将通知写入投递队列。
+- TDengine 尚未就绪时，Worker 可下发命令、处理回执、检查离线告警和投递 Webhook。已收件遥测在 PostgreSQL 中等待补写，时序表结构验证通过后恢复写入。EMQX 不可用期间重启 Worker，离线设备扫描和通知入队仍会运行。只要 PostgreSQL 和 TDengine 可用，已收件遥测也能完成时序补写。
 - 需要重放的解码、存储和投递错误记录会写入 `iot.dlq`，成功后才提交原消费位点。人工检查 `stage/error` 后使用 `dlq-replay --limit N` 重放，工具会输出永久不可重放记录的死信分区、位点和原因，并推进重放消费组。执行失败时保留位点，`-dry-run` 保留所有位点。
 - 租户和命令列表使用 keyset cursor 分页，单页上限 100；禁止在 REST 层一次性拉取全表。
 - TDengine 使用 `telemetry_v2` 超级表和每设备子表，`tenant_id/device_id` 为 Tags，保存 `msg_id/type/version/payload_hash/payload_bytes`；完整 payload 的权威副本为 PostgreSQL JSONB，摘要和字节数均按 PostgreSQL 中 `payload::text` 的 UTF-8 字节计算。

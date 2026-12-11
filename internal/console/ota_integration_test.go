@@ -304,6 +304,15 @@ func TestBatchedOTA(t *testing.T) {
 			t.Fatal("reviewed batch not released")
 		}
 	}
+	t.Run("download deadline passes while waiting for the target lock", func(t *testing.T) {
+		const device = "car-download-deadline"
+		if err := store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{{DeviceID: device, ProductID: productmodel.VehicleProduct, Secret: secret, SiteID: "depot"}}); err != nil {
+			t.Fatal(err)
+		}
+		poll(device, "1.0", 200)
+		job := newJob(evID, []string{device}, 1, 204)
+		checkOTAAfterLockWait(t, db, g.deviceMux, job, device, secret, "download")
+	})
 	t.Run("installation deadline passes while waiting for the rollout lock", func(t *testing.T) {
 		const device = "car-deadline"
 		if err := store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{{DeviceID: device, ProductID: productmodel.VehicleProduct, Secret: secret, SiteID: "depot"}}); err != nil {
@@ -314,7 +323,7 @@ func TestBatchedOTA(t *testing.T) {
 		if poll(device, "1.0", 200).JobId != job {
 			t.Fatal("missing OTA assignment")
 		}
-		checkInstallAfterLockWait(t, db, g.deviceMux, job, device, secret)
+		checkOTAAfterLockWait(t, db, g.deviceMux, job, device, secret, "install")
 	})
 	// Two concurrent operators select the same terminal. Exactly one job can claim it.
 	type attempt struct {
@@ -453,7 +462,7 @@ func TestBatchedOTA(t *testing.T) {
 	}
 }
 
-func checkInstallAfterLockWait(t *testing.T, db *sql.DB, handler http.Handler, job, device, secret string) {
+func checkOTAAfterLockWait(t *testing.T, db *sql.DB, handler http.Handler, job, device, secret, action string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -463,10 +472,19 @@ func checkInstallAfterLockWait(t *testing.T, db *sql.DB, handler http.Handler, j
 	}
 	defer tx.Rollback()
 	var pid int
-	if err := tx.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM ota_rollouts WHERE tenant='t' AND id=$1 FOR UPDATE`, job).Scan(&pid); err != nil {
+	base := "/device-api/v1/tenants/t/devices/" + device + "/ota"
+	path, body := base+"/jobs/"+job+"/report", `{"status":"installing","installReady":true}`
+	lock := `SELECT pg_backend_pid() FROM ota_rollouts WHERE tenant='t' AND id=$1 FOR UPDATE`
+	pattern := "%FOR UPDATE OF r%"
+	if action == "download" {
+		lock = `SELECT pg_backend_pid() FROM ota_targets WHERE tenant='t' AND job=$1 FOR UPDATE`
+		pattern = "%ota_targets%"
+		path, body = base+"/poll", `{"hardware":"H1","version":"1.0"}`
+	}
+	if err := tx.QueryRowContext(ctx, lock, job).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequestWithContext(ctx, "POST", "/device-api/v1/tenants/t/devices/"+device+"/ota/jobs/"+job+"/report", strings.NewReader(`{"status":"installing","installReady":true}`))
+	req := httptest.NewRequestWithContext(ctx, "POST", path, strings.NewReader(body))
 	req.SetBasicAuth("t", secret)
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
@@ -477,7 +495,7 @@ func checkInstallAfterLockWait(t *testing.T, db *sql.DB, handler http.Handler, j
 	// Move the deadline only once PostgreSQL confirms the report is waiting.
 	for {
 		var blocked bool
-		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%FOR UPDATE OF r%')`, pid).Scan(&blocked); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE $2)`, pid, pattern).Scan(&blocked); err != nil {
 			t.Fatal(err)
 		}
 		if blocked {
@@ -493,7 +511,12 @@ func checkInstallAfterLockWait(t *testing.T, db *sql.DB, handler http.Handler, j
 	}
 	select {
 	case w := <-done:
-		if w.Code != http.StatusConflict {
+		if action == "download" {
+			var assignment pb.OTAAssignment
+			if w.Code != 200 || protojson.Unmarshal(w.Body.Bytes(), &assignment) != nil || assignment.JobId != "" || assignment.Firmware != nil {
+				t.Fatalf("expired download returned HTTP %d: %s", w.Code, w.Body)
+			}
+		} else if w.Code != http.StatusConflict {
 			t.Fatalf("expired installation: got HTTP %d: %s", w.Code, w.Body.String())
 		}
 	case <-ctx.Done():
@@ -503,7 +526,11 @@ func checkInstallAfterLockWait(t *testing.T, db *sql.DB, handler http.Handler, j
 	if err := db.QueryRowContext(ctx, `SELECT status FROM ota_targets WHERE tenant='t' AND job=$1 AND device=$2`, job, device).Scan(&phase); err != nil {
 		t.Fatal(err)
 	}
-	if phase != "downloading" && phase != "expired" {
-		t.Fatalf("expired installation changed target to %q", phase)
+	wantPhase := "downloading"
+	if action == "download" {
+		wantPhase = "ready"
+	}
+	if phase != wantPhase && phase != "expired" {
+		t.Fatalf("expired OTA request changed target to %q", phase)
 	}
 }

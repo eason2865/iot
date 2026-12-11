@@ -191,3 +191,29 @@ func TestRestoredPayloadMatchesCompensation(t *testing.T) {
 		t.Fatalf("first=%q compensation=%q", first.Payload, rows[0].Payload)
 	}
 }
+
+func TestRecoveryRejectsIncompleteRecordsBeforeUpdatingState(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	for _, field := range []string{"msgId", "type", "version", "ts", "tenantId", "deviceId", "payload", "receivedAt"} {
+		in := map[string]any{"msgId": "bad", "tenantId": "t", "deviceId": "d", "type": "telemetry", "version": "v1", "payload": map[string]int{"temp": 1}, "ts": time.Now().UnixMilli(), "receivedAt": time.Now().UTC()}
+		delete(in, field)
+		raw, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := DecodeTelemetryRecord(raw); err == nil {
+			t.Fatalf("decoder accepted missing %s", field)
+		}
+		var rec TelemetryRecord
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.RestoreTelemetryContext(t.Context(), rec); err == nil {
+			t.Fatalf("store accepted missing %s", field)
+		}
+	}
+	var samples, seen int
+	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM telemetry_records),(SELECT count(*) FROM device_state WHERE last_seen_at IS NOT NULL)`).Scan(&samples, &seen); err != nil || samples != 0 || seen != 0 {
+		t.Fatalf("samples=%d seen=%d err=%v", samples, seen, err)
+	}
+}

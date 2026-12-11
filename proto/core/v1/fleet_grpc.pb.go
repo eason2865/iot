@@ -58,7 +58,7 @@ type FleetServiceClient interface {
 	SetDesiredFleetShadow(ctx context.Context, in *SetDesiredFleetShadowRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	GetFleetHistory(ctx context.Context, in *GetFleetHistoryRequest, opts ...grpc.CallOption) (*GetFleetHistoryResponse, error)
 	ListEnergySites(ctx context.Context, in *ListEnergySitesRequest, opts ...grpc.CallOption) (*ListEnergySitesResponse, error)
-	ListFleetRules(ctx context.Context, in *FleetTenantRequest, opts ...grpc.CallOption) (*ListFleetRulesResponse, error)
+	ListFleetRules(ctx context.Context, in *ListFleetRulesRequest, opts ...grpc.CallOption) (*ListFleetRulesResponse, error)
 	CreateFleetRule(ctx context.Context, in *CreateFleetRuleRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
 	ListFleetAlarms(ctx context.Context, in *ListFleetAlarmsRequest, opts ...grpc.CallOption) (*ListFleetAlarmsResponse, error)
 	GetFleetAlarm(ctx context.Context, in *FleetAlarmRequest, opts ...grpc.CallOption) (*FleetAlarm, error)
@@ -185,7 +185,7 @@ func (c *fleetServiceClient) ListEnergySites(ctx context.Context, in *ListEnergy
 	return out, nil
 }
 
-func (c *fleetServiceClient) ListFleetRules(ctx context.Context, in *FleetTenantRequest, opts ...grpc.CallOption) (*ListFleetRulesResponse, error) {
+func (c *fleetServiceClient) ListFleetRules(ctx context.Context, in *ListFleetRulesRequest, opts ...grpc.CallOption) (*ListFleetRulesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListFleetRulesResponse)
 	err := c.cc.Invoke(ctx, FleetService_ListFleetRules_FullMethodName, in, out, cOpts...)
@@ -273,7 +273,7 @@ type FleetServiceServer interface {
 	SetDesiredFleetShadow(context.Context, *SetDesiredFleetShadowRequest) (*emptypb.Empty, error)
 	GetFleetHistory(context.Context, *GetFleetHistoryRequest) (*GetFleetHistoryResponse, error)
 	ListEnergySites(context.Context, *ListEnergySitesRequest) (*ListEnergySitesResponse, error)
-	ListFleetRules(context.Context, *FleetTenantRequest) (*ListFleetRulesResponse, error)
+	ListFleetRules(context.Context, *ListFleetRulesRequest) (*ListFleetRulesResponse, error)
 	CreateFleetRule(context.Context, *CreateFleetRuleRequest) (*emptypb.Empty, error)
 	ListFleetAlarms(context.Context, *ListFleetAlarmsRequest) (*ListFleetAlarmsResponse, error)
 	GetFleetAlarm(context.Context, *FleetAlarmRequest) (*FleetAlarm, error)
@@ -323,7 +323,7 @@ func (UnimplementedFleetServiceServer) GetFleetHistory(context.Context, *GetFlee
 func (UnimplementedFleetServiceServer) ListEnergySites(context.Context, *ListEnergySitesRequest) (*ListEnergySitesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListEnergySites not implemented")
 }
-func (UnimplementedFleetServiceServer) ListFleetRules(context.Context, *FleetTenantRequest) (*ListFleetRulesResponse, error) {
+func (UnimplementedFleetServiceServer) ListFleetRules(context.Context, *ListFleetRulesRequest) (*ListFleetRulesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListFleetRules not implemented")
 }
 func (UnimplementedFleetServiceServer) CreateFleetRule(context.Context, *CreateFleetRuleRequest) (*emptypb.Empty, error) {
@@ -564,7 +564,7 @@ func _FleetService_ListEnergySites_Handler(srv interface{}, ctx context.Context,
 }
 
 func _FleetService_ListFleetRules_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(FleetTenantRequest)
+	in := new(ListFleetRulesRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -576,7 +576,7 @@ func _FleetService_ListFleetRules_Handler(srv interface{}, ctx context.Context, 
 		FullMethod: FleetService_ListFleetRules_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(FleetServiceServer).ListFleetRules(ctx, req.(*FleetTenantRequest))
+		return srv.(FleetServiceServer).ListFleetRules(ctx, req.(*ListFleetRulesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }

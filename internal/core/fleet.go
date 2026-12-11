@@ -30,7 +30,7 @@ type FleetRepository interface {
 	SetDesiredShadow(context.Context, string, string, int64, contracts.ShadowSettings) error
 	FleetHistory(context.Context, string, string, string, time.Time, time.Time, bool) ([]platform.FleetPoint, productmodel.Metric, error)
 	EnergySites(context.Context, string, string, string) ([]platform.EnergySite, error)
-	FleetRules(context.Context, string) ([]platform.FleetRule, error)
+	FleetRules(context.Context, string, platform.RulePageFilter) ([]platform.FleetRule, error)
 	SaveFleetRule(context.Context, string, int64, platform.FleetRule) error
 	FleetAlarms(context.Context, string, int64, int64) ([]platform.FleetAlarm, error)
 	FailedWebhookDeliveries(context.Context, string, int64) ([]platform.FailedWebhookDelivery, error)
@@ -234,15 +234,25 @@ func fleetRuleToPB(rule platform.FleetRule) *corev1.FleetRule {
 	return &corev1.FleetRule{Id: rule.ID, ProductId: rule.ProductID, ModelVersion: int32(rule.ModelVersion), Metric: rule.Metric, Threshold: rule.Threshold, Direction: rule.Direction, DurationSeconds: int64(rule.DurationSec)}
 }
 
-func (s *FleetService) ListFleetRules(ctx context.Context, req *corev1.FleetTenantRequest) (*corev1.ListFleetRulesResponse, error) {
-	if !contracts.IsValidTenantID(req.GetTenantId()) {
+func (s *FleetService) ListFleetRules(ctx context.Context, req *corev1.ListFleetRulesRequest) (*corev1.ListFleetRulesResponse, error) {
+	filter := platform.RulePageFilter{AfterID: req.GetAfterId(), ProductID: req.GetProductId(), ModelVersion: int(req.GetModelVersion()), Metric: req.GetMetric()}
+	if !contracts.IsValidTenantID(req.GetTenantId()) || filter.AfterID < 0 {
 		return nil, fleetRPCError(productmodel.ErrInvalidInput)
 	}
-	items, err := s.repo.FleetRules(ctx, req.GetTenantId())
+	if filter.ProductID != "" || filter.ModelVersion != 0 || filter.Metric != "" {
+		if contracts.ValidateProductID(filter.ProductID) != nil || filter.ModelVersion < 1 || filter.Metric == "" {
+			return nil, fleetRPCError(productmodel.ErrInvalidInput)
+		}
+	}
+	items, err := s.repo.FleetRules(ctx, req.GetTenantId(), filter)
 	if err != nil {
 		return nil, fleetRPCError(err)
 	}
 	out := &corev1.ListFleetRulesResponse{}
+	if len(items) > 50 {
+		items = items[:50]
+		out.NextId = items[len(items)-1].ID
+	}
 	for _, rule := range items {
 		out.Rules = append(out.Rules, fleetRuleToPB(rule))
 	}

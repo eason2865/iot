@@ -36,7 +36,7 @@ func BuildDeviceTopic(tenantID, deviceID, suffix string) (string, error) {
 }
 
 func IsValidTopicPart(part string) bool {
-	return part == strings.TrimSpace(part) && !strings.ContainsAny(part, "/#+") &&
+	return part != "." && part != ".." && part == strings.TrimSpace(part) && !strings.ContainsAny(part, "/#+") &&
 		ValidateStorageField("topic part", part, TelemetryFieldMaxBytes) == nil
 }
 

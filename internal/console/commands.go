@@ -33,7 +33,7 @@ func (g *gateway) createDeviceCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	device := r.PathValue("device")
-	if contracts.ValidateDeviceIdentity(r.PathValue("tenant"), device) != nil || device == "." || device == ".." || r.URL.RawQuery != "" {
+	if contracts.ValidateDeviceIdentity(r.PathValue("tenant"), device) != nil || r.URL.RawQuery != "" {
 		invalidTenantRequest(w)
 		return
 	}

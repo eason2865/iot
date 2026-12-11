@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 	"time"
 
 	"iot/internal/contracts"
@@ -28,10 +27,6 @@ type FleetRegistration struct {
 	Secret    string `json:"secret"`
 }
 
-func validFleetID(id string) bool {
-	return contracts.IsValidTopicPart(id) && id != "." && id != ".."
-}
-
 func (s *PostgresStore) ImportFleetDevices(ctx context.Context, tenant string, devices []FleetRegistration) error {
 	if len(devices) == 0 || len(devices) > 20 {
 		return contracts.ErrInvalidPayload
@@ -39,7 +34,7 @@ func (s *PostgresStore) ImportFleetDevices(ctx context.Context, tenant string, d
 	hashes := make([]string, len(devices))
 	seen := make(map[string]bool, len(devices))
 	for i, device := range devices {
-		if !validFleetID(device.DeviceID) || !validFleetID(device.SiteID) || seen[device.DeviceID] {
+		if !contracts.IsValidTopicPart(device.DeviceID) || !contracts.IsValidTopicPart(device.SiteID) || seen[device.DeviceID] {
 			return contracts.ErrInvalidPayload
 		}
 		if contracts.ValidateProductID(device.ProductID) != nil {
@@ -117,7 +112,7 @@ type FleetDeviceUpdate struct {
 }
 
 func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, device string, update FleetDeviceUpdate) error {
-	if update.SiteID != nil && *update.SiteID != "" && !validFleetID(*update.SiteID) ||
+	if update.SiteID != nil && *update.SiteID != "" && !contracts.IsValidTopicPart(*update.SiteID) ||
 		update.Lifecycle != "" && update.Lifecycle != "active" && update.Lifecycle != "disabled" && update.Lifecycle != "retired" ||
 		update.Revoke && update.Secret != "" {
 		return contracts.ErrInvalidPayload
@@ -183,5 +178,5 @@ func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, device st
 }
 
 func ValidFleetFilter(filter string) bool {
-	return filter == "" || strings.TrimSpace(filter) == filter && validFleetID(filter)
+	return filter == "" || contracts.IsValidTopicPart(filter)
 }

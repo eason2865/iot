@@ -66,8 +66,8 @@ func NewPendingKafkaPublisher(cfg KafkaPublisherConfig, metrics *Metrics) (*Kafk
 	}
 	return &KafkaPublisher{
 		config:          cfg,
-		telemetryWriter: newBusinessWriter(cfg.Brokers, telemetryTopic),
-		commandWriter:   newBusinessWriter(cfg.Brokers, commandTopic),
+		telemetryWriter: NewBusinessKafkaWriter(cfg.Brokers, telemetryTopic),
+		commandWriter:   NewBusinessKafkaWriter(cfg.Brokers, commandTopic),
 		metrics:         metrics,
 	}, nil
 }
@@ -80,7 +80,7 @@ func (p *KafkaPublisher) Prepare(ctx context.Context) error {
 	return nil
 }
 
-func newBusinessWriter(brokers []string, topic string) *kafka.Writer {
+func NewBusinessKafkaWriter(brokers []string, topic string) *kafka.Writer {
 	// Acknowledge durable business events only after the in-sync replicas agree.
 	return &kafka.Writer{
 		Addr:                   kafka.TCP(brokers...),

@@ -19,7 +19,14 @@ const props = defineProps<{
 const emit = defineEmits<{ message: [string]; history: [Alarm]; moreModels: [] }>();
 const { request } = props;
 const { alarms, nextAlarm, openedAlarm, loadAlarms, refreshOpenedAlarm, refreshLoadedAlarms } = useAlarmList(request);
+type RulePage = { items: Rule[]; next: string };
 const rules = ref<Rule[]>([]);
+const nextRule = ref("");
+async function loadRules(more = false) {
+  const page = await request<RulePage>("/rules" + (more ? "?after=" + nextRule.value : ""));
+  rules.value = more ? [...rules.value, ...page.items] : page.items;
+  nextRule.value = page.next;
+}
 const analyzing = ref(false);
 function webhookEventLabel(event: string) {
   return ({ opened: "触发", recovered: "恢复", retired: "退役关闭", rule_replaced: "规则替换关闭" } as Record<string, string>)[event] ?? event;
@@ -54,7 +61,30 @@ async function chooseRuleModel(key: string) {
   ruleModelKey.value = key;
 }
 
-const existingRule = computed(() => rules.value.find(r => r.productId === rule.value.productId && r.modelVersion === rule.value.modelVersion && r.metric === rule.value.metric));
+const listedRule = computed(() => rules.value.find(r => r.productId === rule.value.productId && r.modelVersion === rule.value.modelVersion && r.metric === rule.value.metric));
+// The selected metric may already have a rule beyond the visible list page.
+const lookup = computed(() => {
+  const { productId, modelVersion, metric } = rule.value;
+  if (!props.grant.write || !nextRule.value || listedRule.value || !productId || !metric) return "";
+  return new URLSearchParams({ productId, modelVersion: String(modelVersion), metric }).toString();
+});
+const resolved = ref<{ query: string; rule?: Rule }>();
+const lookupError = ref("");
+watch([lookup, rules], async ([query], _, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; });
+  resolved.value = undefined;
+  lookupError.value = "";
+  if (!query) return;
+  try {
+    const page = await request<RulePage>("/rules?" + query);
+    if (current) resolved.value = { query, rule: page.items[0] };
+  } catch (error) {
+    if (current) lookupError.value = (error as Error).message;
+  }
+});
+const resolvingRule = computed(() => !!lookup.value && resolved.value?.query !== lookup.value);
+const existingRule = computed(() => listedRule.value ?? (lookup.value && resolved.value?.query === lookup.value ? resolved.value.rule : undefined));
 watch(() => existingRule.value?.id, () => {
   const current = existingRule.value;
   rule.value.direction = current?.direction ?? "above";
@@ -62,11 +92,12 @@ watch(() => existingRule.value?.id, () => {
   rule.value.threshold = current?.threshold ?? ruleModel.value?.metrics.find(m => m.key === rule.value.metric)?.min ?? 0;
 });
 async function createRule() {
+  if (resolvingRule.value) return;
   const previous = existingRule.value;
   if (previous && !globalThis.confirm("替换当前规则并关闭它的活动告警？历史记录将保留原阈值。")) return;
   await request("/rules","POST",{...rule.value, replacesId:previous?.id});
   await refreshLoadedAlarms();
-  rules.value=await request<Rule[]>("/rules");
+  await loadRules();
   emit("message", "告警规则已启用");
 }
 watch(ruleModel, (model) => {
@@ -108,8 +139,8 @@ const modelLabel = (id: string) => props.models.find(model => model.id === id)?.
 const metricLabel = (r: Rule) => r.metric === "offline" ? "设备离线" : props.models.find(m => m.id === r.productId && m.version === r.modelVersion)?.metricLabels[r.metric] ?? r.metric;
 async function load(refresh = false) {
   const preserveSelection = refresh && openedAlarm.value;
-  [rules.value] = await Promise.all([
-    request<Rule[]>("/rules"),
+  await Promise.all([
+    loadRules(),
     preserveSelection ? refreshLoadedAlarms() : loadAlarms(),
     loadFailures(),
   ]);
@@ -130,15 +161,17 @@ defineExpose({ load });
         <label>产品与版本<select :value="ruleModelKey" :disabled="busy" @change="run(() => chooseRuleModel(($event.target as HTMLSelectElement).value))"><option v-for="m in models" :key="modelKey(m)" :value="modelKey(m)">{{ m.label }} · v{{ m.version }}</option></select></label>
         <button v-if="moreModels" type="button" :disabled="busy" @click="emit('moreModels')">加载更多模型</button>
         <label>条件<select v-model="rule.metric"><option v-for="m in ruleModel?.metrics" :key="m.key" :value="m.key">{{ m.label }}</option><option value="offline">设备离线</option></select></label>
-        <label v-if="rule.metric!=='offline'">方向<select v-model="rule.direction"><option value="above">高于</option><option value="below">低于</option></select></label>
-        <label v-if="rule.metric!=='offline'">阈值<input v-model.number="rule.threshold" type="number" required step="any"></label>
-        <label>持续秒数<input v-model.number="rule.durationSeconds" type="number" min="1" max="86400" required></label>
-        <button :disabled="busy || !ruleModel">{{ existingRule ? '替换规则' : '添加规则' }}</button>
+        <label v-if="rule.metric!=='offline'">方向<select v-model="rule.direction" :disabled="resolvingRule"><option value="above">高于</option><option value="below">低于</option></select></label>
+        <label v-if="rule.metric!=='offline'">阈值<input v-model.number="rule.threshold" :disabled="resolvingRule" type="number" required step="any"></label>
+        <label>持续秒数<input v-model.number="rule.durationSeconds" :disabled="resolvingRule" type="number" min="1" max="86400" required></label>
+        <button :disabled="busy || !ruleModel || resolvingRule">{{ existingRule ? '替换规则' : '添加规则' }}</button>
       </form>
+      <p v-if="lookupError" role="alert">{{ lookupError }}</p>
       <table v-if="rules.length"><thead><tr><th>产品</th><th>条件</th><th>持续</th></tr></thead><tbody>
         <tr v-for="r in rules" :key="r.id"><td>{{ modelLabel(r.productId) }} · v{{ r.modelVersion }}</td><td>{{ metricLabel(r) }}<span v-if="r.metric!=='offline'"> {{ r.direction==='above'?'高于':'低于' }} {{ r.threshold }}</span></td><td>{{ r.durationSeconds }} 秒</td></tr>
       </tbody></table>
       <p v-else class="muted">尚未配置规则</p>
+      <button v-if="nextRule" :disabled="busy" @click="run(()=>loadRules(true))">加载更多规则</button>
     </section>
     <section class="grid">
       <h2 class="padded">设备告警记录</h2>

@@ -23,27 +23,31 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-type FleetTenantRequest struct {
+type ListFleetRulesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	AfterId       int64                  `protobuf:"varint,2,opt,name=after_id,json=afterId,proto3" json:"after_id,omitempty"`
+	ProductId     string                 `protobuf:"bytes,3,opt,name=product_id,json=productId,proto3" json:"product_id,omitempty"`
+	ModelVersion  int32                  `protobuf:"varint,4,opt,name=model_version,json=modelVersion,proto3" json:"model_version,omitempty"`
+	Metric        string                 `protobuf:"bytes,5,opt,name=metric,proto3" json:"metric,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *FleetTenantRequest) Reset() {
-	*x = FleetTenantRequest{}
+func (x *ListFleetRulesRequest) Reset() {
+	*x = ListFleetRulesRequest{}
 	mi := &file_proto_core_v1_fleet_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *FleetTenantRequest) String() string {
+func (x *ListFleetRulesRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*FleetTenantRequest) ProtoMessage() {}
+func (*ListFleetRulesRequest) ProtoMessage() {}
 
-func (x *FleetTenantRequest) ProtoReflect() protoreflect.Message {
+func (x *ListFleetRulesRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_proto_core_v1_fleet_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -55,14 +59,42 @@ func (x *FleetTenantRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use FleetTenantRequest.ProtoReflect.Descriptor instead.
-func (*FleetTenantRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use ListFleetRulesRequest.ProtoReflect.Descriptor instead.
+func (*ListFleetRulesRequest) Descriptor() ([]byte, []int) {
 	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *FleetTenantRequest) GetTenantId() string {
+func (x *ListFleetRulesRequest) GetTenantId() string {
 	if x != nil {
 		return x.TenantId
+	}
+	return ""
+}
+
+func (x *ListFleetRulesRequest) GetAfterId() int64 {
+	if x != nil {
+		return x.AfterId
+	}
+	return 0
+}
+
+func (x *ListFleetRulesRequest) GetProductId() string {
+	if x != nil {
+		return x.ProductId
+	}
+	return ""
+}
+
+func (x *ListFleetRulesRequest) GetModelVersion() int32 {
+	if x != nil {
+		return x.ModelVersion
+	}
+	return 0
+}
+
+func (x *ListFleetRulesRequest) GetMetric() string {
+	if x != nil {
+		return x.Metric
 	}
 	return ""
 }
@@ -1842,6 +1874,7 @@ func (x *FleetRule) GetModelVersion() int32 {
 type ListFleetRulesResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Rules         []*FleetRule           `protobuf:"bytes,1,rep,name=rules,proto3" json:"rules,omitempty"`
+	NextId        int64                  `protobuf:"varint,2,opt,name=next_id,json=nextId,proto3" json:"next_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1881,6 +1914,13 @@ func (x *ListFleetRulesResponse) GetRules() []*FleetRule {
 		return x.Rules
 	}
 	return nil
+}
+
+func (x *ListFleetRulesResponse) GetNextId() int64 {
+	if x != nil {
+		return x.NextId
+	}
+	return 0
 }
 
 type CreateFleetRuleRequest struct {
@@ -2511,9 +2551,14 @@ var File_proto_core_v1_fleet_proto protoreflect.FileDescriptor
 
 const file_proto_core_v1_fleet_proto_rawDesc = "" +
 	"\n" +
-	"\x19proto/core/v1/fleet.proto\x12\acore.v1\x1a\x1bgoogle/protobuf/empty.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"1\n" +
-	"\x12FleetTenantRequest\x12\x1b\n" +
-	"\ttenant_id\x18\x01 \x01(\tR\btenantId\"N\n" +
+	"\x19proto/core/v1/fleet.proto\x12\acore.v1\x1a\x1bgoogle/protobuf/empty.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xab\x01\n" +
+	"\x15ListFleetRulesRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x19\n" +
+	"\bafter_id\x18\x02 \x01(\x03R\aafterId\x12\x1d\n" +
+	"\n" +
+	"product_id\x18\x03 \x01(\tR\tproductId\x12#\n" +
+	"\rmodel_version\x18\x04 \x01(\x05R\fmodelVersion\x12\x16\n" +
+	"\x06metric\x18\x05 \x01(\tR\x06metric\"N\n" +
 	"\x12FleetDeviceRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\"m\n" +
@@ -2667,9 +2712,10 @@ const file_proto_core_v1_fleet_proto_rawDesc = "" +
 	"\tthreshold\x18\x04 \x01(\x01R\tthreshold\x12\x1c\n" +
 	"\tdirection\x18\x05 \x01(\tR\tdirection\x12)\n" +
 	"\x10duration_seconds\x18\x06 \x01(\x03R\x0fdurationSeconds\x12#\n" +
-	"\rmodel_version\x18\a \x01(\x05R\fmodelVersion\"B\n" +
+	"\rmodel_version\x18\a \x01(\x05R\fmodelVersion\"[\n" +
 	"\x16ListFleetRulesResponse\x12(\n" +
-	"\x05rules\x18\x01 \x03(\v2\x12.core.v1.FleetRuleR\x05rules\"~\n" +
+	"\x05rules\x18\x01 \x03(\v2\x12.core.v1.FleetRuleR\x05rules\x12\x17\n" +
+	"\anext_id\x18\x02 \x01(\x03R\x06nextId\"~\n" +
 	"\x16CreateFleetRuleRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12&\n" +
 	"\x04rule\x18\x02 \x01(\v2\x12.core.v1.FleetRuleR\x04rule\x12\x1f\n" +
@@ -2718,7 +2764,7 @@ const file_proto_core_v1_fleet_proto_rawDesc = "" +
 	"\anext_id\x18\x02 \x01(\x03R\x06nextId\"J\n" +
 	"\x1bRetryWebhookDeliveryRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\x03R\x02id2\xd3\v\n" +
+	"\x02id\x18\x02 \x01(\x03R\x02id2\xd6\v\n" +
 	"\fFleetService\x12@\n" +
 	"\rGetFleetModel\x12\x1a.core.v1.FleetModelRequest\x1a\x13.core.v1.FleetModel\x12T\n" +
 	"\x0fListFleetModels\x12\x1f.core.v1.ListFleetModelsRequest\x1a .core.v1.ListFleetModelsResponse\x12N\n" +
@@ -2730,8 +2776,8 @@ const file_proto_core_v1_fleet_proto_rawDesc = "" +
 	"\x0eGetFleetShadow\x12\x1b.core.v1.FleetDeviceRequest\x1a\x14.core.v1.FleetShadow\x12V\n" +
 	"\x15SetDesiredFleetShadow\x12%.core.v1.SetDesiredFleetShadowRequest\x1a\x16.google.protobuf.Empty\x12T\n" +
 	"\x0fGetFleetHistory\x12\x1f.core.v1.GetFleetHistoryRequest\x1a .core.v1.GetFleetHistoryResponse\x12T\n" +
-	"\x0fListEnergySites\x12\x1f.core.v1.ListEnergySitesRequest\x1a .core.v1.ListEnergySitesResponse\x12N\n" +
-	"\x0eListFleetRules\x12\x1b.core.v1.FleetTenantRequest\x1a\x1f.core.v1.ListFleetRulesResponse\x12J\n" +
+	"\x0fListEnergySites\x12\x1f.core.v1.ListEnergySitesRequest\x1a .core.v1.ListEnergySitesResponse\x12Q\n" +
+	"\x0eListFleetRules\x12\x1e.core.v1.ListFleetRulesRequest\x1a\x1f.core.v1.ListFleetRulesResponse\x12J\n" +
 	"\x0fCreateFleetRule\x12\x1f.core.v1.CreateFleetRuleRequest\x1a\x16.google.protobuf.Empty\x12T\n" +
 	"\x0fListFleetAlarms\x12\x1f.core.v1.ListFleetAlarmsRequest\x1a .core.v1.ListFleetAlarmsResponse\x12@\n" +
 	"\rGetFleetAlarm\x12\x1a.core.v1.FleetAlarmRequest\x1a\x13.core.v1.FleetAlarm\x12x\n" +
@@ -2753,7 +2799,7 @@ func file_proto_core_v1_fleet_proto_rawDescGZIP() []byte {
 
 var file_proto_core_v1_fleet_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
 var file_proto_core_v1_fleet_proto_goTypes = []any{
-	(*FleetTenantRequest)(nil),                  // 0: core.v1.FleetTenantRequest
+	(*ListFleetRulesRequest)(nil),               // 0: core.v1.ListFleetRulesRequest
 	(*FleetDeviceRequest)(nil),                  // 1: core.v1.FleetDeviceRequest
 	(*FleetMetric)(nil),                         // 2: core.v1.FleetMetric
 	(*FleetCommandParameter)(nil),               // 3: core.v1.FleetCommandParameter
@@ -2839,7 +2885,7 @@ var file_proto_core_v1_fleet_proto_depIdxs = []int32{
 	19, // 38: core.v1.FleetService.SetDesiredFleetShadow:input_type -> core.v1.SetDesiredFleetShadowRequest
 	20, // 39: core.v1.FleetService.GetFleetHistory:input_type -> core.v1.GetFleetHistoryRequest
 	25, // 40: core.v1.FleetService.ListEnergySites:input_type -> core.v1.ListEnergySitesRequest
-	0,  // 41: core.v1.FleetService.ListFleetRules:input_type -> core.v1.FleetTenantRequest
+	0,  // 41: core.v1.FleetService.ListFleetRules:input_type -> core.v1.ListFleetRulesRequest
 	29, // 42: core.v1.FleetService.CreateFleetRule:input_type -> core.v1.CreateFleetRuleRequest
 	31, // 43: core.v1.FleetService.ListFleetAlarms:input_type -> core.v1.ListFleetAlarmsRequest
 	33, // 44: core.v1.FleetService.GetFleetAlarm:input_type -> core.v1.FleetAlarmRequest

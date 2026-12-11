@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS fleet_rules (
   created_at timestamptz NOT NULL DEFAULT now(),
   disabled_at timestamptz
 );
+CREATE INDEX IF NOT EXISTS idx_fleet_rules_page ON fleet_rules(tenant_id,id) WHERE disabled_at IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_rule_active ON fleet_rules(tenant_id,product_id,model_version,metric) WHERE disabled_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS fleet_alarm_state (

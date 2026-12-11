@@ -108,7 +108,7 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 			}
 		}
 		for tenant, c := range g.Tenants {
-			if !contracts.IsValidTenantID(tenant) || tenant == "." || tenant == ".." || tokens[c.Management] != tenant {
+			if !contracts.IsValidTenantID(tenant) || tokens[c.Management] != tenant {
 				return nil, errors.New("console requires a registered management token per tenant")
 			}
 		}
@@ -356,7 +356,7 @@ func (g *gateway) resource(w http.ResponseWriter, r *http.Request, suffix string
 			continue
 		}
 		id := r.PathValue(key)
-		if !contracts.IsValidTopicPart(id) || id == "." || id == ".." {
+		if !contracts.IsValidTopicPart(id) {
 			http.Error(w, "标识无效", 400)
 			return
 		}

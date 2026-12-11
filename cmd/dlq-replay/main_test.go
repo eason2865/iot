@@ -42,8 +42,9 @@ func TestReplayGroupIDIsPerStage(t *testing.T) {
 func TestMQTTDeadLetterReplayTargetsKafkaTelemetry(t *testing.T) {
 	item := platform.DeadLetter{OccurredAt: time.Now().UTC().Format(time.RFC3339Nano), Stage: platform.StageMQTTKafka, SourceTopic: "tenant/t/device/d/telemetry"}
 	value := []byte(`{"msgId":"m","tenantId":"t","deviceId":"d","ts":1700000000000,"type":"telemetry","version":"v1","payload":{"x":1}}`)
-	topic, payload, err := replayKafkaPayload(item, value)
-	if err != nil || topic != "iot.telemetry" {
+	msg, err := platform.ReplayKafkaMessage(item, value, "iot.telemetry")
+	topic, payload := msg.Topic, msg.Value
+	if err != nil || topic != "iot.telemetry" || string(msg.Key) != "d" {
 		t.Fatalf("topic=%s err=%v", topic, err)
 	}
 	var rec platform.TelemetryRecord
@@ -51,7 +52,7 @@ func TestMQTTDeadLetterReplayTargetsKafkaTelemetry(t *testing.T) {
 		t.Fatalf("converted record: %s err=%v", payload, err)
 	}
 	item.SourceTopic = "tenant/other/device/d/telemetry"
-	if _, _, err := replayKafkaPayload(item, value); err == nil {
+	if _, err := platform.ReplayKafkaMessage(item, value, "iot.telemetry"); err == nil {
 		t.Fatal("foreign identity was replayed")
 	}
 }
@@ -70,7 +71,7 @@ func TestTelemetryReplayPreservesOriginalReceiveTime(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := replayKafkaPayload(item, value); err == nil {
+			if _, err := platform.ReplayKafkaMessage(item, value, "iot.telemetry"); err == nil {
 				t.Fatal("missing server timestamp accepted")
 			}
 			if mqtt {
@@ -82,7 +83,8 @@ func TestTelemetryReplayPreservesOriginalReceiveTime(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, payload, err := replayKafkaPayload(item, value)
+			msg, err := platform.ReplayKafkaMessage(item, value, "iot.telemetry")
+			payload := msg.Value
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -197,7 +199,7 @@ func TestCommandDecodeReplayUsesWorkerDecoder(t *testing.T) {
 			if (err == nil) != tc.replay {
 				t.Fatalf("plan=%+v err=%v", plan, err)
 			}
-			if tc.replay && (plan.topic != item.SourceTopic || string(plan.payload) != tc.payload) {
+			if tc.replay && (plan.message.Topic != item.SourceTopic || string(plan.message.Value) != tc.payload) {
 				t.Fatalf("changed replay: %+v", plan)
 			}
 		})

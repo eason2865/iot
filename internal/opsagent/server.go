@@ -145,7 +145,7 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid tenant credentials", http.StatusUnauthorized)
 		return
 	}
-	if r.URL.RawQuery != "" || contracts.ValidateCommandID(id) != nil || id == "." || id == ".." {
+	if r.URL.RawQuery != "" || contracts.ValidateCommandID(id) != nil {
 		http.Error(w, "invalid diagnosis parameters", 400)
 		return
 	}

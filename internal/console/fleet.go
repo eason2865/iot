@@ -54,10 +54,6 @@ func (g *gateway) fleetRoute(method, path, action string, allowed func(Grant) bo
 	g.tenantRoute(method, fleetPrefix+path, action, allowed, handle)
 }
 
-func fleetTenant(r *http.Request) *corev1.FleetTenantRequest {
-	return &corev1.FleetTenantRequest{TenantId: r.PathValue("tenant")}
-}
-
 func fleetDeviceRequest(r *http.Request) *corev1.FleetDeviceRequest {
 	return &corev1.FleetDeviceRequest{TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device")}
 }
@@ -234,8 +230,30 @@ func (g *gateway) energySites(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *gateway) fleetRules(w http.ResponseWriter, r *http.Request) {
-	response, err := g.fleet.ListFleetRules(r.Context(), fleetTenant(r))
-	tenantResult(w, mapItems(response.GetRules(), fleetRule), err)
+	query := r.URL.Query()
+	req := &corev1.ListFleetRulesRequest{TenantId: r.PathValue("tenant"), ProductId: query.Get("productId"), Metric: query.Get("metric")}
+	if query.Has("after") {
+		id, err := strconv.ParseInt(query.Get("after"), 10, 64)
+		if err != nil || id <= 0 {
+			invalidTenantRequest(w)
+			return
+		}
+		req.AfterId = id
+	}
+	if query.Has("modelVersion") {
+		v, err := strconv.ParseInt(query.Get("modelVersion"), 10, 32)
+		if err != nil || v <= 0 {
+			invalidTenantRequest(w)
+			return
+		}
+		req.ModelVersion = int32(v)
+	}
+	response, err := g.fleet.ListFleetRules(r.Context(), req)
+	var next string
+	if response.GetNextId() > 0 {
+		next = strconv.FormatInt(response.GetNextId(), 10)
+	}
+	tenantResult(w, map[string]any{"items": mapItems(response.GetRules(), fleetRule), "next": next}, err)
 }
 
 func (g *gateway) addFleetRule(w http.ResponseWriter, r *http.Request) {

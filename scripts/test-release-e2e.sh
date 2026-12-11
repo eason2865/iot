@@ -72,3 +72,7 @@ for suite in platform dlq-replay; do
   "${compose[@]}" run --rm -T -v "$test_dir:/tests:ro" tests "/tests/$suite.test" \
     -test.run '^TestE2E' -test.v -test.timeout 5m
 done
+
+"${compose[@]}" stop emqx
+"${compose[@]}" up -d --force-recreate --no-deps device-worker
+cold_test TestCompensationWhileMQTTOffline

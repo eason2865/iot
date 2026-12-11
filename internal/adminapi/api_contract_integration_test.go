@@ -119,6 +119,9 @@ func TestCanonicalAPIContract(t *testing.T) {
 		contractRequest(t, h, "POST", "/api/v1/tenants", "admin", fmt.Sprintf(`{"id":%q,"name":"Tenant"}`, tenant), 201)
 	}
 	for _, scope := range []string{"t", "u"} {
+		for _, id := range []string{".", ".."} {
+			contractRequest(t, h, "POST", "/api/v1/tenants/"+scope+"/devices", "admin", fmt.Sprintf(`{"deviceId":%q,"productId":"p","secret":"example-device-secret"}`, id), 400)
+		}
 		for _, device := range []string{"d", "other"} {
 			contractRequest(t, h, "POST", "/api/v1/tenants/"+scope+"/devices", "admin", fmt.Sprintf(`{"deviceId":%q,"productId":"p","secret":"example-device-secret"}`, device), 201)
 		}

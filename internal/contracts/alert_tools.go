@@ -25,7 +25,7 @@ const (
 
 func (t AlertTool) Valid() bool {
 	if t.Name == ProposeDeviceCommand {
-		return IsValidTopicPart(t.Target) && t.Target != "." && t.Target != ".." && IsValidTopicPart(t.Command) && t.Seconds == 0 && len(t.Parameters) <= 16
+		return IsValidTopicPart(t.Target) && IsValidTopicPart(t.Command) && t.Seconds == 0 && len(t.Parameters) <= 16
 	}
 	if t.Command != "" || t.Parameters != nil {
 		return false
@@ -33,7 +33,7 @@ func (t AlertTool) Valid() bool {
 	if t.Name == ReadAlertEvidence || t.Name == ReadAlertLogs || t.Name == ReadDeadLetters {
 		return t.Target == "" && t.Seconds == 0
 	}
-	if !IsValidTopicPart(t.Target) || t.Target == "." || t.Target == ".." {
+	if !IsValidTopicPart(t.Target) {
 		return false
 	}
 	switch t.Name {

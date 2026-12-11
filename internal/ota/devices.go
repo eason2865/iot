@@ -62,11 +62,14 @@ func (s *Service) PollOTA(ctx context.Context, in *pb.OTAPoll) (*pb.OTAAssignmen
 	}
 	var phase string
 	var deadline time.Time
-	err = tx.QueryRowContext(ctx, `SELECT status,deadline FROM ota_targets WHERE tenant=$1 AND job=$2 AND device=$3`, t, j, d).Scan(&phase, &deadline)
+	err = tx.QueryRowContext(ctx, `WITH target AS MATERIALIZED (SELECT status,deadline FROM ota_targets WHERE tenant=$1 AND job=$2 AND device=$3 FOR UPDATE) SELECT status,deadline FROM target WHERE deadline>clock_timestamp()`, t, j, d).Scan(&phase, &deadline)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &pb.OTAAssignment{}, tx.Commit()
+	}
 	if err != nil {
 		return nil, err
 	}
-	if !deadline.After(time.Now()) || phase != "downloading" && phase != "installing" && (phase != "ready" || state != "running") {
+	if phase != "downloading" && phase != "installing" && (phase != "ready" || state != "running") {
 		return &pb.OTAAssignment{}, tx.Commit()
 	}
 	f := new(pb.Firmware)
@@ -86,7 +89,10 @@ func (s *Service) PollOTA(ctx context.Context, in *pb.OTAPoll) (*pb.OTAAssignmen
 	}
 	if phase == "ready" {
 		phase = "downloading"
-		_, err = tx.ExecContext(ctx, `UPDATE ota_targets SET status='downloading',notify_after=NULL WHERE tenant=$1 AND job=$2 AND device=$3`, t, j, d)
+		err = tx.QueryRowContext(ctx, `UPDATE ota_targets SET status='downloading',notify_after=NULL WHERE tenant=$1 AND job=$2 AND device=$3 AND status='ready' AND deadline>clock_timestamp() RETURNING deadline`, t, j, d).Scan(&deadline)
+		if errors.Is(err, sql.ErrNoRows) {
+			return &pb.OTAAssignment{}, tx.Commit()
+		}
 		if err != nil {
 			return nil, err
 		}

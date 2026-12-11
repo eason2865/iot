@@ -72,20 +72,26 @@ func (s *PostgresStore) SaveFleetRule(ctx context.Context, tenant string, replac
 	return tx.Commit()
 }
 
-func (s *PostgresStore) FleetRules(ctx context.Context, tenant string) ([]FleetRule, error) {
-	return loadFleetRules(ctx, s.db, tenant, "", 0, nil)
+const activeRuleSelect = `SELECT id,product_id,model_version,metric,threshold,direction,duration_seconds FROM fleet_rules WHERE tenant_id=$1 AND disabled_at IS NULL`
+
+type RulePageFilter struct {
+	AfterID      int64
+	ProductID    string
+	ModelVersion int
+	Metric       string
 }
 
-type ruleQuerier interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}
-
-func loadFleetRules(ctx context.Context, db ruleQuerier, tenant, product string, version int, at *time.Time) ([]FleetRule, error) {
-	query := `SELECT id,product_id,model_version,metric,threshold,direction,duration_seconds FROM fleet_rules WHERE tenant_id=$1 AND disabled_at IS NULL AND ($2='' OR (product_id=$2 AND model_version=$3)) AND ($4::timestamptz IS NULL OR created_at<=$4) ORDER BY id`
-	if at != nil {
-		query += " FOR SHARE"
+func (s *PostgresStore) FleetRules(ctx context.Context, tenant string, filter RulePageFilter) ([]FleetRule, error) {
+	query := activeRuleSelect + ` AND id>$2`
+	args := []any{tenant, filter.AfterID}
+	if filter.ProductID != "" {
+		query += ` AND product_id=$3 AND model_version=$4 AND metric=$5`
+		args = append(args, filter.ProductID, filter.ModelVersion, filter.Metric)
 	}
-	rows, err := db.QueryContext(ctx, query, tenant, product, version, at)
+	return scanFleetRules(s.db.QueryContext(ctx, query+` ORDER BY id LIMIT 51`, args...))
+}
+
+func scanFleetRules(rows *sql.Rows, err error) ([]FleetRule, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +108,7 @@ func loadFleetRules(ctx context.Context, db ruleQuerier, tenant, product string,
 }
 
 func evaluateFleetSample(ctx context.Context, tx *sql.Tx, rec TelemetryRecord, product string, version int, measurements map[string]float64) error {
-	rules, err := loadFleetRules(ctx, tx, rec.TenantID, product, version, &rec.ReceivedAt)
+	rules, err := scanFleetRules(tx.QueryContext(ctx, activeRuleSelect+` AND product_id=$2 AND model_version=$3 AND created_at<=$4 ORDER BY id FOR SHARE`, rec.TenantID, product, version, rec.ReceivedAt))
 	if err != nil {
 		return err
 	}

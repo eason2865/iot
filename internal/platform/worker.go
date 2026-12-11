@@ -252,45 +252,27 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 	}()
 	log.Printf("device-worker starting: kafka=%t mqtt=%t tenantAllowlist=%d", w.prepareConsumers != nil, w.mqtt != nil, len(w.tenantAllowlist))
-	if w.mqtt != nil {
-		token := w.mqtt.Connect()
-		for !token.WaitTimeout(100 * time.Millisecond) {
-			select {
-			case <-ctx.Done():
-				return nil
-			case err := <-w.acks.fatal:
-				return err
-			default:
-			}
-		}
-		if err := token.Error(); err != nil {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case err := <-w.acks.fatal:
-			return err
-		case <-w.acks.ready:
-		}
-	}
 	group, groupCtx := errgroup.WithContext(runCtx)
-	if w.prepareConsumers != nil {
-		group.Go(func() error {
-			if err := w.prepareConsumers(groupCtx); err != nil {
-				return err
-			}
-			defer w.telemetryReader.Close()
-			defer w.commandReader.Close()
-			consumers, consumerCtx := errgroup.WithContext(groupCtx)
-			consumers.Go(func() error { return w.consumeTelemetry(consumerCtx) })
-			consumers.Go(func() error { return w.consumeCommands(consumerCtx) })
-			return consumers.Wait()
-		})
-	}
 	if w.tdengine != nil {
 		group.Go(func() error { w.compensateUnwrittenTelemetry(groupCtx); return nil })
 	}
+	group.Go(func() error {
+		if err := w.connectMQTT(groupCtx); err != nil || groupCtx.Err() != nil {
+			return err
+		}
+		if w.prepareConsumers == nil {
+			return nil
+		}
+		if err := w.prepareConsumers(groupCtx); err != nil {
+			return err
+		}
+		defer w.telemetryReader.Close()
+		defer w.commandReader.Close()
+		consumers, consumerCtx := errgroup.WithContext(groupCtx)
+		consumers.Go(func() error { return w.consumeTelemetry(consumerCtx) })
+		consumers.Go(func() error { return w.consumeCommands(consumerCtx) })
+		return consumers.Wait()
+	})
 	group.Go(func() error {
 		select {
 		case <-groupCtx.Done():
@@ -304,6 +286,27 @@ func (w *Worker) Run(ctx context.Context) error {
 		return nil
 	}
 	return err
+}
+
+func (w *Worker) connectMQTT(ctx context.Context) error {
+	if w.mqtt == nil {
+		return nil
+	}
+	token := w.mqtt.Connect()
+	for !token.WaitTimeout(100 * time.Millisecond) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	if err := token.Error(); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-w.acks.ready:
+		return nil
+	}
 }
 
 func (w *Worker) CheckReady(context.Context) error {

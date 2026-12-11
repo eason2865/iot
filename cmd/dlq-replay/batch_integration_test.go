@@ -31,12 +31,12 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	defer conn.Close()
 	topic := fmt.Sprintf("batch-%d", time.Now().UnixNano())
 	target := topic + "-target"
-	if err = conn.CreateTopics(kafka.TopicConfig{Topic: topic, NumPartitions: 1, ReplicationFactor: 1}, kafka.TopicConfig{Topic: target, NumPartitions: 1, ReplicationFactor: 1}); err != nil {
+	if err = conn.CreateTopics(kafka.TopicConfig{Topic: topic, NumPartitions: 1, ReplicationFactor: 1}, kafka.TopicConfig{Topic: target, NumPartitions: 3, ReplicationFactor: 1}); err != nil {
 		t.Fatal(err)
 	}
 	writer := kafka.Writer{Addr: kafka.TCP(broker), Topic: topic, RequiredAcks: kafka.RequireAll, BatchSize: 1}
 	defer writer.Close()
-	const recoverable = `{"id":"replay","tenantId":"t","deviceId":"d"}`
+	const recoverable = `{"id":"replay","tenantId":"t","deviceId":"meter"}`
 	for _, record := range []struct{ stage, value string }{
 		{platform.StageMQTTDecode, "{}"},
 		{platform.StageMQTTIdentity, "{}"},
@@ -63,7 +63,11 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	run("planned=1 replayed=0 skipped=4 dryRun=true", "-dry-run")
 	run("planned=1 replayed=1 skipped=4 dryRun=false")
 	run("scanned=0 planned=0 replayed=0")
-	dest, err := kafka.DialLeader(ctx, "tcp", broker, target, 0)
+	partition := (&kafka.Hash{}).Balance(kafka.Message{Key: []byte("meter")}, 0, 1, 2)
+	if partition == 0 {
+		t.Fatal("fixture must exercise a nonzero partition")
+	}
+	dest, err := kafka.DialLeader(ctx, "tcp", broker, target, partition)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,12 +79,12 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 		t.Fatalf("destination end offset=%d want 1: %v", n, err)
 	}
 	msg, err := dest.ReadMessage(1 << 20)
-	if err != nil || string(msg.Value) != recoverable {
+	if err != nil || string(msg.Value) != recoverable || string(msg.Key) != "meter" {
 		t.Fatalf("republished payload=%q err=%v", msg.Value, err)
 	}
 
-	// The immutable first ACK disagrees with the result already committed in
-	// PostgreSQL. The second one must be applied on the same partition.
+	// A missing command and a conflicting result precede a recoverable ACK
+	// on the same partition.
 	store, err := platform.OpenPostgresStore(os.Getenv("POSTGRES_DSN"), time.Minute, false)
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +95,17 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = store.CreateDeviceContext(ctx, platform.Device{TenantID: tenant, DeviceID: "d", ProductID: "p", Secret: "example-device-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	rawMissing, err := json.Marshal(platform.CommandAckMessage{CommandID: "missing", TenantID: tenant, DeviceID: "d", Status: "acked"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing, err := json.Marshal(platform.DeadLetter{SourceTopic: "tenant/" + tenant + "/device/d/ack", Stage: platform.StageCommandAck, ValueBase64: base64.StdEncoding.EncodeToString(rawMissing)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.WriteMessages(ctx, kafka.Message{Value: missing}); err != nil {
 		t.Fatal(err)
 	}
 	var ids []string
@@ -117,7 +132,7 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 		}
 		ids = append(ids, cmd.ID)
 	}
-	run("planned=1 replayed=1 skipped=1 dryRun=false")
+	run("planned=1 replayed=1 skipped=2 dryRun=false")
 	run("scanned=0 planned=0 replayed=0")
 	for i, want := range []contracts.CommandStatus{contracts.CommandStatusFailed, contracts.CommandStatusAcked} {
 		got, err := store.GetCommandContext(ctx, ids[i])

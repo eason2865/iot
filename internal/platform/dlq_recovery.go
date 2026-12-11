@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/segmentio/kafka-go"
 	"iot/internal/contracts"
 )
 
@@ -25,35 +26,57 @@ func DecodeReplayAck(item DeadLetter, value []byte) (CommandAckMessage, contract
 	return ack, result, nil
 }
 
-func ReplayKafkaPayload(item DeadLetter, value []byte, telemetryTopic string) (string, []byte, error) {
-	if item.Stage == StageMQTTDecode || item.Stage == StageMQTTIdentity {
-		return "", nil, fmt.Errorf("invalid MQTT messages must be corrected at their source")
-	}
-	if item.Stage != StageMQTTKafka {
-		switch item.Stage {
-		case StageCommandDecode, StageCommandTopic, StageCommandEncode, StageCommandMQTT:
-			if _, err := decodeCommandEvent(value); err != nil {
-				return "", nil, err
-			}
-		case StageTelemetryDecode, StageTelemetryPostgres, StageTelemetryTDengine:
-			if _, err := DecodeTelemetryRecord(value); err != nil {
-				return "", nil, err
-			}
+// ReplayKafkaMessage uses the same device key as a live business event.
+func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (kafka.Message, error) {
+	var msg kafka.Message
+	msg.Topic = item.SourceTopic
+	msg.Value = value
+	var device string
+	switch item.Stage {
+	case StageMQTTKafka:
+		env, err := contracts.ParseEnvelope(value)
+		if err != nil {
+			return msg, err
 		}
-		return item.SourceTopic, value, nil
+		tenant, id, suffix, ok := contracts.ParseDeviceTopic(item.SourceTopic)
+		if !ok || suffix != contracts.TopicSuffixTelemetry || tenant != env.TenantID || id != env.DeviceID {
+			return msg, fmt.Errorf("telemetry identity does not match source topic")
+		}
+		received, err := time.Parse(time.RFC3339Nano, item.OccurredAt)
+		if err != nil || received.IsZero() {
+			return msg, fmt.Errorf("mqtt.kafka replay requires valid occurredAt")
+		}
+		msg.Topic = telemetryTopic
+		msg.Value, err = json.Marshal(TelemetryRecord{MsgID: env.MsgID, TenantID: tenant, DeviceID: id, Ts: env.Ts, Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: received})
+		if err != nil {
+			return msg, err
+		}
+		device = id
+	case StageCommandDecode, StageCommandTopic, StageCommandEncode, StageCommandMQTT:
+		cmd, err := decodeCommandEvent(value)
+		if err != nil {
+			return msg, err
+		}
+		if err = contracts.ValidateDeviceIdentity(cmd.TenantID, cmd.DeviceID); err != nil {
+			return msg, err
+		}
+		if err = contracts.ValidateCommandID(cmd.ID); err != nil {
+			return msg, err
+		}
+		device = cmd.DeviceID
+	case StageTelemetryDecode, StageTelemetryPostgres, StageTelemetryTDengine:
+		rec, err := DecodeTelemetryRecord(value)
+		if err != nil {
+			return msg, err
+		}
+		device = rec.DeviceID
+	default:
+		return msg, fmt.Errorf("stage %s cannot be republished", item.Stage)
 	}
-	var env contracts.Envelope
-	if err := json.Unmarshal(value, &env); err != nil {
-		return "", nil, err
+	if msg.Topic == "" {
+		return msg, fmt.Errorf("missing replay destination")
 	}
-	tenant, device, suffix, ok := contracts.ParseDeviceTopic(item.SourceTopic)
-	if !ok || suffix != contracts.TopicSuffixTelemetry || tenant != env.TenantID || device != env.DeviceID {
-		return "", nil, fmt.Errorf("telemetry identity does not match source topic")
-	}
-	received, err := time.Parse(time.RFC3339Nano, item.OccurredAt)
-	if err != nil || received.IsZero() {
-		return "", nil, fmt.Errorf("mqtt.kafka replay requires valid occurredAt")
-	}
-	payload, err := json.Marshal(TelemetryRecord{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts, Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: received})
-	return telemetryTopic, payload, err
+	msg.Key = []byte(device)
+	msg.Headers = []kafka.Header{{Key: "x-replayed-from-dlq", Value: []byte("true")}}
+	return msg, nil
 }

@@ -267,7 +267,7 @@ func TestFleetRuleReplacementPreservesAlarmHistory(t *testing.T) {
 	if err := s.SaveFleetRule(ctx, "t", rule.ID, rule); err != nil {
 		t.Fatal(err)
 	}
-	rules, err := s.FleetRules(ctx, "t")
+	rules, err := s.FleetRules(ctx, "t", RulePageFilter{})
 	if err != nil || len(rules) != 1 {
 		t.Fatalf("rules: %v %v", rules, err)
 	}
@@ -282,7 +282,7 @@ func TestFleetRuleReplacementPreservesAlarmHistory(t *testing.T) {
 	if err := s.SaveFleetRule(ctx, "t", rule.ID, rule); !errors.Is(err, ErrConfigConflict) {
 		t.Fatalf("stale replacement: %v", err)
 	}
-	rules, err = s.FleetRules(ctx, "t")
+	rules, err = s.FleetRules(ctx, "t", RulePageFilter{})
 	if err != nil || len(rules) != 1 || rules[0].ID == rule.ID || rules[0].Threshold != 80 {
 		t.Fatalf("active: %+v %v", rules, err)
 	}

@@ -25,12 +25,25 @@ for values in charts/iot/values.yaml charts/iot/values-production.yaml; do
 done
 
 check_local_postgres() {
-  local host=$1 port=$2 rendered
+  local host=$1 port=$2 gateway_ip=$3 rendered
   rendered=$(scripts/helm-deploy-local.sh --template)
   [[ $(grep -Fc "until nc -z $host $port" <<< "$rendered") == 3 ]] || {
     echo "Expected all three local PostgreSQL waits to use $host:$port" >&2
     return 1
   }
+  ruby -ryaml -e '
+    deployments = YAML.load_stream(STDIN.read).compact.select { |doc| doc["kind"] == "Deployment" }
+    expected = ARGV[0].empty? ? [] : [{"ip" => ARGV[0], "hostnames" => ["host.docker.internal"]}]
+    %w[management-api iot-core telemetry-ingestor device-worker].each do |name|
+      pod = deployments.find { |doc| doc.dig("metadata", "name") == name }
+      abort "Missing deployment #{name}" unless pod
+      aliases = pod.dig("spec", "template", "spec", "hostAliases") || []
+      abort "#{name}: expected #{expected.inspect}, got #{aliases.inspect}" unless aliases == expected
+    end
+  ' "$gateway_ip" <<< "$rendered"
 }
-DOCKER_GATEWAY_HOST=gateway.test IOT_POSTGRES_DSN= check_local_postgres gateway.test 5432
-DOCKER_GATEWAY_HOST=gateway.test IOT_POSTGRES_DSN=postgres://db.test:5544/iot check_local_postgres db.test 5544
+DOCKER_GATEWAY_HOST= IOT_VALUES_FILE= IOT_POSTGRES_DSN= check_local_postgres 192.168.65.254 5432 192.168.65.254
+DOCKER_GATEWAY_HOST=10.20.30.40 IOT_POSTGRES_DSN=postgres://host.docker.internal:5544/iot check_local_postgres host.docker.internal 5544 10.20.30.40
+DOCKER_GATEWAY_HOST=gateway.test IOT_POSTGRES_DSN= check_local_postgres gateway.test 5432 ""
+DOCKER_GATEWAY_HOST=gateway.test IOT_POSTGRES_DSN=postgres://db.test:5544/iot check_local_postgres db.test 5544 ""
+DOCKER_GATEWAY_HOST= IOT_VALUES_FILE=charts/iot/values-production.yaml IOT_POSTGRES_DSN=postgres://db.test:5544/iot check_local_postgres db.test 5544 ""

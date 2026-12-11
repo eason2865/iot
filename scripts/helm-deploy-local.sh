@@ -9,6 +9,7 @@ TIMEOUT="${TIMEOUT:-180s}"
 CHECK_EXTERNAL_DEPS="${CHECK_EXTERNAL_DEPS:-1}"
 APP_IMAGE="${APP_IMAGE:-$(make -sf "$PROJECT_ROOT/Makefile" image-name CHART="$CHART")}"
 DEPLOY_APP_IMAGE="$APP_IMAGE"
+gateway_override=${DOCKER_GATEWAY_HOST:-}
 DOCKER_GATEWAY_HOST="${DOCKER_GATEWAY_HOST:-192.168.65.254}"
 DOCKER_GATEWAY_KAFKA_PORT="${DOCKER_GATEWAY_KAFKA_PORT:-29092}"
 EMQX_HOST="${EMQX_HOST:-emqx-listeners.emqx.svc.cluster.local}"
@@ -23,14 +24,19 @@ GRPC_TLS_ENABLED="${GRPC_TLS_ENABLED:-1}"
 GRPC_TLS_SECRET="${GRPC_TLS_SECRET:-iot-grpc-tls}"
 GRPC_TLS_DIR="${GRPC_TLS_DIR:-$PROJECT_ROOT/deploy/grpc-certs}"
 
-endpoints=$(cd "$PROJECT_ROOT" && POSTGRES_DSN="$POSTGRES_DSN" TDENGINE_DSN="$TDENGINE_DSN" go run ./scripts/local-dependency-endpoints)
-read -r POSTGRES_HOST POSTGRES_PORT TDENGINE_HOST TDENGINE_PORT <<EOF
+endpoints=$(cd "$PROJECT_ROOT" && DOCKER_GATEWAY_HOST="$DOCKER_GATEWAY_HOST" POSTGRES_DSN="$POSTGRES_DSN" TDENGINE_DSN="$TDENGINE_DSN" go run ./scripts/local-dependency-endpoints)
+read -r POSTGRES_HOST POSTGRES_PORT TDENGINE_HOST TDENGINE_PORT GATEWAY_IP <<EOF
 $endpoints
 EOF
 
 wait_for_docker_deps() {
   kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  # Probe with the same host aliases as Core, including overrides from the values file.
+  manifest=$(run_chart template "$RELEASE" "$CHART" --show-only templates/iot-core.yaml)
+  aliases=$(printf '%s\n' "$manifest" | kubectl create --dry-run=client --validate=false -n "$NAMESPACE" \
+    -f - -o 'jsonpath={.spec.template.spec.hostAliases}')
   kubectl run iot-docker-netcheck \
+    --overrides="{\"spec\":{\"hostAliases\":${aliases:-[]}}}" \
     --rm \
     -i \
     --restart=Never \
@@ -98,6 +104,9 @@ run_chart() {
   fi
   if [ "$GRPC_TLS_ENABLED" = "1" ]; then
     set -- "$@" --set grpcTLS.enabled=true --set-string "grpcTLS.secretName=$GRPC_TLS_SECRET"
+  fi
+  if [ -n "$gateway_override" ]; then
+    set -- "$@" --set-string "externalDependencies.hostGatewayIP=$GATEWAY_IP"
   fi
   helm "$@" -n "$NAMESPACE" \
     --set-string "images.app=$DEPLOY_APP_IMAGE" \

@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"regexp"
 
@@ -34,5 +35,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "local probes require a TCP host and port for each database")
 		os.Exit(1)
 	}
-	fmt.Println(pg.Host, pg.Port, td.Addr, td.Port)
+	// Kubernetes hostAliases accepts IP literals only. Named gateways use cluster DNS.
+	gatewayIP := ""
+	if ip := net.ParseIP(os.Getenv("DOCKER_GATEWAY_HOST")); ip != nil {
+		gatewayIP = ip.String()
+	}
+	fmt.Println(pg.Host, pg.Port, td.Addr, td.Port, gatewayIP)
 }

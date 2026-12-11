@@ -125,26 +125,13 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 		return Command{}, err
 	}
 	defer tx.Rollback()
-	var cmd Command
-	var payload []byte
-	var deadline sql.NullTime
-	var result []byte
 	var observedAt time.Time
-	err = tx.QueryRowContext(ctx, `SELECT id, tenant_id, device_id, status, payload, created_at, updated_at, dispatch_attempts, deadline_at, result, trace_parent, statement_timestamp() FROM commands WHERE id = $1 FOR UPDATE`, id).Scan(&cmd.ID, &cmd.TenantID, &cmd.DeviceID, &cmd.Status, &payload, &cmd.CreatedAt, &cmd.UpdatedAt, &cmd.DispatchAttempts, &deadline, &result, &cmd.traceParent, &observedAt)
+	cmd, err := scanCommandRow(tx.QueryRowContext(ctx, `SELECT id, tenant_id, device_id, status, payload, created_at, updated_at, dispatch_attempts, deadline_at, result, trace_parent, statement_timestamp() FROM commands WHERE id = $1 FOR UPDATE`, id), &observedAt)
 	if err == sql.ErrNoRows {
 		return Command{}, fmt.Errorf("command %w", ErrNotFound)
 	}
 	if err != nil {
 		return Command{}, err
-	}
-	cmd.Payload = json.RawMessage(payload)
-	if len(result) > 0 {
-		if err := json.Unmarshal(result, &cmd.Result); err != nil {
-			return Command{}, err
-		}
-	}
-	if deadline.Valid {
-		cmd.DeadlineAt = deadline.Time
 	}
 	if cmd.TenantID != tenantID || cmd.DeviceID != deviceID {
 		// Deliberately indistinguishable from a command that does not exist:
@@ -174,7 +161,7 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 	event := string(normalized.Status)
 	// The database observed this ACK when its locking SELECT began. Apply the
 	// same inclusive deadline as the expiry scan, even if no scanner has run.
-	if next == contracts.CommandStatusSent && deadline.Valid && !observedAt.Before(deadline.Time) {
+	if next == contracts.CommandStatusSent && !cmd.DeadlineAt.IsZero() && !observedAt.Before(cmd.DeadlineAt) {
 		next = contracts.CommandStatusTimeout
 		if _, err = tx.ExecContext(ctx, `INSERT INTO command_events(command_id,event_type) VALUES($1,'timeout')`, id); err != nil {
 			return Command{}, err
@@ -450,27 +437,11 @@ func (s *PostgresStore) AdmitCommandDelivery(ctx context.Context, event Command,
 func (s *PostgresStore) GetCommandContext(ctx context.Context, id string) (Command, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	var cmd Command
-	var payload []byte
-	var deadline sql.NullTime
-	var result []byte
-	err := s.db.QueryRowContext(ctx, `SELECT id,tenant_id,device_id,status,payload,created_at,updated_at,dispatch_attempts,deadline_at,result,trace_parent FROM commands WHERE id=$1`, id).Scan(&cmd.ID, &cmd.TenantID, &cmd.DeviceID, &cmd.Status, &payload, &cmd.CreatedAt, &cmd.UpdatedAt, &cmd.DispatchAttempts, &deadline, &result, &cmd.traceParent)
-	if err == sql.ErrNoRows {
+	cmd, err := scanCommandRow(s.db.QueryRowContext(ctx, `SELECT id,tenant_id,device_id,status,payload,created_at,updated_at,dispatch_attempts,deadline_at,result,trace_parent FROM commands WHERE id=$1`, id))
+	if errors.Is(err, sql.ErrNoRows) {
 		return Command{}, ErrNotFound
 	}
-	if err != nil {
-		return Command{}, err
-	}
-	cmd.Payload = json.RawMessage(payload)
-	if len(result) > 0 {
-		if err := json.Unmarshal(result, &cmd.Result); err != nil {
-			return Command{}, err
-		}
-	}
-	if deadline.Valid {
-		cmd.DeadlineAt = deadline.Time
-	}
-	return cmd, nil
+	return cmd, err
 }
 
 func scanCommandRow(rows interface{ Scan(...any) error }, extra ...any) (Command, error) {

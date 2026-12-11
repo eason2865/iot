@@ -49,7 +49,7 @@ type MessagePublisher interface {
 
 var ErrIdempotencyConflict = errors.New("idempotency key already used for a different device or payload")
 
-// TelemetryInbox persists MQTT messages before their broker acknowledgement.
+// TelemetryInbox timestamps and stores validated telemetry from the API.
 type TelemetryInbox interface {
 	RecordTelemetryContext(context.Context, contracts.Envelope) (TelemetryRecord, error)
 }

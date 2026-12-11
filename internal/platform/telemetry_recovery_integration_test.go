@@ -175,3 +175,19 @@ func TestReplayUsesReceiptAfterRetirement(t *testing.T) {
 		t.Fatalf("public ingress bypassed admission: %v", err)
 	}
 }
+
+func TestRestoredPayloadMatchesCompensation(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	rec := TelemetryRecord{MsgID: "normalized", TenantID: "t", DeviceID: "d", Type: "telemetry", Version: "v1", Ts: time.Now().UnixMilli(), ReceivedAt: time.Now().UTC(), Payload: json.RawMessage(`{"z":1,"a":2.00}`)}
+	first, err := s.RestoreTelemetryContext(t.Context(), rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := s.ClaimUnwrittenTelemetry(t.Context(), time.Now().Add(time.Minute), 0, []string{"t"}, 1)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("claims=%d err=%v", len(rows), err)
+	}
+	if string(first.Payload) != string(rows[0].Payload) {
+		t.Fatalf("first=%q compensation=%q", first.Payload, rows[0].Payload)
+	}
+}

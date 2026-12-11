@@ -13,3 +13,13 @@ for service in device-worker telemetry-ingestor iot-core management-api; do
     exit 1
   }
 done
+
+for values in charts/iot/values.yaml charts/iot/values-production.yaml; do
+  worker=$(helm template iot charts/iot -f "$values" --show-only templates/device-worker.yaml \
+    --set-string externalDependencies.wait.postgresHost=probe-postgres \
+    --set-string externalDependencies.wait.emqxHost=probe-emqx)
+  if [[ "$worker" != *"nc -z probe-postgres "* || "$worker" == *"probe-emqx"* ]]; then
+    echo "device-worker must be able to scan offline alarms with only PostgreSQL available ($values)" >&2
+    exit 1
+  fi
+done

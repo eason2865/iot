@@ -12,9 +12,7 @@ import (
 )
 
 func (s *PostgresStore) RecordTelemetryContext(ctx context.Context, env contracts.Envelope) (TelemetryRecord, error) {
-	ctx, cancel := postgresOperationContext(ctx)
-	defer cancel()
-	return s.insertTelemetry(ctx, TelemetryRecord{
+	return s.PersistTelemetryContext(ctx, TelemetryRecord{
 		MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts,
 		Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: time.Now().UTC(),
 	})
@@ -35,7 +33,7 @@ func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec Telemet
 	if err != sql.ErrNoRows {
 		return TelemetryRecord{}, err
 	}
-	stored, err = s.insertTelemetry(ctx, rec)
+	stored, err = s.PersistTelemetryContext(ctx, rec)
 	// Ingress may commit a receipt and retire the device between our initial
 	// lookup and acquiring the device lock. That receipt still needs delivery.
 	if IsNotFound(err) {
@@ -63,7 +61,10 @@ func readTelemetryReceipt(ctx context.Context, query rowQuerier, rec TelemetryRe
 	return stored, nil
 }
 
-func (s *PostgresStore) insertTelemetry(ctx context.Context, rec TelemetryRecord) (TelemetryRecord, error) {
+// PersistTelemetryContext stores a sample with the receive time set by the server.
+func (s *PostgresStore) PersistTelemetryContext(ctx context.Context, rec TelemetryRecord) (TelemetryRecord, error) {
+	ctx, cancel := postgresOperationContext(ctx)
+	defer cancel()
 	if err := contracts.ValidateTelemetryPayload(rec.Payload); err != nil {
 		return TelemetryRecord{}, err
 	}
@@ -99,15 +100,12 @@ func (s *PostgresStore) insertTelemetry(ctx context.Context, rec TelemetryRecord
 	if err := contracts.ValidateTelemetryPayload(normalized); err != nil {
 		return TelemetryRecord{}, err
 	}
-	payloadBytes, err := json.Marshal(rec.Payload)
-	if err != nil {
-		return TelemetryRecord{}, err
-	}
+	rec.Payload = normalized
 	now := time.Now().UTC()
 	res, err := tx.ExecContext(ctx, `INSERT INTO telemetry_records (msg_id, tenant_id, device_id, ts, type, version, payload, received_at,backfill)
 		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 WHERE NOT EXISTS (SELECT 1 FROM telemetry_rejections WHERE tenant_id=$2 AND device_id=$3 AND msg_id=$1)
 		ON CONFLICT (msg_id, tenant_id, device_id) DO NOTHING`,
-		rec.MsgID, rec.TenantID, rec.DeviceID, rec.Ts, rec.Type, rec.Version, payloadBytes, rec.ReceivedAt, rec.Backfill)
+		rec.MsgID, rec.TenantID, rec.DeviceID, rec.Ts, rec.Type, rec.Version, normalized, rec.ReceivedAt, rec.Backfill)
 	if err != nil {
 		return TelemetryRecord{}, err
 	}

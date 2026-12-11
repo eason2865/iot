@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 
 	"iot/internal/contracts"
 	"iot/internal/platform"
+	"iot/internal/productmodel"
 )
 
 func TestE2ESchemeTelemetryCommandAck(t *testing.T) {
@@ -85,6 +87,89 @@ func TestColdStartIngestorWithoutKafka(t *testing.T) {
 	if _, err = db.Exec(`UPDATE telemetry_records SET received_at=now()-interval '3 minutes' WHERE tenant_id=$1 AND device_id=$2`, tenant, device); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestColdStartInboxRecoversAfterDeviceLock(t *testing.T) {
+	if os.Getenv("IOT_COLD_START") != "1" {
+		t.Skip("requires Kafka to remain offline")
+	}
+	const tenant, device = "blocked-inbox", "meter"
+	base := e2eManagementURL()
+	e2eCreateTenant(t, base, tenant, tenant)
+	e2eCreateDevice(t, base, tenant, device, "product-x")
+	client := mustMQTTDeviceClient(t, os.Getenv("EMQX_URL"), "blocked-device", tenant, device)
+	defer client.Disconnect(250)
+	db, err := sql.Open("pgx", os.Getenv("POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	topic := contractsMustTopic(t, tenant, device, contracts.TopicSuffixTelemetry)
+	send := func(i int) {
+		publishMQTTJSON(t, client, topic, map[string]any{"msgId": fmt.Sprintf("msg-%d", i), "tenantId": tenant, "deviceId": device, "ts": time.Now().UnixMilli(), "type": "telemetry", "version": "v1", "payload": map[string]int{"n": i}})
+	}
+	waitRows := func(want int) {
+		t.Helper()
+		waitFor(t, 10*time.Second, func() bool {
+			var n int
+			return db.QueryRow(`SELECT count(*) FROM telemetry_records WHERE tenant_id=$1 AND device_id=$2`, tenant, device).Scan(&n) == nil && n == want
+		})
+	}
+	send(0)
+	waitRows(1)
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var id string
+	if err = tx.QueryRow(`SELECT device_id FROM devices WHERE tenant_id=$1 AND device_id=$2 FOR UPDATE`, tenant, device).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 80; i++ {
+		send(i)
+	}
+	time.Sleep(8 * time.Second) // Outlast the ingestor's five-second database attempt.
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 81; i <= 85; i++ {
+		send(i)
+	}
+	waitRows(86)
+}
+
+func TestColdStartOfflineAlarmWithoutEMQX(t *testing.T) {
+	if os.Getenv("IOT_COLD_START") != "1" {
+		t.Skip("requires EMQX to remain offline")
+	}
+	const tenant = "broker-outage"
+	dsn := os.Getenv("POSTGRES_DSN")
+	store, err := platform.OpenPostgresStore(dsn, time.Minute, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err = store.CreateTenantContext(t.Context(), platform.Tenant{ID: tenant, Name: tenant}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.CreateDeviceContext(t.Context(), platform.Device{TenantID: tenant, DeviceID: "meter", ProductID: productmodel.StorageProduct, Secret: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`INSERT INTO fleet_rules(tenant_id, product_id, model_version, metric, threshold, direction, duration_seconds)
+	SELECT tenant_id,product_id,model_version,'offline',0,'above',1 FROM devices WHERE tenant_id=$1 AND device_id='meter'`, tenant); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 20*time.Second, func() bool {
+		var n int
+		return db.QueryRow(`SELECT count(*) FROM fleet_alarms a JOIN fleet_webhook_outbox o ON o.alarm_id=a.id
+		WHERE a.tenant_id=$1 AND a.device_id='meter' AND o.event='opened'`, tenant).Scan(&n) == nil && n == 1
+	})
 }
 
 func TestColdStartWorkerWithoutTDengine(t *testing.T) {
@@ -592,11 +677,42 @@ func TestE2ETelemetryCompensation(t *testing.T) {
 	if _, err := store.CreateDeviceContext(t.Context(), platform.Device{TenantID: tenant, DeviceID: device, ProductID: "p", Secret: "s"}); err != nil {
 		t.Fatal(err)
 	}
-	env := contracts.Envelope{MsgID: "comp-" + suffix, TenantID: tenant, DeviceID: device, Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{"x":1}`)}
-	if _, err := store.RecordTelemetryContext(t.Context(), env); err != nil {
+	first, err := store.RestoreTelemetryContext(t.Context(), platform.TelemetryRecord{MsgID: "comp-" + suffix, TenantID: tenant, DeviceID: device, Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{"z":1,"a":2.00}`), ReceivedAt: time.Now().UTC()})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`UPDATE telemetry_records SET received_at=NOW()-interval '3 minutes' WHERE msg_id=$1 AND tenant_id=$2`, env.MsgID, tenant); err != nil {
+	tdDSN := envOr("TDENGINE_DSN", "root:taosdata@http(127.0.0.1:6041)/iot")
+	writer, err := platform.NewTDengineWriter(platform.TDengineConfig{DSN: tdDSN, Table: "telemetry_v2"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	td, err := sql.Open("taosRestful", tdDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer td.Close()
+	checkDigest := func() {
+		t.Helper()
+		var hash string
+		var size int
+		q := fmt.Sprintf("SELECT payload_hash,payload_bytes FROM telemetry_v2 WHERE tenant_id='%s' AND device_id='d' AND msg_id='%s'", tenant, first.MsgID)
+		if err := td.QueryRow(q).Scan(&hash, &size); err != nil {
+			t.Fatal(err)
+		}
+		var payload []byte
+		if err := db.QueryRow(`SELECT payload FROM telemetry_records WHERE tenant_id=$1 AND device_id=$2 AND msg_id=$3`, tenant, device, first.MsgID).Scan(&payload); err != nil {
+			t.Fatal(err)
+		}
+		if hash != fmt.Sprintf("%x", sha256.Sum256(payload)) || size != len(payload) {
+			t.Fatalf("TDengine digest=%s bytes=%d PostgreSQL payload=%q", hash, size, payload)
+		}
+	}
+	if err := writer.WriteTelemetryContext(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+	checkDigest()
+	if _, err := db.Exec(`UPDATE telemetry_records SET received_at=NOW()-interval '3 minutes' WHERE msg_id=$1 AND tenant_id=$2`, first.MsgID, tenant); err != nil {
 		t.Fatal(err)
 	}
 	rows, cursor, err := store.ClaimUnwrittenTelemetry(context.Background(), time.Now(), 0, []string{tenant}, 1)
@@ -614,12 +730,6 @@ func TestE2ETelemetryCompensation(t *testing.T) {
 	if _, err := db.Exec(`UPDATE telemetry_records SET compensation_until=now() WHERE tenant_id=$1`, tenant); err != nil {
 		t.Fatal(err)
 	}
-	tdDSN := envOr("TDENGINE_DSN", "root:taosdata@http(127.0.0.1:6041)/iot")
-	writer, err := platform.NewTDengineWriter(platform.TDengineConfig{DSN: tdDSN, Table: "telemetry_v2"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer writer.Close()
 	worker := platform.NewWorker(platform.WorkerConfig{TenantIDs: []string{tenant}}, store, writer, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -627,9 +737,10 @@ func TestE2ETelemetryCompensation(t *testing.T) {
 	go func() { done <- worker.Run(ctx) }()
 	waitFor(t, 70*time.Second, func() bool {
 		var written bool
-		err := db.QueryRow(`SELECT tdengine_written FROM telemetry_records WHERE msg_id=$1 AND tenant_id=$2`, env.MsgID, tenant).Scan(&written)
+		err := db.QueryRow(`SELECT tdengine_written FROM telemetry_records WHERE msg_id=$1 AND tenant_id=$2`, first.MsgID, tenant).Scan(&written)
 		return err == nil && written
 	})
+	checkDigest()
 	count, err := tdengineTelemetryCount(tdDSN, tenant, device)
 	if err != nil || count != 1 {
 		t.Fatalf("compensated TD rows=%d err=%v", count, err)

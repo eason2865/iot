@@ -27,7 +27,6 @@ done
 
 "${compose[@]}" up -d --wait --wait-timeout 150 postgres
 "${compose[@]}" run --rm migrate
-"${compose[@]}" up -d --wait --wait-timeout 150 iot-core emqx
 wait_ready() {
   local service=$1
   "${compose[@]}" exec -T postgres sh -ec '
@@ -43,13 +42,16 @@ cold_test() {
   "${compose[@]}" run --rm -T -e IOT_COLD_START=1 -v "$test_dir:/tests:ro" tests /tests/platform.test -test.run "^$1$" -test.v -test.timeout 2m
 }
 
+"${compose[@]}" up -d device-worker
+cold_test TestColdStartOfflineAlarmWithoutEMQX
+"${compose[@]}" up -d --wait --wait-timeout 150 iot-core emqx
 "${compose[@]}" up -d management-api telemetry-ingestor
 wait_ready management-api
 wait_ready telemetry-ingestor
 cold_test TestColdStartIngestorWithoutKafka
+cold_test TestColdStartInboxRecoversAfterDeviceLock
 cold_test TestColdStartCoreWithoutKafka
 "${compose[@]}" up -d --wait --wait-timeout 150 kafka
-"${compose[@]}" up -d device-worker
 wait_ready device-worker
 cold_test TestColdStartWorkerWithoutTDengine
 cold_test TestPrepareRunningKafkaOutage

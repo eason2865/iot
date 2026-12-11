@@ -393,6 +393,9 @@ func (g *gateway) platformOps(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "需要平台告警权限", 403)
 		return
 	}
+	if r.Method == http.MethodGet && !extendAgentDeadline(w) {
+		return
+	}
 	path := "/api/v1/alerts"
 	if r.URL.Path == "/console/api/monitoring" {
 		path = "/api/v1/monitoring"

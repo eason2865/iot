@@ -177,7 +177,7 @@ func (failedBridgePublisher) PublishCommand(context.Context, Command) error {
 
 func TestBridgeInboxSurvivesKafkaAndDLQFailure(t *testing.T) {
 	store := isolatedPostgresStore(t)
-	bridge := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://127.0.0.1:1", Inbox: store}, failedBridgePublisher{}, nil)
+	bridge := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://127.0.0.1:1", PersistTelemetry: store.PersistTelemetryContext}, failedBridgePublisher{}, nil)
 	defer bridge.stop()
 	msg := telemetryBridgeMessage(t)
 	bridge.processMessage(msg, true)
@@ -232,5 +232,34 @@ func TestBridgeShutdownDrainsPendingPublish(t *testing.T) {
 	}
 	if msg.acked.Load() != 1 {
 		t.Fatal("drained message was not acknowledged")
+	}
+}
+
+func TestBridgeRetriesInboxWhileKafkaIsStarting(t *testing.T) {
+	var receipts []time.Time
+	persist := func(_ context.Context, rec TelemetryRecord) (TelemetryRecord, error) {
+		receipts = append(receipts, rec.ReceivedAt)
+		if len(receipts) == 1 {
+			return TelemetryRecord{}, context.DeadlineExceeded
+		}
+		return rec, nil
+	}
+	b := NewMQTTBridge(MQTTBridgeConfig{
+		BrokerURL: "tcp://127.0.0.1:1", PersistTelemetry: persist,
+		PreparePublisher: func(context.Context) error { return nil },
+	}, noopPublisher{}, nil)
+	defer b.stop()
+	msg := telemetryBridgeMessage(t)
+	done := make(chan struct{})
+	go func() { defer close(done); b.processMessage(msg, true) }()
+	select {
+	case <-done:
+		if len(receipts) != 2 || receipts[0].IsZero() || !receipts[0].Equal(receipts[1]) || msg.acked.Load() != 1 {
+			t.Fatalf("receive times=%v ACKs=%d", receipts, msg.acked.Load())
+		}
+	case <-time.After(3 * time.Second):
+		b.cancel()
+		<-done
+		t.Fatalf("inbox was not retried: %d attempts, %d ACKs", len(receipts), msg.acked.Load())
 	}
 }

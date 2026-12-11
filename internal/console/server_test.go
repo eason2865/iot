@@ -108,13 +108,24 @@ func TestAlertReplyOutlivesDefaultWriteDeadline(t *testing.T) {
 	server.Start()
 	defer server.Close()
 
-	res, err := server.Client().Post(server.URL+"/console/api/tenants/factory/alerts/"+strings.Repeat("a", 64)+"/messages", "application/json", strings.NewReader("{}"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	body, err := io.ReadAll(res.Body)
-	if err != nil || res.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != response {
-		t.Fatalf("unexpected response: %d %s (%v)", res.StatusCode, body, err)
+	for _, path := range []string{"/console/api/monitoring", "/console/api/alerts", "/console/api/tenants/factory/alerts/" + strings.Repeat("a", 64) + "/messages"} {
+		t.Run(path, func(t *testing.T) {
+			var res *http.Response
+			var err error
+			if strings.HasSuffix(path, "/messages") {
+				res, err = server.Client().Post(server.URL+path, "application/json", strings.NewReader("{}"))
+			} else {
+				res, err = server.Client().Get(server.URL + path)
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			body, err := io.ReadAll(res.Body)
+			if err != nil || res.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != response {
+				t.Fatalf("unexpected response: %d %s (%v)", res.StatusCode, body, err)
+			}
+		})
 	}
 }

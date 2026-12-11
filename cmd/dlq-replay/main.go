@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/segmentio/kafka-go"
 
+	"iot/internal/contracts"
 	"iot/internal/platform"
 	"iot/internal/runtimeconfig"
 )
@@ -31,6 +33,12 @@ import (
 //   - A run that does not ask to mutate anything cannot move the consumer group,
 //     so -dry-run is safe to repeat.
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	brokers := flag.String("brokers", "localhost:9092", "comma-separated Kafka brokers")
 	dlqTopic := flag.String("topic", "iot.dlq", "dead-letter topic")
 	limit := flag.Int("limit", 100, "maximum records to replay")
@@ -63,8 +71,8 @@ func main() {
 			_ = ackStore.Close()
 		}
 	}()
-	var scanned, replayed, skipped int
-	for replayed < *limit {
+	var scanned, replayed, skipped, planned int
+	for planned < *limit {
 		// Bound each fetch so reaching the end of the topic ends the run
 		// successfully, instead of blocking until the overall timeout and then
 		// exiting non-zero as if something had failed.
@@ -73,75 +81,69 @@ func main() {
 		cancelFetch()
 		if err != nil {
 			if ctx.Err() != nil {
-				log.Fatalf("replay stopped after the overall timeout: %v", err)
+				return fmt.Errorf("replay stopped after the overall timeout: %w", err)
 			}
 			if errors.Is(err, context.DeadlineExceeded) {
 				break
 			}
-			log.Fatal(err)
+			return err
 		}
 		scanned++
 
 		var item platform.DeadLetter
-		if err := json.Unmarshal(msg.Value, &item); err != nil {
-			log.Printf("skip malformed DLQ record: %v", err)
-			// A malformed record can never be replayed, so move past it rather
-			// than reporting it on every future run.
-			commitReplay(ctx, reader, msg, *dryRun)
+		err = json.Unmarshal(msg.Value, &item)
+		if err == nil && *stage != "" && item.Stage != *stage {
 			skipped++
 			continue
 		}
-		if *stage != "" && item.Stage != *stage {
-			// Never commit a record from another stage. Committing any record
-			// advances this group past everything before it, and a later run
-			// targeting that stage would never see those records again.
-			skipped++
-			continue
+		var plan replayPlan
+		if err == nil {
+			plan, err = planReplay(item)
 		}
-		if *dryRun {
-			log.Printf("dry-run stage=%s topic=%s offset=%d key=%s err=%s", item.Stage, item.SourceTopic, item.SourceOffset, item.Key, item.Error)
-			replayed++
-			continue
-		}
-		value, err := base64.StdEncoding.DecodeString(item.ValueBase64)
 		if err != nil {
-			log.Printf("skip invalid payload: %v", err)
-			commitReplay(ctx, reader, msg, false)
+			log.Printf("skip dlq=%s partition=%d offset=%d stage=%q reason=%v", msg.Topic, msg.Partition, msg.Offset, item.Stage, err)
+			if err := commitReplay(ctx, reader, msg, *dryRun); err != nil {
+				return err
+			}
 			skipped++
 			continue
 		}
-		if item.Stage == platform.StageCommandAck {
+		planned++
+		if *dryRun {
+			log.Printf("dry-run dlq=%s partition=%d offset=%d stage=%s source=%s", msg.Topic, msg.Partition, msg.Offset, item.Stage, item.SourceTopic)
+			continue
+		}
+		if plan.ack != nil {
 			if ackStore == nil {
 				dsn := os.Getenv("POSTGRES_DSN")
 				if dsn == "" {
-					log.Fatal("command.ack replay requires POSTGRES_DSN")
+					return errors.New("command.ack replay requires POSTGRES_DSN")
 				}
 				ackStore, err = openAckReplayStore(dsn)
 				if err != nil {
-					log.Fatal("cannot open ACK replay store")
+					return errors.New("cannot open ACK replay store")
 				}
 			}
-			err = replayAck(ctx, item, value, ackStore)
+			err = plan.applyAck(ctx, ackStore)
 		} else {
-			topic, payload, planErr := replayKafkaPayload(item, value)
-			if planErr != nil {
-				log.Fatalf("cannot replay stage=%s: %v", item.Stage, planErr)
-			}
-			writer := &kafka.Writer{Addr: kafka.TCP(splitCSV(*brokers)...), Topic: topic, RequiredAcks: kafka.RequireAll, BatchSize: 1}
-			err = writer.WriteMessages(ctx, kafka.Message{Key: []byte(item.Key), Value: payload, Headers: []kafka.Header{{Key: "x-replayed-from-dlq", Value: []byte("true")}}})
+			writer := &kafka.Writer{Addr: kafka.TCP(splitCSV(*brokers)...), Topic: plan.topic, RequiredAcks: kafka.RequireAll, BatchSize: 1}
+			err = writer.WriteMessages(ctx, kafka.Message{Key: []byte(item.Key), Value: plan.payload, Headers: []kafka.Header{{Key: "x-replayed-from-dlq", Value: []byte("true")}}})
 			_ = writer.Close()
 		}
 		if err != nil {
-			log.Fatalf("replay stage=%s offset=%d failed: %v", item.Stage, item.SourceOffset, err)
+			return fmt.Errorf("replay dlq=%s partition=%d offset=%d stage=%s failed: %w", msg.Topic, msg.Partition, msg.Offset, item.Stage, err)
 		}
 
-		commitReplay(ctx, reader, msg, false)
+		if err := commitReplay(ctx, reader, msg, false); err != nil {
+			return err
+		}
 		replayed++
 		log.Printf("replayed stage=%s topic=%s offset=%d", item.Stage, item.SourceTopic, item.SourceOffset)
 	}
 
-	log.Printf("dlq-replay done: group=%s stage=%q scanned=%d replayed=%d skipped=%d dryRun=%t",
-		groupID, *stage, scanned, replayed, skipped, *dryRun)
+	log.Printf("dlq-replay done: group=%s stage=%q scanned=%d planned=%d replayed=%d skipped=%d dryRun=%t",
+		groupID, *stage, scanned, planned, replayed, skipped, *dryRun)
+	return nil
 }
 
 func openAckReplayStore(dsn string) (*platform.PostgresStore, error) {
@@ -166,13 +168,14 @@ func replayGroupID(stage string) string {
 
 // commitReplay advances the group position, unless this is a dry run: a run that
 // promises not to change anything must not move the offset either.
-func commitReplay(ctx context.Context, reader *kafka.Reader, msg kafka.Message, dryRun bool) {
+func commitReplay(ctx context.Context, reader *kafka.Reader, msg kafka.Message, dryRun bool) error {
 	if dryRun {
-		return
+		return nil
 	}
 	if err := reader.CommitMessages(ctx, msg); err != nil {
-		log.Fatalf("commit offset %d: %v", msg.Offset, err)
+		return fmt.Errorf("commit dlq=%s partition=%d offset=%d: %w", msg.Topic, msg.Partition, msg.Offset, err)
 	}
+	return nil
 }
 
 func splitCSV(value string) []string {
@@ -185,14 +188,44 @@ func splitCSV(value string) []string {
 	return out
 }
 
-func replayAck(ctx context.Context, item platform.DeadLetter, value []byte, store platform.CommandResultStore) error {
-	ack, result, err := platform.DecodeReplayAck(item, value)
-	if err != nil {
-		return err
+type replayPlan struct {
+	topic   string
+	payload []byte
+	ack     *platform.CommandAckMessage
+	result  contracts.CommandResult
+}
+
+// Planning depends only on the immutable DLQ record. Execution failures retain the offset.
+func planReplay(item platform.DeadLetter) (replayPlan, error) {
+	var plan replayPlan
+	if !slices.Contains(platform.DeadLetterStages(), item.Stage) {
+		return plan, fmt.Errorf("unknown DLQ stage %q", item.Stage)
 	}
-	_, err = store.AckCommandResultContext(ctx, ack.CommandID, ack.TenantID, ack.DeviceID, result)
+	value, err := base64.StdEncoding.DecodeString(item.ValueBase64)
+	if err != nil {
+		return plan, err
+	}
+	if item.Stage == platform.StageCommandAck {
+		ack, result, err := platform.DecodeReplayAck(item, value)
+		if err != nil {
+			return plan, err
+		}
+		plan.ack = &ack
+		plan.result = result
+		return plan, nil
+	}
+	plan.topic, plan.payload, err = replayKafkaPayload(item, value)
+	if err == nil && plan.topic == "" {
+		return plan, errors.New("missing replay destination")
+	}
+	return plan, err
+}
+
+func (p replayPlan) applyAck(ctx context.Context, store platform.CommandResultStore) error {
+	_, err := store.AckCommandResultContext(ctx, p.ack.CommandID, p.ack.TenantID, p.ack.DeviceID, p.result)
 	return err
 }
+
 func replayKafkaPayload(item platform.DeadLetter, value []byte) (string, []byte, error) {
 	return platform.ReplayKafkaPayload(item, value, runtimeconfig.EnvOrDefault("KAFKA_TELEMETRY_TOPIC", "iot.telemetry"))
 }

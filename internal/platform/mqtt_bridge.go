@@ -155,6 +155,13 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message) {
 		ctx, cancel := context.WithTimeout(b.ctx, 5*time.Second)
 		stored, storeErr := b.inbox.RecordTelemetryContext(ctx, env)
 		cancel()
+		if errors.Is(storeErr, errTelemetryRejected) {
+			msg.Ack()
+			if b.metrics != nil {
+				b.metrics.IncMQTTBridge("rejected")
+			}
+			return
+		}
 		if storeErr == nil || IsTelemetryDuplicate(storeErr) {
 			rec = stored
 			durable = true

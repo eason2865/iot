@@ -10,14 +10,20 @@ import (
 )
 
 type replayRound struct {
+	rejections     error
 	store          *Store
 	publish        func(context.Context, Sample, bool) error
-	lookupReceipts func(context.Context, []Sample) (map[string]bool, error)
+	lookupReceipts func(context.Context, []Sample) (contracts.TelemetryReceipts, error)
 }
 
 // Sync admits the live sample and drains a bounded window using durable platform receipts.
-func (s *Store) Sync(ctx context.Context, env contracts.Envelope, publish func(context.Context, Sample, bool) error, lookup func(context.Context, []Sample) (map[string]bool, error)) error {
+func (s *Store) Sync(ctx context.Context, env contracts.Envelope, publish func(context.Context, Sample, bool) error, lookup func(context.Context, []Sample) (contracts.TelemetryReceipts, error)) error {
 	c := replayRound{store: s, publish: publish, lookupReceipts: lookup}
+	err := c.sync(ctx, env)
+	return errors.Join(err, c.rejections)
+}
+
+func (c *replayRound) sync(ctx context.Context, env contracts.Envelope) error {
 	limit := contracts.MaxTelemetryReceiptBatch
 	var live Sample
 	var enqueueErr error
@@ -49,7 +55,7 @@ func (s *Store) Sync(ctx context.Context, env contracts.Envelope, publish func(c
 }
 
 // Reclaim receipts across both windows, querying each ID once before sending.
-func (c replayRound) pendingReplay(ctx context.Context, limit int, liveKey uint64) ([]Sample, bool, error) {
+func (c *replayRound) pendingReplay(ctx context.Context, limit int, liveKey uint64) ([]Sample, bool, error) {
 	checks, replay, err := c.store.RecoveryBatches(limit, liveKey)
 	if err != nil {
 		return nil, false, err
@@ -71,7 +77,7 @@ func (c replayRound) pendingReplay(ctx context.Context, limit int, liveKey uint6
 	return pending, len(remaining) < len(checks), nil
 }
 
-func (c replayRound) deliver(ctx context.Context, live Sample, batch []Sample) error {
+func (c *replayRound) deliver(ctx context.Context, live Sample, batch []Sample) error {
 	if live.Key != 0 {
 		batch = append([]Sample{live}, batch...)
 	}
@@ -109,7 +115,7 @@ func (c replayRound) deliver(ctx context.Context, live Sample, batch []Sample) e
 	return nil
 }
 
-func (c replayRound) confirm(ctx context.Context, pending []Sample) (int, error) {
+func (c *replayRound) confirm(ctx context.Context, pending []Sample) (int, error) {
 	if len(pending) == 0 {
 		return 0, nil
 	}
@@ -134,17 +140,25 @@ func (c replayRound) confirm(ctx context.Context, pending []Sample) (int, error)
 }
 
 // Reconcile the entire selected window before MQTT retries can fail or time out.
-func (c replayRound) reconcile(ctx context.Context, queued []Sample) ([]Sample, error) {
+func (c *replayRound) reconcile(ctx context.Context, queued []Sample) ([]Sample, error) {
 	if len(queued) == 0 {
 		return nil, nil
 	}
-	stored, err := c.lookupReceipts(ctx, queued)
+	receipts, err := c.lookupReceipts(ctx, queued)
 	if err != nil {
 		return nil, err
 	}
+	stored := make(map[string]bool, len(receipts.MessageIDs))
+	for _, id := range receipts.MessageIDs {
+		stored[id] = true
+	}
 	var confirmed, missing []Sample
 	for _, s := range queued {
-		if stored[s.Envelope.MsgID] {
+		id := s.Envelope.MsgID
+		if reason := receipts.Rejected[id]; reason != "" {
+			c.rejections = errors.Join(c.rejections, fmt.Errorf("platform permanently rejected %q: %s", id, reason))
+			confirmed = append(confirmed, s)
+		} else if stored[id] {
 			confirmed = append(confirmed, s)
 		} else {
 			missing = append(missing, s)

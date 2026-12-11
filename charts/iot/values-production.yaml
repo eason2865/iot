@@ -26,5 +26,3 @@ externalDependencies:
     kafkaPort: 9092
     emqxHost: emqx-listeners.emqx.svc.cluster.local
     emqxPort: 1883
-    tdengineHost: tdengine.internal
-    tdenginePort: 6041

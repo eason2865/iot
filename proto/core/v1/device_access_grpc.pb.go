@@ -32,7 +32,7 @@ const (
 type DeviceAccessServiceClient interface {
 	GetDeviceAccess(ctx context.Context, in *GetDeviceRequest, opts ...grpc.CallOption) (*DeviceAccess, error)
 	SetDeviceAccess(ctx context.Context, in *SetDeviceAccessRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
-	ReadTelemetryReceipts(ctx context.Context, in *ReadTelemetryReceiptsRequest, opts ...grpc.CallOption) (*TelemetryMessageIDs, error)
+	ReadTelemetryReceipts(ctx context.Context, in *ReadTelemetryReceiptsRequest, opts ...grpc.CallOption) (*TelemetryReceipts, error)
 	ReadDeviceAccess(ctx context.Context, in *DeviceCredentials, opts ...grpc.CallOption) (*DeviceAccess, error)
 }
 
@@ -64,9 +64,9 @@ func (c *deviceAccessServiceClient) SetDeviceAccess(ctx context.Context, in *Set
 	return out, nil
 }
 
-func (c *deviceAccessServiceClient) ReadTelemetryReceipts(ctx context.Context, in *ReadTelemetryReceiptsRequest, opts ...grpc.CallOption) (*TelemetryMessageIDs, error) {
+func (c *deviceAccessServiceClient) ReadTelemetryReceipts(ctx context.Context, in *ReadTelemetryReceiptsRequest, opts ...grpc.CallOption) (*TelemetryReceipts, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(TelemetryMessageIDs)
+	out := new(TelemetryReceipts)
 	err := c.cc.Invoke(ctx, DeviceAccessService_ReadTelemetryReceipts_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -90,7 +90,7 @@ func (c *deviceAccessServiceClient) ReadDeviceAccess(ctx context.Context, in *De
 type DeviceAccessServiceServer interface {
 	GetDeviceAccess(context.Context, *GetDeviceRequest) (*DeviceAccess, error)
 	SetDeviceAccess(context.Context, *SetDeviceAccessRequest) (*emptypb.Empty, error)
-	ReadTelemetryReceipts(context.Context, *ReadTelemetryReceiptsRequest) (*TelemetryMessageIDs, error)
+	ReadTelemetryReceipts(context.Context, *ReadTelemetryReceiptsRequest) (*TelemetryReceipts, error)
 	ReadDeviceAccess(context.Context, *DeviceCredentials) (*DeviceAccess, error)
 	mustEmbedUnimplementedDeviceAccessServiceServer()
 }
@@ -108,7 +108,7 @@ func (UnimplementedDeviceAccessServiceServer) GetDeviceAccess(context.Context, *
 func (UnimplementedDeviceAccessServiceServer) SetDeviceAccess(context.Context, *SetDeviceAccessRequest) (*emptypb.Empty, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SetDeviceAccess not implemented")
 }
-func (UnimplementedDeviceAccessServiceServer) ReadTelemetryReceipts(context.Context, *ReadTelemetryReceiptsRequest) (*TelemetryMessageIDs, error) {
+func (UnimplementedDeviceAccessServiceServer) ReadTelemetryReceipts(context.Context, *ReadTelemetryReceiptsRequest) (*TelemetryReceipts, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReadTelemetryReceipts not implemented")
 }
 func (UnimplementedDeviceAccessServiceServer) ReadDeviceAccess(context.Context, *DeviceCredentials) (*DeviceAccess, error) {

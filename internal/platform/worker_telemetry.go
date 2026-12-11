@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"log"
 
 	"github.com/segmentio/kafka-go"
@@ -30,6 +31,9 @@ func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
 	storedRec := rec
 	if w.store != nil {
 		stored, err := w.store.RestoreTelemetryContext(ctx, rec)
+		if errors.Is(err, errTelemetryRejected) {
+			return w.telemetryReader.CommitMessages(ctx, msg)
+		}
 		if err != nil && !IsTelemetryDuplicate(err) {
 			log.Printf("telemetry store error: %v", err)
 			w.metrics.IncDeviceWorker("telemetry", "error")
@@ -42,6 +46,11 @@ func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
 	}
 	if w.tdengine != nil {
 		if err := w.tdengine.WriteTelemetryContext(ctx, storedRec); err != nil {
+			if w.store != nil && errors.Is(err, errTDengineNotReady) {
+				// PostgreSQL already owns this sample and the compensation lease.
+				w.metrics.IncDeviceWorker("telemetry", "deferred")
+				return w.telemetryReader.CommitMessages(ctx, msg)
+			}
 			log.Printf("tdengine write error: %v", err)
 			w.metrics.IncDeviceWorker("telemetry", "error")
 			return commitAfterDeadLetter(ctx, w.dlqWriter, w.telemetryReader, msg, StageTelemetryTDengine, err, w.metrics)

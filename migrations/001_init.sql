@@ -66,6 +66,17 @@ CREATE TABLE IF NOT EXISTS telemetry_records (
 );
 ALTER TABLE telemetry_records ADD COLUMN IF NOT EXISTS backfill BOOLEAN NOT NULL DEFAULT FALSE;
 
+CREATE TABLE IF NOT EXISTS telemetry_rejections (
+  tenant_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  msg_id TEXT NOT NULL,
+  ts BIGINT NOT NULL,
+  received_at TIMESTAMPTZ NOT NULL,
+  payload JSONB NOT NULL,
+  reason TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, device_id, msg_id)
+);
+
 CREATE TABLE IF NOT EXISTS commands (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,

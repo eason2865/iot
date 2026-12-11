@@ -102,8 +102,6 @@ externalDependencies:
     kafkaPort: 29092
     emqxHost: emqx-listeners.emqx.svc.cluster.local
     emqxPort: 1883
-    tdengineHost: 192.168.65.254
-    tdenginePort: 6041
 
 # Requires metrics-server. Kafka partitions still bound worker consumption parallelism.
 autoscaling:

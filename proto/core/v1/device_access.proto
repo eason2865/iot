@@ -10,7 +10,7 @@ import "proto/core/v1/core.proto";
 service DeviceAccessService {
   rpc GetDeviceAccess(GetDeviceRequest) returns (DeviceAccess);
   rpc SetDeviceAccess(SetDeviceAccessRequest) returns (google.protobuf.Empty);
-  rpc ReadTelemetryReceipts(ReadTelemetryReceiptsRequest) returns (TelemetryMessageIDs);
+  rpc ReadTelemetryReceipts(ReadTelemetryReceiptsRequest) returns (TelemetryReceipts);
   rpc ReadDeviceAccess(DeviceCredentials) returns (DeviceAccess);
 }
 
@@ -44,6 +44,11 @@ message SetDeviceAccessRequest {
 
 message TelemetryMessageIDs {
   repeated string message_ids = 1;
+}
+
+message TelemetryReceipts {
+  repeated string message_ids = 1;
+  map<string, string> rejected = 2;
 }
 
 message ReadTelemetryReceiptsRequest {

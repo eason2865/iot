@@ -24,6 +24,71 @@ func TestE2ESchemeTelemetryCommandAck(t *testing.T) {
 		t.Skip("set IOT_E2E=1 to run the end-to-end local stack test")
 	}
 
+	testDeviceDelivery(t, fmt.Sprintf("tenant-%d", time.Now().UnixNano()), true)
+}
+
+// The release runner calls these phases against the same isolated deployment.
+func TestColdStartCoreWithoutKafka(t *testing.T) {
+	if os.Getenv("IOT_COLD_START") != "1" {
+		t.Skip("requires the cold-start release stack")
+	}
+	base := e2eManagementURL()
+	e2eCreateTenant(t, base, "cold-core", "Cold start")
+	e2eCreateDevice(t, base, "cold-core", "meter", "product-x")
+	client := mustMQTTDeviceClient(t, os.Getenv("EMQX_URL"), "cold-auth", "cold-core", "meter")
+	defer client.Disconnect(250)
+	var created platform.Command
+	e2ePostJSON(t, base+"/api/v1/tenants/cold-core/devices/meter/commands", map[string]any{"payload": map[string]any{"switch": "on"}}, &created)
+	var got platform.Command
+	if err := e2eGetJSON(base+"/api/v1/tenants/cold-core/commands/"+created.ID, &got); err != nil || got.Status != platform.CommandStatusCreated {
+		t.Fatalf("command=%+v err=%v", got, err)
+	}
+}
+
+func TestColdStartWorkerWithoutTDengine(t *testing.T) {
+	if os.Getenv("IOT_COLD_START") != "1" {
+		t.Skip("requires the cold-start release stack")
+	}
+	testDeviceDelivery(t, "cold-worker", false)
+	db, err := sql.Open("pgx", os.Getenv("POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var dispatched bool
+	if err = db.QueryRow(`SELECT status IN ('published','sent','acked') FROM commands WHERE tenant_id='cold-core'`).Scan(&dispatched); err != nil || !dispatched {
+		t.Fatalf("queued command did not resume: %v", err)
+	}
+	res, err := db.Exec(`UPDATE telemetry_records SET received_at=NOW()-interval '3 minutes' WHERE tenant_id='cold-worker' AND NOT tdengine_written`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		t.Fatalf("pending receipts=%d, want 1", n)
+	}
+}
+
+func TestColdStartSinkRecovery(t *testing.T) {
+	if os.Getenv("IOT_COLD_START") != "1" {
+		t.Skip("requires the cold-start release stack")
+	}
+	db, err := sql.Open("pgx", os.Getenv("POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	waitFor(t, 75*time.Second, func() bool {
+		var complete bool
+		if err := db.QueryRow(`SELECT tdengine_written FROM telemetry_records WHERE tenant_id='cold-worker'`).Scan(&complete); err != nil || !complete {
+			return false
+		}
+		n, err := tdengineTelemetryCount(os.Getenv("TDENGINE_DSN"), "cold-worker", "cold-worker-meter")
+		return err == nil && n == 1
+	})
+}
+
+func testDeviceDelivery(t *testing.T, tenantID string, checkTimeSeries bool) {
+	t.Helper()
 	metrics := platform.NewMetrics()
 
 	kafkaBrokers := splitCSV(envOr("KAFKA_BROKERS", "localhost:9092"))
@@ -44,8 +109,7 @@ func TestE2ESchemeTelemetryCommandAck(t *testing.T) {
 	defer publisher.Close()
 
 	baseURL := e2eManagementURL()
-	tenantID := fmt.Sprintf("tenant-%d", time.Now().UnixNano())
-	deviceID := fmt.Sprintf("device-%d", time.Now().UnixNano())
+	deviceID := tenantID + "-meter"
 	clientIDPrefix := fmt.Sprintf("iot-e2e-%d", time.Now().UnixNano())
 	// Exercise the deployed ingestor and worker. Starting a second consumer
 	// group against the same command table would intentionally double-deliver
@@ -92,10 +156,12 @@ func TestE2ESchemeTelemetryCommandAck(t *testing.T) {
 		return len(page.Items) >= 1
 	})
 
-	waitFor(t, 60*time.Second, func() bool {
-		got, err := tdengineTelemetryCount(tdengineDSN, tenantID, deviceID)
-		return err == nil && got >= 1
-	})
+	if checkTimeSeries {
+		waitFor(t, 60*time.Second, func() bool {
+			got, err := tdengineTelemetryCount(tdengineDSN, tenantID, deviceID)
+			return err == nil && got >= 1
+		})
+	}
 
 	commandClient := mustMQTTDeviceClient(t, emqxURL, clientIDPrefix+"-device", tenantID, deviceID)
 	defer commandClient.Disconnect(250)
@@ -181,6 +247,39 @@ func TestE2ESchemeTelemetryCommandAck(t *testing.T) {
 	case <-time.After(3 * time.Second):
 	}
 
+}
+
+func TestE2EDeviceReceiptsDistinguishRejectedSamples(t *testing.T) {
+	if os.Getenv("IOT_E2E") == "" {
+		t.Skip("requires the release stack")
+	}
+	base := e2eManagementURL()
+	tenant := fmt.Sprintf("receipts-%d", time.Now().UnixNano())
+	const device = "meter"
+	e2eCreateTenant(t, base, tenant, tenant)
+	e2eCreateDevice(t, base, tenant, device, "energy-storage")
+	client := mustMQTTDeviceClient(t, os.Getenv("EMQX_URL"), tenant, tenant, device)
+	defer client.Disconnect(250)
+	topic := contractsMustTopic(t, tenant, device, contracts.TopicSuffixTelemetry)
+	for id, value := range map[string]int{"bad": 101, "good": 50} {
+		publishMQTTJSON(t, client, topic, map[string]any{"msgId": id, "ts": time.Now().UnixMilli(), "tenantId": tenant, "deviceId": device, "type": "telemetry", "version": "v1", "payload": map[string]int{"soc": value}})
+	}
+	url := base + "/device-api/v1/tenants/" + tenant + "/devices/" + device + "/telemetry/receipts"
+	waitFor(t, 15*time.Second, func() bool {
+		req, err := http.NewRequestWithContext(t.Context(), "POST", url, strings.NewReader(`{"messageIds":["bad","good","absent"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.SetBasicAuth(tenant, "secret-1")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		var got contracts.TelemetryReceipts
+		return resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&got) == nil && len(got.MessageIDs) == 1 && got.MessageIDs[0] == "good" && len(got.Rejected) == 1 && got.Rejected["bad"] != ""
+	})
 }
 
 type commandEnvelope struct {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"iot/internal/contracts"
@@ -93,6 +94,15 @@ func TestTelemetryReplayPreservesOriginalReceiveTime(t *testing.T) {
 	}
 }
 
+func replayAck(ctx context.Context, item platform.DeadLetter, value []byte, store platform.CommandResultStore) error {
+	item.ValueBase64 = base64.StdEncoding.EncodeToString(value)
+	plan, err := planReplay(item)
+	if err != nil {
+		return err
+	}
+	return plan.applyAck(ctx, store)
+}
+
 type replayAckRecorder struct{ id, tenant, device string }
 
 func (s *replayAckRecorder) AckCommandResultContext(_ context.Context, id, tenant, device string, _ contracts.CommandResult) (platform.Command, error) {
@@ -160,5 +170,13 @@ func TestE2EAckReplayPostgres(t *testing.T) {
 	var payload map[string]any
 	if err := json.Unmarshal(got.Result.Payload, &payload); err != nil || payload["retry"] != false {
 		t.Fatalf("ACK replay lost device payload: %s (err=%v)", got.Result.Payload, err)
+	}
+}
+
+func TestPlanRejectsPermanentRecordsBeforeExecution(t *testing.T) {
+	for _, stage := range []string{platform.StageMQTTDecode, platform.StageMQTTIdentity, "unrecognized", platform.StageCommandAck} {
+		if _, err := planReplay(platform.DeadLetter{Stage: stage, SourceTopic: "example", ValueBase64: "e30="}); err == nil {
+			t.Errorf("invalid %s record scheduled for execution", stage)
+		}
 	}
 }

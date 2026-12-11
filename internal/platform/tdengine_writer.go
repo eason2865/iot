@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"iot/internal/contracts"
@@ -22,14 +23,15 @@ import (
 // "enqueued" and open a new data-loss window. Throughput is scaled on the
 // TDengine side (connection pool / server capacity), not by batching here.
 type TDengineWriter struct {
-	db           *sql.DB
-	database     string
-	table        string
-	mu           sync.Mutex
-	closed       bool
-	closeOnce    sync.Once
-	metrics      *Metrics
-	writeTimeout time.Duration
+	db            *sql.DB
+	database      string
+	table         string
+	mu            sync.Mutex
+	closed        bool
+	schemaPending atomic.Bool
+	closeOnce     sync.Once
+	metrics       *Metrics
+	writeTimeout  time.Duration
 }
 
 type TDengineConfig struct {
@@ -44,6 +46,19 @@ var errTDengineWriterClosed = errors.New("tdengine writer closed")
 const defaultTDengineWriteTimeout = 5 * time.Second
 
 func NewTDengineWriter(cfg TDengineConfig, metrics *Metrics) (*TDengineWriter, error) {
+	w, err := OpenTDengineWriter(cfg, metrics)
+	if err != nil || w == nil {
+		return w, err
+	}
+	if err = w.prepare(context.Background()); err != nil {
+		_ = w.Close()
+		return nil, err
+	}
+	return w, nil
+}
+
+// OpenTDengineWriter builds the connection pool without requiring a live sink.
+func OpenTDengineWriter(cfg TDengineConfig, metrics *Metrics) (*TDengineWriter, error) {
 	if cfg.DSN == "" {
 		return nil, nil
 	}
@@ -65,12 +80,6 @@ func NewTDengineWriter(cfg TDengineConfig, metrics *Metrics) (*TDengineWriter, e
 	if timeout <= 0 {
 		timeout = defaultTDengineWriteTimeout
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
 	w := &TDengineWriter{
 		db:           db,
 		database:     database,
@@ -78,11 +87,20 @@ func NewTDengineWriter(cfg TDengineConfig, metrics *Metrics) (*TDengineWriter, e
 		metrics:      metrics,
 		writeTimeout: timeout,
 	}
-	if err := w.ensureSchema(ctx); err != nil {
-		_ = db.Close()
-		return nil, err
-	}
+	w.schemaPending.Store(true)
 	return w, nil
+}
+
+var errTDengineNotReady = errors.New("TDengine schema is not ready")
+
+func (w *TDengineWriter) prepare(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, w.writeTimeout)
+	defer cancel()
+	if err := w.ensureSchema(ctx); err != nil {
+		return err
+	}
+	w.schemaPending.Store(false)
+	return nil
 }
 
 func (w *TDengineWriter) Close() error {
@@ -163,8 +181,11 @@ func (w *TDengineWriter) WriteTelemetryContext(ctx context.Context, rec Telemetr
 		return errTDengineWriterClosed
 	}
 	w.mu.Unlock()
-	// A Kafka offset is committed only after this call returns successfully, so
-	// TDengine failures are routed to the DLQ instead of being logged and lost.
+	if w.schemaPending.Load() {
+		return errTDengineNotReady
+	}
+	// Return the write outcome synchronously so the caller can mark the receipt
+	// complete only after TDengine has accepted it.
 	timeout := w.writeTimeout
 	if timeout <= 0 {
 		timeout = defaultTDengineWriteTimeout

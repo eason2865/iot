@@ -254,7 +254,7 @@ func mqttClientID(key, fallback string) string {
 
 func buildTDengineWriter(metrics *platform.Metrics) (*platform.TDengineWriter, func() error, error) {
 	dsn := runtimeconfig.EnvOrDefault("TDENGINE_DSN", "root:taosdata@http(127.0.0.1:6041)/iot")
-	writer, err := platform.NewTDengineWriter(platform.TDengineConfig{
+	writer, err := platform.OpenTDengineWriter(platform.TDengineConfig{
 		DSN:          dsn,
 		Database:     runtimeconfig.EnvOrDefault("TDENGINE_DATABASE", "iot"),
 		Table:        runtimeconfig.EnvOrDefault("TDENGINE_TABLE", "telemetry_v2"),

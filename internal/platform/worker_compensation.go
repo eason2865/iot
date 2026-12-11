@@ -33,6 +33,20 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 	if !ok || marker == nil {
 		return
 	}
+	// The command and MQTT loops can run while this sink is offline.
+	for w.tdengine.schemaPending.Load() {
+		if err := w.tdengine.prepare(ctx); err == nil {
+			break
+		} else if ctx.Err() == nil {
+			log.Printf("TDengine initialization pending: %v", err)
+			w.metrics.IncDeviceWorker("telemetry_compensate", "init_error")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Second):
+		}
+	}
 	var afterID int64
 	tenants := make([]string, 0, len(w.tenantAllowlist))
 	for tenant := range w.tenantAllowlist {

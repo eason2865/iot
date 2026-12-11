@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/segmentio/kafka-go"
@@ -14,6 +15,8 @@ import (
 )
 
 type KafkaPublisher struct {
+	config          KafkaPublisherConfig
+	ready           atomic.Bool
 	telemetryWriter *kafka.Writer
 	commandWriter   *kafka.Writer
 	metrics         *Metrics
@@ -27,6 +30,26 @@ type KafkaPublisherConfig struct {
 }
 
 func NewKafkaPublisher(cfg KafkaPublisherConfig, metrics *Metrics) (*KafkaPublisher, error) {
+	p, err := NewPendingKafkaPublisher(cfg, metrics)
+	if err != nil || p == nil {
+		return p, err
+	}
+	timeout := cfg.TopicConfig.SetupTimeout
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if err = p.Prepare(ctx); err != nil {
+		_ = p.Close()
+		return nil, err
+	}
+	return p, nil
+}
+
+// NewPendingKafkaPublisher allocates writers without contacting the broker.
+// Prepare verifies topic durability before either writer can publish.
+func NewPendingKafkaPublisher(cfg KafkaPublisherConfig, metrics *Metrics) (*KafkaPublisher, error) {
 	if len(cfg.Brokers) == 0 {
 		return nil, nil
 	}
@@ -38,14 +61,23 @@ func NewKafkaPublisher(cfg KafkaPublisherConfig, metrics *Metrics) (*KafkaPublis
 	if commandTopic == "" {
 		commandTopic = "iot.command"
 	}
-	if err := initializeKafkaTopics(cfg.Brokers, businessTopicConfig(cfg.TopicConfig), telemetryTopic, commandTopic); err != nil {
-		return nil, err
+	if c := cfg.TopicConfig.normalized(); c.MinInsyncReplicas > c.ReplicationFactor {
+		return nil, errors.New("min.insync.replicas exceeds replication factor")
 	}
 	return &KafkaPublisher{
+		config:          cfg,
 		telemetryWriter: newBusinessWriter(cfg.Brokers, telemetryTopic),
 		commandWriter:   newBusinessWriter(cfg.Brokers, commandTopic),
 		metrics:         metrics,
 	}, nil
+}
+
+func (p *KafkaPublisher) Prepare(ctx context.Context) error {
+	if err := ensureKafkaTopicsUntil(ctx, p.config.Brokers, businessTopicConfig(p.config.TopicConfig), p.telemetryWriter.Topic, p.commandWriter.Topic); err != nil {
+		return err
+	}
+	p.ready.Store(true)
+	return nil
 }
 
 func newBusinessWriter(brokers []string, topic string) *kafka.Writer {
@@ -87,6 +119,9 @@ func (p *KafkaPublisher) PublishTelemetry(ctx context.Context, record TelemetryR
 	if p == nil || p.telemetryWriter == nil {
 		return nil
 	}
+	if !p.ready.Load() {
+		return errors.New("Kafka topics are not ready")
+	}
 	value, err := json.Marshal(record)
 	if err != nil {
 		p.metrics.IncKafkaPublish("telemetry", "error")
@@ -107,6 +142,9 @@ func (p *KafkaPublisher) PublishTelemetry(ctx context.Context, record TelemetryR
 func (p *KafkaPublisher) PublishCommand(ctx context.Context, cmd Command) (retErr error) {
 	if p == nil || p.commandWriter == nil {
 		return nil
+	}
+	if !p.ready.Load() {
+		return errors.New("Kafka topics are not ready")
 	}
 	ctx, span := startCommandSpan(ctx, "command.kafka.publish", cmd.ID, trace.SpanKindProducer)
 	defer func() { endCommandSpan(span, retErr) }()

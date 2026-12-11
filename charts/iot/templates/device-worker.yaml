@@ -59,9 +59,8 @@ spec:
             - >
               until nc -z {{ .Values.externalDependencies.wait.postgresHost }} {{ .Values.externalDependencies.wait.postgresPort }}
               && nc -z {{ .Values.externalDependencies.wait.kafkaHost }} {{ .Values.externalDependencies.wait.kafkaPort }}
-              && nc -z {{ .Values.externalDependencies.wait.emqxHost }} {{ .Values.externalDependencies.wait.emqxPort }}
-              && nc -z {{ .Values.externalDependencies.wait.tdengineHost }} {{ .Values.externalDependencies.wait.tdenginePort }};
-              do echo waiting for docker postgres/kafka/emqx/tdengine; sleep 2; done
+              && nc -z {{ .Values.externalDependencies.wait.emqxHost }} {{ .Values.externalDependencies.wait.emqxPort }};
+              do echo waiting for docker postgres/kafka/emqx; sleep 2; done
       containers:
         {{- include "iot.mqttContainer" (dict "root" . "name" "device-worker" "resources" .Values.resources.deviceWorker) | nindent 8 }}
       volumes:

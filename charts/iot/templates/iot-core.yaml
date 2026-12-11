@@ -63,9 +63,8 @@ spec:
             - sh
             - -c
             - >
-              until nc -z {{ .Values.externalDependencies.wait.postgresHost }} {{ .Values.externalDependencies.wait.postgresPort }}
-              && nc -z {{ .Values.externalDependencies.wait.kafkaHost }} {{ .Values.externalDependencies.wait.kafkaPort }};
-              do echo waiting for docker postgres/kafka; sleep 2; done
+              until nc -z {{ .Values.externalDependencies.wait.postgresHost }} {{ .Values.externalDependencies.wait.postgresPort }};
+              do echo waiting for docker postgres; sleep 2; done
       containers:
         - name: iot-core
           image: {{ include "iot.appImage" . | quote }}

@@ -127,7 +127,7 @@ The console reads or replaces a profile at `/console/api/tenants/{tenant}/device
 
 Use `{"revision":0,"productId":"energy-storage","protocol":"mqtt"}` for native MQTT. The site collector retrieves its own profile with GET on `/device-api/v1/tenants/{tenant}/devices/{device}/access`, using HTTPS Basic authentication (tenant ID and device secret). The profile contains model mappings. The edge installation supplies the fieldbus endpoint. Devices use MQTT for shadow synchronization. [Edge configuration](modbus-edge.md) · [Shadow topics](console.md#接入协议与设备影子)
 
-After publishing, POST to `/device-api/v1/tenants/{tenant}/devices/{device}/telemetry/receipts` with the same device credentials and JSON such as `{"messageIds":["m1","m2"]}`. Supply 1–128 IDs. The response lists only matches in that device’s PostgreSQL inbox, for example `{"messageIds":["m2"]}`. Keep the other samples queued. TDengine completion is tracked separately.
+After publishing, POST to `/device-api/v1/tenants/{tenant}/devices/{device}/telemetry/receipts` with the same device credentials and JSON such as `{"messageIds":["m1","m2"]}`. Supply 1–128 IDs. The response separates accepted IDs from permanent model rejections, for example `{"messageIds":["m2"],"rejected":{"m1":"invalid product model input: soc"}}`. Both outcomes are durable and scoped to the authenticated device. Remove those IDs from the queue and report each rejection. Keep unlisted IDs queued, including after an HTTP or storage failure. TDengine completion is tracked separately.
 
 Both device endpoints return HTTP 401 for invalid or revoked credentials. HTTP 503 indicates a temporary service failure. Retry the request with the same credentials.
 

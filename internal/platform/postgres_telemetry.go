@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -76,13 +77,18 @@ func (s *PostgresStore) insertTelemetry(ctx context.Context, rec TelemetryRecord
 	if err != nil {
 		return TelemetryRecord{}, err
 	}
+	// A message ID has one terminal outcome even if concurrent senders reuse it
+	// with different payloads. Lock only this identity, across both result tables.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text,$2::text,$3::text)::text,0))`, rec.TenantID, rec.DeviceID, rec.MsgID); err != nil {
+		return TelemetryRecord{}, err
+	}
 	model, err := lookupProductModel(ctx, tx, rec.TenantID, product, version)
 	if err != nil {
 		return TelemetryRecord{}, err
 	}
 	measurements, err := model.Measurements(rec.Payload)
 	if err != nil {
-		return TelemetryRecord{}, fmt.Errorf("%w: %v", contracts.ErrInvalidEnvelope, err)
+		return rejectModelSample(ctx, tx, rec, err.Error())
 	}
 	// Recheck the actual normalized bytes as a defense against differences in
 	// PostgreSQL representation; the preflight estimate already bounds DB work.
@@ -99,7 +105,7 @@ func (s *PostgresStore) insertTelemetry(ctx context.Context, rec TelemetryRecord
 	}
 	now := time.Now().UTC()
 	res, err := tx.ExecContext(ctx, `INSERT INTO telemetry_records (msg_id, tenant_id, device_id, ts, type, version, payload, received_at,backfill)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 WHERE NOT EXISTS (SELECT 1 FROM telemetry_rejections WHERE tenant_id=$2 AND device_id=$3 AND msg_id=$1)
 		ON CONFLICT (msg_id, tenant_id, device_id) DO NOTHING`,
 		rec.MsgID, rec.TenantID, rec.DeviceID, rec.Ts, rec.Type, rec.Version, payloadBytes, rec.ReceivedAt, rec.Backfill)
 	if err != nil {
@@ -108,6 +114,9 @@ func (s *PostgresStore) insertTelemetry(ctx context.Context, rec TelemetryRecord
 	inserted, _ := res.RowsAffected()
 	if inserted == 0 {
 		stored, err := readTelemetryReceipt(ctx, tx, rec)
+		if errors.Is(err, sql.ErrNoRows) {
+			return TelemetryRecord{}, errTelemetryRejected
+		}
 		if err != nil {
 			return TelemetryRecord{}, err
 		}
@@ -268,24 +277,4 @@ func updateLatestMeasurements(ctx context.Context, tx *sql.Tx, rec TelemetryReco
 		WHERE (device_metric_latest.received_at,device_metric_latest.msg_id)<(EXCLUDED.received_at,EXCLUDED.msg_id)`,
 		rec.TenantID, rec.DeviceID, rec.ReceivedAt, rec.MsgID, data)
 	return err
-}
-
-// TelemetryReceipts returns committed message IDs for one authenticated device.
-func (s *PostgresStore) TelemetryReceipts(ctx context.Context, tenant, device string, ids []string) ([]string, error) {
-	ctx, cancel := postgresOperationContext(ctx)
-	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `SELECT msg_id FROM telemetry_records WHERE tenant_id=$1 AND device_id=$2 AND msg_id=ANY($3::text[])`, tenant, device, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var found []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		found = append(found, id)
-	}
-	return found, rows.Err()
 }

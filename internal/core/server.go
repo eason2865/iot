@@ -45,18 +45,14 @@ func Run() error {
 		return err
 	}
 	defer store.Close()
-	publisher, publisherCloser, err := bootstrap.OpenPublisher(nil)
+	publisher, err := platform.NewPendingKafkaPublisher(bootstrap.KafkaPublisherConfig(), metrics)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if publisherCloser != nil {
-			_ = publisherCloser()
-		}
-	}()
-	if publisher != nil {
-		go platform.NewCommandDispatcher(store, publisher, runtimeconfig.Duration("COMMAND_ACK_TIMEOUT", 5*time.Minute)).Run(ctx)
+	if publisher == nil {
+		return errors.New("Kafka broker configuration is required")
 	}
+	defer publisher.Close()
 
 	providers, err := insights.LoadProviders()
 	if err != nil {
@@ -127,6 +123,20 @@ func Run() error {
 		shutdownAuxServers(auxServers)
 	}()
 
+	// Reads and device authentication can serve as soon as PostgreSQL is ready.
+	// Start claiming commands only after Kafka confirms the required topic policy.
+	dispatchDone := make(chan struct{})
+	go func() {
+		defer close(dispatchDone)
+		if err := publisher.Prepare(ctx); err != nil {
+			if ctx.Err() == nil {
+				log.Printf("command publisher: %v", err)
+			}
+			return
+		}
+		platform.NewCommandDispatcher(store, publisher, runtimeconfig.Duration("COMMAND_ACK_TIMEOUT", 5*time.Minute)).Run(ctx)
+	}()
+	defer func() { stop(); <-dispatchDone }()
 	server.Start()
 
 	// Wait for that drain before returning. go-zero's gRPC GracefulStop can finish

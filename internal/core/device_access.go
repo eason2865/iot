@@ -13,7 +13,7 @@ import (
 )
 
 type DeviceAccessRepository interface {
-	TelemetryReceipts(context.Context, string, string, []string) ([]string, error)
+	TelemetryReceipts(context.Context, string, string, []string) (contracts.TelemetryReceipts, error)
 	AuthenticateDeviceContext(context.Context, string, string, string) (bool, error)
 	DeviceAccess(context.Context, string, string) (contracts.AccessProfile, error)
 	SetDeviceAccess(context.Context, string, string, contracts.AccessProfile) error
@@ -70,7 +70,7 @@ func (s *DeviceAccessService) SetDeviceAccess(ctx context.Context, req *corev1.S
 	return &emptypb.Empty{}, mapRepoError(s.repo.SetDeviceAccess(ctx, req.GetTenantId(), req.GetDeviceId(), in))
 }
 
-func (s *DeviceAccessService) ReadTelemetryReceipts(ctx context.Context, req *corev1.ReadTelemetryReceiptsRequest) (*corev1.TelemetryMessageIDs, error) {
+func (s *DeviceAccessService) ReadTelemetryReceipts(ctx context.Context, req *corev1.ReadTelemetryReceiptsRequest) (*corev1.TelemetryReceipts, error) {
 	ids := req.GetSamples().GetMessageIds()
 	if len(ids) == 0 || len(ids) > contracts.MaxTelemetryReceiptBatch {
 		return nil, status.Error(codes.InvalidArgument, "invalid receipt batch size")
@@ -88,5 +88,5 @@ func (s *DeviceAccessService) ReadTelemetryReceipts(ctx context.Context, req *co
 	if err != nil {
 		return nil, mapRepoError(err)
 	}
-	return &corev1.TelemetryMessageIDs{MessageIds: stored}, nil
+	return &corev1.TelemetryReceipts{MessageIds: stored.MessageIDs, Rejected: stored.Rejected}, nil
 }

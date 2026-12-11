@@ -43,6 +43,7 @@ func TestCommandTraceAcrossDispatchDeliveryAckAndTimeout(t *testing.T) {
 	writer := &kafka.Writer{Addr: kafka.TCP(brokers...), Topic: topic, RequiredAcks: kafka.RequireAll, BatchSize: 1}
 	defer writer.Close()
 	publisher := &KafkaPublisher{commandWriter: writer}
+	publisher.ready.Store(true)
 	dispatcher := NewCommandDispatcher(store, publisher, time.Minute)
 	dispatcher.pollEvery = 50 * time.Millisecond
 	done := make(chan struct{})

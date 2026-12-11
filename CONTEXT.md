@@ -38,7 +38,7 @@ Core also coordinates firmware releases for devices whose bound product model de
 - `internal/core`: IoT Core 服务实现，承载核心业务用例。
 - `internal/opsagent`: 租户鉴权、固定只读诊断工具、证据汇总、可选模型建议，以及 Grafana 告警队列和钉钉与 HTTPS Webhook 报告投递。
 - `internal/adminapi`: Management API 的 REST 网关，负责 HTTP 到 IoT Core 的协议转换。
-- `internal/platform`: 运行时适配和平台能力，包含仓储、消息、指标、device-worker、MQTT bridge、TDengine writer 等实现。Worker 的 Kafka 拉取与重试由 [worker.go](internal/platform/worker.go) 统一处理。[遥测消费](internal/platform/worker_telemetry.go)和[命令投递](internal/platform/worker_command.go)分别决定何时提交消费位点。[时序补写](internal/platform/worker_compensation.go)扫描 PostgreSQL 中尚未标记完成的遥测记录。
+- `internal/platform` 负责 PostgreSQL 仓储、MQTT 与 Kafka 消息处理、命令投递、TDengine 写入与补偿，以及运行指标。
 - `internal/console` provides authenticated console routes and serves the Vue console. Vue pages live under `web/src/features/` by workspace, including devices, commands, fleet operations, access management and platform monitoring.
 - `internal/bootstrap`: Core、接入服务和 Worker 共用的 PostgreSQL 与 Kafka 启动配置，以及接入服务和 Worker 的运行时装配。
 - `internal/observability`: 跨服务的结构化日志、请求 ID 传播、追踪配置及导出器生命周期。

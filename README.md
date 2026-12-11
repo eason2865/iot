@@ -67,8 +67,7 @@ For a local environment, follow the [local deployment guide](docs/local-developm
 | Verify the gateway | `curl -fsS http://127.0.0.1:18080/readyz` |
 | Open the console | `http://127.0.0.1:18080/console/` after configuring a personnel account |
 | Generate sample telemetry and commands | Start `demo` as described in the [local guide](docs/local-development.md#monitoring-and-demo) |
-| Run end-to-end tests from an empty database | `make image && scripts/test-release-e2e.sh` starts an isolated stack and removes its containers, network and volumes on exit |
-| Verify a running deployment | Follow the [end-to-end checks](docs/local-development.md#end-to-end-verification) for telemetry, command acknowledgements and recovery |
+| Verify the end-to-end flow | Follow the [end-to-end checks](docs/local-development.md#end-to-end-verification) for telemetry, command acknowledgements and recovery |
 | Run developer checks | `make fmt-check`, `make test`, and `make build` |
 
 ## Documentation

@@ -91,7 +91,13 @@
 
 ## 已实现的可靠性与监控基线
 
-可选的 ops-agent 使用 `/healthz` 检查存活。启用告警分析后，`/readyz` 检查 PostgreSQL 告警队列表是否可读。仅启用命令诊断时可以独立运行。
+可选的 ops-agent 使用 `/healthz` 检查存活。启用告警分析后，若 `/readyz` 返回 503，可使用 Agent 的运行账号在告警库执行与探针相同的查询。
+
+```sql
+SELECT event_id, channel_count, pending_channels FROM ops_alert_jobs LIMIT 0;
+```
+
+若提示缺列，请核对部署所用的[队列表定义](../deploy/ops-agent/alert-queue.sql)。若提示权限不足，请检查运行账号的 schema 使用权限和表读取权限。仅启用命令诊断时可以独立运行。
 
 四个业务 Deployment 均已有 PDB。management-api readiness 验证核心 gRPC 与 PostgreSQL，ingestor/worker readiness 验证 PostgreSQL 和 MQTT 订阅就绪状态；存活检查独立。本地 Prometheus 使用命名空间级 Role 经 apiserver proxy 抓取每个 Pod，并校验 CA、保留服务 job 标签；生产由可观测平台直接抓取 Pod。
 

@@ -65,6 +65,11 @@ func TestBridgeQuarantinesTelemetryWithMismatchedDevice(t *testing.T) {
 	brokers, topic := regressionKafkaTopic(t)
 	bridge := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://127.0.0.1:1", KafkaBrokers: brokers, DLQTopic: topic}, noopPublisher{}, nil)
 	defer bridge.stop()
+	prepareCtx, stop := context.WithTimeout(t.Context(), time.Minute)
+	defer stop()
+	if err := bridge.prepareKafka(prepareCtx); err != nil {
+		t.Fatal(err)
+	}
 	msg := telemetryBridgeMessage(t)
 	msg.payload = bytes.Replace(msg.payload, []byte(`"deviceId":"d"`), []byte(`"deviceId":"other"`), 1)
 	bridge.processMessage(msg)
@@ -110,6 +115,9 @@ func TestDeadLetterPreservesLargeOriginal(t *testing.T) {
 			if kind == "ingestor" {
 				bridge = NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://127.0.0.1:1", KafkaBrokers: brokers, DLQTopic: topic}, noopPublisher{}, nil)
 				defer bridge.cancel()
+				if err := bridge.prepareKafka(ctx); err != nil {
+					t.Fatal(err)
+				}
 				writer = bridge.dlqWriter
 			} else {
 				_, commandTopic := regressionKafkaTopic(t)

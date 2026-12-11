@@ -162,23 +162,25 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 
 	switch serviceName {
 	case "telemetry-ingestor":
-		publisher, closer, err := OpenPublisher(res.metrics)
+		publisher, err := platform.NewPendingKafkaPublisher(KafkaPublisherConfig(), res.metrics)
 		if err != nil {
 			return nil, err
 		}
-		if closer != nil {
-			res.closers = append(res.closers, closer)
+		if publisher == nil {
+			return nil, errors.New("Kafka broker configuration is required")
 		}
+		res.closers = append(res.closers, publisher.Close)
 
 		bridge := platform.NewMQTTBridge(platform.MQTTBridgeConfig{
-			Inbox:        store,
-			BrokerURL:    runtimeconfig.EnvOrDefault("EMQX_URL", "tcp://127.0.0.1:1883"),
-			ClientID:     mqttClientID("EMQX_TELEMETRY_INGESTOR_CLIENT_ID", "iot-telemetry-ingestor"),
-			Username:     os.Getenv("EMQX_USERNAME"),
-			Password:     os.Getenv("EMQX_PASSWORD"),
-			TopicFilter:  runtimeconfig.EnvOrDefault("EMQX_TOPIC_FILTER", contracts.SharedTelemetryTopicFilter),
-			KafkaBrokers: runtimeconfig.SplitCSV(runtimeconfig.EnvOrDefault("KAFKA_BROKERS", "localhost:9092")),
-			DLQTopic:     runtimeconfig.EnvOrDefault("KAFKA_DLQ_TOPIC", "iot.dlq"),
+			Inbox:            store,
+			PreparePublisher: publisher.Prepare,
+			BrokerURL:        runtimeconfig.EnvOrDefault("EMQX_URL", "tcp://127.0.0.1:1883"),
+			ClientID:         mqttClientID("EMQX_TELEMETRY_INGESTOR_CLIENT_ID", "iot-telemetry-ingestor"),
+			Username:         os.Getenv("EMQX_USERNAME"),
+			Password:         os.Getenv("EMQX_PASSWORD"),
+			TopicFilter:      runtimeconfig.EnvOrDefault("EMQX_TOPIC_FILTER", contracts.SharedTelemetryTopicFilter),
+			KafkaBrokers:     runtimeconfig.SplitCSV(runtimeconfig.EnvOrDefault("KAFKA_BROKERS", "localhost:9092")),
+			DLQTopic:         runtimeconfig.EnvOrDefault("KAFKA_DLQ_TOPIC", "iot.dlq"),
 			// The bridge only ever writes the DLQ, so its retention policy is the
 			// one that applies here.
 			DLQTopicConfig: dlqTopicConfigFromEnv(),

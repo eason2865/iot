@@ -43,10 +43,9 @@ func TestKafkaRetryReturnsInitializationError(t *testing.T) {
 	if err := ensureKafkaTopicsUntil(ctx, []string{"127.0.0.1:1"}, KafkaTopicConfig{}, "private-init-test"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("missing setup error: %v", err)
 	}
-
 }
 
-func TestKafkaStartupFailureStopsBusiness(t *testing.T) {
+func TestKafkaStartupFailureStopsEagerPublisherAndWorker(t *testing.T) {
 	cfg := KafkaTopicConfig{SetupTimeout: 30 * time.Millisecond}
 	p, err := NewKafkaPublisher(KafkaPublisherConfig{Brokers: []string{"127.0.0.1:1"}, TopicConfig: cfg}, nil)
 	if err == nil || p != nil {
@@ -55,10 +54,6 @@ func TestKafkaStartupFailureStopsBusiness(t *testing.T) {
 	w := NewWorker(WorkerConfig{KafkaBrokers: []string{"127.0.0.1:1"}, TopicConfig: cfg}, nil, nil, nil)
 	if err = w.Run(t.Context()); err == nil || w.telemetryReader != nil || w.commandReader != nil {
 		t.Fatalf("worker started despite initialization failure: %v", err)
-	}
-	b := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://127.0.0.1:1", KafkaBrokers: []string{"127.0.0.1:1"}, DLQTopicConfig: cfg}, noopPublisher{}, nil)
-	if err = b.Run(t.Context()); err == nil || b.client != nil {
-		t.Fatalf("bridge started despite DLQ initialization failure: %v", err)
 	}
 }
 

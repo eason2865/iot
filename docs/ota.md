@@ -93,7 +93,7 @@ Helm 使用 `ota.signingKeys.<租户>.<产品>` 保存上一步输出的 Base64 
      -from 1.0 -key /etc/ota/public.pem -manifest manifest.json -dir /var/lib/ota
    ```
 
-3. 设备侧在截止时间前重新核对安装条件。车载终端由厂商适配器确认停车、电源等条件；储能终端由适配器确认维护窗口、设备状态和现场联锁。确认后向 `POST /jobs/{jobId}/report` 发送 `{"status":"installing","installReady":true}`，收到成功回执后由厂商安装程序执行升级。设备需要持久化本地安装步骤，同一任务重复送达或重启后可以继续，避免重复刷写。
+3. 设备侧在截止时间前重新核对安装条件。车载终端由厂商适配器确认停车、电源等条件；储能终端由适配器确认维护窗口、设备状态和现场联锁。确认后向 `POST /jobs/{jobId}/report` 发送 `{"status":"installing","installReady":true}`，若请求在服务端等待期间超过截止时间，接口返回 HTTP 409。仅在收到成功回执且本地确认仍处于安装窗口时，才调用厂商安装程序。设备需要持久化本地安装步骤，同一任务重复送达或重启后可以继续，避免重复刷写。
 4. 重启后读取实际运行版本并执行厂商自检。通过后报告 `{"status":"succeeded","runningVersion":"1.1","selfTestPassed":true}`。下载失败、验签失败、自检失败或已回滚时报告 `{"status":"failed","detail":"原因"}`。具备双分区或恢复模式的设备由引导程序负责恢复可运行版本。凭据校验、设备身份和任务阶段均由 Core 检查。
 
 MQTT 离线不会丢失数据库中的任务。Core 会向已开放批次排入幂等检查命令；设备定期 HTTPS 轮询也能发现任务。发布超时适用于整个批次，包括等待上线、下载、安装和启动验证。

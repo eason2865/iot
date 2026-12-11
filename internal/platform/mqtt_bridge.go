@@ -29,11 +29,13 @@ type MQTTBridgeConfig struct {
 	DLQTopicConfig     KafkaTopicConfig
 	// Production injects PostgreSQL as a durable inbox. Kafka failures are then
 	// recoverable by the worker even if the ingestor is replaced during publishing.
-	Inbox TelemetryInbox
+	Inbox            TelemetryInbox
+	PreparePublisher func(context.Context) error
 }
 
 type MQTTBridge struct {
-	startupErr   error
+	prepareKafka func(context.Context) error
+	kafkaReady   chan struct{}
 	client       mqtt.Client
 	filter       string
 	metrics      *Metrics
@@ -73,12 +75,24 @@ func NewMQTTBridge(cfg MQTTBridgeConfig, publisher MessagePublisher, metrics *Me
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &MQTTBridge{filter: filter, metrics: metrics, publishSlots: make(chan struct{}, concurrency), publisher: publisher, inbox: cfg.Inbox, ctx: ctx, cancel: cancel, errCh: make(chan error, 1)}
 	if len(cfg.KafkaBrokers) > 0 {
-		if err := initializeKafkaTopics(cfg.KafkaBrokers, deadLetterTopicConfig(cfg.DLQTopicConfig), topic); err != nil {
-			b.startupErr = err
-			cancel()
-			return b
-		}
 		b.dlqWriter = newDeadLetterWriter(cfg.KafkaBrokers, topic)
+	}
+	if b.dlqWriter != nil || cfg.PreparePublisher != nil {
+		b.kafkaReady = make(chan struct{})
+		b.prepareKafka = func(ctx context.Context) error {
+			if b.dlqWriter != nil {
+				if err := ensureKafkaTopicsUntil(ctx, cfg.KafkaBrokers, deadLetterTopicConfig(cfg.DLQTopicConfig), topic); err != nil {
+					return err
+				}
+			}
+			if cfg.PreparePublisher != nil {
+				if err := cfg.PreparePublisher(ctx); err != nil {
+					return err
+				}
+			}
+			close(b.kafkaReady)
+			return nil
+		}
 	}
 	opts := mqtt.NewClientOptions().AddBroker(cfg.BrokerURL).SetClientID(cfg.ClientID)
 	if cfg.Username != "" {
@@ -170,6 +184,9 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message) {
 			log.Printf("mqtt bridge inbox write error: msg=%s err=%v", env.MsgID, storeErr)
 		}
 	}
+	if !b.awaitKafka(durable) {
+		return
+	}
 	if err := b.publisher.PublishTelemetry(b.ctx, rec); err != nil {
 		b.deadLetter(msg, StageMQTTKafka, err, durable)
 		return
@@ -182,11 +199,39 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message) {
 	}
 }
 
+// Committed inbox rows can go directly to Worker compensation while Kafka is
+// starting. Other deliveries stay unacknowledged until a sink can accept them.
+func (b *MQTTBridge) awaitKafka(durable bool) bool {
+	if b.kafkaReady == nil {
+		return true
+	}
+	if durable {
+		select {
+		case <-b.kafkaReady:
+			return true
+		default:
+			if b.metrics != nil {
+				b.metrics.IncMQTTBridge("deferred")
+			}
+			return false
+		}
+	}
+	select {
+	case <-b.kafkaReady:
+		return true
+	case <-b.ctx.Done():
+		return false
+	}
+}
+
 func (b *MQTTBridge) deadLetter(msg mqtt.Message, stage string, cause error, durable bool) {
 	if b.metrics != nil {
 		b.metrics.IncMQTTBridge("error")
 	}
 	log.Printf("mqtt bridge error: topic=%s stage=%s err=%v", msg.Topic(), stage, cause)
+	if !b.awaitKafka(durable) {
+		return
+	}
 	if err := publishDeadLetter(b.ctx, b.dlqWriter, kafka.Message{Topic: msg.Topic(), Value: msg.Payload()}, stage, cause, b.metrics); err != nil {
 		// PostgreSQL inbox rows are retried by the worker's compensation scan.
 		// Otherwise fail the ingestor and leave this MQTT delivery unacknowledged.
@@ -262,13 +307,21 @@ func (b *MQTTBridge) CheckReady(context.Context) error {
 }
 
 func (b *MQTTBridge) Run(ctx context.Context) error {
-	if b != nil && b.startupErr != nil {
-		return b.startupErr
-	}
 	if b == nil || b.client == nil {
 		return nil
 	}
 	defer b.stop()
+	if b.prepareKafka != nil {
+		prepareCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if err := b.prepareKafka(prepareCtx); err != nil && prepareCtx.Err() == nil {
+				b.fail(err)
+			}
+		}()
+		defer func() { cancel(); <-done }()
+	}
 	token := b.client.Connect()
 	for !token.WaitTimeout(100 * time.Millisecond) {
 		select {

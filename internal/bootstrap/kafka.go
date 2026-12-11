@@ -5,18 +5,6 @@ import (
 	"iot/internal/runtimeconfig"
 )
 
-// OpenPublisher returns a nil publisher and closer when broker discovery is disabled.
-func OpenPublisher(metrics *platform.Metrics) (platform.MessagePublisher, func() error, error) {
-	publisher, err := platform.NewKafkaPublisher(KafkaPublisherConfig(), metrics)
-	if err != nil {
-		return nil, nil, err
-	}
-	if publisher == nil {
-		return nil, nil, nil
-	}
-	return publisher, publisher.Close, nil
-}
-
 func KafkaPublisherConfig() platform.KafkaPublisherConfig {
 	brokers := runtimeconfig.SplitCSV(runtimeconfig.EnvOrDefault("KAFKA_BROKERS", "localhost:9092"))
 	return platform.KafkaPublisherConfig{

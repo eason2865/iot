@@ -60,6 +60,33 @@ func TestColdStartCoreWithoutKafka(t *testing.T) {
 	})
 }
 
+func TestColdStartIngestorWithoutKafka(t *testing.T) {
+	if os.Getenv("IOT_COLD_START") != "1" {
+		t.Skip("requires the cold-start release stack")
+	}
+	const tenant, device = "cold-ingestor", "meter"
+	base := e2eManagementURL()
+	e2eCreateTenant(t, base, tenant, tenant)
+	e2eCreateDevice(t, base, tenant, device, "product-x")
+	client := mustMQTTDeviceClient(t, os.Getenv("EMQX_URL"), "cold-ingestor-device", tenant, device)
+	defer client.Disconnect(250)
+	topic := contractsMustTopic(t, tenant, device, contracts.TopicSuffixTelemetry)
+	publishMQTTJSON(t, client, topic, map[string]any{"msgId": "before-kafka", "tenantId": tenant, "deviceId": device, "ts": time.Now().UnixMilli(), "type": "telemetry", "version": "v1", "payload": map[string]int{"temp": 21}})
+	db, err := sql.Open("pgx", os.Getenv("POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	waitFor(t, 10*time.Second, func() bool {
+		var pending bool
+		return db.QueryRow(`SELECT NOT tdengine_written FROM telemetry_records WHERE tenant_id=$1 AND device_id=$2 AND msg_id='before-kafka'`, tenant, device).Scan(&pending) == nil && pending
+	})
+	// Make the receipt eligible for the next compensation scan without a multi-minute wait.
+	if _, err = db.Exec(`UPDATE telemetry_records SET received_at=now()-interval '3 minutes' WHERE tenant_id=$1 AND device_id=$2`, tenant, device); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestColdStartWorkerWithoutTDengine(t *testing.T) {
 	if os.Getenv("IOT_COLD_START") != "1" {
 		t.Skip("requires the cold-start release stack")
@@ -98,6 +125,13 @@ func TestColdStartSinkRecovery(t *testing.T) {
 			return false
 		}
 		n, err := tdengineTelemetryCount(os.Getenv("TDENGINE_DSN"), "cold-worker", "cold-worker-meter")
+		if err != nil || n != 1 {
+			return false
+		}
+		if err := db.QueryRow(`SELECT tdengine_written FROM telemetry_records WHERE tenant_id='cold-ingestor' AND msg_id='before-kafka'`).Scan(&complete); err != nil || !complete {
+			return false
+		}
+		n, err = tdengineTelemetryCount(os.Getenv("TDENGINE_DSN"), "cold-ingestor", "meter")
 		return err == nil && n == 1
 	})
 }

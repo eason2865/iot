@@ -58,9 +58,8 @@ spec:
             - -c
             - >
               until nc -z {{ .Values.externalDependencies.wait.postgresHost }} {{ .Values.externalDependencies.wait.postgresPort }}
-              && nc -z {{ .Values.externalDependencies.wait.kafkaHost }} {{ .Values.externalDependencies.wait.kafkaPort }}
               && nc -z {{ .Values.externalDependencies.wait.emqxHost }} {{ .Values.externalDependencies.wait.emqxPort }};
-              do echo waiting for docker postgres/kafka/emqx; sleep 2; done
+              do echo waiting for docker postgres/emqx; sleep 2; done
       containers:
         {{- include "iot.mqttContainer" (dict "root" . "name" "telemetry-ingestor" "resources" .Values.resources.telemetryIngestor) | nindent 8 }}
       volumes:

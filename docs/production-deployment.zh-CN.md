@@ -79,6 +79,7 @@
 - 健康探针 `/healthz`、`/readyz` 和 MQTT Schema 可公开访问。`/api/v1/tenants` 下的管理接口使用运行时 Secret 提供的 Bearer 令牌。人员在 `/console/` 登录，边缘采集器使用设备凭据访问 `/device-api/`。可选配置 `MANAGEMENT_API_TOKENS` 将令牌绑定到指定租户，单个租户令牌泄露时无法访问其他租户数据。
 - 命令创建先写 PostgreSQL `created` 状态；`iot-core` 多副本通过 `FOR UPDATE SKIP LOCKED` 领取租约，发布到 Kafka 成功后变为 `published`，Worker 收到 Broker 的 QoS 1 PUBACK 后记录 `sent` 和设备回执截止时间，达到 deadline 未 ACK 变为 `timeout`，ACK 写入 `command_ack` 和 `command_events`。命令 ID 使用 UUIDv7，便于排序和跨副本唯一。
 - Kafka 尚未就绪时，Core 仍可提供设备鉴权和基于 PostgreSQL 的接口。新命令留在数据库等待派发，REST 遥测已收件但发布失败时返回可重试的服务错误。
+- PostgreSQL 和 EMQX 可用时，即使启动时 Kafka 离线，接入服务也会订阅 MQTT，并将有效遥测写入 PostgreSQL。Worker 恢复后会根据收件记录补写 TDengine。
 - TDengine 尚未就绪时，Worker 可下发命令、处理回执、检查离线告警和投递 Webhook。已收件遥测在 PostgreSQL 中等待补写，时序表结构验证通过后恢复写入。
 - 需要重放的解码、存储和投递错误记录会写入 `iot.dlq`，成功后才提交原消费位点。人工检查 `stage/error` 后使用 `dlq-replay --limit N` 重放，工具会输出永久不可重放记录的死信分区、位点和原因，并推进重放消费组。执行失败时保留位点，`-dry-run` 保留所有位点。
 - 租户和命令列表使用 keyset cursor 分页，单页上限 100；禁止在 REST 层一次性拉取全表。

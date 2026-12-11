@@ -1,6 +1,10 @@
 package bootstrap
 
-import "testing"
+import (
+	"testing"
+
+	"iot/internal/platform"
+)
 
 func TestMQTTClientIDUsesPodSuffixWhenPresent(t *testing.T) {
 	t.Setenv("EMQX_TELEMETRY_INGESTOR_CLIENT_ID", "ingestor")
@@ -23,8 +27,8 @@ func TestPublisherInitializationFailurePropagates(t *testing.T) {
 	t.Setenv("KAFKA_BROKERS", "127.0.0.1:1")
 	t.Setenv("KAFKA_TOPIC_REPLICATION_FACTOR", "1")
 	t.Setenv("KAFKA_TOPIC_MIN_INSYNC_REPLICAS", "2")
-	p, close, err := OpenPublisher(nil)
-	if err == nil || p != nil || close != nil {
+	p, err := platform.NewPendingKafkaPublisher(KafkaPublisherConfig(), nil)
+	if err == nil || p != nil {
 		t.Fatalf("startup ignored invalid durability config: %v", err)
 	}
 }

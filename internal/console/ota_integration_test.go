@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -303,6 +304,18 @@ func TestBatchedOTA(t *testing.T) {
 			t.Fatal("reviewed batch not released")
 		}
 	}
+	t.Run("installation deadline passes while waiting for the rollout lock", func(t *testing.T) {
+		const device = "car-deadline"
+		if err := store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{{DeviceID: device, ProductID: productmodel.VehicleProduct, Secret: secret, SiteID: "depot"}}); err != nil {
+			t.Fatal(err)
+		}
+		poll(device, "1.0", 200)
+		job := newJob(evID, []string{device}, 1, 204)
+		if poll(device, "1.0", 200).JobId != job {
+			t.Fatal("missing OTA assignment")
+		}
+		checkInstallAfterLockWait(t, db, g.deviceMux, job, device, secret)
+	})
 	// Two concurrent operators select the same terminal. Exactly one job can claim it.
 	type attempt struct {
 		id  string
@@ -437,5 +450,60 @@ func TestBatchedOTA(t *testing.T) {
 	result := detail(retiring)
 	if result.Rollout.Status != "completed_with_failures" || result.Targets[0].Status != "failed" || result.Targets[1].Status != "failed" || result.Targets[2].Status != "cancelled" {
 		t.Fatal(result)
+	}
+}
+
+func checkInstallAfterLockWait(t *testing.T, db *sql.DB, handler http.Handler, job, device, secret string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var pid int
+	if err := tx.QueryRowContext(ctx, `SELECT pg_backend_pid() FROM ota_rollouts WHERE tenant='t' AND id=$1 FOR UPDATE`, job).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(ctx, "POST", "/device-api/v1/tenants/t/devices/"+device+"/ota/jobs/"+job+"/report", strings.NewReader(`{"status":"installing","installReady":true}`))
+	req.SetBasicAuth("t", secret)
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		done <- w
+	}()
+	// Move the deadline only once PostgreSQL confirms the report is waiting.
+	for {
+		var blocked bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%FOR UPDATE OF r%')`, pid).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE ota_targets SET deadline=clock_timestamp() WHERE tenant='t' AND job=$1 AND device=$2`, job, device); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case w := <-done:
+		if w.Code != http.StatusConflict {
+			t.Fatalf("expired installation: got HTTP %d: %s", w.Code, w.Body.String())
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	var phase string
+	if err := db.QueryRowContext(ctx, `SELECT status FROM ota_targets WHERE tenant='t' AND job=$1 AND device=$2`, job, device).Scan(&phase); err != nil {
+		t.Fatal(err)
+	}
+	if phase != "downloading" && phase != "expired" {
+		t.Fatalf("expired installation changed target to %q", phase)
 	}
 }

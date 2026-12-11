@@ -248,3 +248,34 @@ test("shadow drafts keep the version on which editing began", async ({page}) => 
   await expect(page.getByText("v3 · 45 秒",{exact:true})).toBeVisible();
   expect(writes).toEqual([1,2]);
 });
+
+test("device pages use only the applied site and product filters", async ({page}) => {
+  const calls: string[][] = [];
+  await page.route("**/console/api/**", async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/session")) return route.fulfill({json:{user:"operator",fleet:true,tenants:{field:{}}}});
+    if (url.pathname.endsWith("/models")) return route.fulfill({json:{items:[],hasMore:false}});
+    if (!url.pathname.endsWith("/devices")) throw Error("Unexpected route " + url.pathname);
+    const site = url.searchParams.get("site") || "", product = url.searchParams.get("product") || "", after = url.searchParams.get("after") || "";
+    calls.push([site,product,after]);
+    const ids = site === "A" ? ["A-m","A-z"] : site === "B" ? ["B-a","B-z"] : [];
+    const id = ids[after ? 1 : 0];
+    await route.fulfill({json:{items:id?[{deviceId:id,productId:product,siteId:site,modelVersion:0,lifecycle:"active"}]:[],next:!after && id ? id : ""}});
+  });
+  await page.goto("./#/field/fleet");
+  const filter = page.getByRole("button",{name:"筛选",exact:true});
+  await page.getByPlaceholder("完整站点 ID").fill("A");
+  await page.getByPlaceholder("全部或完整产品 ID").fill("meter");
+  await filter.click();
+  await expect(page.getByRole("button",{name:"A-m",exact:true})).toBeVisible();
+  await page.getByPlaceholder("完整站点 ID").fill("B");
+  await page.getByPlaceholder("全部或完整产品 ID").fill("sensor");
+  await page.getByRole("button",{name:"加载更多",exact:true}).click();
+  await expect(page.getByRole("button",{name:"A-z",exact:true})).toBeVisible();
+  await filter.click();
+  await expect(page.getByRole("button",{name:"B-a",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"A-m",exact:true})).toHaveCount(0);
+  await page.getByRole("button",{name:"加载更多",exact:true}).click();
+  await expect(page.getByRole("button",{name:"B-z",exact:true})).toBeVisible();
+  expect(calls.slice(-4)).toEqual([["A","meter",""],["A","meter","A-m"],["B","sensor",""],["B","sensor","B-a"]]);
+});

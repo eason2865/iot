@@ -125,7 +125,9 @@ func (s *Service) ReportOTA(ctx context.Context, in *pb.OTAReport) (*emptypb.Emp
 	}
 	var phase, detail string
 	var expired bool
-	err = tx.QueryRowContext(ctx, `SELECT status,detail,coalesce(deadline<=now(),false) FROM ota_targets WHERE tenant=$1 AND job=$2 AND device=$3`, t, in.JobId, d).Scan(&phase, &detail, &expired)
+	err = tx.QueryRowContext(ctx, `WITH target AS MATERIALIZED (
+ SELECT status,detail,deadline FROM ota_targets WHERE tenant=$1 AND job=$2 AND device=$3 FOR UPDATE
+ ) SELECT status,detail,coalesce(deadline<=clock_timestamp(),false) FROM target`, t, in.JobId, d).Scan(&phase, &detail, &expired)
 	if err != nil {
 		return nil, dbError(err)
 	}
@@ -141,9 +143,14 @@ func (s *Service) ReportOTA(ctx context.Context, in *pb.OTAReport) (*emptypb.Emp
 	if expired || phase != "downloading" && phase != "installing" || in.Status == "succeeded" && phase != "installing" {
 		return nil, conflict("任务已过期或升级阶段无效")
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE ota_targets SET status=$4,detail=$5 WHERE tenant=$1 AND job=$2 AND device=$3`, t, in.JobId, d, in.Status, in.Detail)
+	updated, err := tx.ExecContext(ctx, `UPDATE ota_targets SET status=$4,detail=$5 WHERE tenant=$1 AND job=$2 AND device=$3 AND deadline>clock_timestamp()`, t, in.JobId, d, in.Status, in.Detail)
 	if err != nil {
 		return nil, err
+	}
+	if n, err := updated.RowsAffected(); err != nil {
+		return nil, err
+	} else if n == 0 {
+		return nil, conflict("任务已过期")
 	}
 	if in.Status == "succeeded" {
 		_, err = tx.ExecContext(ctx, `UPDATE ota_inventory SET version=$3 WHERE tenant=$1 AND device=$2`, t, d, in.RunningVersion)

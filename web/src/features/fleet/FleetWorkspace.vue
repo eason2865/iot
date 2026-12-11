@@ -27,7 +27,8 @@ const alarmPanel = ref<InstanceType<typeof DeviceAlarms>>();
 const visitedAlarms = ref(false);
 const sites = ref<Site[]>([]), devices = ref<Device[]>([]);
 const message = ref(""), failure = ref(""), busy = ref(false);
-const site = ref(""), product = ref(""), nextDevice = ref("");
+const site = ref(""), product = ref("");
+const devicePage = ref({ site: "", product: "", next: "" });
 const access = ref<AccessProfile>();
 const selected = ref<Device>(), siteEdit = ref(""), nextSecret = ref("");
 const shadow = ref<Shadow>(), shadowBase = ref<Shadow>(), desiredSeconds = ref(60);
@@ -63,11 +64,15 @@ async function run(work: () => Promise<void>) {
 function request<T>(path: string, method = "GET", body?: unknown) {
   return props.api<T>(root.value + path, method, body);
 }
-async function loadDevices(more = false) {
-  const params=new URLSearchParams({site:site.value.trim(),product:product.value,after:more?nextDevice.value:""});
+async function loadDevices(more = false, filter = devicePage.value) {
+  const params = new URLSearchParams({ site: filter.site, product: filter.product, after: more ? filter.next : "" });
   const page=await request<{items:Device[];next:string}>("/devices?"+params);
   devices.value=more?[...devices.value,...page.items]:page.items;
-  nextDevice.value=page.next;
+  devicePage.value = { site: filter.site, product: filter.product, next: page.next };
+}
+async function applyDeviceFilters() {
+  tab.value = "devices";
+  await loadDevices(false, { site: site.value.trim(), product: product.value, next: "" });
 }
 async function openTab(next: typeof tab.value) {
   tab.value=next;
@@ -88,7 +93,7 @@ async function openSiteDevices(siteId: string) {
   site.value = siteId;
   product.value = "";
   selected.value = undefined;
-  await openTab("devices");
+  await applyDeviceFilters();
 }
 
 async function loadSites(more = false) {
@@ -210,7 +215,7 @@ async function readHistory() {
 }
 async function openAlarmHistory(alarm: Alarm) {
   site.value=product.value="";
-  await openTab("devices");
+  await applyDeviceFilters();
   const device = await request<Device>(devicePath(alarm.deviceId));
   await selectDevice(device, alarm);
 }
@@ -232,7 +237,7 @@ async function openAlarmHistory(alarm: Alarm) {
   <EnergySites v-if="tab==='sites'" :models="energyModels" :sites="sites" :more="moreSites" :busy="busy" @more="run(() => loadSites(true))" @devices="id => run(() => openSiteDevices(id))" />
 
   <template v-if="tab==='devices'">
-    <form class="filterbar lookup" @submit.prevent="run(()=>loadDevices())">
+    <form class="filterbar lookup" @submit.prevent="run(applyDeviceFilters)">
       <label>站点<input v-model="site" placeholder="完整站点 ID"></label>
       <label>产品<input v-model.trim="product" list="fleet-product-ids" placeholder="全部或完整产品 ID"></label>
       <datalist id="fleet-product-ids"><option v-for="[id, label] in productOptions" :key="id" :value="id">{{ label }}</option></datalist>
@@ -252,7 +257,7 @@ async function openAlarmHistory(alarm: Alarm) {
         </tr></tbody>
       </table>
       <p v-else class="empty">暂无匹配的设备</p>
-      <button v-if="nextDevice" :disabled="busy" @click="run(()=>loadDevices(true))">加载更多</button>
+      <button v-if="devicePage.next" :disabled="busy" @click="run(()=>loadDevices(true))">加载更多</button>
     </section>
 
     <section v-if="selected">

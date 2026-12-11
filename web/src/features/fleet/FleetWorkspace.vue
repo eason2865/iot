@@ -120,7 +120,12 @@ watch(()=>props.refreshKey,()=>run(async()=>{
   }
   await openTab(tab.value);
   if(tab.value==="devices" && selected.value){
-    await loadDeviceConfig(selected.value.deviceId);
+    const previous = selected.value;
+    const device = await request<Device>(devicePath(previous.deviceId));
+    if (selected.value?.deviceId !== previous.deviceId) return;
+    if (siteEdit.value === previous.siteId) siteEdit.value = device.siteId;
+    selected.value = device;
+    await loadDeviceConfig(device.deviceId, true);
     await readHistory();
   }
 }));
@@ -150,10 +155,11 @@ async function selectDevice(device: Device, alarm?: Alarm) {
   await loadDeviceConfig(device.deviceId);
   await readHistory();
 }
-async function loadDeviceConfig(id: string) {
+async function loadDeviceConfig(id: string, preserveDraft = false) {
+  const edited = preserveDraft && desiredSeconds.value !== (shadow.value?.desired.reportIntervalSeconds ?? 60);
   access.value = await props.api<AccessProfile>(accessPath(id));
   shadow.value = access.value.protocol === "mqtt" ? await request<Shadow>(devicePath(id, "/shadow")) : undefined;
-  desiredSeconds.value = shadow.value?.desired.reportIntervalSeconds ?? 60;
+  if (!edited) desiredSeconds.value = shadow.value?.desired.reportIntervalSeconds ?? 60;
 }
 async function saveAccess(profile: AccessProfile) {
   if (!selected.value) return;
@@ -256,7 +262,7 @@ async function openAlarmHistory(alarm: Alarm) {
           <button type="button" :disabled="busy || selected.revoked" @click="confirm('确认吊销此设备的凭据？') && run(()=>updateDevice({revoke:true}))">吊销凭据</button>
         </form>
       </template>
-      <DeviceAccess v-if="access" :profile="access" :metrics="deviceModel?.metrics"
+      <DeviceAccess v-if="access" :key="selected.deviceId" @reload="run(() => loadDeviceConfig(selected!.deviceId))" :profile="access" :metrics="deviceModel?.metrics"
         :editable="!!(grant.registerDevices && selected.lifecycle && selected.lifecycle !== 'retired')" :busy="busy"
         @save="profile => run(() => saveAccess(profile))" />
       <h3 v-if="shadow">设备影子</h3>

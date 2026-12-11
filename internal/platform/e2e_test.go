@@ -100,6 +100,20 @@ func TestE2ESchemeTelemetryCommandAck(t *testing.T) {
 	commandClient := mustMQTTDeviceClient(t, emqxURL, clientIDPrefix+"-device", tenantID, deviceID)
 	defer commandClient.Disconnect(250)
 	commandTopic := contractsMustTopic(t, tenantID, deviceID, contracts.TopicSuffixCommand)
+	receipts := make(chan string, 4)
+	receiptTopic := contractsMustTopic(t, tenantID, deviceID, contracts.TopicSuffixAckReceipt)
+	token := commandClient.Subscribe(receiptTopic, 1, func(_ mqtt.Client, msg mqtt.Message) {
+		var r contracts.CommandReceipt
+		if json.Unmarshal(msg.Payload(), &r) == nil {
+			select {
+			case receipts <- r.CommandID:
+			default:
+			}
+		}
+	})
+	if !token.WaitTimeout(5*time.Second) || token.Error() != nil {
+		t.Fatalf("subscribe ACK receipts: %v", token.Error())
+	}
 	commandCh := make(chan commandEnvelope, 1)
 	commandToken := commandClient.Subscribe(commandTopic, 1, func(_ mqtt.Client, msg mqtt.Message) {
 		var env commandEnvelope
@@ -142,6 +156,14 @@ func TestE2ESchemeTelemetryCommandAck(t *testing.T) {
 		"status":    "acked",
 	})
 
+	select {
+	case id := <-receipts:
+		if id != created.ID {
+			t.Fatalf("receipt %s", id)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("device did not receive committed result receipt")
+	}
 	waitFor(t, 60*time.Second, func() bool {
 		var got platform.Command
 		if err := e2eGetJSON(baseURL+"/api/v1/tenants/"+tenantID+"/commands/"+created.ID, &got); err != nil {
@@ -243,20 +265,7 @@ func publishMQTTJSON(t *testing.T, client mqtt.Client, topic string, body map[st
 
 func contractsMustTopic(t *testing.T, tenantID, deviceID, suffix string) string {
 	t.Helper()
-	var (
-		topic string
-		err   error
-	)
-	switch suffix {
-	case contracts.TopicSuffixTelemetry:
-		topic, err = contracts.BuildTelemetryTopic(tenantID, deviceID)
-	case contracts.TopicSuffixCommand:
-		topic, err = contracts.BuildCommandTopic(tenantID, deviceID)
-	case contracts.TopicSuffixAck:
-		topic, err = contracts.BuildAckTopic(tenantID, deviceID)
-	default:
-		t.Fatalf("unsupported canonical topic suffix %q", suffix)
-	}
+	topic, err := contracts.BuildDeviceTopic(tenantID, deviceID, suffix)
 	if err != nil {
 		t.Fatalf("%s topic error = %v", suffix, err)
 	}
@@ -393,17 +402,20 @@ func TestE2ETelemetryCompensation(t *testing.T) {
 	if _, err := db.Exec(`UPDATE telemetry_records SET received_at=NOW()-interval '3 minutes' WHERE msg_id=$1 AND tenant_id=$2`, env.MsgID, tenant); err != nil {
 		t.Fatal(err)
 	}
-	rows, cursor, err := store.ListUnwrittenTelemetry(context.Background(), time.Now(), 0, []string{tenant}, 1)
+	rows, cursor, err := store.ClaimUnwrittenTelemetry(context.Background(), time.Now(), 0, []string{tenant}, 1)
 	if err != nil || len(rows) != 1 || cursor == 0 {
 		t.Fatalf("scoped scan len=%d cursor=%d err=%v", len(rows), cursor, err)
 	}
-	next, _, err := store.ListUnwrittenTelemetry(context.Background(), time.Now(), cursor, []string{tenant}, 1)
+	next, _, err := store.ClaimUnwrittenTelemetry(context.Background(), time.Now(), cursor, []string{tenant}, 1)
 	if err != nil || len(next) != 0 {
 		t.Fatalf("cursor did not advance: %v %v", next, err)
 	}
-	foreign, _, err := store.ListUnwrittenTelemetry(context.Background(), time.Now(), 0, []string{"not-this-tenant"}, 1)
+	foreign, _, err := store.ClaimUnwrittenTelemetry(context.Background(), time.Now(), 0, []string{"not-this-tenant"}, 1)
 	if err != nil || len(foreign) != 0 {
 		t.Fatal("scan leaked foreign tenants")
+	}
+	if _, err := db.Exec(`UPDATE telemetry_records SET compensation_until=now() WHERE tenant_id=$1`, tenant); err != nil {
+		t.Fatal(err)
 	}
 	tdDSN := envOr("TDENGINE_DSN", "root:taosdata@http(127.0.0.1:6041)/iot")
 	writer, err := platform.NewTDengineWriter(platform.TDengineConfig{DSN: tdDSN, Table: "telemetry_v2"}, nil)
@@ -433,5 +445,37 @@ func TestE2ETelemetryCompensation(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("worker shutdown stalled")
+	}
+}
+
+func TestE2ECompensateLargePayloads(t *testing.T) {
+	if os.Getenv("IOT_E2E_LOAD") == "" {
+		t.Skip("set IOT_E2E_LOAD")
+	}
+	db, err := sql.Open("pgx", os.Getenv("POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tenant := fmt.Sprintf("large-%d", time.Now().UnixNano())
+	if _, err = db.Exec(`INSERT INTO tenants(id,name)VALUES($1,$1)`, tenant); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`INSERT INTO devices(tenant_id,device_id,product_id,secret_hash)VALUES($1,'d','meter','test')`, tenant); err != nil {
+		t.Fatal(err)
+	}
+	// The 256 MiB release worker handles this 375 MiB backlog without a second
+	// in-process worker. Rows use legal JSON and production receipt timestamps.
+	if _, err = db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at)
+ SELECT $1,'d',n::text,(extract(epoch FROM now())*1000)::bigint,'telemetry','v1',jsonb_build_object('raw',repeat('x',768*1024)),now()-interval '3 minutes' FROM generate_series(1,500)n`, tenant); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 150*time.Second, func() bool {
+		var n int
+		return db.QueryRow(`SELECT count(*) FROM telemetry_records WHERE tenant_id=$1 AND tdengine_written`, tenant).Scan(&n) == nil && n == 500
+	})
+	n, err := tdengineTelemetryCount(os.Getenv("TDENGINE_DSN"), tenant, "d")
+	if err != nil || n != 500 {
+		t.Fatalf("TDengine rows=%d err=%v", n, err)
 	}
 }

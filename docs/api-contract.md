@@ -97,12 +97,17 @@ REST acknowledgement body:
   `status`, `errorCode` and `payload`.
 - Repeating the same result is idempotent and returns 200 with no additional
   ACK or audit event. A different result after a recorded result returns 409.
-  A timeout or dispatch failure remains terminal when a late ACK arrives.
+  A late result preserves the timeout or dispatch failure and records the device result and a single `late_ack` event.
 - MQTT ACKs retain `commandId`, `tenantId`, `deviceId` matching the source topic,
   and require the same `status`/`errorCode`/`payload` fields. Invalid results are
   rejected and confirmed without applying business state. Valid results receive
   MQTT confirmation only after PostgreSQL or DLQ persistence. DLQ replay retains
   the full result and applies it directly, without another device action.
+  Subscribe to `tenant/{tenant}/device/{device}/ack-receipt` at QoS 1 before
+  sending results. Store each execution result durably and republish the same
+  ACK on reconnect and periodically until this topic returns its
+  `{"commandId":"…"}` receipt. Only a committed result generates this receipt,
+  including on duplicate submission. Retry the result without executing the command again.
 - The worker reserves the command in PostgreSQL before MQTT publication.
   Disabling or revoking a device cancels commands whose publication has not
   been admitted. An admitted command can still finish and report a result.
@@ -114,13 +119,13 @@ REST acknowledgement body:
 
 ## Device access profiles
 
-The console reads or replaces a profile at `/console/api/tenants/{tenant}/devices/{device}/access` (GET or PUT). Updating it requires the tenant device registration grant. The product ID must match the registered device. Modeled devices validate register mappings against their bound version. Unmodeled devices can map arbitrary valid measurement names. A switch to Modbus requires all pending commands to finish. Modbus profiles allow telemetry collection only.
+The console reads or replaces a profile at `/console/api/tenants/{tenant}/devices/{device}/access` (GET or PUT). Updating it requires the tenant device registration grant. The product ID must match the registered device. Modeled devices validate register mappings against their bound version. Unmodeled devices can map arbitrary valid measurement names. Send the revision from GET on every PUT. A stale revision returns 409. A switch to Modbus requires all pending commands and OTA targets to finish. Modbus profiles allow telemetry collection only.
 
 ```json
-{"productId":"energy-storage","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"soc","address":0,"table":"holding","encoding":"uint16","scale":0.1}]}
+{"revision":0,"productId":"energy-storage","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"soc","address":0,"table":"holding","encoding":"uint16","scale":0.1}]}
 ```
 
-Use `{"productId":"energy-storage","protocol":"mqtt"}` for native MQTT. The site collector retrieves its own profile with GET on `/device-api/v1/tenants/{tenant}/devices/{device}/access`, using HTTPS Basic authentication (tenant ID and device secret). The profile contains model mappings. The edge installation supplies the fieldbus endpoint. Devices use MQTT for shadow synchronization. [Edge configuration](modbus-edge.md) · [Shadow topics](console.md#接入协议与设备影子)
+Use `{"revision":0,"productId":"energy-storage","protocol":"mqtt"}` for native MQTT. The site collector retrieves its own profile with GET on `/device-api/v1/tenants/{tenant}/devices/{device}/access`, using HTTPS Basic authentication (tenant ID and device secret). The profile contains model mappings. The edge installation supplies the fieldbus endpoint. Devices use MQTT for shadow synchronization. [Edge configuration](modbus-edge.md) · [Shadow topics](console.md#接入协议与设备影子)
 
 After publishing, POST to `/device-api/v1/tenants/{tenant}/devices/{device}/telemetry/receipts` with the same device credentials and JSON such as `{"messageIds":["m1","m2"]}`. Supply 1–128 IDs. The response lists only matches in that device’s PostgreSQL inbox, for example `{"messageIds":["m2"]}`. Keep the other samples queued. TDengine completion is tracked separately.
 
@@ -156,7 +161,7 @@ Under `/console/api/tenants/{tenant}/fleet`, the `/devices/{device}/history`
 resource accepts `metric`, `from`, and `to` with optional `format=csv` or
 `clock=received`. The `/rules` resource accepts `productId`, `modelVersion`,
 `metric`, `threshold`, `direction`, and `durationSeconds`. An omitted model
-version selects the latest. Rules evaluate only devices bound to that version.
+version selects the latest. Rules evaluate only devices bound to that version. To correct a rule, POST its replacement with the current `replacesId`. Replacement closes active alarms and emits a `rule_replaced` notification. Historical alarms retain the original rule.
 [Console workflow](console.md#产品物模型)
 
 ## Deployment

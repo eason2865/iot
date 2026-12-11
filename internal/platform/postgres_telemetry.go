@@ -148,28 +148,31 @@ func (s *PostgresStore) insertTelemetry(ctx context.Context, rec TelemetryRecord
 func (s *PostgresStore) MarkTelemetryTDengineWrittenContext(ctx context.Context, msgID, tenantID, deviceID string) error {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	_, err := s.db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_written = TRUE WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
+	_, err := s.db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_written = TRUE, compensation_until=NULL WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
 		msgID, tenantID, deviceID)
 	return err
 }
 
-// ListUnwrittenTelemetry returns rows whose TDengine write never completed
-// (tdengine_written = FALSE), oldest first, for the device-worker's background
-// compensation scan. olderThan excludes freshly ingested rows so the scan does
-// not race the consumer that is about to write them.
-func (s *PostgresStore) ListUnwrittenTelemetry(ctx context.Context, olderThan time.Time, afterID int64, tenantIDs []string, limit int) ([]TelemetryRecord, int64, error) {
+// ClaimUnwrittenTelemetry leases a bounded page. The ingest contract limits
+// each JSONB payload, so the page also has a conservative byte ceiling.
+func (s *PostgresStore) ClaimUnwrittenTelemetry(ctx context.Context, olderThan time.Time, afterID int64, tenantIDs []string, limit int) ([]TelemetryRecord, int64, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
+	const payloadBudget = 8 << 20
+	limit = min(limit, payloadBudget/contracts.MaxTelemetryPayloadBytes)
 	if limit < 1 {
 		return nil, afterID, nil
 	}
-	query := `SELECT id,msg_id,tenant_id,device_id,ts,type,version,payload,received_at,backfill FROM telemetry_records WHERE tdengine_written=FALSE AND received_at <= $1 AND id>$2`
-	args := []any{olderThan, afterID, limit}
-	if len(tenantIDs) > 0 {
-		query += ` AND tenant_id = ANY($4)`
-		args = append(args, tenantIDs)
-	}
-	query += ` ORDER BY id LIMIT $3`
+	query := `WITH candidates AS (
+ SELECT id FROM telemetry_records WHERE NOT tdengine_written AND received_at <= $1 AND id > $2
+ AND (compensation_until IS NULL OR compensation_until<=statement_timestamp())
+ AND (coalesce(cardinality($4::text[]),0)=0 OR tenant_id=ANY($4))
+ ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED
+ ), claimed AS (
+ UPDATE telemetry_records r SET compensation_until=statement_timestamp()+interval '2 minutes'
+ FROM candidates c WHERE r.id=c.id RETURNING r.*
+ ) SELECT id,msg_id,tenant_id,device_id,ts,type,version,payload,received_at,backfill FROM claimed ORDER BY id`
+	args := []any{olderThan, afterID, limit, tenantIDs}
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, afterID, err

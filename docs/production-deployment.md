@@ -134,7 +134,7 @@ Use Idempotency-Key for command retries. To trace a delayed or missing telemetry
 
 Per-device subtables use the original millisecond timestamp and message ID as a composite primary key. Distinct messages sampled in the same millisecond remain separate, and replaying a stored message preserves its row. The worker verifies the key at startup. Provision a fresh time-series database for a new deployment. Plan numeric columns, retention and high-availability capacity for the workload.
 
-Group `iot_device_worker_total{kind="telemetry_compensate"}` by `result` to distinguish permanent write rejections, transient write errors, scan errors and completion-marker errors. Counters measure attempts. A permanently rejected row can appear in successive sweeps. Run this query on the business database to measure the distinct pending rows eligible for compensation and the age of the oldest. Repeat after service recovery to track drain time.
+Workers lease bounded pages of pending rows. An unfinished page becomes available to other replicas when its lease expires. Group `iot_device_worker_total{kind="telemetry_compensate"}` by `result` to distinguish permanent write rejections, transient write errors, scan errors and completion-marker errors. Counters measure attempts. A permanently rejected row can appear in successive sweeps. Run this query on the business database to measure the distinct pending rows eligible for compensation and the age of the oldest. Repeat after service recovery to track drain time.
 
 ```sql
 SELECT count(*) AS pending_rows, now() - min(received_at) AS oldest_age

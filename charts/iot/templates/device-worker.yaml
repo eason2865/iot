@@ -27,6 +27,8 @@ spec:
       app: device-worker
   template:
     metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
       labels:
         app: device-worker
     spec:

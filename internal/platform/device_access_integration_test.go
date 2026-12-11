@@ -35,6 +35,7 @@ func TestAccessProfileOwnsDeviceCapabilities(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored, err := s.DeviceAccess(ctx, "t", device)
+	profile.Revision++
 	if err != nil || !reflect.DeepEqual(profile, stored) {
 		t.Fatalf("stored profile: %+v %v", stored, err)
 	}
@@ -44,9 +45,13 @@ func TestAccessProfileOwnsDeviceCapabilities(t *testing.T) {
 	if err := s.SetDesiredShadow(ctx, "t", device, 0, contracts.ShadowSettings{ReportIntervalSeconds: new(int64(10))}); !errors.Is(err, ErrReadOnlyProtocol) {
 		t.Fatalf("read-only shadow: %v", err)
 	}
-	if err := s.SetDeviceAccess(ctx, "t", device, contracts.AccessProfile{ProductID: productmodel.StorageProduct, Protocol: contracts.ProtocolMQTT}); err != nil {
+	if err := s.SetDeviceAccess(ctx, "t", device, contracts.AccessProfile{Revision: profile.Revision, ProductID: productmodel.StorageProduct, Protocol: contracts.ProtocolMQTT}); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.SetDeviceAccess(ctx, "t", device, profile); !errors.Is(err, ErrConfigConflict) {
+		t.Fatalf("stale update: %v", err)
+	}
+	profile.Revision++
 	if _, err := s.CreateCommandWithKey(ctx, "t", device, "", nil); err != nil {
 		t.Fatal(err)
 	}

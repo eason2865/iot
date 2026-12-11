@@ -231,7 +231,7 @@ watch(
     <details v-if="accessEnabled && !loadingModel && !modelError" @toggle="event => { if ((event.target as HTMLDetailsElement).open) accessProfile(); }">
       <summary>接入配置</summary>
       <p v-if="accessError" role="alert">{{ accessError }}</p>
-      <DeviceAccess v-if="profile" :profile="profile" :metrics="boundModel?.metrics" :editable="grant.registerDevices === true" :busy="loadingAccess" @save="accessProfile" />
+      <DeviceAccess v-if="profile" :profile="profile" :metrics="boundModel?.metrics" :editable="grant.registerDevices === true" :busy="loadingAccess" @save="accessProfile" @reload="accessProfile()" />
     </details>
     <form v-if="editing" class="compose" @submit.prevent="send">
       <p v-if="sendError" class="error" role="alert">{{ sendError }}</p>

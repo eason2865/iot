@@ -164,6 +164,7 @@ type DeviceAccess struct {
 	Protocol      string                 `protobuf:"bytes,2,opt,name=protocol,proto3" json:"protocol,omitempty"`
 	UnitId        int64                  `protobuf:"varint,3,opt,name=unit_id,json=unitId,proto3" json:"unit_id,omitempty"`
 	Registers     []*RegisterMapping     `protobuf:"bytes,4,rep,name=registers,proto3" json:"registers,omitempty"`
+	Revision      int64                  `protobuf:"varint,5,opt,name=revision,proto3" json:"revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -224,6 +225,13 @@ func (x *DeviceAccess) GetRegisters() []*RegisterMapping {
 		return x.Registers
 	}
 	return nil
+}
+
+func (x *DeviceAccess) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
 }
 
 type SetDeviceAccessRequest struct {
@@ -396,13 +404,14 @@ const file_proto_core_v1_device_access_proto_rawDesc = "" +
 	"\aaddress\x18\x02 \x01(\x03R\aaddress\x12\x14\n" +
 	"\x05table\x18\x03 \x01(\tR\x05table\x12\x1a\n" +
 	"\bencoding\x18\x04 \x01(\tR\bencoding\x12\x14\n" +
-	"\x05scale\x18\x05 \x01(\x01R\x05scale\"\x9a\x01\n" +
+	"\x05scale\x18\x05 \x01(\x01R\x05scale\"\xb6\x01\n" +
 	"\fDeviceAccess\x12\x1d\n" +
 	"\n" +
 	"product_id\x18\x01 \x01(\tR\tproductId\x12\x1a\n" +
 	"\bprotocol\x18\x02 \x01(\tR\bprotocol\x12\x17\n" +
 	"\aunit_id\x18\x03 \x01(\x03R\x06unitId\x126\n" +
-	"\tregisters\x18\x04 \x03(\v2\x18.core.v1.RegisterMappingR\tregisters\"\x81\x01\n" +
+	"\tregisters\x18\x04 \x03(\v2\x18.core.v1.RegisterMappingR\tregisters\x12\x1a\n" +
+	"\brevision\x18\x05 \x01(\x03R\brevision\"\x81\x01\n" +
 	"\x16SetDeviceAccessRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\x12-\n" +

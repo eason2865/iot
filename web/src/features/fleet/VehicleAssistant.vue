@@ -212,7 +212,7 @@ onMounted(() => load());
           <li v-for="(alarm, i) in report.alarms" :key="i">
             {{ alarmLabel(alarm) }} · {{ stamp(alarm.opened) }} 触发 ·
             {{
-              alarm.retired ? stamp(alarm.retired) + " 因设备退役关闭" : alarm.recovered ? stamp(alarm.recovered) + " 恢复" : "尚未恢复"
+              alarm.retired ? stamp(alarm.retired) + " 已关闭" : alarm.recovered ? stamp(alarm.recovered) + " 恢复" : "尚未恢复"
             }}
           </li>
         </ul>

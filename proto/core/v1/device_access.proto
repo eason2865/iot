@@ -33,6 +33,7 @@ message DeviceAccess {
   string protocol = 2;
   int64 unit_id = 3;
   repeated RegisterMapping registers = 4;
+  int64 revision = 5;
 }
 
 message SetDeviceAccessRequest {

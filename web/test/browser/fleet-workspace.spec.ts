@@ -27,7 +27,7 @@ test("confirming and refreshing an older alarm keeps the loaded page and its not
   await page.getByRole("button",{name:"设备告警"}).click();
   await page.getByRole("button",{name:"加载更多",exact:true}).click();
   const row = page.getByRole("row").filter({has:page.getByRole("button",{name:"设备离线 · #1",exact:true})});
-  await expect(row).toContainText("因退役关闭");
+  await expect(row).toContainText("已关闭");
   await row.getByRole("button").click();
   await page.getByLabel("处理记录").fill("已联系现场");
   await page.getByRole("button",{name:"确认告警"}).click();
@@ -151,4 +151,55 @@ test("model pages are fetched on demand and publication finds an off-page produc
   await expect(page.getByRole("status")).toContainText("物模型已发布");
   expect(published).toBe(8);
   expect(pages.slice(2)).toEqual(["", "?product=zeta", ""]);
+});
+
+test("refresh updates the selected device and keeps an edited site", async ({ page }) => {
+  const device = { deviceId: "meter", productId: "meter", lifecycle: "active", siteId: "north", modelVersion: 0 };
+  await page.route("**/console/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session")) return route.fulfill({json:{user:"operator",fleet:true,tenants:{field:{registerDevices:true,write:true}}}});
+    if (path.endsWith("/devices")) return route.fulfill({json:{items:[device],next:""}});
+    if (path.endsWith("/devices/meter")) return route.fulfill({json: device});
+    if (path.endsWith("/access")) return route.fulfill({json:{productId:"meter",protocol:"mqtt",revision:0}});
+    if (path.endsWith("/shadow")) return route.fulfill({json:{version:0,desired:{},reported:{}}});
+    return route.fulfill({json:{items:[],hasMore:false}});
+  });
+  await page.goto("./#/field/fleet/meter");
+  await expect(page.getByRole("button",{name:"停用",exact:true})).toBeVisible();
+  await page.getByLabel("所属站点").fill("draft-site");
+  Object.assign(device,{lifecycle:"disabled",siteId:"south"});
+  await page.getByRole("button",{name:"刷新",exact:true}).click();
+  await expect(page.getByRole("row").filter({hasText:"meter"})).toContainText("south");
+  await expect(page.getByRole("button",{name:"启用",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"保存期望配置"})).toHaveCount(0);
+  await expect(page.getByLabel("所属站点")).toHaveValue("draft-site");
+});
+
+test("replacing an alarm rule submits the displayed active revision", async ({page})=>{
+  const metric={key:"temp",label:"温度",unit:"℃",min:0,max:100};
+  const model={id:"meter",label:"仪表",version:1,metrics:[metric],metricLabels:{temp:"温度"}};
+  let rule={id:7,productId:"meter",modelVersion:1,metric:"temp",direction:"above",threshold:60,durationSeconds:10};
+  await page.route("**/console/api/**",route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith("/session"))return route.fulfill({json:{user:"operator",fleet:true,tenants:{t:{write:true}}}});
+    if(path.endsWith("/models"))return route.fulfill({json:{items:[model],hasMore:false}});
+    if(path.endsWith("/versions/1"))return route.fulfill({json:model});
+    if(path.endsWith("/rules")){
+      if(route.request().method()==="POST"){
+        const input=route.request().postDataJSON();
+        expect(input.replacesId).toBe(rule.id);
+        expect(input.durationSeconds).toBe(rule.durationSeconds);
+        rule={...rule,id:8,threshold:input.threshold};
+        return route.fulfill({status:204});
+      }
+      return route.fulfill({json:[rule]});
+    }
+    return route.fulfill({json:{items:[],next:0}});
+  });
+  await page.goto("./#/t/fleet");
+  await page.getByRole("button",{name:"设备告警"}).click();
+  await page.getByLabel("阈值").fill("80");
+  page.once("dialog",d=>d.accept());
+  await page.getByRole("button",{name:"替换规则"}).click();
+  await expect(page.getByRole("row").filter({hasText:"仪表"})).toContainText("高于 80");
 });

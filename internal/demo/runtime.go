@@ -16,6 +16,7 @@ import (
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+	bolt "go.etcd.io/bbolt"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	oteltrace "go.opentelemetry.io/otel/trace"
@@ -30,6 +31,11 @@ func Run() error {
 	defer observability.StopTracing()
 
 	metrics := platform.NewMetrics()
+	outbox, err := bolt.Open(runtimeconfig.EnvOrDefault("DEMO_ACK_DB", "demo-acks.db"), 0600, &bolt.Options{Timeout: time.Second})
+	if err != nil {
+		return err
+	}
+	defer outbox.Close()
 	cfg := Config{
 		TenantCount:       runtimeconfig.Int("DEMO_TENANT_COUNT", 5),
 		DevicesPerTenant:  runtimeconfig.Int("DEMO_DEVICES_PER_TENANT", 10),
@@ -60,7 +66,7 @@ func Run() error {
 	}
 	defer factory.Close()
 
-	service := NewService(cfg, managementAPI, factory, randSource())
+	service := newService(cfg, ackOutbox{outbox}, managementAPI, factory, randSource())
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -265,7 +271,9 @@ func newMQTTBus(cfg MQTTBusFactoryConfig, tenantID string) (*mqttBus, error) {
 
 func (b *mqttBus) Publish(topic string, payload []byte) error {
 	token := b.client.Publish(topic, 1, false, payload)
-	token.Wait()
+	if !token.WaitTimeout(5 * time.Second) {
+		return fmt.Errorf("publish timeout: %s", topic)
+	}
 	return token.Error()
 }
 

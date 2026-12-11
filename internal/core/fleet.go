@@ -31,7 +31,7 @@ type FleetRepository interface {
 	FleetHistory(context.Context, string, string, string, time.Time, time.Time, bool) ([]platform.FleetPoint, productmodel.Metric, error)
 	EnergySites(context.Context, string, string, string) ([]platform.EnergySite, error)
 	FleetRules(context.Context, string) ([]platform.FleetRule, error)
-	SaveFleetRule(context.Context, string, platform.FleetRule) error
+	SaveFleetRule(context.Context, string, int64, platform.FleetRule) error
 	FleetAlarms(context.Context, string, int64, int64) ([]platform.FleetAlarm, error)
 	FailedWebhookDeliveries(context.Context, string, int64) ([]platform.FailedWebhookDelivery, error)
 	RetryWebhookDelivery(context.Context, string, int64) error
@@ -256,7 +256,7 @@ func (s *FleetService) CreateFleetRule(ctx context.Context, req *corev1.CreateFl
 		return nil, fleetRPCError(productmodel.ErrInvalidInput)
 	}
 	in := platform.FleetRule{ProductID: rule.GetProductId(), ModelVersion: int(rule.GetModelVersion()), Metric: rule.GetMetric(), Threshold: rule.GetThreshold(), Direction: rule.GetDirection(), DurationSec: int(duration)}
-	return &emptypb.Empty{}, fleetRPCError(s.repo.SaveFleetRule(ctx, req.GetTenantId(), in))
+	return &emptypb.Empty{}, fleetRPCError(s.repo.SaveFleetRule(ctx, req.GetTenantId(), req.GetReplacesId(), in))
 }
 
 func (s *FleetService) ListFleetAlarms(ctx context.Context, req *corev1.ListFleetAlarmsRequest) (*corev1.ListFleetAlarmsResponse, error) {

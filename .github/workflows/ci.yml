@@ -100,6 +100,7 @@ jobs:
           helm lint charts/iot --set alertAssistant.enabled=true,alertAssistant.alerts.enabled=true
           helm lint charts/iot
           helm lint charts/iot -f charts/iot/values-production.yaml
+          bash scripts/test-helm-config-rollout.sh
           helm template iot charts/iot > /dev/null
           helm template iot charts/iot -f charts/iot/values-production.yaml > /dev/null
 

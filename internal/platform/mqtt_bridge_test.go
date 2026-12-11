@@ -184,7 +184,7 @@ func TestBridgeInboxSurvivesKafkaAndDLQFailure(t *testing.T) {
 	if msg.acked.Load() != 1 {
 		t.Fatalf("durable inbox was not acknowledged: %d", msg.acked.Load())
 	}
-	rows, _, err := store.ListUnwrittenTelemetry(t.Context(), time.Now().Add(time.Minute), 0, []string{"t"}, 10)
+	rows, _, err := store.ClaimUnwrittenTelemetry(t.Context(), time.Now().Add(time.Minute), 0, []string{"t"}, 10)
 	if err != nil || len(rows) != 1 || rows[0].MsgID != "durable-m" {
 		t.Fatalf("message not available for compensation: %+v %v", rows, err)
 	}

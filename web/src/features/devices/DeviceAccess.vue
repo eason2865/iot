@@ -8,16 +8,34 @@ const props = defineProps<{
   editable: boolean;
   busy: boolean;
 }>();
-const emit = defineEmits<{ save: [profile: AccessProfile] }>();
+const emit = defineEmits<{ save: [profile: AccessProfile]; reload: [] }>();
 const protocol = ref<AccessProfile["protocol"]>("mqtt");
 const unit = ref(1);
 const registers = ref<RegisterMapping[]>([]);
-watch(() => props.profile, profile => {
+const dirty = ref(false);
+const draftRevision = ref(props.profile.revision);
+function reset(profile: AccessProfile) {
+  dirty.value = false;
+  draftRevision.value = profile.revision;
   protocol.value = profile.protocol;
   unit.value = profile.unitId || 1;
   registers.value = (profile.registers ?? []).map(register => ({ ...register }));
+}
+watch(() => props.profile, profile => {
+  const matches = profile.protocol === protocol.value && (profile.protocol === "mqtt" ||
+    profile.unitId === unit.value && profile.registers?.length === registers.value.length &&
+    profile.registers.every((r, i) => {
+      const draft = registers.value[i];
+      return r.metric === draft.metric && r.address === draft.address && r.scale === draft.scale &&
+        r.encoding === draft.encoding && r.table === draft.table;
+    }));
+  if (!dirty.value || matches) reset(profile);
 }, { immediate: true });
-
+function reload() {
+  if (!globalThis.confirm("放弃当前编辑并读取已保存的配置？")) return;
+  reset(props.profile);
+  emit("reload");
+}
 const available = computed(() => (props.metrics ?? []).filter(m => !registers.value.some(r => r.metric === m.key)));
 function addRegister() {
   const metric = available.value[0]?.key;
@@ -27,7 +45,7 @@ function selectProtocol() {
   if (protocol.value === "modbus-tcp" && !registers.value.length) addRegister();
 }
 function save() {
-  const profile: AccessProfile = { productId: props.profile.productId, protocol: protocol.value };
+  const profile: AccessProfile = { revision: draftRevision.value, productId: props.profile.productId, protocol: protocol.value };
   if (protocol.value === "modbus-tcp") Object.assign(profile, { unitId: unit.value, registers: registers.value });
   emit("save", profile);
 }
@@ -35,7 +53,7 @@ function save() {
 
 <template>
   <h3>设备接入</h3>
-  <form class="access-profile" @submit.prevent="save">
+  <form @input="dirty = true" @change="dirty = true" class="access-profile" @submit.prevent="save">
     <fieldset :disabled="!editable || busy">
       <div class="filterbar lookup">
         <label>现场协议
@@ -54,11 +72,12 @@ function save() {
           <label>地址（从 0 起）<input v-model.number="row.address" type="number" min="0" max="65535" required></label>
           <label>编码<select v-model="row.encoding"><option>uint16</option><option>int16</option></select></label>
           <label>倍率<input v-model.number="row.scale" type="number" step="any" required></label>
-          <button v-if="editable" type="button" @click="registers.splice(i, 1)">移除</button>
+          <button v-if="editable" type="button" @click="dirty = true; registers.splice(i, 1)">移除</button>
         </div>
-        <button v-if="editable && registers.length < 64 && (!metrics || available.length)" type="button" @click="addRegister">添加测点</button>
+        <button v-if="editable && registers.length < 64 && (!metrics || available.length)" type="button" @click="dirty = true; addRegister()">添加测点</button>
       </template>
       <button v-if="editable" :disabled="protocol === 'modbus-tcp' && (!registers.length || registers.some(r => !r.scale))">保存接入配置</button>
+      <button v-if="dirty" type="button" @click="reload">重新读取配置</button>
     </fieldset>
   </form>
 </template>

@@ -45,7 +45,7 @@ func (s *DeviceAccessService) readAccess(ctx context.Context, tenant, device str
 	if err != nil {
 		return nil, mapRepoError(err)
 	}
-	out := &corev1.DeviceAccess{ProductId: profile.ProductID, Protocol: profile.Protocol, UnitId: int64(profile.UnitID)}
+	out := &corev1.DeviceAccess{Revision: profile.Revision, ProductId: profile.ProductID, Protocol: profile.Protocol, UnitId: int64(profile.UnitID)}
 	for _, r := range profile.Registers {
 		out.Registers = append(out.Registers, &corev1.RegisterMapping{Metric: r.Metric, Address: int64(r.Address), Table: r.Table, Encoding: r.Encoding, Scale: r.Scale})
 	}
@@ -60,7 +60,7 @@ func (s *DeviceAccessService) SetDeviceAccess(ctx context.Context, req *corev1.S
 	if profile == nil || profile.GetUnitId() < 0 || profile.GetUnitId() > 247 || len(profile.GetRegisters()) > 64 {
 		return nil, status.Error(codes.InvalidArgument, "invalid device access profile")
 	}
-	in := contracts.AccessProfile{ProductID: profile.GetProductId(), Protocol: profile.GetProtocol(), UnitID: int(profile.GetUnitId())}
+	in := contracts.AccessProfile{Revision: profile.GetRevision(), ProductID: profile.GetProductId(), Protocol: profile.GetProtocol(), UnitID: int(profile.GetUnitId())}
 	for _, r := range profile.GetRegisters() {
 		if r.GetAddress() < 0 || r.GetAddress() > 65535 {
 			return nil, status.Error(codes.InvalidArgument, "invalid device access profile")

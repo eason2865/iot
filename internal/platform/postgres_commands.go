@@ -160,24 +160,25 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 	}
 	// ACK delivery is at-least-once. Duplicate or late ACKs are harmless and
 	// must not turn a healthy consumer into an error loop.
-	if cmd.Status == contracts.CommandStatusAcked || cmd.Status == contracts.CommandStatusTimeout || cmd.Status == contracts.CommandStatusFailed {
-		if cmd.Result != nil {
-			var equal bool
-			if err = tx.QueryRowContext(ctx, `SELECT result=$2::jsonb FROM commands WHERE id=$1`, id, encoded).Scan(&equal); err != nil {
-				return Command{}, err
-			}
-			if !equal {
-				return Command{}, ErrAcknowledgementConflict
-			}
-		}
-		if err := tx.Commit(); err != nil {
+	if cmd.Result != nil {
+		var equal bool
+		if err = tx.QueryRowContext(ctx, `SELECT result=$2::jsonb FROM commands WHERE id=$1`, id, encoded).Scan(&equal); err != nil {
 			return Command{}, err
 		}
-		return cmd, nil
+		if !equal {
+			return Command{}, ErrAcknowledgementConflict
+		}
+		return cmd, tx.Commit()
 	}
-	next, err := contracts.AdvanceCommandStatus(cmd.Status, contracts.CommandEvent(normalized.Status))
-	if err != nil {
-		return Command{}, err
+	next := cmd.Status
+	event := string(normalized.Status)
+	if next == contracts.CommandStatusTimeout || next == contracts.CommandStatusFailed {
+		event = "late_ack"
+	} else {
+		next, err = contracts.AdvanceCommandStatus(cmd.Status, contracts.CommandEvent(normalized.Status))
+		if err != nil {
+			return Command{}, err
+		}
 	}
 	now := time.Now().UTC()
 	_, err = tx.ExecContext(ctx, `UPDATE commands SET status=$1,updated_at=$2,result=$4::jsonb,delivery_lease_until=NULL WHERE id=$3`, next, now, id, encoded)
@@ -191,7 +192,7 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
  VALUES($1,$2,$3,$4,$5::jsonb,$6)`, id, tenantID, deviceID, normalized.Status, encoded, now); err != nil {
 		return Command{}, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO command_events(command_id,event_type,detail) VALUES($1,$2,$3::jsonb)`, id, normalized.Status, encoded); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO command_events(command_id,event_type,detail) VALUES($1,$2,$3::jsonb)`, id, event, encoded); err != nil {
 		return Command{}, err
 	}
 	if err = tx.Commit(); err != nil {

@@ -7,6 +7,7 @@ export type RegisterMapping = {
 };
 
 export type AccessProfile = {
+  revision: number;
   protocol: "mqtt" | "modbus-tcp";
   productId: string;
   unitId?: number;

@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +21,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
+	"iot/internal/contracts"
 	"iot/internal/ota"
 	"iot/internal/platform"
 	"iot/internal/productmodel"
@@ -353,6 +355,12 @@ func TestBatchedOTA(t *testing.T) {
 	if poll("gateway-a", "1.0", 200).JobId != "" || poll("gateway-b", "1.0", 200).JobId != job {
 		t.Fatal("wrong custom product canary")
 	}
+	modbus := contracts.AccessProfile{ProductID: product, Protocol: contracts.ProtocolModbusTCP, UnitID: 1, Registers: []contracts.RegisterMapping{{Metric: "temperature", Table: "input", Encoding: "uint16", Scale: 1}}}
+	for _, device := range []string{"gateway-a", "gateway-b"} {
+		if err := store.SetDeviceAccess(ctx, "t", device, modbus); !errors.Is(err, platform.ErrConfigConflict) || !strings.Contains(err.Error(), job) {
+			t.Fatalf("OTA %s accepted switch or missed job: %v", device, err)
+		}
+	}
 	success("gateway-b", job)
 	if poll("gateway-a", "1.0", 200).JobId != job {
 		t.Fatal("second custom product batch was not released")
@@ -362,6 +370,9 @@ func TestBatchedOTA(t *testing.T) {
 		t.Fatal(detail(job))
 	}
 
+	if err := store.SetDeviceAccess(ctx, "t", "gateway-b", modbus); err != nil {
+		t.Fatalf("switch after OTA completion: %v", err)
+	}
 	for _, id := range []string{"retire-canary", "retire-next", "retire-later"} {
 		poll(id, "1.0", 200)
 	}

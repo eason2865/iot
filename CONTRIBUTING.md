@@ -40,7 +40,7 @@ To measure mixed PostgreSQL load, set `IOT_POSTGRES_TEST_DSN` to a disposable Po
 go test ./internal/console -run '^$' -bench '^BenchmarkFleetMixedLoad$' -benchtime=100x -count=1 -timeout=12m -v
 ```
 
-The benchmark seeds 2.16 million samples across 50 devices for 30 days. Each round overlaps a 24-hour tenant overview, a 24-hour device chart and a 30-day CSV export, while a separate producer offers one new sample every 10 ms. It reports P95 for each read, PostgreSQL admission, and visibility from another connection, plus the actual write count and table/index growth in bytes. Read timings include Core gRPC, with the console handler also formatting chart and CSV responses. Admission starts at the ingestor’s storage call. To include MQTT, Kafka and TDengine, run the deployment checks above.
+The benchmark seeds 2.16 million samples across 50 devices for 30 days. Each round overlaps a 24-hour tenant overview, a 31-day device chart, a 31-day CSV export and a forecast history read over the same window, while a separate producer offers one new sample every 10 ms. It reports P95 for each read, PostgreSQL admission, and visibility from another connection, plus the actual write count and table/index growth in bytes. The forecast read measures the PostgreSQL series query. Other read timings include Core gRPC, with the console handler also formatting chart and CSV responses. Admission starts at the ingestor’s storage call. To include MQTT, Kafka and TDengine, run the deployment checks above.
 
 ## Testing operations diagnostics
 

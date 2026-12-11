@@ -45,7 +45,7 @@ func TestTimestampRangeRejectionDoesNotBlockCompensation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows, next, err := s.ListUnwrittenTelemetry(t.Context(), time.Now().Add(time.Hour), 0, nil, 1)
+	rows, next, err := s.ClaimUnwrittenTelemetry(t.Context(), time.Now().Add(time.Hour), 0, nil, 1)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("scan: %v %v", rows, err)
 	}
@@ -56,7 +56,7 @@ func TestTimestampRangeRejectionDoesNotBlockCompensation(t *testing.T) {
 	if !worker.compensateTelemetryRows(t.Context(), rows, s) {
 		t.Fatal("permanent timestamp rejection prevented cursor advance")
 	}
-	rows, _, err = s.ListUnwrittenTelemetry(t.Context(), time.Now().Add(time.Hour), next, nil, 1)
+	rows, _, err = s.ClaimUnwrittenTelemetry(t.Context(), time.Now().Add(time.Hour), next, nil, 1)
 	if err != nil || len(rows) != 1 || rows[0].MsgID != "healthy" {
 		t.Fatalf("later batch: %v %v", rows, err)
 	}
@@ -125,7 +125,7 @@ func TestHistoricalOversizedRowDoesNotBlockRealTDengine(t *testing.T) {
 	if _, err = s.db.Exec(`UPDATE telemetry_records SET msg_id=$1 WHERE msg_id='historical'`, poison); err != nil {
 		t.Fatal(err)
 	}
-	rows, next, err := s.ListUnwrittenTelemetry(t.Context(), time.Now().Add(time.Hour), 0, nil, 500)
+	rows, next, err := s.ClaimUnwrittenTelemetry(t.Context(), time.Now().Add(time.Hour), 0, nil, 500)
 	if err != nil || len(rows) != 2 || next == 0 {
 		t.Fatalf("scan=%+v next=%d err=%v", rows, next, err)
 	}
@@ -165,7 +165,7 @@ func TestSameMillisecondTelemetryAndReplay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	records, _, err := s.ListUnwrittenTelemetry(t.Context(), time.Now().Add(time.Minute), 0, nil, 10)
+	records, _, err := s.ClaimUnwrittenTelemetry(t.Context(), time.Now().Add(time.Minute), 0, nil, 10)
 	if err != nil || len(records) != 2 {
 		t.Fatalf("inbox: %v %v", records, err)
 	}
@@ -215,5 +215,39 @@ func TestTDengineRefusesTableMissingMessageKey(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "requires msg_id COMPOSITE KEY") {
 		t.Fatalf("unexpected schema result: %v", err)
+	}
+}
+
+func TestCompensationWorkersLeaseDisjointBoundedPages(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	_, err := s.db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at)
+ SELECT 't','d',i::text,1,'test','v1','{}',now()-interval '3 minutes' FROM generate_series(1,20)i`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func() []TelemetryRecord {
+		rows, _, err := s.ClaimUnwrittenTelemetry(t.Context(), time.Now(), 0, []string{"t"}, 500)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	a, b := claim(), claim()
+	if len(a) != 8 || len(b) != 8 {
+		t.Fatalf("claims %d %d", len(a), len(b))
+	}
+	ids := map[string]bool{}
+	for _, row := range append(a, b...) {
+		if ids[row.MsgID] {
+			t.Fatalf("concurrent lease: %s", row.MsgID)
+		}
+		ids[row.MsgID] = true
+	}
+	if _, err := s.db.Exec(`UPDATE telemetry_records SET compensation_until=now() WHERE msg_id=$1`, a[0].MsgID); err != nil {
+		t.Fatal(err)
+	}
+	next := claim()
+	if len(next) != 5 || next[0].MsgID != a[0].MsgID {
+		t.Fatalf("takeover: %+v", next)
 	}
 }

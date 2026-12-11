@@ -222,6 +222,7 @@ message ListFleetRulesResponse {
 message CreateFleetRuleRequest {
   string tenant_id = 1;
   FleetRule rule = 2;
+  int64 replaces_id = 3;
 }
 
 message FleetAlarm {

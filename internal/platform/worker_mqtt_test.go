@@ -225,6 +225,19 @@ func TestWorkerDrainsAckPersistenceBeforeDisconnect(t *testing.T) {
 	if !ok || puback.MessageID != 43 {
 		t.Fatalf("expected persisted ACK PUBACK, got %T", packet)
 	}
+	packet, err = packets.ReadPacket(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, ok := packet.(*packets.PublishPacket)
+	if !ok || receipt.TopicName != "tenant/t/device/d/ack-receipt" {
+		t.Fatalf("expected business receipt, got %v", packet)
+	}
+	confirmed := packets.NewControlPacket(packets.Puback).(*packets.PubackPacket)
+	confirmed.MessageID = receipt.MessageID
+	if err := confirmed.Write(conn); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case err = <-done:
 		if err != nil {

@@ -48,8 +48,8 @@ func TestFleetWorkspaceLifecycle(t *testing.T) {
 	if _, err := store.GetDeviceStatusContext(ctx, "t", "partial"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("rolled back registration left status: %v", err)
 	}
-	must(store.SaveFleetRule(ctx, "t", FleetRule{ProductID: productmodel.StorageProduct, Metric: "batteryTemperatureC", Threshold: 55, Direction: "above", DurationSec: 3}))
-	must(store.SaveFleetRule(ctx, "t", FleetRule{ProductID: productmodel.VPPProduct, Metric: "offline", DurationSec: 1}))
+	must(store.SaveFleetRule(ctx, "t", 0, FleetRule{ProductID: productmodel.StorageProduct, Metric: "batteryTemperatureC", Threshold: 55, Direction: "above", DurationSec: 3}))
+	must(store.SaveFleetRule(ctx, "t", 0, FleetRule{ProductID: productmodel.VPPProduct, Metric: "offline", DurationSec: 1}))
 	// Use controlled receive timestamps to exercise the timer without sleeping.
 	now := time.Now().UTC()
 	if _, err := store.db.ExecContext(ctx, `UPDATE fleet_rules SET created_at=now()-interval '30 seconds'`); err != nil {
@@ -217,7 +217,7 @@ func TestRetirementClosesOfflineAlarm(t *testing.T) {
 	if err := store.ImportFleetDevices(ctx, "t", []FleetRegistration{{"car", productmodel.VehicleProduct, "depot", "example-local-device-secret"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveFleetRule(ctx, "t", FleetRule{ProductID: productmodel.VehicleProduct, Metric: "offline", DurationSec: 1}); err != nil {
+	if err := store.SaveFleetRule(ctx, "t", 0, FleetRule{ProductID: productmodel.VehicleProduct, Metric: "offline", DurationSec: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.Exec(`UPDATE devices SET updated_at=now()-interval '1 minute'; UPDATE fleet_rules SET created_at=now()-interval '1 minute'`); err != nil {
@@ -254,5 +254,41 @@ func TestRetirementClosesOfflineAlarm(t *testing.T) {
 	after, _, err := store.VehicleAlarmWindow(ctx, "t", "car", *alarms[0].Retired, until)
 	if err != nil || len(after) != 0 {
 		t.Fatalf("post-retirement window: %v, %v", after, err)
+	}
+}
+
+func TestFleetRuleReplacementPreservesAlarmHistory(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	rule := FleetRule{ProductID: productmodel.StorageProduct, ModelVersion: 1, Metric: "soc", Threshold: 60, Direction: "above", DurationSec: 1}
+	if err := s.SaveFleetRule(ctx, "t", rule.ID, rule); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := s.FleetRules(ctx, "t")
+	if err != nil || len(rules) != 1 {
+		t.Fatalf("rules: %v %v", rules, err)
+	}
+	rule.ID = rules[0].ID
+	if _, err := s.db.Exec(`INSERT INTO fleet_alarms(tenant_id,device_id,rule_id,opened_at) VALUES('t','d',$1,now())`, rule.ID); err != nil {
+		t.Fatal(err)
+	}
+	rule.Threshold = 80
+	if err := s.SaveFleetRule(ctx, "t", rule.ID, rule); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveFleetRule(ctx, "t", rule.ID, rule); !errors.Is(err, ErrConfigConflict) {
+		t.Fatalf("stale replacement: %v", err)
+	}
+	rules, err = s.FleetRules(ctx, "t")
+	if err != nil || len(rules) != 1 || rules[0].ID == rule.ID || rules[0].Threshold != 80 {
+		t.Fatalf("active: %+v %v", rules, err)
+	}
+	alarms, err := s.FleetAlarms(ctx, "t", 0, 0)
+	if err != nil || len(alarms) != 1 || alarms[0].Rule.Threshold != 60 || alarms[0].Retired == nil {
+		t.Fatalf("history: %+v %v", alarms, err)
+	}
+	var count int
+	if err := s.db.QueryRow(`SELECT count(*) FROM fleet_webhook_outbox WHERE event='rule_replaced'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("outbox: %d %v", count, err)
 	}
 }

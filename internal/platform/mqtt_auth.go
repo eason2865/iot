@@ -100,6 +100,7 @@ func MQTTAuthenticationHandler(authenticator DeviceAuthenticator, internalPasswo
 			ACL: withACLGuard(
 				MQTTACLRule{Permission: "allow", Action: "publish", Topic: "eq tenant/" + tenantID + "/device/" + deviceID + "/telemetry"},
 				MQTTACLRule{Permission: "allow", Action: "publish", Topic: "eq tenant/" + tenantID + "/device/" + deviceID + "/ack"},
+				MQTTACLRule{Permission: "allow", Action: "subscribe", Topic: "eq tenant/" + tenantID + "/device/" + deviceID + "/ack-receipt"},
 				MQTTACLRule{Permission: "allow", Action: "subscribe", Topic: "eq tenant/" + tenantID + "/device/" + deviceID + "/command"},
 				MQTTACLRule{Permission: "allow", Action: "publish", Topic: "eq tenant/" + tenantID + "/device/" + deviceID + "/" + contracts.TopicSuffixShadowGet},
 				MQTTACLRule{Permission: "allow", Action: "publish", Topic: "eq tenant/" + tenantID + "/device/" + deviceID + "/" + contracts.TopicSuffixShadowReport},
@@ -123,6 +124,7 @@ func internalMQTTRole(clientID string) (string, []MQTTACLRule) {
 	case strings.HasPrefix(clientID, "iot-device-worker-"):
 		return "device-worker", withACLGuard(
 			MQTTACLRule{Permission: "allow", Action: "subscribe", Topic: "tenant/+/device/+/ack"},
+			MQTTACLRule{Permission: "allow", Action: "publish", Topic: "tenant/+/device/+/ack-receipt"},
 			MQTTACLRule{Permission: "allow", Action: "publish", Topic: "tenant/+/device/+/command"},
 			MQTTACLRule{Permission: "allow", Action: "subscribe", Topic: "tenant/+/device/+/" + contracts.TopicSuffixShadowGet},
 			MQTTACLRule{Permission: "allow", Action: "subscribe", Topic: "tenant/+/device/+/" + contracts.TopicSuffixShadowReport},
@@ -139,6 +141,7 @@ func internalMQTTRole(clientID string) (string, []MQTTACLRule) {
 		return "demo", withACLGuard(
 			MQTTACLRule{Permission: "allow", Action: "publish", Topic: "tenant/" + tenantID + "/device/+/telemetry"},
 			MQTTACLRule{Permission: "allow", Action: "publish", Topic: "tenant/" + tenantID + "/device/+/ack"},
+			MQTTACLRule{Permission: "allow", Action: "subscribe", Topic: "tenant/" + tenantID + "/device/+/ack-receipt"},
 			MQTTACLRule{Permission: "allow", Action: "subscribe", Topic: "tenant/" + tenantID + "/device/+/command"},
 		)
 	default:

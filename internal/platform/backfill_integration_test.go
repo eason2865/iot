@@ -15,7 +15,7 @@ func TestBackfillKeepsHistoryWithoutChangingCurrentState(t *testing.T) {
 	if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{{"battery", productmodel.StorageProduct, "site", "example-device-secret"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SaveFleetRule(ctx, "t", FleetRule{ProductID: productmodel.StorageProduct, Metric: "soc", Direction: "above", Threshold: 75, DurationSec: 1}); err != nil {
+	if err := s.SaveFleetRule(ctx, "t", 0, FleetRule{ProductID: productmodel.StorageProduct, Metric: "soc", Direction: "above", Threshold: 75, DurationSec: 1}); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Second)
@@ -51,7 +51,7 @@ func TestBackfillKeepsHistoryWithoutChangingCurrentState(t *testing.T) {
 	if err != nil || len(alarms) != 0 {
 		t.Fatalf("alarms: %+v %v", alarms, err)
 	}
-	unwritten, _, err := s.ListUnwrittenTelemetry(ctx, time.Now().Add(time.Minute), 0, nil, 10)
+	unwritten, _, err := s.ClaimUnwrittenTelemetry(ctx, time.Now().Add(time.Minute), 0, nil, 10)
 	if err != nil || len(unwritten) != 2 || !unwritten[0].Backfill {
 		t.Fatalf("compensation: %+v %v", unwritten, err)
 	}

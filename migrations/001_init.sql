@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS devices (
   tenant_id TEXT NOT NULL,
   device_id TEXT NOT NULL,
   product_id TEXT NOT NULL,
+  access_revision bigint NOT NULL DEFAULT 0,
   model_version integer NOT NULL DEFAULT 0 CHECK (model_version >= 0),
   site_id text NOT NULL DEFAULT '',
   lifecycle text NOT NULL DEFAULT 'active' CHECK (lifecycle IN ('active','disabled','retired')),
@@ -58,6 +59,7 @@ CREATE TABLE IF NOT EXISTS telemetry_records (
   type TEXT NOT NULL,
   version TEXT NOT NULL,
   payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  compensation_until timestamptz,
   tdengine_written BOOLEAN NOT NULL DEFAULT FALSE,
   received_at TIMESTAMPTZ NOT NULL,
   UNIQUE (msg_id, tenant_id, device_id)

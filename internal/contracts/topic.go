@@ -11,6 +11,7 @@ var ErrInvalidTopicPart = errors.New("invalid topic part")
 const (
 	TopicSuffixTelemetry    = "telemetry"
 	TopicSuffixCommand      = "command"
+	TopicSuffixAckReceipt   = "ack-receipt"
 	TopicSuffixAck          = "ack"
 	TopicSuffixShadowGet    = "shadow-get"
 	TopicSuffixShadowReport = "shadow-report"
@@ -91,4 +92,8 @@ func ParseDeviceTopic(topic string) (tenantID, deviceID, suffix string, ok bool)
 		return "", "", "", false
 	}
 	return parts[1], parts[3], parts[4], true
+}
+
+type CommandReceipt struct {
+	CommandID string `json:"commandId"`
 }

@@ -54,7 +54,7 @@ func TestPublishedProductModelDrivesTelemetryAndAlarms(t *testing.T) {
 	if !errors.Is(err, ErrReadOnlyProtocol) {
 		t.Fatalf("Modbus shadow should be read-only, got %v", err)
 	}
-	must(store.SaveFleetRule(ctx, tenant, FleetRule{
+	must(store.SaveFleetRule(ctx, tenant, 0, FleetRule{
 		ProductID: product, ModelVersion: 1, Metric: "speedKmh", Threshold: 20, Direction: "above", DurationSec: 2,
 	}))
 	model.Version = 2

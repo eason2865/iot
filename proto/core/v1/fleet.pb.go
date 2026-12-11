@@ -1887,6 +1887,7 @@ type CreateFleetRuleRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	Rule          *FleetRule             `protobuf:"bytes,2,opt,name=rule,proto3" json:"rule,omitempty"`
+	ReplacesId    int64                  `protobuf:"varint,3,opt,name=replaces_id,json=replacesId,proto3" json:"replaces_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1933,6 +1934,13 @@ func (x *CreateFleetRuleRequest) GetRule() *FleetRule {
 		return x.Rule
 	}
 	return nil
+}
+
+func (x *CreateFleetRuleRequest) GetReplacesId() int64 {
+	if x != nil {
+		return x.ReplacesId
+	}
+	return 0
 }
 
 type FleetAlarm struct {
@@ -2661,10 +2669,12 @@ const file_proto_core_v1_fleet_proto_rawDesc = "" +
 	"\x10duration_seconds\x18\x06 \x01(\x03R\x0fdurationSeconds\x12#\n" +
 	"\rmodel_version\x18\a \x01(\x05R\fmodelVersion\"B\n" +
 	"\x16ListFleetRulesResponse\x12(\n" +
-	"\x05rules\x18\x01 \x03(\v2\x12.core.v1.FleetRuleR\x05rules\"]\n" +
+	"\x05rules\x18\x01 \x03(\v2\x12.core.v1.FleetRuleR\x05rules\"~\n" +
 	"\x16CreateFleetRuleRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12&\n" +
-	"\x04rule\x18\x02 \x01(\v2\x12.core.v1.FleetRuleR\x04rule\"\xaf\x03\n" +
+	"\x04rule\x18\x02 \x01(\v2\x12.core.v1.FleetRuleR\x04rule\x12\x1f\n" +
+	"\vreplaces_id\x18\x03 \x01(\x03R\n" +
+	"replacesId\"\xaf\x03\n" +
 	"\n" +
 	"FleetAlarm\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x1b\n" +

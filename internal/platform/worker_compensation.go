@@ -24,7 +24,7 @@ const (
 // worker must not write another tenant's rows.
 func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 	scanner, ok := w.store.(interface {
-		ListUnwrittenTelemetry(context.Context, time.Time, int64, []string, int) ([]TelemetryRecord, int64, error)
+		ClaimUnwrittenTelemetry(context.Context, time.Time, int64, []string, int) ([]TelemetryRecord, int64, error)
 	})
 	if !ok || scanner == nil {
 		return
@@ -46,20 +46,29 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
-		scanCtx, cancelScan := context.WithTimeout(ctx, 5*time.Second)
-		rows, nextID, err := scanner.ListUnwrittenTelemetry(scanCtx, time.Now().UTC().Add(-tdengineCompensateMinAge), afterID, tenants, tdengineCompensateBatch)
-		cancelScan()
-		if err != nil {
-			log.Printf("tdengine compensation scan error: %v", err)
-			w.metrics.IncDeviceWorker("telemetry_compensate", "scan_error")
-			continue
-		}
-		if len(rows) == 0 {
-			afterID = 0
-			continue
-		}
-		if w.compensateTelemetryRows(ctx, rows, marker) {
+		cutoff := time.Now().UTC().Add(-tdengineCompensateMinAge)
+		for remaining := tdengineCompensateBatch; remaining > 0 && ctx.Err() == nil; {
+			scanCtx, cancelScan := context.WithTimeout(ctx, 5*time.Second)
+			rows, nextID, err := scanner.ClaimUnwrittenTelemetry(scanCtx, cutoff, afterID, tenants, remaining)
+			cancelScan()
+			if err != nil {
+				log.Printf("tdengine compensation scan error: %v", err)
+				w.metrics.IncDeviceWorker("telemetry_compensate", "scan_error")
+				break
+			}
+			if len(rows) == 0 {
+				afterID = 0
+				break
+			}
+			// Finish or abandon this page before its database lease expires.
+			writeCtx, cancel := context.WithTimeout(ctx, time.Minute)
+			finished := w.compensateTelemetryRows(writeCtx, rows, marker)
+			cancel()
+			if !finished {
+				break
+			}
 			afterID = nextID
+			remaining -= len(rows)
 		}
 	}
 }

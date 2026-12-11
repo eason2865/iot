@@ -239,15 +239,18 @@ func (g *gateway) fleetRules(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *gateway) addFleetRule(w http.ResponseWriter, r *http.Request) {
-	var rule platform.FleetRule
+	var rule struct {
+		platform.FleetRule
+		ReplacesID int64 `json:"replacesId"`
+	}
 	if decodeTenantRequest(w, r, &rule) {
 		if rule.ModelVersion < 0 || rule.ModelVersion > math.MaxInt32 {
 			invalidTenantRequest(w)
 			return
 		}
 		_, err := g.fleet.CreateFleetRule(r.Context(), &corev1.CreateFleetRuleRequest{
-			TenantId: r.PathValue("tenant"),
-			Rule: &corev1.FleetRule{
+			TenantId:   r.PathValue("tenant"),
+			ReplacesId: rule.ReplacesID, Rule: &corev1.FleetRule{
 				ProductId: rule.ProductID, ModelVersion: int32(rule.ModelVersion), Metric: rule.Metric, Threshold: rule.Threshold,
 				Direction: rule.Direction, DurationSeconds: int64(rule.DurationSec),
 			},

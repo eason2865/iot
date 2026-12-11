@@ -96,13 +96,10 @@ func BenchmarkFleetMixedLoad(b *testing.B) {
 		return
 	}
 	table, indexes := size()
-	var overview, chart, csv, admission, visibility []time.Duration
+	var forecast, overview, chart, csv, admission, visibility []time.Duration
 	readHistory := func(i int, format string) error {
 		end := time.Now().UTC()
-		span := 24 * time.Hour
-		if format == "csv" {
-			span = 30 * 24 * time.Hour
-		}
+		span := 31 * 24 * time.Hour
 		q := url.Values{"metric": {"soc"}, "from": {end.Add(-span).Format(time.RFC3339Nano)}, "to": {end.Format(time.RFC3339Nano)}, "format": {format}}
 		r := httptest.NewRequestWithContext(b.Context(), "GET", "/history?"+q.Encode(), nil)
 		r.SetPathValue("tenant", "t")
@@ -167,6 +164,13 @@ func BenchmarkFleetMixedLoad(b *testing.B) {
 		})
 		round.Go(func() error { return measure(&chart, func() error { return readHistory(i, "") }) })
 		round.Go(func() error { return measure(&csv, func() error { return readHistory(i, "csv") }) })
+		round.Go(func() error {
+			return measure(&forecast, func() error {
+				end := time.Now().UTC()
+				_, err := store.InsightSeries(ctx, &pb.InsightKey{Tenant: "t", Device: fmt.Sprintf("battery-%d", i%capacityDevices+1), Metric: "soc"}, end.Add(-31*24*time.Hour), end, end, time.Hour)
+				return err
+			})
+		})
 		if err := round.Wait(); err != nil {
 			stop()
 			_ = writer.Wait()
@@ -184,6 +188,7 @@ func BenchmarkFleetMixedLoad(b *testing.B) {
 		p95 := durations[rank-1]
 		b.ReportMetric(float64(p95)/float64(time.Millisecond), name+"-p95-ms")
 	}
+	report("forecast-read", forecast)
 	report("overview", overview)
 	report("chart", chart)
 	report("csv", csv)

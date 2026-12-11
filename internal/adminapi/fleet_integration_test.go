@@ -76,7 +76,7 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 	const registration = "deviceId,productId,siteId,secret\nbattery,energy-storage,station-1," + secret
 	const terminalModel = `{"id":"fleet-terminal","label":"Vehicle terminal","version":1,"metrics":[{"key":"speedKmh","label":"Speed","unit":"km/h","min":0,"max":100}]}`
 	const shadow = `{"version":0,"settings":{"reportIntervalSeconds":30}}`
-	const profile = `{"productId":"energy-storage","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"soc","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`
+	const profile = `{"revision":0,"productId":"energy-storage","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"soc","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`
 
 	request("GET", base+"/models", "", 401)
 	login("reader")
@@ -97,7 +97,7 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 	request("POST", base+"/models", terminalModel, 409)
 	request("POST", base+"/models", strings.Replace(terminalModel, "fleet-terminal", "energy-storage", 1), 409)
 	request("POST", "/console/api/tenants/t/devices", `{"deviceId":"terminal","productId":"fleet-terminal","secret":"example-local-device-secret"}`, 201)
-	const terminalProfile = `{"productId":"fleet-terminal","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"speedKmh","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`
+	const terminalProfile = `{"revision":0,"productId":"fleet-terminal","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"speedKmh","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`
 	request("PUT", "/console/api/tenants/t/devices/terminal/access", strings.Replace(terminalProfile, "speedKmh", "unknown", 1), 400)
 	request("PUT", "/console/api/tenants/t/devices/terminal/access", terminalProfile, 204)
 	gotTerminal := request("GET", "/console/api/tenants/t/devices/terminal/access", "", 200)

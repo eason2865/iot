@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import type { Request } from "../../request";
 import type { Grant } from "../../workspace";
 import type { Alarm, Model, ModelSummary, Rule } from "./types";
@@ -22,7 +22,7 @@ const { alarms, nextAlarm, openedAlarm, loadAlarms, refreshOpenedAlarm, refreshL
 const rules = ref<Rule[]>([]);
 const analyzing = ref(false);
 function webhookEventLabel(event: string) {
-  return ({ opened: "触发", recovered: "恢复", retired: "退役关闭" } as Record<string, string>)[event] ?? event;
+  return ({ opened: "触发", recovered: "恢复", retired: "退役关闭", rule_replaced: "规则替换关闭" } as Record<string, string>)[event] ?? event;
 }
 
 type FailedDelivery = { id: string; alarmId: string; event: string; createdAt: string };
@@ -54,8 +54,18 @@ async function chooseRuleModel(key: string) {
   ruleModelKey.value = key;
 }
 
+const existingRule = computed(() => rules.value.find(r => r.productId === rule.value.productId && r.modelVersion === rule.value.modelVersion && r.metric === rule.value.metric));
+watch(() => existingRule.value?.id, () => {
+  const current = existingRule.value;
+  rule.value.direction = current?.direction ?? "above";
+  rule.value.durationSeconds = current?.durationSeconds ?? 60;
+  rule.value.threshold = current?.threshold ?? ruleModel.value?.metrics.find(m => m.key === rule.value.metric)?.min ?? 0;
+});
 async function createRule() {
-  await request("/rules","POST",rule.value);
+  const previous = existingRule.value;
+  if (previous && !globalThis.confirm("替换当前规则并关闭它的活动告警？历史记录将保留原阈值。")) return;
+  await request("/rules","POST",{...rule.value, replacesId:previous?.id});
+  await refreshLoadedAlarms();
   rules.value=await request<Rule[]>("/rules");
   emit("message", "告警规则已启用");
 }
@@ -123,7 +133,7 @@ defineExpose({ load });
         <label v-if="rule.metric!=='offline'">方向<select v-model="rule.direction"><option value="above">高于</option><option value="below">低于</option></select></label>
         <label v-if="rule.metric!=='offline'">阈值<input v-model.number="rule.threshold" type="number" required step="any"></label>
         <label>持续秒数<input v-model.number="rule.durationSeconds" type="number" min="1" max="86400" required></label>
-        <button :disabled="busy || !ruleModel">添加规则</button>
+        <button :disabled="busy || !ruleModel">{{ existingRule ? '替换规则' : '添加规则' }}</button>
       </form>
       <table v-if="rules.length"><thead><tr><th>产品</th><th>条件</th><th>持续</th></tr></thead><tbody>
         <tr v-for="r in rules" :key="r.id"><td>{{ modelLabel(r.productId) }} · v{{ r.modelVersion }}</td><td>{{ metricLabel(r) }}<span v-if="r.metric!=='offline'"> {{ r.direction==='above'?'高于':'低于' }} {{ r.threshold }}</span></td><td>{{ r.durationSeconds }} 秒</td></tr>
@@ -137,7 +147,7 @@ defineExpose({ load });
         <tbody><tr v-for="alarm in alarms" :key="alarm.id">
           <td><button class="record-button" :disabled="busy" @click="selectAlarm(alarm)">{{ metricLabel(alarm.rule) }} · #{{ alarm.id }}</button></td>
           <td>{{ alarm.deviceId }}</td><td>{{ date(alarm.openedAt) }}</td>
-          <td>{{ alarm.retiredAt?'因退役关闭':alarm.recoveredAt?'已恢复':'持续中' }} · {{ alarm.confirmedAt?'已确认':'待确认' }}</td>
+          <td>{{ alarm.retiredAt?'已关闭':alarm.recoveredAt?'已恢复':'持续中' }} · {{ alarm.confirmedAt?'已确认':'待确认' }}</td>
         </tr></tbody>
       </table>
       <p v-else class="empty">暂无设备告警</p>
@@ -158,7 +168,7 @@ defineExpose({ load });
     </section>
     <section v-if="openedAlarm">
       <h2>{{ openedAlarm.deviceId }} · {{ metricLabel(openedAlarm.rule) }}</h2>
-      <dl><dt>触发</dt><dd>{{ date(openedAlarm.openedAt) }}</dd><dt>实测</dt><dd>{{ openedAlarm.value ?? '—' }}</dd><dt>{{ openedAlarm.retiredAt ? '退役关闭' : '恢复' }}</dt><dd>{{ date(openedAlarm.retiredAt || openedAlarm.recoveredAt) }}</dd><dt>确认</dt><dd>{{ openedAlarm.confirmedBy || '—' }} {{ date(openedAlarm.confirmedAt) }}</dd></dl>
+      <dl><dt>触发</dt><dd>{{ date(openedAlarm.openedAt) }}</dd><dt>实测</dt><dd>{{ openedAlarm.value ?? '—' }}</dd><dt>{{ openedAlarm.retiredAt ? '关闭' : '恢复' }}</dt><dd>{{ date(openedAlarm.retiredAt || openedAlarm.recoveredAt) }}</dd><dt>确认</dt><dd>{{ openedAlarm.confirmedBy || '—' }} {{ date(openedAlarm.confirmedAt) }}</dd></dl>
       <p v-if="openedAlarm.note">{{ openedAlarm.note }}</p>
       <button :disabled="busy" @click="emit('history', openedAlarm!)">查看告警时段曲线</button>
       <form v-if="grant.write && !openedAlarm.confirmedAt" class="filterbar lookup" @submit.prevent="run(confirmAlarm)">

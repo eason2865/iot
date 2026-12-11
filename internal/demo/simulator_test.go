@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	bolt "go.etcd.io/bbolt"
 	"math/rand"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,12 +19,17 @@ func TestServiceSeedsTopologyAndEmitsTraffic(t *testing.T) {
 	managementAPI := newRecordingManagementAPI()
 	buses := newRecordingBusFactory()
 
-	svc := NewService(Config{
+	db, err := bolt.Open(filepath.Join(t.TempDir(), "acks.db"), 0600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	svc := newService(Config{
 		TenantCount:      2,
 		DevicesPerTenant: 2,
 		TenantPrefix:     "demo",
 		ProductID:        "product-demo",
-	}, managementAPI, buses, rand.New(rand.NewSource(7)))
+	}, ackOutbox{db}, managementAPI, buses, rand.New(rand.NewSource(7)))
 
 	if err := svc.EnsureTopology(ctx); err != nil {
 		t.Fatalf("EnsureTopology() error = %v", err)
@@ -177,5 +184,42 @@ func (r *recordingBus) dispatch(topic string, payload []byte) {
 		if topicMatches(pattern, topic) {
 			handler(topic, payload)
 		}
+	}
+}
+
+func TestAckOutboxSurvivesRestartAndChecksDevice(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "acks.db")
+	open := func() *bolt.DB {
+		db, err := bolt.Open(path, 0600, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return db
+	}
+	db := open()
+	box := ackOutbox{db}
+	ack := platform.CommandAckMessage{TenantID: "t", DeviceID: "d", CommandID: "c", Status: "acked"}
+	if _, err := box.save(ack); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db = open()
+	defer db.Close()
+	box = ackOutbox{db}
+	if err := box.confirm("t", "other", "c"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := box.page("t", "")
+	if err != nil || len(page) != 1 || page[0].CommandID != "c" {
+		t.Fatalf("pending=%v %v", page, err)
+	}
+	if err := box.confirm("t", "d", "c"); err != nil {
+		t.Fatal(err)
+	}
+	page, err = box.page("t", "")
+	if err != nil || len(page) != 0 {
+		t.Fatalf("pending after receipt=%v %v", page, err)
 	}
 }

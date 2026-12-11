@@ -19,9 +19,9 @@ type FleetRule struct {
 	DurationSec  int     `json:"durationSeconds"`
 }
 
-func (s *PostgresStore) SaveFleetRule(ctx context.Context, tenant string, rule FleetRule) error {
+func (s *PostgresStore) SaveFleetRule(ctx context.Context, tenant string, replacesID int64, rule FleetRule) error {
 	version := rule.ModelVersion
-	if version < 0 {
+	if version < 0 || replacesID < 0 {
 		return contracts.ErrInvalidPayload
 	}
 	if version == 0 {
@@ -43,9 +43,33 @@ func (s *PostgresStore) SaveFleetRule(ctx context.Context, tenant string, rule F
 		!field.Contains(rule.Threshold) || (rule.Direction != "above" && rule.Direction != "below") {
 		return contracts.ErrInvalidPayload
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO fleet_rules(tenant_id,product_id,model_version,metric,threshold,direction,duration_seconds) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if replacesID != 0 {
+		res, err := tx.ExecContext(ctx, `UPDATE fleet_rules SET disabled_at=statement_timestamp() WHERE tenant_id=$1 AND id=$2 AND product_id=$3 AND model_version=$4 AND metric=$5 AND disabled_at IS NULL`, tenant, replacesID, rule.ProductID, model.Version, rule.Metric)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrConfigConflict
+		}
+		if err := closeFleetAlarms(ctx, tx, tenant, "", replacesID, "rule_replaced"); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO fleet_rules(tenant_id,product_id,model_version,metric,threshold,direction,duration_seconds) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
 		tenant, rule.ProductID, model.Version, rule.Metric, rule.Threshold, rule.Direction, rule.DurationSec)
-	return translateSQLError(err, "fleet rule")
+	if err != nil {
+		return translateSQLError(err, "fleet rule")
+	}
+	return tx.Commit()
 }
 
 func (s *PostgresStore) FleetRules(ctx context.Context, tenant string) ([]FleetRule, error) {
@@ -57,8 +81,11 @@ type ruleQuerier interface {
 }
 
 func loadFleetRules(ctx context.Context, db ruleQuerier, tenant, product string, version int, at *time.Time) ([]FleetRule, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id,product_id,model_version,metric,threshold,direction,duration_seconds FROM fleet_rules WHERE tenant_id=$1 AND ($2='' OR (product_id=$2 AND model_version=$3)) AND ($4::timestamptz IS NULL OR created_at<=$4) ORDER BY id`,
-		tenant, product, version, at)
+	query := `SELECT id,product_id,model_version,metric,threshold,direction,duration_seconds FROM fleet_rules WHERE tenant_id=$1 AND disabled_at IS NULL AND ($2='' OR (product_id=$2 AND model_version=$3)) AND ($4::timestamptz IS NULL OR created_at<=$4) ORDER BY id`
+	if at != nil {
+		query += " FOR SHARE"
+	}
+	rows, err := db.QueryContext(ctx, query, tenant, product, version, at)
 	if err != nil {
 		return nil, err
 	}
@@ -140,10 +167,10 @@ func (s *PostgresStore) EvaluateFleetOffline(ctx context.Context, tenants []stri
 	rows, err := tx.QueryContext(ctx, `SELECT d.tenant_id,d.device_id,r.id,now()
 		FROM fleet_rules r JOIN devices d USING (tenant_id,product_id,model_version)
 		LEFT JOIN device_state st USING(tenant_id,device_id)
-		WHERE (coalesce(cardinality($1::text[]),0)=0 OR d.tenant_id=ANY($1)) AND r.metric='offline' AND d.lifecycle='active' AND d.secret_hash<>''
+		WHERE (coalesce(cardinality($1::text[]),0)=0 OR d.tenant_id=ANY($1)) AND r.disabled_at IS NULL AND r.metric='offline' AND d.lifecycle='active' AND d.secret_hash<>''
 		AND GREATEST(COALESCE(st.last_seen_at,d.updated_at),r.created_at)<=now()-make_interval(secs=>r.duration_seconds)
 		AND NOT EXISTS(SELECT 1 FROM fleet_alarms a WHERE a.rule_id=r.id AND a.device_id=d.device_id AND a.recovered_at IS NULL AND a.retired_at IS NULL)
-		ORDER BY d.tenant_id,d.device_id LIMIT 100 FOR UPDATE OF d SKIP LOCKED`, tenants)
+		ORDER BY d.tenant_id,d.device_id LIMIT 100 FOR UPDATE OF d SKIP LOCKED FOR SHARE OF r SKIP LOCKED`, tenants)
 	if err != nil {
 		return err
 	}
@@ -221,14 +248,14 @@ func (s *PostgresStore) ConfirmFleetAlarm(ctx context.Context, tenant string, id
 	return err
 }
 
-func retireDeviceAlarms(ctx context.Context, tx *sql.Tx, tenant, device string) error {
+func closeFleetAlarms(ctx context.Context, tx *sql.Tx, tenant, device string, rule int64, reason string) error {
 	_, err := tx.ExecContext(ctx, `WITH closed AS (
 			UPDATE fleet_alarms SET retired_at=statement_timestamp()
-			WHERE tenant_id=$1 AND device_id=$2 AND recovered_at IS NULL AND retired_at IS NULL
+			WHERE tenant_id=$1 AND ($2='' OR device_id=$2) AND ($3::bigint=0 OR rule_id=$3) AND recovered_at IS NULL AND retired_at IS NULL
 			RETURNING id,tenant_id,device_id,rule_id,retired_at)
 			INSERT INTO fleet_webhook_outbox(tenant_id,alarm_id,event,body)
-			SELECT c.tenant_id,c.id,'retired',jsonb_build_object('alarmId',c.id,'tenantId',c.tenant_id,'deviceId',c.device_id,
-				'metric',r.metric,'productId',r.product_id,'at',c.retired_at,'reason','device_retired')
-			FROM closed c JOIN fleet_rules r ON r.id=c.rule_id`, tenant, device)
+			SELECT c.tenant_id,c.id,CASE WHEN $4='rule_replaced' THEN 'rule_replaced' ELSE 'retired' END,jsonb_build_object('alarmId',c.id,'tenantId',c.tenant_id,'deviceId',c.device_id,
+				'metric',r.metric,'productId',r.product_id,'at',c.retired_at,'reason',$4::text)
+			FROM closed c JOIN fleet_rules r ON r.id=c.rule_id`, tenant, device, rule, reason)
 	return err
 }

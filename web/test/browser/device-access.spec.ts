@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { AccessProfile } from "../../src/features/devices/accessProfile";
 
 test("reopening device access during a save shows the committed profile", async ({ page }) => {
-  let stored: AccessProfile = { productId: "meter", protocol: "mqtt" };
+  let stored: AccessProfile = { revision: 3, productId: "meter", protocol: "mqtt" };
   const reads: string[] = [];
   const commit = Promise.withResolvers<void>();
   await page.route("**/console/api/**", async route => {
@@ -15,7 +15,8 @@ test("reopening device access during a save shows the committed profile", async 
       if (route.request().method() === "PUT") {
         const update = route.request().postDataJSON();
         await commit.promise;
-        stored = update;
+        expect(update.revision).toBe(stored.revision);
+        stored = {...update, revision: stored.revision + 1};
         return route.fulfill({ status: 204 });
       }
       reads.push(stored.protocol);
@@ -50,4 +51,32 @@ test("reopening device access during a save shows the committed profile", async 
   await expect(protocol).toBeEnabled();
   await expect(protocol).toHaveValue("modbus-tcp");
   expect(reads).toEqual(["mqtt", "modbus-tcp"]);
+});
+
+test("a stale access edit keeps its draft until the operator reloads", async ({page}) => {
+  const current: AccessProfile = {revision: 0, productId:"meter",protocol:"mqtt"};
+  await page.route("**/console/api/**",route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith("/session"))return route.fulfill({json:{user:"operator",deviceAccess:true,tenants:{t:{registerDevices:true}}}});
+    if(path.endsWith("/devices/d"))return route.fulfill({json:{deviceId:"d",productId:"meter"}});
+    if(path.endsWith("/access")){
+      if(route.request().method()==="PUT"){
+        expect(route.request().postDataJSON().revision).toBe(0);
+        return route.fulfill({status:409,body:"接入配置已更新，请重新读取后保存"});
+      }
+      return route.fulfill({json:current});
+    }
+    return route.fulfill({json:{items:[]}});
+  });
+  await page.goto("./#/t/devices/d");
+  await page.getByText("接入配置",{exact:true}).click();
+  await page.getByLabel("现场协议").selectOption("modbus-tcp");
+  await page.getByLabel("测点",{exact:true}).fill("voltage");
+  current.revision=1;
+  await page.getByRole("button",{name:"保存接入配置"}).click();
+  await expect(page.getByText("接入配置已更新，请重新读取后保存")).toBeVisible();
+  await expect(page.getByLabel("测点",{exact:true})).toHaveValue("voltage");
+  page.once("dialog",d=>d.accept());
+  await page.getByRole("button",{name:"重新读取配置"}).click();
+  await expect(page.getByLabel("现场协议")).toHaveValue("mqtt");
 });

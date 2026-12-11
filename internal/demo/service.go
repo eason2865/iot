@@ -45,6 +45,7 @@ type Config struct {
 }
 
 type Service struct {
+	outbox        ackOutbox
 	cfg           Config
 	managementAPI ManagementAPI
 	factory       BusFactory
@@ -69,18 +70,21 @@ type demoDevice struct {
 }
 
 type tenantAgent struct {
+	outbox   ackOutbox
+	cursor   string
 	tenantID string
 	bus      Bus
 	devices  []string
 	metrics  *platform.Metrics
 }
 
-func NewService(cfg Config, managementAPI ManagementAPI, factory BusFactory, rng *rand.Rand) *Service {
+func newService(cfg Config, outbox ackOutbox, managementAPI ManagementAPI, factory BusFactory, rng *rand.Rand) *Service {
 	cfg = normalizeConfig(cfg)
 	if rng == nil {
 		rng = rand.New(rand.NewSource(time.Now().UnixNano()))
 	}
 	return &Service{
+		outbox:        outbox,
 		cfg:           cfg,
 		managementAPI: managementAPI,
 		factory:       factory,
@@ -170,6 +174,7 @@ func (s *Service) EnsureTopology(ctx context.Context) error {
 			return err
 		}
 		agent := &tenantAgent{
+			outbox:   s.outbox,
 			tenantID: tenant.ID,
 			bus:      bus,
 			devices:  make([]string, 0, len(tenant.Devices)),
@@ -288,11 +293,19 @@ func (s *Service) Run(ctx context.Context) error {
 	ticker := time.NewTicker(s.cfg.TickInterval)
 	defer ticker.Stop()
 
+	retry := time.NewTicker(5 * time.Second)
+	defer retry.Stop()
 	for {
 		_ = s.runBurst(ctx)
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-retry.C:
+			for _, agent := range s.agents {
+				if err := agent.retryAcks(ctx); err != nil {
+					log.Printf("demo retry ack: %v", err)
+				}
+			}
 		case <-ticker.C:
 		}
 	}
@@ -386,9 +399,25 @@ func (a *tenantAgent) subscribe() error {
 	if err != nil {
 		return err
 	}
+	if err := a.bus.Subscribe("tenant/"+a.tenantID+"/device/+/ack-receipt", func(topic string, body []byte) {
+		tenant, device, suffix, ok := contracts.ParseDeviceTopic(topic)
+		var receipt contracts.CommandReceipt
+		if !ok || tenant != a.tenantID || suffix != contracts.TopicSuffixAckReceipt || json.Unmarshal(body, &receipt) != nil || receipt.CommandID == "" {
+			return
+		}
+		if err := a.outbox.confirm(tenant, device, receipt.CommandID); err != nil {
+			log.Printf("demo confirm ack: %v", err)
+		}
+	}); err != nil {
+		return err
+	}
 	return a.bus.Subscribe(topic, func(topic string, payload []byte) {
 		var downlink platform.CommandDownlink
 		if err := json.Unmarshal(payload, &downlink); err != nil {
+			return
+		}
+		tenant, device, _, ok := contracts.ParseDeviceTopic(topic)
+		if !ok || tenant != a.tenantID || tenant != downlink.TenantID || device != downlink.DeviceID || downlink.ID == "" {
 			return
 		}
 		ackTopic, err := contracts.BuildAckTopic(downlink.TenantID, downlink.DeviceID)
@@ -404,7 +433,7 @@ func (a *tenantAgent) subscribe() error {
 			DeviceID:  downlink.DeviceID,
 			Status:    "acked",
 		}
-		body, err := json.Marshal(ack)
+		body, err := a.outbox.save(ack)
 		if err != nil {
 			if a.metrics != nil {
 				a.metrics.IncDemo("ack", "error")
@@ -421,6 +450,34 @@ func (a *tenantAgent) subscribe() error {
 			a.metrics.IncDemo("ack", "ok")
 		}
 	})
+}
+
+func (a *tenantAgent) retryAcks(ctx context.Context) error {
+	rows, err := a.outbox.page(a.tenantID, a.cursor)
+	if err != nil {
+		return err
+	}
+	for _, ack := range rows {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		a.cursor = ack.CommandID
+		topic, err := contracts.BuildAckTopic(a.tenantID, ack.DeviceID)
+		if err != nil {
+			return err
+		}
+		body, err := json.Marshal(ack)
+		if err != nil {
+			return err
+		}
+		if err := a.bus.Publish(topic, body); err != nil {
+			return err
+		}
+	}
+	if len(rows) < 32 {
+		a.cursor = ""
+	}
+	return nil
 }
 
 func topicMatches(pattern, topic string) bool {

@@ -158,11 +158,13 @@ func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, device st
 			return err
 		}
 	}
-	if update.Lifecycle == "retired" {
-		if err := ota.RetireDevice(ctx, tx, tenant, device); err != nil {
+	if update.Revoke || update.Lifecycle == "disabled" || update.Lifecycle == "retired" {
+		if err := ota.WithdrawDevice(ctx, tx, tenant, device); err != nil {
 			return err
 		}
-		if err := retireDeviceAlarms(ctx, tx, tenant, device); err != nil {
+	}
+	if update.Lifecycle == "retired" {
+		if err := closeFleetAlarms(ctx, tx, tenant, device, 0, "device_retired"); err != nil {
 			return err
 		}
 	}

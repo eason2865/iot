@@ -3,6 +3,7 @@ package platform
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -99,7 +100,7 @@ func (w *Worker) admitMQTTMessage() bool {
 	return true
 }
 
-func (w *Worker) handleAckMessage(_ mqtt.Client, msg mqtt.Message) {
+func (w *Worker) handleAckMessage(client mqtt.Client, msg mqtt.Message) {
 	if !w.admitMQTTMessage() {
 		return
 	}
@@ -160,6 +161,16 @@ func (w *Worker) handleAckMessage(_ mqtt.Client, msg mqtt.Message) {
 		w.metrics.IncDeviceWorker("ack", "ok")
 	}
 	msg.Ack()
+	// A transport PUBACK or a DLQ copy is insufficient for device-side cleanup.
+	// A lost receipt is regenerated on the next idempotent result submission.
+	if err == nil && client != nil {
+		topic, _ := contracts.BuildDeviceTopic(tenant, device, contracts.TopicSuffixAckReceipt)
+		body, _ := json.Marshal(contracts.CommandReceipt{CommandID: ack.CommandID})
+		token := client.Publish(topic, 1, false, body)
+		if !token.WaitTimeout(mqttPublishTimeout) || token.Error() != nil {
+			log.Printf("command receipt publish failed: command=%s", ack.CommandID)
+		}
+	}
 }
 
 func (w *Worker) rejectAck(msg mqtt.Message, reason string) {

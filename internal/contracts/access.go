@@ -14,6 +14,7 @@ const (
 // AccessProfile describes the device-side protocol. Site network endpoints and
 // credentials belong to the edge installation and never travel in this profile.
 type AccessProfile struct {
+	Revision  int64             `json:"revision"`
 	ProductID string            `json:"productId"`
 	Protocol  string            `json:"protocol"`
 	UnitID    int               `json:"unitId,omitempty"`

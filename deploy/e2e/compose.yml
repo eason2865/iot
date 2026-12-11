@@ -88,6 +88,7 @@ services:
     environment: *env
 
   device-worker:
+    mem_limit: 256m
     <<: *app
     command: /usr/local/bin/device-worker
     environment: *env

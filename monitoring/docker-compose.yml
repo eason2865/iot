@@ -155,9 +155,12 @@ services:
     container_name: iot-demo
     restart: unless-stopped
     command: ["/usr/local/bin/demo"]
+    volumes:
+      - demo-acks:/var/lib/iot-demo
     ports:
       - "18084:8080"
     environment:
+      DEMO_ACK_DB: /var/lib/iot-demo/acks.db
       DEMO_MANAGEMENT_API_URL: http://k8s-forward-management-api:18080
       DEMO_MQTT_URL: tcp://k8s-forward-emqx-listeners:1883
       DEMO_MANAGEMENT_API_TOKEN: ${IOT_MANAGEMENT_API_TOKEN:-local-development-token}
@@ -182,6 +185,7 @@ services:
         condition: service_started
 
 volumes:
+  demo-acks:
   tempo-data:
     name: iot-tempo-data
   postgres-data:

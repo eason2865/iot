@@ -19,8 +19,9 @@ CREATE TABLE IF NOT EXISTS fleet_rules (
   direction text NOT NULL CHECK (direction IN ('above','below')),
   duration_seconds int NOT NULL CHECK (duration_seconds BETWEEN 1 AND 86400),
   created_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (tenant_id,product_id,model_version,metric)
+  disabled_at timestamptz
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_rule_active ON fleet_rules(tenant_id,product_id,model_version,metric) WHERE disabled_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS fleet_alarm_state (
   rule_id bigint NOT NULL REFERENCES fleet_rules ON DELETE CASCADE,

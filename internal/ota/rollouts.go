@@ -69,6 +69,11 @@ func (s *Service) CreateRollout(ctx context.Context, in *pb.CreateRolloutRequest
 	}
 	// Array order specifies the canary and later batches. Insert in device order
 	// so concurrent campaigns acquire overlapping unique-index entries consistently.
+	// Take device locks in a separate statement so eligibility sees any access
+	// changes committed while waiting for those locks under READ COMMITTED.
+	if _, err = tx.ExecContext(ctx, `SELECT device_id FROM devices WHERE tenant_id=$1 AND device_id=ANY($2) ORDER BY device_id FOR SHARE`, in.Tenant, in.Devices); err != nil {
+		return nil, err
+	}
 	result, err = tx.ExecContext(ctx, otaModels+`INSERT INTO ota_targets(tenant,job,device,batch,status)
  SELECT $1,$3,d.device_id,1+((x.ordinal-1)/$6)::int,'queued' FROM unnest($5::text[]) WITH ORDINALITY x(device,ordinal)
  JOIN devices d ON d.tenant_id=$1 AND d.device_id=x.device
@@ -96,8 +101,17 @@ func activate(ctx context.Context, tx *sql.Tx, tenant, job string, batch int) er
 	return err
 }
 
-// RetireDevice resolves the target while its device row is locked by the caller.
-func RetireDevice(ctx context.Context, tx *sql.Tx, tenant, device string) error {
+func ActiveDeviceJob(ctx context.Context, tx *sql.Tx, tenant, device string) (string, error) {
+	var job string
+	err := tx.QueryRowContext(ctx, `SELECT job FROM ota_targets WHERE tenant=$1 AND device=$2 AND status IN ('queued','ready','downloading','installing')`, tenant, device).Scan(&job)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return job, err
+}
+
+// WithdrawDevice resolves the target while its device row is locked by the caller.
+func WithdrawDevice(ctx context.Context, tx *sql.Tx, tenant, device string) error {
 	var job string
 	err := tx.QueryRowContext(ctx, `SELECT r.id FROM ota_rollouts r JOIN ota_targets t
  ON (r.tenant,r.id)=(t.tenant,t.job) WHERE t.tenant=$1 AND t.device=$2
@@ -110,7 +124,7 @@ func RetireDevice(ctx context.Context, tx *sql.Tx, tenant, device string) error 
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE ota_targets SET
  status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'failed' END,
- detail=CASE WHEN status IN ('downloading','installing') THEN '设备已退役，无法确认安装结果' ELSE '设备领取前已退役' END,
+ detail=CASE WHEN status IN ('downloading','installing') THEN '设备已失去升级资格，无法确认安装结果' ELSE '设备领取前已失去升级资格' END,
  notify_after=NULL WHERE tenant=$1 AND job=$2 AND device=$3 AND status IN ('queued','ready','downloading','installing')`, tenant, job, device)
 	if err != nil {
 		return err

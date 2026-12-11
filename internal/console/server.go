@@ -77,8 +77,11 @@ type gateway struct {
 	deviceMux *http.ServeMux
 }
 
+const agentRequestTimeout = 55 * time.Second
+const agentWriteTimeout = agentRequestTimeout + 5*time.Second
+
 func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *sql.DB, conn grpc.ClientConnInterface, metrics *platform.Metrics) (httpx.Router, error) {
-	g := &gateway{Router: router, db: db, mux: http.NewServeMux(), agent: strings.TrimRight(agent, "/"), client: &http.Client{Timeout: 55 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	g := &gateway{Router: router, db: db, mux: http.NewServeMux(), agent: strings.TrimRight(agent, "/"), client: &http.Client{Timeout: agentRequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if raw != "" {
 		var err error
 		g.uploadOrigin, err = otaUploadOrigin(os.Getenv("OTA_UPLOAD_ORIGIN"))
@@ -160,7 +163,7 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 		alertHandler = g.audited("alert.question", alertHandler)
 	}
 	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/alerts/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
-		if !alertAccess(w, r) || !g.extendAgentDeadline(w) {
+		if !alertAccess(w, r) || !extendAgentDeadline(w) {
 			return
 		}
 		alertHandler(w, r)
@@ -416,8 +419,8 @@ func (g *gateway) forwardAgent(w http.ResponseWriter, request *http.Request) {
 }
 
 // Extend the socket deadline before the audit handler buffers the reply.
-func (g *gateway) extendAgentDeadline(w http.ResponseWriter) bool {
-	return extendWriteDeadline(w, g.client.Timeout+5*time.Second)
+func extendAgentDeadline(w http.ResponseWriter) bool {
+	return extendWriteDeadline(w, agentWriteTimeout)
 }
 
 func extendWriteDeadline(w http.ResponseWriter, timeout time.Duration) bool {

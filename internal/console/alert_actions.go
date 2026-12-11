@@ -207,7 +207,7 @@ func (g *gateway) confirmAlertAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Kind == "replay" {
-		if !g.extendAgentDeadline(w) {
+		if !extendAgentDeadline(w) {
 			return
 		}
 		r.SetPathValue("device", a.Device)

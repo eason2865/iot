@@ -262,6 +262,47 @@ func TestBatchedOTA(t *testing.T) {
 	}
 	waitUntil(func() bool { return detail(expired).Rollout.Status == "paused" })
 	control(expired, "cancel", detail(expired).Rollout.Revision, 204)
+	// A confirmation covers the target outcomes in the detail the operator reviewed.
+	for _, outcome := range []string{"failed", "expired"} {
+		devices := []string{outcome + "-a", outcome + "-b", outcome + "-c"}
+		for _, device := range devices {
+			if err := store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{{DeviceID: device, ProductID: productmodel.VehicleProduct, Secret: secret, SiteID: "depot"}}); err != nil {
+				t.Fatal(err)
+			}
+			poll(device, "1.0", 200)
+		}
+		job := newJob(evID, devices, 2, 204)
+		for _, d := range devices[:2] {
+			if poll(d, "1.0", 200).JobId != job {
+				t.Fatal("first batch was not claimed")
+			}
+		}
+		const failure = `{"status":"failed","detail":"install failed"}`
+		report(devices[0], job, failure, 204)
+		reviewed := detail(job).Rollout
+		if reviewed.Status != "paused" {
+			t.Fatalf("first failure: %v", reviewed)
+		}
+		if outcome == "failed" {
+			report(devices[1], job, failure, 204)
+		} else {
+			if _, err := db.Exec(`UPDATE ota_targets SET deadline=now()-interval '1 second' WHERE job=$1 AND device=$2`, job, devices[1]); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(func() bool { return detail(job).Targets[1].Status == "expired" })
+		}
+		control(job, "resume", reviewed.Revision, 409)
+		current := detail(job)
+		if current.Rollout.Status != "paused" || current.Rollout.Revision <= reviewed.Revision || current.Targets[1].Status != outcome || poll(devices[2], "1.0", 200).JobId != "" {
+			t.Fatalf("stale confirmation changed batch: %v", current)
+		}
+		// A duplicate of the first failure must not invalidate the fresh review.
+		report(devices[0], job, failure, 204)
+		control(job, "resume", current.Rollout.Revision, 204)
+		if poll(devices[2], "1.0", 200).JobId != job {
+			t.Fatal("reviewed batch not released")
+		}
+	}
 	// Two concurrent operators select the same terminal. Exactly one job can claim it.
 	type attempt struct {
 		id  string

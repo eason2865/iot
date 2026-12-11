@@ -122,11 +122,14 @@ func WithdrawDevice(ctx context.Context, tx *sql.Tx, tenant, device string) erro
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE ota_targets SET
+	result, err := tx.ExecContext(ctx, `UPDATE ota_targets SET
  status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'failed' END,
  detail=CASE WHEN status IN ('downloading','installing') THEN '设备已失去升级资格，无法确认安装结果' ELSE '设备领取前已失去升级资格' END,
  notify_after=NULL WHERE tenant=$1 AND job=$2 AND device=$3 AND status IN ('queued','ready','downloading','installing')`, tenant, job, device)
 	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
 		return err
 	}
 	return advance(ctx, tx, tenant, job)
@@ -137,8 +140,17 @@ func advance(ctx context.Context, tx *sql.Tx, tenant, job string) error {
 	var state string
 	var batch, limit, ack int
 	err := tx.QueryRowContext(ctx, `SELECT status,batch,failure_limit,acknowledged_failures FROM ota_rollouts WHERE tenant=$1 AND id=$2 FOR UPDATE`, tenant, job).Scan(&state, &batch, &limit, &ack)
-	if err != nil || state != "running" {
+	if err != nil {
 		return err
+	}
+	// A paused rollout still accepts outcomes from devices already in flight.
+	// Fence controls against the target snapshot returned by ReadRollout.
+	if state == "paused" {
+		_, err = tx.ExecContext(ctx, `UPDATE ota_rollouts SET revision=revision+1 WHERE tenant=$1 AND id=$2`, tenant, job)
+		return err
+	}
+	if state != "running" {
+		return nil
 	}
 	var failed, active, totalFailed int
 	var next sql.NullInt32

@@ -38,7 +38,7 @@ func (g *gateway) selectedLetter(w http.ResponseWriter, r *http.Request, ref let
 	return rec, true
 }
 func (g *gateway) previewReplay(w http.ResponseWriter, r *http.Request) {
-	if !alertAccess(w, r) || !g.extendAgentDeadline(w) {
+	if !alertAccess(w, r) || !extendAgentDeadline(w) {
 		return
 	}
 	if !current(r).Tenants[r.PathValue("tenant")].Write {

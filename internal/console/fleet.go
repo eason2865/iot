@@ -47,7 +47,7 @@ func (g *gateway) registerFleet() {
 	g.fleetRoute("GET", "/alarms", "", read, g.fleetAlarms)
 	g.fleetRoute("GET", "/alarms/{alarm}", "", read, g.getFleetAlarm)
 	g.fleetRoute("POST", "/alarms/{alarm}/confirmation", "fleet.alarm.confirm", write, g.confirmFleetAlarm)
-	g.fleetRoute("POST", "/alarms/{alarm}/analysis", "fleet.alarm.analysis", diagnose, g.analyzeFleetAlarm)
+	g.tenantRoute("POST", fleetPrefix+"/alarms/{alarm}/analysis", "fleet.alarm.analysis", diagnose, g.analyzeFleetAlarm, agentWriteTimeout)
 }
 
 func (g *gateway) fleetRoute(method, path, action string, allowed func(Grant) bool, handle http.HandlerFunc) {
@@ -291,9 +291,6 @@ func (g *gateway) confirmFleetAlarm(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *gateway) analyzeFleetAlarm(w http.ResponseWriter, r *http.Request) {
-	if !g.extendAgentDeadline(w) {
-		return
-	}
 	id, err := strconv.ParseInt(r.PathValue("alarm"), 10, 64)
 	if err != nil || id <= 0 {
 		invalidTenantRequest(w)

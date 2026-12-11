@@ -60,7 +60,7 @@ func (g *gateway) loadAlert(w http.ResponseWriter, r *http.Request) (alertScope,
 	return s, true
 }
 func (g *gateway) inspectAlert(w http.ResponseWriter, r *http.Request, tool string) {
-	if !g.extendAgentDeadline(w) {
+	if !extendAgentDeadline(w) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)

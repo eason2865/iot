@@ -5,35 +5,31 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"iot/internal/ota"
 )
 
 var errNotificationBusy = errors.New("OTA notification command is locked")
 
-// Lock the rollout before its notification, as cancellation and expiry do.
-// Never wait for a command while holding up rollout controls. The admission
-// statement reads the current target and deadline after both locks are held.
-func lockNotificationCommand(ctx context.Context, tx *sql.Tx, event Command) error {
-	var locked bool
-	err := tx.QueryRowContext(ctx, `WITH rollout AS MATERIALIZED (
- SELECT t.notification_command_id FROM ota_targets t
- JOIN ota_rollouts r ON (r.tenant,r.id)=(t.tenant,t.job)
- WHERE t.notification_command_id=$1 AND t.tenant=$2 AND t.device=$3
- FOR SHARE OF r
-)
-SELECT EXISTS (SELECT 1 FROM commands c WHERE c.id=rollout.notification_command_id
- FOR UPDATE OF c SKIP LOCKED) FROM rollout`, event.ID, event.TenantID, event.DeviceID).Scan(&locked)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil // Ordinary command.
+// The device is already locked. Lock the rollout before the command, as
+// cancellation and expiry do. Never wait on a command under the rollout lock.
+func lockNotificationCommand(ctx context.Context, tx *sql.Tx, event Command) (*time.Time, error) {
+	deadline, err := ota.LockNotification(ctx, tx, event.TenantID, event.DeviceID, event.ID)
+	if errors.Is(err, ota.ErrNotificationIneligible) {
+		return nil, ErrNotFound
 	}
-	if err != nil {
-		return err
+	if err != nil || deadline == nil {
+		return nil, err
+	}
+	var locked bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM commands WHERE id=$1 FOR UPDATE SKIP LOCKED)`, event.ID).Scan(&locked); err != nil {
+		return nil, err
 	}
 	if !locked {
-		return errNotificationBusy
+		return nil, errNotificationBusy
 	}
-	return nil
+	return deadline, nil
 }
 
 func (s *PostgresStore) OTAService(keys string) (*ota.Service, error) {

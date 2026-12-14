@@ -138,7 +138,9 @@ func TestOTANotificationRechecksTargetAtAdmission(t *testing.T) {
 	event := publishNotice(t, s)
 	for _, change := range []string{
 		"UPDATE ota_rollouts SET status='paused'",
-		"UPDATE ota_rollouts SET status='running'; UPDATE ota_targets SET deadline=now()",
+		"UPDATE ota_rollouts SET status='running',batch=2",
+		"UPDATE ota_rollouts SET batch=1; UPDATE ota_targets SET deadline=NULL",
+		"UPDATE ota_targets SET deadline=now()",
 		"UPDATE ota_targets SET deadline=now()+interval '1 minute',status='downloading'",
 	} {
 		if _, err := s.db.Exec(change); err != nil {

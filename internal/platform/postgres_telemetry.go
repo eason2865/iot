@@ -14,10 +14,14 @@ import (
 )
 
 func (s *PostgresStore) RecordTelemetryContext(ctx context.Context, env contracts.Envelope) (telemetry.Record, error) {
-	return s.PersistTelemetryContext(ctx, telemetry.Record{
-		MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts,
-		Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload,
-	})
+	if err := ctx.Err(); err != nil {
+		return telemetry.Record{}, err
+	}
+	result := s.AdmitTelemetryContext(ctx, telemetry.FromEnvelope(env))
+	if errors.Is(result.Err, telemetry.ErrDeviceUnavailable) {
+		return telemetry.Record{}, ErrNotFound
+	}
+	return result.Record, result.Err
 }
 
 // RestoreTelemetryContext preserves the server receive time from a trusted
@@ -38,7 +42,8 @@ func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec telemet
 	stored, err = s.persistSample(ctx, rec)
 	// Ingress may commit a receipt and retire the device between our initial
 	// lookup and acquiring the device lock. That receipt still needs delivery.
-	if IsNotFound(err) {
+	if errors.Is(err, telemetry.ErrDeviceUnavailable) {
+		err = ErrNotFound
 		receipt, lookupErr := telemetry.ReadReceipt(ctx, s.db, rec)
 		if lookupErr == nil {
 			return receipt, ErrDuplicateTelemetry
@@ -50,32 +55,10 @@ func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec telemet
 	return stored, err
 }
 
-// PersistTelemetryContext captures the activation before waiting on device locks.
-// Return the stamp even on failure so a retry never adopts a newer activation.
-func (s *PostgresStore) PersistTelemetryContext(ctx context.Context, rec telemetry.Record) (telemetry.Record, error) {
+func (s *PostgresStore) AdmitTelemetryContext(ctx context.Context, rec telemetry.Record) telemetry.Admission {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	if rec.ReceivedAt.IsZero() {
-		err := s.db.QueryRowContext(ctx, `SELECT statement_timestamp(),activation_version FROM devices
- WHERE tenant_id=$1 AND device_id=$2 AND lifecycle='active' AND secret_hash<>''`, rec.TenantID, rec.DeviceID).Scan(&rec.ReceivedAt, &rec.ActivationVersion)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				// An explicit denial must never acquire a replayable receive stamp.
-				return telemetry.Record{}, ErrNotFound
-			}
-			// Without a database snapshot Kafka can preserve history, but cannot prove liveness.
-			rec.ReceivedAt, rec.Backfill = time.Now().UTC(), true
-			return rec, err
-		}
-	}
-	if err := contracts.ValidateTelemetryTime(rec.Ts, rec.ReceivedAt); err != nil {
-		return rec, err
-	}
-	stored, err := s.persistSample(ctx, rec)
-	if err != nil && !IsTelemetryDuplicate(err) {
-		return rec, err
-	}
-	return stored, err
+	return telemetry.Admit(ctx, s.db, rec, s.persistSample)
 }
 
 func (s *PostgresStore) persistSample(ctx context.Context, rec telemetry.Record) (telemetry.Record, error) {
@@ -89,6 +72,9 @@ func (s *PostgresStore) persistSample(ctx context.Context, rec telemetry.Record)
 	}
 	defer tx.Rollback()
 	d, err := requireDevice(ctx, tx, rec.TenantID, rec.DeviceID)
+	if IsNotFound(err) {
+		return telemetry.Record{}, telemetry.ErrDeviceUnavailable
+	}
 	if err != nil {
 		return telemetry.Record{}, err
 	}

@@ -10,6 +10,7 @@ import (
 	"iot/internal/contracts"
 	"iot/internal/edge"
 	"iot/internal/productmodel"
+	"iot/internal/telemetry"
 )
 
 func TestRejectedSampleReleasesFullEdgeQueue(t *testing.T) {
@@ -27,7 +28,7 @@ func TestRejectedSampleReleasesFullEdgeQueue(t *testing.T) {
 	if _, err = q.Enqueue(bad); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.RecordTelemetryContext(ctx, bad); !errors.Is(err, errTelemetryRejected) {
+	if _, err = store.RecordTelemetryContext(ctx, bad); !errors.Is(err, telemetry.ErrRejected) {
 		t.Fatal(err)
 	}
 	good := bad
@@ -54,7 +55,7 @@ func TestRejectedSampleReleasesFullEdgeQueue(t *testing.T) {
 	}
 	// A duplicate ID cannot change its terminal outcome in either direction.
 	good.MsgID = "bad"
-	if _, err = store.RecordTelemetryContext(ctx, good); !errors.Is(err, errTelemetryRejected) {
+	if _, err = store.RecordTelemetryContext(ctx, good); !errors.Is(err, telemetry.ErrRejected) {
 		t.Fatalf("changed rejection: %v", err)
 	}
 	bad.MsgID = "good"

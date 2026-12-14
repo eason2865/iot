@@ -1,12 +1,16 @@
 package platform
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
 	"iot/internal/telemetry"
@@ -312,4 +316,73 @@ func TestCompensationReclaimsEarlyLeaseDuringContinuousBacklog(t *testing.T) {
 		cursor.Finish(now, probe, next, false)
 	}
 	t.Fatal("expired lease stayed behind cursor")
+}
+
+// A sink success followed by a failed PostgreSQL marker must commit Kafka
+// without dead-lettering. Compensation then repairs the same TDengine row.
+func TestLiveWriteMarkerFailureRecoversWithoutDeadLetter(t *testing.T) {
+	dsn := os.Getenv("IOT_TDENGINE_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set IOT_TDENGINE_TEST_DSN")
+	}
+	s := isolatedPostgresStore(t)
+	brokers, topic := regressionKafkaTopic(t)
+	database := fmt.Sprintf("marker_%d", time.Now().UnixNano())
+	td, err := NewTDengineWriter(TDengineConfig{DSN: dsn, Database: database}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = td.db.Exec("DROP DATABASE " + database); _ = td.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	rec, err := s.RecordTelemetryContext(ctx, contracts.Envelope{TenantID: "t", DeviceID: "d", MsgID: "m", Type: "temp", Version: "v1", Ts: time.Now().UnixMilli(), Payload: []byte("{}")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("ALTER TABLE telemetry_records ADD CONSTRAINT fail_marker CHECK (NOT tdengine_written)"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := &kafka.Writer{Addr: kafka.TCP(brokers...), Topic: topic, BatchSize: 1, RequiredAcks: kafka.RequireAll}
+	defer writer.Close()
+	if err = writer.WriteMessages(ctx, kafka.Message{Value: raw}); err != nil {
+		t.Fatal(err)
+	}
+	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 2 << 20})
+	defer reader.Close()
+	msg, err := reader.FetchMessage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No DLQ writer: any accidental dead-letter attempt returns an error.
+	worker := Worker{store: s, compensation: s, tdengine: td, telemetryReader: reader}
+	if err = worker.handleTelemetry(ctx, msg); err != nil {
+		t.Fatal(err)
+	}
+	assertOneRow := func() {
+		t.Helper()
+		var total int
+		if err := td.db.QueryRowContext(ctx, "SELECT count(*) FROM "+database+".telemetry_v2").Scan(&total); err != nil || total != 1 {
+			t.Fatalf("TDengine rows=%d err=%v", total, err)
+		}
+	}
+	assertOneRow()
+	if _, err = s.db.Exec("ALTER TABLE telemetry_records DROP CONSTRAINT fail_marker"); err != nil {
+		t.Fatal(err)
+	}
+	pending, _, err := s.ClaimUnwrittenTelemetry(ctx, 0, 0, nil, 1)
+	if err != nil || len(pending) != 1 {
+		t.Fatal(pending, err)
+	}
+	if !worker.compensateTelemetryRows(ctx, pending, s) {
+		t.Fatal("repair failed")
+	}
+	stored, err := telemetry.ReadReceipt(ctx, s.db, rec)
+	if err != nil || !stored.TDengineWritten {
+		t.Fatal(stored, err)
+	}
+	assertOneRow()
 }

@@ -33,7 +33,7 @@ func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
 	storedRec := rec
 	if w.store != nil {
 		stored, err := w.store.RestoreTelemetryContext(ctx, rec)
-		if errors.Is(err, errTelemetryRejected) {
+		if errors.Is(err, telemetry.ErrRejected) {
 			return w.telemetryReader.CommitMessages(ctx, msg)
 		}
 		if err != nil && !IsTelemetryDuplicate(err) {
@@ -47,24 +47,15 @@ func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
 		storedRec = stored
 	}
 	if w.tdengine != nil {
-		if err := w.tdengine.WriteTelemetryContext(ctx, storedRec); err != nil {
-			if w.store != nil && errors.Is(err, errTDengineNotReady) {
-				// PostgreSQL already owns this sample and the compensation lease.
-				w.metrics.IncDeviceWorker("telemetry", "deferred")
-				return w.telemetryReader.CommitMessages(ctx, msg)
-			}
-			if reason := tdengineRejection(err); reason != "" && w.store != nil {
-				if markErr := w.compensation.MarkTelemetryTDengineRejected(ctx, storedRec, reason); markErr != nil {
-					log.Printf("tdengine rejection mark error: msg=%s err=%v", storedRec.MsgID, markErr)
-				}
-			}
-			log.Printf("tdengine write error: %v", err)
-			w.metrics.IncDeviceWorker("telemetry", "error")
-			return commitAfterDeadLetter(ctx, w.dlqWriter, w.telemetryReader, msg, contracts.StageTelemetryTDengine, err, w.metrics)
+		result := w.tdengine.writeAndMark(ctx, storedRec, w.compensation)
+		if errors.Is(result.writeErr, errTDengineNotReady) && w.store != nil {
+			// The PostgreSQL receipt can be completed by compensation.
+			w.metrics.IncDeviceWorker("telemetry", "deferred")
+			return w.telemetryReader.CommitMessages(ctx, msg)
 		}
-		// Persist TDengine completion so a later replay does not rewrite it.
-		if err := w.compensation.MarkTelemetryTDengineWrittenContext(ctx, storedRec.MsgID, storedRec.TenantID, storedRec.DeviceID); err != nil {
-			log.Printf("tdengine completion mark error: %v", err)
+		if result.writeErr != nil {
+			w.metrics.IncDeviceWorker("telemetry", "error")
+			return commitAfterDeadLetter(ctx, w.dlqWriter, w.telemetryReader, msg, contracts.StageTelemetryTDengine, result.writeErr, w.metrics)
 		}
 	}
 	w.metrics.IncDeviceWorker("telemetry", "ok")

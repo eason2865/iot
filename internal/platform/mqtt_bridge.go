@@ -29,29 +29,29 @@ type MQTTBridgeConfig struct {
 	// Production injects PostgreSQL as a durable inbox. Kafka failures are then
 	// recoverable by the worker even if the ingestor is replaced during publishing.
 	DeadLetters      *PostgresStore
-	PersistTelemetry func(context.Context, telemetry.Record) (telemetry.Record, error)
+	AdmitTelemetry   func(context.Context, telemetry.Record) telemetry.Admission
 	PreparePublisher func(context.Context) error
 }
 
 type MQTTBridge struct {
-	prepareKafka     func(context.Context) error
-	kafkaReady       chan struct{}
-	client           mqtt.Client
-	filter           string
-	metrics          *Metrics
-	publishSlots     chan struct{}
-	publishStalled   atomic.Bool
-	dlqWriter        *kafka.Writer
-	publisher        MessagePublisher
-	deadLetters      *PostgresStore
-	persistTelemetry func(context.Context, telemetry.Record) (telemetry.Record, error)
-	ctx              context.Context
-	cancel           context.CancelFunc
-	mu               sync.Mutex
-	stopping         bool
-	pending          sync.WaitGroup
-	errCh            chan error
-	readiness        mqttReadiness
+	prepareKafka   func(context.Context) error
+	kafkaReady     chan struct{}
+	client         mqtt.Client
+	filter         string
+	metrics        *Metrics
+	publishSlots   chan struct{}
+	publishStalled atomic.Bool
+	dlqWriter      *kafka.Writer
+	publisher      MessagePublisher
+	deadLetters    *PostgresStore
+	admitTelemetry func(context.Context, telemetry.Record) telemetry.Admission
+	ctx            context.Context
+	cancel         context.CancelFunc
+	mu             sync.Mutex
+	stopping       bool
+	pending        sync.WaitGroup
+	errCh          chan error
+	readiness      mqttReadiness
 }
 
 func NewMQTTBridge(cfg MQTTBridgeConfig, publisher MessagePublisher, metrics *Metrics) *MQTTBridge {
@@ -71,7 +71,7 @@ func NewMQTTBridge(cfg MQTTBridgeConfig, publisher MessagePublisher, metrics *Me
 		topic = "iot.dlq"
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	b := &MQTTBridge{filter: filter, metrics: metrics, publishSlots: make(chan struct{}, concurrency), publisher: publisher, deadLetters: cfg.DeadLetters, persistTelemetry: cfg.PersistTelemetry, ctx: ctx, cancel: cancel, errCh: make(chan error, 1)}
+	b := &MQTTBridge{filter: filter, metrics: metrics, publishSlots: make(chan struct{}, concurrency), publisher: publisher, deadLetters: cfg.DeadLetters, admitTelemetry: cfg.AdmitTelemetry, ctx: ctx, cancel: cancel, errCh: make(chan error, 1)}
 	if len(cfg.KafkaBrokers) > 0 {
 		b.dlqWriter = newDeadLetterWriter(cfg.KafkaBrokers, topic)
 	}
@@ -192,45 +192,28 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 		b.deadLetter(msg, contracts.StageMQTTIdentity, errIdentityMismatch, false)
 		return
 	}
-	rec := telemetry.Record{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts, Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload}
+	result := b.receiveTelemetry(telemetry.FromEnvelope(env))
 	durable := false
-	if b.persistTelemetry != nil {
-		var stored telemetry.Record
-		storeErr := b.persistUntilKafkaReady(func(ctx context.Context) error {
-			var err error
-			stored, err = b.persistTelemetry(ctx, rec)
-			if err != nil && !stored.ReceivedAt.IsZero() {
-				rec = stored
-			}
-			return err
-		})
-		if errors.Is(storeErr, errTelemetryRejected) || (IsNotFound(storeErr) && rec.ReceivedAt.IsZero()) {
-			msg.Ack()
-			if b.metrics != nil {
-				b.metrics.IncMQTTBridge("rejected")
-			}
-			return
+	switch result.Outcome {
+	case telemetry.Denied, telemetry.Rejected:
+		msg.Ack()
+		if b.metrics != nil {
+			b.metrics.IncMQTTBridge("rejected")
 		}
-		if errors.Is(storeErr, contracts.ErrInvalidEnvelope) {
-			b.deadLetter(msg, contracts.StageMQTTDecode, storeErr, false)
-			return
+		return
+	case telemetry.Invalid:
+		b.deadLetter(msg, contracts.StageMQTTDecode, result.Err, false)
+		return
+	case telemetry.Stored, telemetry.Duplicate:
+		durable = true
+		msg.Ack()
+	case telemetry.Retry, telemetry.Recover:
+		if result.Err != nil {
+			log.Printf("mqtt bridge inbox write error: msg=%s err=%v", env.MsgID, result.Err)
 		}
-		if storeErr == nil || IsTelemetryDuplicate(storeErr) {
-			rec = stored
-			durable = true
-			msg.Ack()
-		} else {
-			log.Printf("mqtt bridge inbox write error: msg=%s err=%v", env.MsgID, storeErr)
-		}
-	}
-	if rec.ReceivedAt.IsZero() {
-		rec.ReceivedAt, rec.Backfill = time.Now().UTC(), true
-	}
-	if !durable {
-		if err := contracts.ValidateTelemetryTime(rec.Ts, rec.ReceivedAt); err != nil {
-			b.deadLetter(msg, contracts.StageMQTTDecode, err, false)
-			return
-		}
+	default:
+		b.fail(errors.New("unknown telemetry admission outcome"))
+		return
 	}
 	if durable && !publishImmediately {
 		if b.metrics != nil {
@@ -241,7 +224,7 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 	if !b.awaitKafka(durable) {
 		return
 	}
-	if err := b.publisher.PublishTelemetry(b.ctx, rec); err != nil {
+	if err := b.publisher.PublishTelemetry(b.ctx, result.Record); err != nil {
 		b.deadLetter(msg, contracts.StageMQTTKafka, err, durable)
 		return
 	}
@@ -253,6 +236,22 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 	}
 }
 
+func (b *MQTTBridge) receiveTelemetry(rec telemetry.Record) telemetry.Admission {
+	if b.admitTelemetry == nil {
+		return telemetry.HistoryOnly(rec, nil)
+	}
+	var result telemetry.Admission
+	b.persistUntilKafkaReady(func(ctx context.Context) error {
+		result = b.admitTelemetry(ctx, rec)
+		if result.Outcome == telemetry.Retry {
+			rec = result.Record
+			return result.Err
+		}
+		return nil
+	})
+	return result
+}
+
 // A pending Kafka startup must not strand a delivery when PostgreSQL recovers.
 // Retry within the original handler so admission stays bounded and only one
 // durable outcome is acknowledged for this delivery.
@@ -261,7 +260,7 @@ func (b *MQTTBridge) persistUntilKafkaReady(write func(context.Context) error) e
 		ctx, cancel := context.WithTimeout(b.ctx, defaultPostgresOperationTimeout)
 		err := write(ctx)
 		cancel()
-		if err == nil || IsTelemetryDuplicate(err) || errors.Is(err, errTelemetryRejected) || IsNotFound(err) || errors.Is(err, contracts.ErrInvalidEnvelope) || b.kafkaReady == nil {
+		if err == nil || b.kafkaReady == nil {
 			return err
 		}
 		timer := time.NewTimer(delay)

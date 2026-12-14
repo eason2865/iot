@@ -179,7 +179,7 @@ func (failedBridgePublisher) PublishCommand(context.Context, Command) error {
 
 func TestBridgeInboxSurvivesKafkaAndDLQFailure(t *testing.T) {
 	store := isolatedPostgresStore(t)
-	bridge := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://127.0.0.1:1", PersistTelemetry: store.PersistTelemetryContext}, failedBridgePublisher{}, nil)
+	bridge := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://127.0.0.1:1", AdmitTelemetry: store.AdmitTelemetryContext}, failedBridgePublisher{}, nil)
 	defer bridge.stop()
 	msg := telemetryBridgeMessage(t)
 	bridge.processMessage(msg, true)
@@ -239,22 +239,22 @@ func TestBridgeShutdownDrainsPendingPublish(t *testing.T) {
 
 func TestBridgeRetriesInboxWhileKafkaIsStarting(t *testing.T) {
 	var receipts []time.Time
-	persist := func(_ context.Context, rec telemetry.Record) (telemetry.Record, error) {
+	admit := func(_ context.Context, rec telemetry.Record) telemetry.Admission {
 		if len(receipts) == 0 {
 			rec.ReceivedAt = time.Now().UTC()
 			rec.ActivationVersion = 3
 		}
 		if rec.ActivationVersion != 3 {
-			return telemetry.Record{}, errors.New("lost activation on retry")
+			return telemetry.Admission{Outcome: telemetry.Invalid, Err: errors.New("lost activation on retry")}
 		}
 		receipts = append(receipts, rec.ReceivedAt)
 		if len(receipts) == 1 {
-			return rec, context.DeadlineExceeded
+			return telemetry.Admission{Outcome: telemetry.Retry, Record: rec, Err: context.DeadlineExceeded}
 		}
-		return rec, nil
+		return telemetry.Admission{Outcome: telemetry.Stored, Record: rec}
 	}
 	b := NewMQTTBridge(MQTTBridgeConfig{
-		BrokerURL: "tcp://127.0.0.1:1", PersistTelemetry: persist,
+		BrokerURL: "tcp://127.0.0.1:1", AdmitTelemetry: admit,
 		PreparePublisher: func(context.Context) error { return nil },
 	}, noopPublisher{}, nil)
 	defer b.stop()
@@ -275,7 +275,7 @@ func TestBridgeRetriesInboxWhileKafkaIsStarting(t *testing.T) {
 
 func TestBridgeNormalReceiptBehindColdDeadLetters(t *testing.T) {
 	s := isolatedPostgresStore(t)
-	b := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://localhost:1", PublishConcurrency: 1, DeadLetters: s, PersistTelemetry: s.PersistTelemetryContext, PreparePublisher: func(context.Context) error { return nil }}, noopPublisher{}, nil)
+	b := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://localhost:1", PublishConcurrency: 1, DeadLetters: s, AdmitTelemetry: s.AdmitTelemetryContext, PreparePublisher: func(context.Context) error { return nil }}, noopPublisher{}, nil)
 	defer b.stop()
 	valid := telemetryBridgeMessage(t)
 	done := make(chan struct{})

@@ -4,11 +4,7 @@ import (
 	"context"
 
 	"iot/internal/contracts"
-	"iot/internal/telemetry"
 )
-
-// Only committed model rejections carry this marker. Storage failures remain retryable.
-var errTelemetryRejected = telemetry.ErrRejected
 
 func (s *PostgresStore) TelemetryReceipts(ctx context.Context, tenant, device string, ids []string) (contracts.TelemetryReceipts, error) {
 	ctx, cancel := postgresOperationContext(ctx)

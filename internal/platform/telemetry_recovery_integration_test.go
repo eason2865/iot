@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -242,9 +243,10 @@ func TestInboxRetryCannotAdoptNewActivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	attempt, cancel := context.WithTimeout(ctx, time.Second)
-	old, err := s.PersistTelemetryContext(attempt, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "blocked", Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: []byte("{}")})
+	initial := s.AdmitTelemetryContext(attempt, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "blocked", Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: []byte("{}")})
 	cancel()
-	if err == nil || old.ReceivedAt.IsZero() || old.Backfill {
+	old, err := initial.Record, initial.Err
+	if initial.Outcome != telemetry.Retry || err == nil || old.ReceivedAt.IsZero() || old.Backfill {
 		t.Fatalf("lost original snapshot: %+v %v", old, err)
 	}
 	if err = lock.Rollback(); err != nil {
@@ -255,8 +257,9 @@ func TestInboxRetryCannotAdoptNewActivation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	retry, err := s.PersistTelemetryContext(ctx, old)
-	if err != nil || !retry.ReceivedAt.Equal(old.ReceivedAt) || retry.ActivationVersion != old.ActivationVersion {
+	retried := s.AdmitTelemetryContext(ctx, old)
+	retry, err := retried.Record, retried.Err
+	if retried.Outcome != telemetry.Stored || err != nil || !retry.Backfill || !retry.ReceivedAt.Equal(old.ReceivedAt) || retry.ActivationVersion != old.ActivationVersion {
 		t.Fatalf("retry: %+v %v", retry, err)
 	}
 	status, err := s.GetDeviceStatusContext(ctx, "t", "d")
@@ -277,8 +280,9 @@ func TestInboxWithoutSnapshotRecoversAsHistory(t *testing.T) {
 	s, ctx := isolatedPostgresStore(t), t.Context()
 	offline, cancel := context.WithCancel(ctx)
 	cancel()
-	rec, err := s.PersistTelemetryContext(offline, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "offline", Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: []byte("{}")})
-	if err == nil || !rec.Backfill || rec.ReceivedAt.IsZero() {
+	result := s.AdmitTelemetryContext(offline, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "offline", Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: []byte("{}")})
+	rec, err := result.Record, result.Err
+	if result.Outcome != telemetry.Retry || err == nil || !rec.Backfill || rec.ReceivedAt.IsZero() {
 		t.Fatalf("fallback: %+v %v", rec, err)
 	}
 	if _, err = s.RestoreTelemetryContext(ctx, rec); err != nil {
@@ -296,13 +300,14 @@ func TestDisabledIngressNeverEntersRecovery(t *testing.T) {
 		if err := s.UpdateFleetDevice(ctx, "t", "d", withdraw); err != nil {
 			t.Fatal(err)
 		}
-		denied, err := s.PersistTelemetryContext(ctx, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "denied", Type: "telemetry", Version: "v1", Ts: time.Now().UnixMilli(), Payload: []byte("{}")})
-		if !IsNotFound(err) || !denied.ReceivedAt.IsZero() {
+		result := s.AdmitTelemetryContext(ctx, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "denied", Type: "telemetry", Version: "v1", Ts: time.Now().UnixMilli(), Payload: []byte("{}")})
+		denied, err := result.Record, result.Err
+		if result.Outcome != telemetry.Denied || !errors.Is(err, telemetry.ErrDeviceUnavailable) || !denied.ReceivedAt.IsZero() {
 			t.Fatalf("recoverable denial: %+v %v", denied, err)
 		}
 		pub := &blockingBridgePublisher{entered: make(chan struct{}), release: make(chan struct{})}
 		close(pub.release)
-		bridge := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://127.0.0.1:1", PersistTelemetry: s.PersistTelemetryContext}, pub, nil)
+		bridge := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://127.0.0.1:1", AdmitTelemetry: s.AdmitTelemetryContext}, pub, nil)
 		msg := telemetryBridgeMessage(t)
 		bridge.processMessage(msg, true)
 		bridge.stop()

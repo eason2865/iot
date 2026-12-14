@@ -429,7 +429,8 @@ func (s *PostgresStore) tryAdmitCommandDelivery(ctx context.Context, event Comma
 	if err != nil {
 		return Command{}, err
 	}
-	if err := lockNotificationCommand(ctx, tx, event); err != nil {
+	cutoff, err := lockNotificationCommand(ctx, tx, event)
+	if err != nil {
 		return Command{}, err
 	}
 	started := time.Now()
@@ -440,11 +441,9 @@ func (s *PostgresStore) tryAdmitCommandDelivery(ctx context.Context, event Comma
  (($4>delivery_dispatch AND $4<=dispatch_attempts) OR ($4=0 AND dispatch_attempts=0 AND delivery_attempt=0))
  AND `+command.Deliver.Rule().SourceSQL()+`
  AND delivery_lease_until IS NULL AND NOT delivery_revoked AND delivery_attempt < $6
- AND NOT EXISTS (SELECT 1 FROM ota_targets t JOIN ota_rollouts r ON (r.tenant,r.id)=(t.tenant,t.job)
-   WHERE t.notification_command_id=c.id AND (t.status<>'ready' OR t.deadline IS NULL OR t.deadline<=clock_timestamp()
-     OR r.status<>'running' OR t.batch<>r.batch))
+ AND ($7::timestamptz IS NULL OR $7>clock_timestamp())
  RETURNING `+commandColumns+`,delivery_attempt,delivery_lease_until`,
-		event.ID, event.TenantID, event.DeviceID, event.DispatchAttempts, lease.String(), maxDispatchAttempts)
+		event.ID, event.TenantID, event.DeviceID, event.DispatchAttempts, lease.String(), maxDispatchAttempts, cutoff)
 	var attempt int
 	var until time.Time
 	cmd, err := scanCommandRow(row, &attempt, &until)

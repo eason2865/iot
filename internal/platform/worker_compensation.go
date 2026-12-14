@@ -77,11 +77,6 @@ type telemetryCompensationStore interface {
 
 var _ telemetryCompensationStore = (*PostgresStore)(nil)
 
-type telemetryCompletionMarker interface {
-	MarkTelemetryTDengineRejected(context.Context, telemetry.Record, string) error
-	MarkTelemetryTDengineWrittenContext(ctx context.Context, msgID, tenantID, deviceID string) error
-}
-
 // False preserves the scan cursor for transient sink failures. Permanent input
 // violations are excluded from automatic retries until explicitly requeued.
 func (w *Worker) compensateTelemetryRows(ctx context.Context, rows []telemetry.Record, marker telemetryCompletionMarker) bool {
@@ -92,25 +87,19 @@ func (w *Worker) compensateTelemetryRows(ctx context.Context, rows []telemetry.R
 		if !w.tenantAllowed(rec.TenantID) {
 			continue
 		}
-		if err := w.tdengine.WriteTelemetryContext(ctx, rec); err != nil {
-			log.Printf("tdengine compensation write error: msg=%s err=%v", rec.MsgID, err)
-			if reason := tdengineRejection(err); reason != "" {
-				if markErr := marker.MarkTelemetryTDengineRejected(ctx, rec, reason); markErr != nil {
-					log.Printf("tdengine rejection mark error: msg=%s err=%v", rec.MsgID, markErr)
-					w.metrics.IncDeviceWorker("telemetry_compensate", "mark_error")
-				}
-				w.metrics.IncDeviceWorker("telemetry_compensate", "permanent_error")
-				continue
-			}
+		result := w.tdengine.writeAndMark(ctx, rec, marker)
+		if result.markErr != nil {
+			w.metrics.IncDeviceWorker("telemetry_compensate", "mark_error")
+		}
+		switch {
+		case result.rejection != "":
+			w.metrics.IncDeviceWorker("telemetry_compensate", "permanent_error")
+		case result.writeErr != nil:
 			w.metrics.IncDeviceWorker("telemetry_compensate", "transient_error")
 			return false
+		case result.markErr == nil:
+			w.metrics.IncDeviceWorker("telemetry_compensate", "ok")
 		}
-		if err := marker.MarkTelemetryTDengineWrittenContext(ctx, rec.MsgID, rec.TenantID, rec.DeviceID); err != nil {
-			log.Printf("tdengine compensation mark error: msg=%s err=%v", rec.MsgID, err)
-			w.metrics.IncDeviceWorker("telemetry_compensate", "mark_error")
-			continue
-		}
-		w.metrics.IncDeviceWorker("telemetry_compensate", "ok")
 	}
 	return true
 }

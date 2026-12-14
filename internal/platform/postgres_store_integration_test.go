@@ -81,6 +81,43 @@ func TestFinalDispatchAttemptKeepsActiveLease(t *testing.T) {
 	}
 }
 
+func TestFinalDispatchLeaseBlocksNextCommandUntilReleased(t *testing.T) {
+	for _, outcome := range []string{"published", "lease elapsed"} {
+		t.Run(outcome, func(t *testing.T) {
+			s, ctx := isolatedPostgresStore(t), t.Context()
+			first, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.db.Exec(`UPDATE commands SET dispatch_attempts=$1 WHERE id=$2`, maxDispatchAttempts-1, first.ID); err != nil {
+				t.Fatal(err)
+			}
+			claimed, err := s.ClaimCommandsForDispatchContext(ctx, 1, time.Minute)
+			if err != nil || len(claimed) != 1 || claimed[0].DispatchAttempts != maxDispatchAttempts {
+				t.Fatalf("final claim=%v err=%v", claimed, err)
+			}
+			second, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rows, err := s.ClaimCommandsForDispatchContext(ctx, 2, time.Minute); err != nil || len(rows) != 0 {
+				t.Fatalf("overtook active final publication: %v err=%v", rows, err)
+			}
+			if outcome == "published" {
+				err = s.MarkCommandPublishedContext(ctx, first.ID, maxDispatchAttempts)
+			} else {
+				_, err = s.db.Exec(`UPDATE commands SET next_dispatch_at=statement_timestamp() WHERE id=$1`, first.ID)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rows, err := s.ClaimCommandsForDispatchContext(ctx, 2, time.Minute); err != nil || len(rows) != 1 || rows[0].ID != second.ID {
+				t.Fatalf("expected second command only after %s: %v err=%v", outcome, rows, err)
+			}
+		})
+	}
+}
+
 func TestStaleDispatcherCannotOverwriteNewLease(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	cmd, err := s.CreateCommandWithKey(t.Context(), "t", "d", "", nil)

@@ -96,7 +96,7 @@ Before going to production, build these platform services separately per this gu
 
 ## Implemented reliability and monitoring baseline
 
-`iot_kafka_setup_issue` reports topic initialization. Zero means ready, 1 means waiting and 2 indicates a configuration conflict. The [Kafka setup alert](../monitoring/grafana/alerts/kafka-setup.json) fires after one minute. For a conflict, check partition count, replication factor and minimum in-sync replicas against the affected instance logs. Correct the configuration and restart the service. Track runtime outages separately through publish failures and consumer lag.
+`iot_kafka_setup_issue` reports topic initialization. Zero means ready, 1 means waiting and 2 indicates a configuration conflict. When too few brokers are online to create a topic, setup retries with backoff until enough brokers join. It preserves the requested replication factor. A different replica count on an existing topic is a conflict. The [Kafka setup alert](../monitoring/grafana/alerts/kafka-setup.json) fires after one minute. For a conflict, check partition count, replication factor and minimum in-sync replicas against the affected instance logs. Correct the configuration and restart the service. Track runtime outages separately through publish failures and consumer lag.
 
 The [overview dashboard](../monitoring/grafana/dashboards/iot-overview.json) uses a five-minute window. ACK processing success includes idempotent duplicates and valid reports of execution failure. On-time first results and timeouts use their combined count as the denominator. Device execution success uses all first persisted results, including late results. Empty denominators yield no data.
 

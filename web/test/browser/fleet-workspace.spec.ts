@@ -175,6 +175,50 @@ test("model pages are fetched on demand and publication finds an off-page produc
   await expect.poll(() => pages.slice(2)).toEqual(["", "?product=zeta", ""]);
 });
 
+test("site edits stay locked until the saved registry revision is loaded", async ({ page }) => {
+  const device = { deviceId: "meter", productId: "meter", lifecycle: "active", siteId: "north", modelVersion: 0, revision: 1 };
+  const save = Promise.withResolvers<void>();
+  const reload = Promise.withResolvers<void>();
+  await page.route("**/console/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session")) return route.fulfill({json:{user:"operator",fleet:true,tenants:{field:{registerDevices:true,write:true}}}});
+    if (path.endsWith("/devices")) return route.fulfill({json:{items:[device],next:""}});
+    if (path.endsWith("/devices/meter")) {
+      if (route.request().method() === "PATCH") {
+        const { siteId, revision } = route.request().postDataJSON();
+        expect(revision).toBe(device.revision);
+        await save.promise;
+        Object.assign(device, {siteId, revision:revision+1});
+        return route.fulfill({status:204});
+      }
+      if (device.revision > 1) await reload.promise;
+      return route.fulfill({json:device});
+    }
+    if (path.endsWith("/access")) return route.fulfill({json:{productId:"meter",protocol:"mqtt",revision:0}});
+    return route.fulfill({json:{items:[],hasMore:false}});
+  });
+  await page.goto("./#/field/fleet/meter");
+  const site = page.getByLabel("所属站点");
+  const submit = page.getByRole("button",{name:"保存站点"});
+  await site.fill("south");
+  await submit.click();
+  try {
+    await expect(site).toBeDisabled();
+    save.resolve();
+    await expect.poll(() => device.siteId).toBe("south");
+    await expect(site).toBeDisabled();
+  } finally {
+    save.resolve();
+    reload.resolve();
+  }
+  await expect(site).toBeEnabled();
+  await expect(site).toHaveValue("south");
+  await site.fill("west");
+  await submit.click();
+  await expect.poll(() => device.siteId).toBe("west");
+  await expect(site).toHaveValue("west");
+});
+
 test("refresh updates the selected device and keeps an edited site", async ({ page }) => {
   const device = { deviceId: "meter", productId: "meter", lifecycle: "active", siteId: "north", modelVersion: 0, revision: 1 };
   await page.route("**/console/api/**", route => {

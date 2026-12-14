@@ -233,11 +233,16 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 	return cmd, nil
 }
 
-// A prior claim remains "created" while its publish is in flight. Only
-// block on commands still eligible for dispatch, including retry backoff.
-const dispatchCandidateSQL = `c.status='created' AND c.expires_at>statement_timestamp()
-  AND c.dispatch_attempts-c.delivery_dispatch<$3 AND c.delivery_attempt<$3
-  AND c.delivery_lease_until IS NULL AND NOT c.delivery_revoked AND ` + ota.DispatchAllowedSQL
+// next_dispatch_at fences the current publisher and any retry backoff.
+// Claiming the final attempt consumes its budget immediately, but must not
+// let a later command overtake it before publication or lease expiry.
+const dispatchQueueSQL = `c.status='created' AND c.expires_at>statement_timestamp()
+  AND c.delivery_attempt<$3 AND c.delivery_lease_until IS NULL
+  AND NOT c.delivery_revoked AND ` + ota.DispatchAllowedSQL
+
+const dispatchBudgetSQL = `c.dispatch_attempts-c.delivery_dispatch<$3`
+const dispatchCandidateSQL = dispatchQueueSQL + ` AND ` + dispatchBudgetSQL + ` AND c.next_dispatch_at<=statement_timestamp()`
+const dispatchBlockerSQL = dispatchQueueSQL + ` AND (` + dispatchBudgetSQL + ` OR c.next_dispatch_at>statement_timestamp())`
 
 func (s *PostgresStore) ClaimCommandsForDispatchContext(ctx context.Context, limit int, lease time.Duration) ([]Command, error) {
 	ctx, cancel := postgresOperationContext(ctx)
@@ -246,12 +251,12 @@ func (s *PostgresStore) ClaimCommandsForDispatchContext(ctx context.Context, lim
 		return nil, nil
 	}
 	started := time.Now()
-	rows, err := s.db.QueryContext(ctx, `WITH dispatchable AS NOT MATERIALIZED (
-  SELECT tenant_id,device_id,created_at,id FROM commands c WHERE `+dispatchCandidateSQL+`
+	rows, err := s.db.QueryContext(ctx, `WITH blockers AS NOT MATERIALIZED (
+  SELECT tenant_id,device_id,created_at,id FROM commands c WHERE `+dispatchBlockerSQL+`
 ), claimed AS (
-  SELECT id FROM commands c WHERE `+dispatchCandidateSQL+` AND next_dispatch_at <= NOW()
+  SELECT id FROM commands c WHERE `+dispatchCandidateSQL+`
     AND NOT EXISTS (
-      SELECT 1 FROM dispatchable prior
+      SELECT 1 FROM blockers prior
       WHERE (prior.tenant_id,prior.device_id)=(c.tenant_id,c.device_id)
         AND (prior.created_at,prior.id)<(c.created_at,c.id)
     )

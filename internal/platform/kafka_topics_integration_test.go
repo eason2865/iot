@@ -186,6 +186,30 @@ func TestKafkaMetadataSetupWaitsForTopicAndLeaderReadiness(t *testing.T) {
 	}
 }
 
+func TestKafkaCreationWaitsForEnoughBrokers(t *testing.T) {
+	brokers := strings.Split(os.Getenv("IOT_KAFKA_TEST_BROKERS"), ",")
+	if brokers[0] == "" {
+		t.Skip("set IOT_KAFKA_TEST_BROKERS")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	client := &kafka.Client{Addr: kafka.TCP(brokers...)}
+	meta, err := client.Metadata(ctx, &kafka.MetadataRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic := fmt.Sprintf("iot-await-brokers-%d", time.Now().UnixNano())
+	cfg := KafkaTopicConfig{ReplicationFactor: len(meta.Brokers) + 1}
+	if err := ensureKafkaTopics(ctx, brokers, cfg, topic); !errors.Is(err, kafka.InvalidReplicationFactor) {
+		t.Fatalf("expected too few brokers for new topic: %v", err)
+	}
+	wait, stop := context.WithTimeout(ctx, time.Second)
+	defer stop()
+	if err := ensureKafkaTopicsUntil(wait, brokers, cfg, topic); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected setup to keep retrying until cancelled: %v", err)
+	}
+}
+
 func TestKafkaInitializationRejectsReplicaAndPartitionDrift(t *testing.T) {
 	brokers, topic := regressionKafkaTopic(t)
 	for _, cfg := range []KafkaTopicConfig{{ReplicationFactor: 2, MinInsyncReplicas: 1, NumPartitions: 1}, {ReplicationFactor: 1, MinInsyncReplicas: 1, NumPartitions: 2}} {

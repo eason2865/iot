@@ -294,7 +294,7 @@ async function openAlarmHistory(alarm: Alarm) {
           class="filterbar lookup"
           @submit.prevent="run(() => updateDevice({ siteId: siteEdit.trim() }))"
         >
-          <label>所属站点<input v-model="siteEdit" maxlength="64" /></label
+          <label>所属站点<input v-model="siteEdit" :disabled="busy" maxlength="64" /></label
           ><button :disabled="busy">保存站点</button>
           <button
             type="button"

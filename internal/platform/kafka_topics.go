@@ -137,7 +137,10 @@ func ensureKafkaTopicsUntil(ctx context.Context, brokers []string, cfg KafkaTopi
 		if last == nil || errors.Is(last, errKafkaConfiguration) {
 			return last
 		}
-		if errors.Is(last, kafka.InvalidReplicationFactor) || errors.Is(last, kafka.InvalidPartitionNumber) || errors.Is(last, kafka.InvalidConfiguration) || errors.Is(last, kafka.InvalidTopic) {
+		// CreateTopics returns InvalidReplicationFactor while too few brokers
+		// have joined. Retry without lowering durability. Existing assignment
+		// conflicts are reported separately by reconcileKafkaTopics.
+		if errors.Is(last, kafka.InvalidPartitionNumber) || errors.Is(last, kafka.InvalidConfiguration) || errors.Is(last, kafka.InvalidTopic) {
 			return fmt.Errorf("%w: %w", errKafkaConfiguration, last)
 		}
 		if ctx.Err() != nil {

@@ -54,7 +54,7 @@ func run() error {
 	}
 
 	reader := kafka.NewReader(kafka.ReaderConfig{
-		Brokers:     splitCSV(*brokers),
+		Brokers:     runtimeconfig.SplitCSV(*brokers),
 		Topic:       *dlqTopic,
 		GroupID:     groupID,
 		StartOffset: kafka.FirstOffset,
@@ -65,7 +65,7 @@ func run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	writer := platform.NewBusinessKafkaWriter(splitCSV(*brokers), "")
+	writer := platform.NewBusinessKafkaWriter(runtimeconfig.SplitCSV(*brokers), "")
 	defer writer.Close()
 	var ackStore *platform.PostgresStore
 	defer func() {
@@ -185,16 +185,6 @@ func commitReplay(ctx context.Context, reader *kafka.Reader, msg kafka.Message, 
 		return fmt.Errorf("commit dlq=%s partition=%d offset=%d: %w", msg.Topic, msg.Partition, msg.Offset, err)
 	}
 	return nil
-}
-
-func splitCSV(value string) []string {
-	var out []string
-	for _, item := range strings.Split(value, ",") {
-		if strings.TrimSpace(item) != "" {
-			out = append(out, strings.TrimSpace(item))
-		}
-	}
-	return out
 }
 
 type replayPlan struct {

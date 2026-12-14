@@ -69,19 +69,15 @@ func (b *letterBroker) list(ctx context.Context, s alertScope, tenant string) ([
 		}
 		err = func() error {
 			defer conn.Close()
-			start, err := conn.ReadOffset(s.start())
-			if err != nil || start < 0 {
-				return err
-			}
-			end, err := conn.ReadOffset(s.At.Add(time.Millisecond))
+			// Record times need not increase with offset. Bound this scan by
+			// the partition high watermark and filter each record in describe.
+			end, err := conn.ReadLastOffset()
 			if err != nil {
 				return err
 			}
-			if end < 0 {
-				end, err = conn.ReadLastOffset()
-				if err != nil {
-					return err
-				}
+			start, err := conn.ReadOffset(s.start())
+			if err != nil || start < 0 {
+				return err
 			}
 			if start >= end {
 				return nil

@@ -11,6 +11,7 @@ import (
 
 	"github.com/segmentio/kafka-go"
 
+	"iot/internal/command"
 	"iot/internal/contracts"
 	"iot/internal/platform"
 	pb "iot/proto/core/v1"
@@ -114,14 +115,16 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 		}
 		rec.Device = env.DeviceID
 		telemetry := item.SourceTopic == b.telemetry && strings.HasPrefix(item.Stage, "telemetry.")
-		command := item.SourceTopic == b.commands && strings.HasPrefix(item.Stage, "command.") && item.Stage != contracts.StageCommandAck
-		if item.Key == env.DeviceID && (telemetry || command) {
+		isCommand := item.SourceTopic == b.commands && strings.HasPrefix(item.Stage, "command.") && item.Stage != contracts.StageCommandAck
+		if item.Key == env.DeviceID && (telemetry || isCommand) {
 			if message, err := platform.ReplayKafkaMessage(item, value, b.telemetry); err == nil {
 				rec.topic, rec.key, rec.value = message.Topic, string(message.Key), message.Value
 			}
 		}
 	}
 	switch {
+	case command.NoticeConsumed(item.Stage):
+		rec.Impact = "仅供诊断。该通知已领取，命令调度器会按有效期和重试规则处理。"
 	case rec.ack != nil:
 		rec.Impact = "按原设备回执更新命令结果。"
 	case rec.topic == b.commands:
@@ -135,7 +138,7 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 
 // Report only fixed diagnostic categories. Upstream errors may include raw messages.
 func diagnosticReason(message string) string {
-	for _, v := range []string{"unexpected end of JSON input", "invalid character", "context deadline exceeded", "connection refused", "connection reset", "timed out", "identity mismatch", "receivedAt is required"} {
+	for _, v := range []string{"unexpected end of JSON input", "invalid character", "context deadline exceeded", "connection refused", "connection reset", "timed out", "identity mismatch", "receivedAt is required", "partition count", "replication factor", "min.insync.replicas", "Invalid Replication Factor"} {
 		if strings.Contains(message, v) {
 			return v
 		}

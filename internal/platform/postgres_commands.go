@@ -48,7 +48,7 @@ func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, k
 		}
 		endCommandSpan(span, retErr)
 	}()
-	if err := ValidateCommandInput(tenantID, deviceID, payload); err != nil {
+	if err := validateCommandInput(tenantID, deviceID, payload); err != nil {
 		return Command{}, err
 	}
 	ctx, cancel := postgresOperationContext(ctx)
@@ -70,7 +70,7 @@ func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, k
 	if err := tx.QueryRowContext(ctx, `SELECT $1::jsonb`, []byte(payload)).Scan(&normalized); err != nil {
 		return Command{}, err
 	}
-	if err := ValidateCommandInput(tenantID, deviceID, normalized); err != nil {
+	if err := checkCommandCapacity(tenantID, deviceID, normalized); err != nil {
 		return Command{}, err
 	}
 	payload = normalized
@@ -233,17 +233,6 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 	return cmd, nil
 }
 
-// next_dispatch_at fences the current publisher and any retry backoff.
-// Claiming the final attempt consumes its budget immediately, but must not
-// let a later command overtake it before publication or lease expiry.
-const dispatchQueueSQL = `c.status='created' AND c.expires_at>statement_timestamp()
-  AND c.delivery_attempt<$3 AND c.delivery_lease_until IS NULL
-  AND NOT c.delivery_revoked AND ` + ota.DispatchAllowedSQL
-
-const dispatchBudgetSQL = `c.dispatch_attempts-c.delivery_dispatch<$3`
-const dispatchCandidateSQL = dispatchQueueSQL + ` AND ` + dispatchBudgetSQL + ` AND c.next_dispatch_at<=statement_timestamp()`
-const dispatchBlockerSQL = dispatchQueueSQL + ` AND (` + dispatchBudgetSQL + ` OR c.next_dispatch_at>statement_timestamp())`
-
 func (s *PostgresStore) ClaimCommandsForDispatchContext(ctx context.Context, limit int, lease time.Duration) ([]Command, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
@@ -252,9 +241,9 @@ func (s *PostgresStore) ClaimCommandsForDispatchContext(ctx context.Context, lim
 	}
 	started := time.Now()
 	rows, err := s.db.QueryContext(ctx, `WITH blockers AS NOT MATERIALIZED (
-  SELECT tenant_id,device_id,created_at,id FROM commands c WHERE `+dispatchBlockerSQL+`
+  SELECT tenant_id,device_id,created_at,id FROM commands c WHERE `+command.DispatchBlockerSQL+` AND `+ota.DispatchAllowedSQL+`
 ), claimed AS (
-  SELECT id FROM commands c WHERE `+dispatchCandidateSQL+`
+  SELECT id FROM commands c WHERE `+command.DispatchCandidateSQL+` AND `+ota.DispatchAllowedSQL+`
     AND NOT EXISTS (
       SELECT 1 FROM blockers prior
       WHERE (prior.tenant_id,prior.device_id)=(c.tenant_id,c.device_id)
@@ -461,9 +450,8 @@ func (s *PostgresStore) tryAdmitCommandDelivery(ctx context.Context, event Comma
  UPDATE commands c SET delivery_dispatch=dispatch_attempts,notification_pending=false,
  delivery_attempt=delivery_attempt+1,delivery_lease_until=clock_timestamp()+$5::interval,updated_at=clock_timestamp()
  WHERE id=(SELECT id FROM locked WHERE expires_at > clock_timestamp()) AND
- (($4>delivery_dispatch AND $4<=dispatch_attempts) OR ($4=0 AND dispatch_attempts=0 AND delivery_attempt=0))
+ `+command.AdmissionSQL+`
  AND `+command.Deliver.Rule().SourceSQL()+`
- AND delivery_lease_until IS NULL AND NOT delivery_revoked AND delivery_attempt < $6
  AND ($7::timestamptz IS NULL OR $7>clock_timestamp())
  RETURNING `+commandColumns+`,delivery_attempt,delivery_lease_until`,
 		event.ID, event.TenantID, event.DeviceID, event.DispatchAttempts, lease.String(), maxDispatchAttempts, cutoff)

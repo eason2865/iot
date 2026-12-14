@@ -284,7 +284,9 @@ func (w *Worker) Run(ctx context.Context) error {
 			consumers.Go(func() error { w.monitorConsumerLag(consumerCtx); return nil })
 		}
 		consumers.Go(func() error { return w.consumeTelemetry(consumerCtx) })
-		consumers.Go(func() error { return w.consumeCommands(consumerCtx) })
+		if w.mqtt != nil {
+			consumers.Go(func() error { return w.consumeCommands(consumerCtx) })
+		}
 		return consumers.Wait()
 	})
 	group.Go(func() error {
@@ -323,8 +325,12 @@ func (w *Worker) connectMQTT(ctx context.Context) error {
 	}
 }
 
+func (w *Worker) downlinkReady() bool {
+	return w != nil && w.mqtt != nil && w.mqtt.IsConnectionOpen() && w.readiness.ready()
+}
+
 func (w *Worker) CheckReady(context.Context) error {
-	if w == nil || w.mqtt == nil || !w.mqtt.IsConnectionOpen() || !w.readiness.ready() {
+	if !w.downlinkReady() {
 		return errors.New("MQTT device subscriptions are not ready")
 	}
 	return nil

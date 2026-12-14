@@ -48,6 +48,9 @@ func DecodeTelemetryJSON(raw []byte, dst any) error {
 	if err := validateUniqueJSON(raw, true, true); err != nil {
 		return err
 	}
+	if err := validateSurrogatePairs(raw); err != nil {
+		return err
+	}
 	return json.Unmarshal(raw, dst)
 }
 

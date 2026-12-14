@@ -129,31 +129,45 @@ func (s *Server) alertTraces(ctx context.Context, query string, start, end time.
 	return fmt.Sprintf("%d 条已采样错误链路", count)
 }
 
-func (s *Server) alertMessage(ctx context.Context, e alertEvent) string {
+// Evidence is stored separately from model advice. Only observed data
+// (never prior suggestions) is passed to the follow-up model.
+type alertEvidence struct {
+	Start   time.Time `json:"start"`
+	End     time.Time `json:"end"`
+	Measure string    `json:"measure"`
+	Metric  string    `json:"metric"`
+	Traces  string    `json:"traces"`
+}
+
+type alertAnalysis struct {
+	Evidence    alertEvidence `json:"evidence"`
+	ModelStatus string        `json:"modelStatus"`
+	Advice      string        `json:"advice,omitempty"`
+}
+
+func (s *Server) collectAlertEvidence(ctx context.Context, e alertEvent) alertEvidence {
 	start := e.At.Add(-5 * time.Minute)
 	prom, trace := e.selectors()
-	metric := s.alertMetric(ctx, prom, e.At, alertRules[e.Rule].unit)
-	traces := s.alertTraces(ctx, trace, start, e.At)
-	scope := e.Service
-	if e.Stage != "" {
-		scope += " / " + e.Stage
-	}
-	phase := "触发"
-	if e.Status == "resolved" {
-		phase = "恢复"
-	}
 	spec := alertRules[e.Rule]
-	evidence := fmt.Sprintf("IoT 告警补充分析 · %s\n%s\n范围：%s\n窗口：%s 至 %s (UTC)\nPrometheus · %s：%s\nTempo：%s", phase, spec.title, scope, start.Format("2006-01-02 15:04:05"), e.At.Format("2006-01-02 15:04:05"), spec.measure, metric, traces)
-	status, advice := s.modelSummary(ctx, "用中文提出一个可验证的可能原因及一个具体的只读核查步骤。原因必须标为假设。未配置、无样本或查询失败的来源不能证明服务健康或异常；零个已采样错误链路不能排除故障。仅使用给定的服务和时间窗。", evidence)
+	return alertEvidence{Start: start, End: e.At, Measure: spec.measure,
+		Metric: s.alertMetric(ctx, prom, e.At, spec.unit), Traces: s.alertTraces(ctx, trace, start, e.At)}
+}
+
+func (a alertEvidence) text() string {
+	return fmt.Sprintf("%s 至 %s (UTC)\nPrometheus · %s：%s\nTempo：%s", a.Start.UTC().Format(time.DateTime), a.End.UTC().Format(time.DateTime), a.Measure, a.Metric, a.Traces)
+}
+
+func (s *Server) analyzeAlert(ctx context.Context, e alertEvent) alertAnalysis {
+	report := alertAnalysis{Evidence: s.collectAlertEvidence(ctx, e)}
+	status, advice := s.modelSummary(ctx, "用中文提出一个可验证的可能原因及一个具体的只读核查步骤。原因必须标为假设。未配置、无样本或查询失败的来源不能证明服务健康或异常；零个已采样错误链路不能排除故障。仅使用给定的服务和时间窗。", map[string]any{"alert": e, "evidence": report.Evidence})
+
+	report.ModelStatus = status
 	if status == "ok" {
-		runes := []rune(advice)
+		runes := []rune(strings.TrimSpace(advice))
 		if len(runes) > 900 {
-			advice = string(runes[:900]) + "…"
+			runes = append(runes[:900], '…')
 		}
-		return evidence + "\n模型建议（待核实）：" + strings.TrimSpace(advice)
+		report.Advice = string(runes)
 	}
-	if status == "disabled" {
-		return evidence + "\n模型：未配置"
-	}
-	return evidence + "\n模型：暂不可用"
+	return report
 }

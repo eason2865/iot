@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -146,10 +147,12 @@ func TestE2EAckReplayPostgres(t *testing.T) {
 	if _, err := store.CreateDeviceContext(t.Context(), platform.Device{TenantID: tenant, DeviceID: "d", ProductID: "p", Secret: "example-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
-	cmd, err := store.CreateCommandWithKey(t.Context(), tenant, "d", "", json.RawMessage(`{}`))
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer db.Close()
+	cmd := dispatchedFixture(t, db, tenant, tenant+"-cmd")
 	cmd, err = store.AdmitCommandDelivery(t.Context(), cmd, 15*time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -189,6 +192,7 @@ func TestCommandDecodeReplayUsesWorkerDecoder(t *testing.T) {
 		replay  bool
 	}{
 		{"invalid JSON", "{", false},
+		{"missing sequence", `{"id":"cmd-1","tenantId":"tenant","deviceId":"meter"}`, false},
 		{"invalid attempt", `{"dispatchAttempts":-1}`, false},
 		{"decodable command", `{"id":"cmd-1","tenantId":"tenant","deviceId":"meter","dispatchAttempts":1}`, true},
 	} {

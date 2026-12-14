@@ -54,15 +54,14 @@ defineExpose({
     () => busy.value || sending.value || registering.value,
   ),
 });
-function load(more = false) {
+function load(mode: "refresh" | "tab" | "more" = "refresh") {
+  const more = mode === "more";
   return run(async (current) => {
     if (!more) {
       next.value = "";
       devices.value = [];
       commands.value = [];
       telemetry.value = [];
-      device.value = undefined;
-      health.value = undefined;
     }
     const params = new URLSearchParams({ pageSize: "25" });
     if (more) params.set("cursor", next.value);
@@ -76,7 +75,7 @@ function load(more = false) {
       return;
     }
     const endpoint = base + "/" + encodeURIComponent(props.id);
-    if (!more) {
+    if (mode === "refresh") {
       const [d, h] = await Promise.all([
         props.api<Device>(endpoint),
         props.api<Health>(endpoint + "/status"),
@@ -148,8 +147,9 @@ function accessProfile(update?: AccessProfile) {
   });
 }
 function switchTab(value: "commands" | "telemetry") {
+  if (tab.value === value) return;
   tab.value = value;
-  void load();
+  void load("tab");
 }
 async function send() {
   if (sending.value) return;
@@ -231,10 +231,10 @@ watch(
     <button v-if="fleetEnabled" @click="emit('navigate', 'fleet', device.deviceId)">测点历史与影子</button>
     <p v-if="modelError" role="alert">读取设备物模型失败：{{ modelError }} <button @click="loadBoundModel">重试</button></p>
     <DeviceFirmware v-if="!modelError && boundModel?.supportsOta" :api="api" :tenant="tenant" :device="id" :refresh-key="refreshKey" />
-    <details v-if="accessEnabled && !loadingModel && !modelError" @toggle="event => { if ((event.target as HTMLDetailsElement).open) accessProfile(); }">
+    <details v-if="accessEnabled && (profile || (!loadingModel && !modelError))" @toggle="event => { if ((event.target as HTMLDetailsElement).open) accessProfile(); }">
       <summary>接入配置</summary>
       <p v-if="accessError" role="alert">{{ accessError }}</p>
-      <DeviceAccess v-if="profile" :profile="profile" :metrics="boundModel?.metrics" :editable="grant.registerDevices === true" :busy="loadingAccess" @save="accessProfile" @reload="accessProfile()" />
+      <DeviceAccess v-if="profile" :profile="profile" :metrics="boundModel?.metrics" :editable="grant.registerDevices === true" :busy="loadingAccess || loadingModel || !!modelError" @save="accessProfile" @reload="accessProfile()" />
     </details>
     <form v-if="editing" class="compose" @submit.prevent="send">
       <p v-if="sendError" class="error" role="alert">{{ sendError }}</p>
@@ -323,7 +323,7 @@ watch(
     >
       暂无记录
     </div>
-    <button v-if="next" :disabled="busy || sending" @click="load(true)">加载更多</button>
+    <button v-if="next" :disabled="busy || sending" @click="load('more')">加载更多</button>
   </section>
   <p v-if="busy" role="status">正在读取…</p>
 </template>

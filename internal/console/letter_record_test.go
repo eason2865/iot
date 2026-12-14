@@ -77,3 +77,16 @@ func TestDeadLetterVisibilityAndScope(t *testing.T) {
 		t.Fatal("mismatched ACK identity")
 	}
 }
+
+func TestAdmittedCommandLettersAreDiagnostic(t *testing.T) {
+	b := letterBroker{topic: "dlq", telemetry: "telemetry", commands: "commands"}
+	now := time.Now().UTC()
+	for _, stage := range []string{contracts.StageCommandMQTT, contracts.StageCommandTopic, contracts.StageCommandEncode, contracts.StageCommandDecode} {
+		item := platform.DeadLetter{Stage: stage, OccurredAt: now.Format(time.RFC3339Nano), SourceTopic: b.commands, Key: "d", ValueBase64: base64.StdEncoding.EncodeToString([]byte(`{"tenantId":"t","deviceId":"d","id":"cmd","dispatchAttempts":1}`))}
+		raw, _ := json.Marshal(item)
+		rec, ok := b.describe("cluster", kafka.Message{Time: now, Value: raw}, alertScope{Service: "device-worker", At: now}, "t")
+		if !ok || rec.Replayable != (stage == contracts.StageCommandDecode) || (!rec.Replayable && !strings.Contains(rec.Impact, "仅供诊断")) {
+			t.Fatalf("%s: %+v", stage, rec)
+		}
+	}
+}

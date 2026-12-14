@@ -2,7 +2,7 @@
 CREATE TABLE IF NOT EXISTS ops_alert_jobs (
   event_id text PRIMARY KEY,
   event jsonb NOT NULL,
-  message text NOT NULL DEFAULT '',
+  report jsonb,
   attempts integer NOT NULL DEFAULT 0,
   available_at timestamptz NOT NULL DEFAULT now(),
   finished_at timestamptz,

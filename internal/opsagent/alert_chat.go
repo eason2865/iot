@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -33,13 +32,13 @@ type consoleAlert struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	alertEvent
-	Report   string   `json:"report"`
-	Delivery string   `json:"delivery"`
-	Pending  []string `json:"pendingChannels"`
+	Report   json.RawMessage `json:"report"`
+	Delivery string          `json:"delivery"`
+	Pending  []string        `json:"pendingChannels"`
 }
 
 func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.alerts.db.QueryContext(r.Context(), `SELECT event_id,event,message,pending_channels,
+	rows, err := s.alerts.db.QueryContext(r.Context(), `SELECT event_id,event,COALESCE(report,'null'::jsonb),pending_channels,
         CASE WHEN channel_count=0 THEN 'console'
              WHEN cardinality(pending_channels)=0 THEN 'delivered'
              WHEN finished_at IS NOT NULL THEN 'exhausted'
@@ -133,9 +132,9 @@ func (s *Server) answerAlert(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var report string
+	var report []byte
 	var rawEvent []byte
-	err := s.alerts.db.QueryRowContext(r.Context(), "SELECT message,event FROM ops_alert_jobs WHERE event_id=$1", id).Scan(&report, &rawEvent)
+	err := s.alerts.db.QueryRowContext(r.Context(), "SELECT report,event FROM ops_alert_jobs WHERE event_id=$1", id).Scan(&report, &rawEvent)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "告警不存在或已过期", 404)
 		return
@@ -144,7 +143,7 @@ func (s *Server) answerAlert(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "告警队列暂不可用", 503)
 		return
 	}
-	if report == "" {
+	if len(report) == 0 {
 		http.Error(w, "告警仍在取证，请稍后刷新", 409)
 		return
 	}
@@ -155,7 +154,12 @@ func (s *Server) answerAlert(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "运维 Agent 繁忙", 429)
 		return
 	}
-	evidence, _, _ := strings.Cut(report, "\n模型建议（待核实）：")
+	var analysis alertAnalysis
+	var event alertEvent
+	if json.Unmarshal(report, &analysis) != nil || json.Unmarshal(rawEvent, &event) != nil {
+		http.Error(w, "告警记录读取失败", 500)
+		return
+	}
 	tool, err := s.selectAlertTool(r.Context(), in.Messages[len(in.Messages)-1].Content)
 	if err != nil {
 		if errors.Is(err, errToolModelUnavailable) {
@@ -171,20 +175,11 @@ func (s *Server) answerAlert(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(map[string]any{"tool": tool})
 			return
 		}
-		var event alertEvent
-		if err := json.Unmarshal(rawEvent, &event); err != nil {
-			http.Error(w, "告警事件读取失败", 500)
-			return
-		}
-		prom, trace := event.selectors()
-		start := event.At.Add(-5 * time.Minute)
-		metric := s.alertMetric(r.Context(), prom, event.At, alertRules[event.Rule].unit)
-		traces := s.alertTraces(r.Context(), trace, start, event.At)
-		answer := fmt.Sprintf("%s · %s 至 %s (UTC)\nPrometheus · %s：%s\nTempo：%s", event.Service, start.UTC().Format(time.DateTime), event.At.UTC().Format(time.DateTime), alertRules[event.Rule].measure, metric, traces)
+		answer := event.Service + " · " + s.collectAlertEvidence(r.Context(), event).text()
 		json.NewEncoder(w).Encode(map[string]any{"answer": answer, "observed": true})
 		return
 	}
-	status, answer := s.modelSummary(r.Context(), "根据所给告警证据回答最后一个问题，区分事实和假设。本次未调用操作工具，不得声称已执行。用户想操作但缺少参数时，请索取完整设备或命令 ID 和目标值。", map[string]any{"evidence": evidence, "messages": in.Messages})
+	status, answer := s.modelSummary(r.Context(), "根据所给告警证据回答最后一个问题，区分事实和假设。本次未调用操作工具，不得声称已执行。用户想操作但缺少参数时，请索取完整设备或命令 ID 和目标值。", map[string]any{"alert": event, "evidence": analysis.Evidence, "messages": in.Messages})
 	if status != "ok" {
 		http.Error(w, "模型暂不可用，请查看告警取证报告", 503)
 		return
@@ -205,5 +200,5 @@ func (s *Server) alertScope(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"service": event.Service, "stage": event.Stage, "at": event.At})
+	json.NewEncoder(w).Encode(map[string]any{"rule": event.Rule, "service": event.Service, "stage": event.Stage, "at": event.At})
 }

@@ -41,3 +41,49 @@ func TestScopedPodLogs(t *testing.T) {
 		t.Fatal(result, err)
 	}
 }
+
+func TestKafkaSetupLogScopeAndRedaction(t *testing.T) {
+	scope := alertScope{Service: "iot-pipeline", Rule: "iot-kafka-setup"}
+	if strings.Join(scope.services(), ",") != "iot-core,telemetry-ingestor,device-worker" {
+		t.Fatal(scope.services())
+	}
+	scope.Rule = "iot-dlq-writes"
+	if len(scope.services()) != 2 {
+		t.Fatal("unrelated log scope expanded")
+	}
+	for _, line := range []string{
+		"Kafka setup stopped until configuration is corrected and service restarted: Kafka topic configuration conflict: kafka topic private: replication factor is 1",
+		"Kafka setup waiting: private: connection refused",
+		"command decode error: private",
+	} {
+		if event := logEvent(line); event == "" || strings.Contains(event, "private") {
+			t.Fatal(event)
+		}
+	}
+}
+
+func TestKafkaSetupLogsPrioritizeFailuresAcrossServices(t *testing.T) {
+	s := alertScope{Service: "iot-pipeline", Rule: "iot-kafka-setup", At: time.Now().UTC()}
+	stamp := s.At.Format(time.RFC3339Nano)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/pods") {
+			svc := strings.TrimPrefix(r.URL.Query().Get("labelSelector"), "app=")
+			fmt.Fprintf(w, `{"items":[{"metadata":{"name":"%s-01"}}]}`, svc)
+			return
+		}
+		switch r.URL.Query().Get("container") {
+		case "iot-core":
+			for range 45 {
+				fmt.Fprintf(w, "%s {\"status\":200}\n", stamp)
+			}
+		case "device-worker":
+			fmt.Fprintf(w, "%s Kafka setup waiting: private: connection refused\n", stamp)
+		}
+	}))
+	defer api.Close()
+	logs := podLogs{client: api.Client(), base: api.URL, namespace: "iot", token: func() ([]byte, error) { return []byte("token"), nil }}
+	result, err := logs.read(t.Context(), s)
+	if err != nil || !strings.Contains(result, "device-worker-01  Kafka setup waiting") || strings.Contains(result, "private") || strings.Count(result, "HTTP 200") != 39 {
+		t.Fatal(result, err)
+	}
+}

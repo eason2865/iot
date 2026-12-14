@@ -290,6 +290,11 @@ func TestPlatformAlertConversation(t *testing.T) {
 	if postGrafanaAlert(server, "grafana-only", payload) != 202 {
 		t.Fatal("ingest failed")
 	}
+	pendingList := httptest.NewRecorder()
+	server.listAlerts(pendingList, httptest.NewRequest("GET", "/", nil))
+	if pendingList.Code != 200 || !strings.Contains(pendingList.Body.String(), `"report":null`) {
+		t.Fatal("pending report not listed", pendingList.Body.String())
+	}
 	if ok, err := server.processAlert(t.Context()); err != nil || !ok {
 		t.Fatal("queue did not process event", err)
 	}
@@ -313,6 +318,10 @@ func TestPlatformAlertConversation(t *testing.T) {
 	var resp struct{ Items []consoleAlert }
 	if err = json.Unmarshal(call("GET", "", token, "", 200).Body.Bytes(), &resp); err != nil || len(resp.Items) != 1 || resp.Items[0].Service != "device-worker" || resp.Items[0].Delivery != "console" {
 		t.Fatal("missing scoped evidence", err)
+	}
+	var analysis alertAnalysis
+	if err := json.Unmarshal(resp.Items[0].Report, &analysis); err != nil || analysis.Advice != "check the worker" || analysis.Evidence.Measure == "" || analysis.Evidence.End.Sub(analysis.Evidence.Start) != 5*time.Minute {
+		t.Fatalf("missing structured report: %+v %v", analysis, err)
 	}
 	for _, state := range []struct {
 		pending  string
@@ -383,6 +392,10 @@ func TestQueueReadiness(t *testing.T) {
 	defer db.Close()
 	server.alerts = &alertQueue{db: db}
 	check("/readyz", http.StatusOK)
+	if _, err := db.Exec("ALTER TABLE ops_alert_jobs ALTER COLUMN report TYPE text"); err != nil {
+		t.Fatal(err)
+	}
+	check("/readyz", http.StatusServiceUnavailable)
 	if _, err := db.Exec("DROP TABLE ops_alert_jobs"); err != nil {
 		t.Fatal(err)
 	}

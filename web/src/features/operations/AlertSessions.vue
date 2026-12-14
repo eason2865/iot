@@ -12,7 +12,12 @@ export type AlertRecord = {
   stage?: string;
   at: string;
   status: string;
-  report: string;
+  rule: string;
+  report: {
+    evidence: { start: string; end: string; measure: string; metric: string; traces: string };
+    modelStatus: string;
+    advice?: string;
+  } | null;
   delivery: "console" | "pending" | "delivered" | "exhausted";
   pendingChannels: string[];
 };
@@ -45,22 +50,19 @@ const pending = ref("");
 const transcript = ref<HTMLElement>();
 let generation = 0;
 
-// The alert API returns the stored report as text, including older free-form reports.
 const report = computed(() => {
-  const text = (selected.value?.report ?? "").replace(/\r\n/g, "\n").trim();
-  const marker = "\n模型建议（待核实）：";
-  const split = text.indexOf(marker);
-  const evidence = (split < 0 ? text : text.slice(0, split)).trim();
-  const advice = split < 0 ? "" : text.slice(split + marker.length).trim();
-  const lines = evidence.split("\n").map(line => line.trim()).filter(Boolean);
-  const window = lines.find(line => line.startsWith("窗口："))?.slice(3).trim();
-  const observation = lines.find(line => line.startsWith("演练记录："));
-  const measures = lines.filter(line => /^(Prometheus\s*·|Tempo：)/.test(line));
-  const summary = observation?.split("。")[0] || measures.join("；") || lines[0];
-  return { evidence, advice, window, summary };
+  const item = selected.value?.report;
+  if (!item) return { evidence: "", advice: "", window: "", summary: "" };
+  const { start, end, measure, metric, traces } = item.evidence;
+  const utc = (stamp: string) => new Date(stamp).toISOString().slice(0, 19).replace("T", " ");
+  const window = utc(start) + " 至 " + utc(end) + " (UTC)";
+  const summary = measure + "：" + metric + "；Tempo：" + traces;
+  const model = item.modelStatus === "ok" ? "" : item.modelStatus === "disabled" ? "\n模型：未配置" : "\n模型：暂不可用";
+  const evidence = "窗口：" + window + "\nPrometheus · " + measure + "：" + metric + "\nTempo：" + traces + model;
+  return { evidence, advice: item.advice, window, summary };
 });
 const prompts = computed(() => [
-  selected.value?.title.includes("死信") ? "怎么定位这条原始消息？" : "哪些证据可以解释这条告警？",
+  selected.value?.rule.startsWith("iot-dlq-") ? "怎么定位这条原始消息？" : "哪些证据可以解释这条告警？",
   "查询这条告警时间窗的指标和错误链路",
 ]);
 

@@ -15,8 +15,22 @@ import (
 	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
+	"iot/internal/kafkatest"
 	"iot/internal/platform"
+	"iot/internal/runtimeconfig"
 )
+
+// Model one issued notification without racing the release stack's live
+// dispatcher or consuming another test's pending commands.
+func dispatchedFixture(t *testing.T, db *sql.DB, tenant, id string) platform.Command {
+	t.Helper()
+	cmd := platform.Command{ID: id, TenantID: tenant, DeviceID: "d", DispatchAttempts: 1}
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO commands(id,tenant_id,device_id,status,next_dispatch_at,dispatch_attempts)
+ VALUES ($1,$2,'d','created',now()+interval '1 hour',1)`, cmd.ID, tenant); err != nil {
+		t.Fatal(err)
+	}
+	return cmd
+}
 
 func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	if os.Getenv("IOT_E2E") == "" {
@@ -24,7 +38,7 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	broker := splitCSV(os.Getenv("KAFKA_BROKERS"))[0]
+	broker := runtimeconfig.SplitCSV(os.Getenv("KAFKA_BROKERS"))[0]
 	conn, err := kafka.DialContext(ctx, "tcp", broker)
 	if err != nil {
 		t.Fatal(err)
@@ -35,15 +49,23 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	if err = conn.CreateTopics(kafka.TopicConfig{Topic: topic, NumPartitions: 1, ReplicationFactor: 1}, kafka.TopicConfig{Topic: target, NumPartitions: 3, ReplicationFactor: 1}); err != nil {
 		t.Fatal(err)
 	}
+	client := &kafka.Client{Addr: kafka.TCP(broker)}
+	defer client.DeleteTopics(ctx, &kafka.DeleteTopicsRequest{Topics: []string{topic, target}})
+	for _, name := range []string{topic, target} {
+		if err := kafkatest.WaitForTopic(ctx, client, name); err != nil {
+			t.Fatal(err)
+		}
+	}
 	writer := kafka.Writer{Addr: kafka.TCP(broker), Topic: topic, RequiredAcks: kafka.RequireAll, BatchSize: 1}
 	defer writer.Close()
-	const recoverable = `{"id":"replay","tenantId":"t","deviceId":"meter"}`
+	const recoverable = `{"id":"replay","dispatchAttempts":1,"tenantId":"t","deviceId":"meter"}`
 	for _, record := range []struct{ stage, value string }{
 		{contracts.StageMQTTDecode, "{}"},
 		{contracts.StageMQTTIdentity, "{}"},
 		{contracts.StageCommandDecode, "not JSON"},
 		{contracts.StageCommandDecode, `{"dispatchAttempts":-1}`},
 		{contracts.StageCommandMQTT, recoverable},
+		{contracts.StageCommandDecode, recoverable},
 	} {
 		body, err := json.Marshal(platform.DeadLetter{SourceTopic: target, Stage: record.stage, ValueBase64: base64.StdEncoding.EncodeToString([]byte(record.value))})
 		if err != nil {
@@ -61,8 +83,8 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 			t.Fatalf("CLI output=%s err=%v want=%s", out, err, want)
 		}
 	}
-	run("planned=1 replayed=0 skipped=4 dryRun=true", "-dry-run")
-	run("planned=1 replayed=1 skipped=4 dryRun=false")
+	run("planned=1 replayed=0 skipped=5 dryRun=true", "-dry-run")
+	run("planned=1 replayed=1 skipped=5 dryRun=false")
 	run("scanned=0 planned=0 replayed=0")
 	partition := (&kafka.Hash{}).Balance(kafka.Message{Key: []byte("meter")}, 0, 1, 2)
 	if partition == 0 {
@@ -109,8 +131,6 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	if err = writer.WriteMessages(ctx, kafka.Message{Value: missing}); err != nil {
 		t.Fatal(err)
 	}
-	// The live dispatcher runs during this suite. Keep it from admitting these
-	// fixtures independently while the CLI replays the partition.
 	db, err := sql.Open("pgx", os.Getenv("POSTGRES_DSN"))
 	if err != nil {
 		t.Fatal(err)
@@ -118,11 +138,7 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	defer db.Close()
 	var ids []string
 	for i := range 3 {
-		cmd := platform.Command{ID: fmt.Sprintf("%s-%d", tenant, i), TenantID: tenant, DeviceID: "d"}
-		if _, err := db.ExecContext(ctx, `INSERT INTO commands(id,tenant_id,device_id,status,next_dispatch_at)
- VALUES ($1,$2,'d','created',now()+interval '1 hour')`, cmd.ID, tenant); err != nil {
-			t.Fatal(err)
-		}
+		cmd := dispatchedFixture(t, db, tenant, fmt.Sprintf("%s-%d", tenant, i))
 		if i > 0 {
 			if _, err = store.AdmitCommandDelivery(ctx, cmd, time.Minute); err != nil {
 				t.Fatal(err)

@@ -18,6 +18,7 @@ import (
 	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
+	"iot/internal/kafkatest"
 )
 
 func regressionKafkaTopic(t *testing.T) ([]string, string) {
@@ -48,7 +49,7 @@ func regressionKafkaTopic(t *testing.T) ([]string, string) {
 			t.Error(err)
 		}
 	})
-	if err := waitForKafkaTopicMetadata(ctx, client, topic); err != nil {
+	if err := kafkatest.WaitForTopic(ctx, client, topic); err != nil {
 		t.Fatal(err)
 	}
 	// Writers use the original bootstrap pool, while production reconciliation
@@ -56,7 +57,7 @@ func regressionKafkaTopic(t *testing.T) ([]string, string) {
 	// DefaultTransport caches: both must be ready before this fixture returns.
 	controllerAddress := kafka.TCP(net.JoinHostPort(controller.Host, strconv.Itoa(controller.Port)))
 	if controllerAddress.String() != client.Addr.String() {
-		if err := waitForKafkaTopicMetadata(ctx, &kafka.Client{Addr: controllerAddress}, topic); err != nil {
+		if err := kafkatest.WaitForTopic(ctx, &kafka.Client{Addr: controllerAddress}, topic); err != nil {
 			t.Fatal(err)
 		}
 	}

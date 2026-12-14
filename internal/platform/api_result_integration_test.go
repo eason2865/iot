@@ -16,6 +16,7 @@ func TestMQTTFailedResultIsDurableAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cmd = claimNotice(t, s, cmd.ID)
 	if _, err := s.AdmitCommandDelivery(t.Context(), cmd, commandDeliveryLease); err != nil {
 		t.Fatal(err)
 	}
@@ -55,6 +56,7 @@ func TestDeviceResultAndAuditRollbackTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cmd = claimNotice(t, s, cmd.ID)
 	if _, err := s.AdmitCommandDelivery(t.Context(), cmd, commandDeliveryLease); err != nil {
 		t.Fatal(err)
 	}

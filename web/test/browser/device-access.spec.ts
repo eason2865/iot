@@ -32,6 +32,10 @@ test("reopening device access during a save shows the committed profile", async 
   await expect(protocol).toHaveValue("mqtt");
   await protocol.selectOption("modbus-tcp");
   await page.getByLabel("测点", { exact: true }).fill("voltage");
+  await page.getByRole("button", { name: "设备命令", exact: true }).click();
+  await page.getByRole("button", { name: "遥测记录", exact: true }).click();
+  await expect(protocol).toHaveValue("modbus-tcp");
+  await expect(page.getByLabel("测点", {exact:true})).toHaveValue("voltage");
   const write = page.waitForRequest(r => r.method() === "PUT" && r.url().endsWith("/access"));
   await page.getByRole("button", { name: "保存接入配置" }).click();
   await write;

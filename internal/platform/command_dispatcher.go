@@ -16,12 +16,6 @@ const dispatchConcurrency = 4
 
 const maxDispatchAttempts = command.MaxDispatchAttempts
 
-// Defensive bounds also protect maintenance callers from a manually corrupted
-// database counter; untrusted Kafka counters are rejected before lookup.
-func commandRetryBackoff(attempt int) time.Duration {
-	return time.Second * time.Duration(1<<min(max(attempt, 0), 6))
-}
-
 type CommandDispatchStore interface {
 	ClaimCommandsForDispatchContext(ctx context.Context, limit int, lease time.Duration) ([]Command, error)
 	MarkCommandPublishedContext(ctx context.Context, id string, attempt int) error
@@ -142,31 +136,31 @@ func (d *CommandDispatcher) dispatch(ctx context.Context, continuous bool) {
 	lanes.Wait()
 }
 
-func (d *CommandDispatcher) dispatchClaimed(ctx context.Context, command Command) {
-	ctx, span := startCommandSpan(withCommandParent(ctx, command.traceParent), "command.dispatch", command.ID, trace.SpanKindInternal)
-	span.SetAttributes(attribute.Int("iot.command.attempt", command.DispatchAttempts))
-	commandElapsed(span, "iot.command.age_at_dispatch_ms", command.CreatedAt, command.UpdatedAt)
+func (d *CommandDispatcher) dispatchClaimed(ctx context.Context, cmd Command) {
+	ctx, span := startCommandSpan(withCommandParent(ctx, cmd.traceParent), "command.dispatch", cmd.ID, trace.SpanKindInternal)
+	span.SetAttributes(attribute.Int("iot.command.attempt", cmd.DispatchAttempts))
+	commandElapsed(span, "iot.command.age_at_dispatch_ms", cmd.CreatedAt, cmd.UpdatedAt)
 	var err error
 	defer func() { endCommandSpan(span, err) }()
 	budget := d.lease / 2
-	if !command.publishUntil.IsZero() {
-		budget = min(budget, time.Until(command.publishUntil))
+	if !cmd.publishUntil.IsZero() {
+		budget = min(budget, time.Until(cmd.publishUntil))
 		if budget <= 0 {
 			return
 		}
 	}
 	publishCtx, cancel := context.WithTimeout(ctx, budget)
-	err = d.publisher.PublishCommand(publishCtx, command)
+	err = d.publisher.PublishCommand(publishCtx, cmd)
 	cancel()
 	if err != nil {
-		backoff := commandRetryBackoff(command.DispatchAttempts)
-		log.Printf("command dispatch error: id=%s err=%v", command.ID, err)
-		if retryErr := d.store.RescheduleCommandContext(ctx, command.ID, command.DispatchAttempts, backoff); retryErr != nil {
-			log.Printf("command reschedule error: id=%s err=%v", command.ID, retryErr)
+		backoff := command.RetryBackoff(cmd.DispatchAttempts)
+		log.Printf("command dispatch error: id=%s err=%v", cmd.ID, err)
+		if retryErr := d.store.RescheduleCommandContext(ctx, cmd.ID, cmd.DispatchAttempts, backoff); retryErr != nil {
+			log.Printf("command reschedule error: id=%s err=%v", cmd.ID, retryErr)
 		}
 		return
 	}
-	if err = d.store.MarkCommandPublishedContext(ctx, command.ID, command.DispatchAttempts); err != nil {
-		log.Printf("command mark published error: id=%s err=%v", command.ID, err)
+	if err = d.store.MarkCommandPublishedContext(ctx, cmd.ID, cmd.DispatchAttempts); err != nil {
+		log.Printf("command mark published error: id=%s err=%v", cmd.ID, err)
 	}
 }

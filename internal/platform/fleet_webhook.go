@@ -2,7 +2,9 @@ package platform
 
 import (
 	"context"
+	"database/sql"
 	"log"
+	"sync"
 	"time"
 
 	"iot/internal/notification"
@@ -15,27 +17,29 @@ func (s *PostgresStore) RegisterFleetWebhook(ctx context.Context, tenant string)
 }
 
 func (s *PostgresStore) RunFleetMaintenance(ctx context.Context, tenants []string) {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	var cycle int
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			cycle++
-			op, cancel := context.WithTimeout(ctx, 10*time.Second)
-			if err := s.EvaluateFleetOffline(op, tenants); err != nil && ctx.Err() == nil {
-				log.Printf("fleet offline evaluation failed: %v", err)
-			}
-			if cycle%12 == 0 {
-				if err := s.cleanupFleetWebhook(op, tenants); err != nil && ctx.Err() == nil {
-					log.Printf("fleet webhook cleanup failed: %v", err)
+	var tasks sync.WaitGroup
+	schedule := func(interval time.Duration, name string, run func(context.Context, []string) error) {
+		tasks.Go(func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					op, cancel := context.WithTimeout(ctx, 10*time.Second)
+					err := run(op, tenants)
+					cancel()
+					if err != nil && ctx.Err() == nil {
+						log.Printf("%s failed: %v", name, err)
+					}
 				}
 			}
-			cancel()
-		}
+		})
 	}
+	schedule(5*time.Second, "fleet offline evaluation", s.EvaluateFleetOffline)
+	schedule(time.Minute, "fleet webhook cleanup", s.cleanupFleetWebhook)
+	tasks.Wait()
 }
 
 func (s *PostgresStore) RunFleetWebhook(ctx context.Context, hook *notification.Webhook) {
@@ -43,51 +47,18 @@ func (s *PostgresStore) RunFleetWebhook(ctx context.Context, hook *notification.
 }
 
 func (s *PostgresStore) cleanupFleetWebhook(ctx context.Context, tenants []string) error {
-	// No destination is configured for most tenants. Expire their untouched events,
-	// but preserve any failed delivery or manual retry until acknowledged.
-	_, err := s.db.ExecContext(ctx, `DELETE FROM fleet_webhook_outbox WHERE id IN (
-		SELECT id FROM fleet_webhook_outbox
-		WHERE (coalesce(cardinality($1::text[]),0)=0 OR tenant_id=ANY($1)) AND (
-		  sent_at < now()-interval '7 days' OR (
-		    attempts=0 AND requeued_at IS NULL AND sent_at IS NULL AND created_at < now()-interval '7 days'
-		    AND NOT EXISTS(SELECT 1 FROM fleet_webhook_destinations d WHERE d.tenant_id=fleet_webhook_outbox.tenant_id)))
-		ORDER BY id LIMIT 1000 FOR UPDATE SKIP LOCKED)`, tenants)
-	return err
+	return notification.Cleanup(ctx, s.db, tenants)
 }
 
-type FailedWebhookDelivery struct {
-	ID, AlarmID int64
-	Event       string
-	CreatedAt   time.Time
-}
+type FailedWebhookDelivery = notification.FailedWebhookDelivery
 
 func (s *PostgresStore) FailedWebhookDeliveries(ctx context.Context, tenant string, before int64) ([]FailedWebhookDelivery, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,alarm_id,event,created_at FROM fleet_webhook_outbox
-		WHERE tenant_id=$1 AND ($2::bigint=0 OR id<$2) AND attempts=8 AND sent_at IS NULL AND available_at<=now()
-		ORDER BY id DESC LIMIT 51`, tenant, before)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []FailedWebhookDelivery
-	for rows.Next() {
-		var d FailedWebhookDelivery
-		if err := rows.Scan(&d.ID, &d.AlarmID, &d.Event, &d.CreatedAt); err != nil {
-			return nil, err
-		}
-		items = append(items, d)
-	}
-	return items, rows.Err()
+	return notification.FailedDeliveries(ctx, s.db, tenant, before)
 }
 
 func (s *PostgresStore) RetryWebhookDelivery(ctx context.Context, tenant string, id int64) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE fleet_webhook_outbox SET attempts=0,available_at=now(),requeued_at=now()
-		WHERE tenant_id=$1 AND id=$2 AND attempts=8 AND sent_at IS NULL AND available_at<=now()`, tenant, id)
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
-	if err == nil && n == 0 {
+	err := notification.RetryDelivery(ctx, s.db, tenant, id)
+	if err == sql.ErrNoRows {
 		return ErrConfigConflict
 	}
 	return err

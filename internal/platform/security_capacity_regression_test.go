@@ -174,6 +174,7 @@ func TestExpiryCommitsWhileRealPostgresPublisherIsBlocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	exp = claimNotice(t, s, exp.ID)
 	exp, err = s.AdmitCommandDelivery(t.Context(), exp, commandDeliveryLease)
 	if err != nil {
 		t.Fatal(err)

@@ -95,7 +95,7 @@ func (s *memoryStore) RestoreTelemetryContext(ctx context.Context, rec telemetry
 }
 
 func (s *memoryStore) CreateCommand(tenantID, deviceID string, payload json.RawMessage) (Command, error) {
-	if err := ValidateCommandInput(tenantID, deviceID, payload); err != nil {
+	if err := validateCommandInput(tenantID, deviceID, payload); err != nil {
 		return Command{}, err
 	}
 	s.mu.Lock()
@@ -121,6 +121,7 @@ func (s *memoryStore) CreateCommand(tenantID, deviceID string, payload json.RawM
 		UpdatedAt: now,
 	}
 	cmd.Status = command.Publish.Rule().To
+	cmd.DispatchAttempts = 1
 	cmd.UpdatedAt = time.Now().UTC()
 	s.commands[id] = cmd
 	return cmd, nil
@@ -177,8 +178,7 @@ func (s *memoryStore) AdmitCommandDelivery(ctx context.Context, event Command, l
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cmd, ok := s.commands[event.ID]
-	knownNotice := event.DispatchAttempts == cmd.DispatchAttempts ||
-		(event.DispatchAttempts > 0 && event.DispatchAttempts < cmd.DispatchAttempts)
+	knownNotice := event.DispatchAttempts > 0 && event.DispatchAttempts <= cmd.DispatchAttempts
 	if !ok || cmd.TenantID != event.TenantID || cmd.DeviceID != event.DeviceID || !knownNotice || cmd.deliveryAttempt != 0 ||
 		!command.Deliver.Rule().Allows(cmd.Status) {
 		return Command{}, ErrNotFound

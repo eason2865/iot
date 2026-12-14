@@ -23,6 +23,7 @@ func TestMQTTResultRecoveryAfterWorkerReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cmd = claimNotice(t, store, cmd.ID)
 	cmd, err = store.AdmitCommandDelivery(t.Context(), cmd, commandDeliveryLease)
 	if err != nil {
 		t.Fatal(err)

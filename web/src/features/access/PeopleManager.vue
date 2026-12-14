@@ -152,88 +152,90 @@ async function save() {
     @close="close"
   >
     <form @submit.prevent="save">
-      <h2 id="person-name">{{ revision ? "编辑授权" : "开通人员" }}</h2>
-      <label class="field"
-        >人员账号<input
-          v-model.trim="name"
-          :readonly="!!revision"
-          required
-          maxlength="128"
-          autofocus
-      /></label>
-      <label class="field"
-        >{{ revision ? "更换个人访问密钥（可选）" : "个人访问密钥"
-        }}<input
-          v-model="key"
-          :type="showKey ? 'text' : 'password'"
-          :required="!revision"
-          minlength="32"
-          maxlength="256"
-          autocomplete="new-password"
-      /></label>
-      <div class="key-actions">
-        <button type="button" @click="newKey">生成随机密钥</button
-        ><button type="button" @click="showKey = !showKey">
-          {{ showKey ? "隐藏密钥" : "显示密钥" }}
-        </button>
-      </div>
-      <small v-if="key">保存前请复制密钥，交给账号本人。</small>
-      <fieldset>
-        <legend>租户授权</legend>
-        <div v-for="t in catalog.tenants" :key="t" class="tenant-grant">
-          <label
-            ><input
-              type="checkbox"
-              :checked="!!access.tenants[t]"
-              @change="
-                toggleTenant(t, ($event.target as HTMLInputElement).checked)
-              "
-            />{{ t }}</label
-          >
-          <div v-if="access.tenants[t]" class="checks">
-            <span>可查看</span
+      <fieldset class="person-editor" :disabled="saving">
+        <h2 id="person-name">{{ revision ? "编辑授权" : "开通人员" }}</h2>
+        <label class="field"
+          >人员账号<input
+            v-model.trim="name"
+            :readonly="!!revision"
+            required
+            maxlength="128"
+            autofocus
+        /></label>
+        <label class="field"
+          >{{ revision ? "更换个人访问密钥（可选）" : "个人访问密钥"
+          }}<input
+            v-model="key"
+            :type="showKey ? 'text' : 'password'"
+            :required="!revision"
+            minlength="32"
+            maxlength="256"
+            autocomplete="new-password"
+        /></label>
+        <div class="key-actions">
+          <button type="button" @click="newKey">生成随机密钥</button
+          ><button type="button" @click="showKey = !showKey">
+            {{ showKey ? "隐藏密钥" : "显示密钥" }}
+          </button>
+        </div>
+        <small v-if="key">保存前请复制密钥，交给账号本人。</small>
+        <fieldset>
+          <legend>租户授权</legend>
+          <div v-for="t in catalog.tenants" :key="t" class="tenant-grant">
+            <label
+              ><input
+                type="checkbox"
+                :checked="!!access.tenants[t]"
+                @change="
+                  toggleTenant(t, ($event.target as HTMLInputElement).checked)
+                "
+              />{{ t }}</label
+            >
+            <div v-if="access.tenants[t]" class="checks">
+              <span>可查看</span
+              ><label
+                ><input
+                  type="checkbox"
+                  v-model="access.tenants[t].registerDevices"
+                />设备注册</label
+              ><label
+                ><input
+                  type="checkbox"
+                  v-model="access.tenants[t].write"
+                />命令下发</label
+              ><label
+                ><input
+                  type="checkbox"
+                  :disabled="!catalog.diagnosable[t]"
+                  v-model="access.tenants[t].diagnose"
+                />命令诊断</label
+              >
+            </div>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>平台角色 · 跨租户</legend>
+          <div class="checks">
+            <label
+              ><input
+                type="checkbox"
+                v-model="access.manageUsers"
+              />人员管理员</label
+            ><label><input type="checkbox" v-model="access.audit" />审计员</label
             ><label
               ><input
                 type="checkbox"
-                v-model="access.tenants[t].registerDevices"
-              />设备注册</label
-            ><label
-              ><input
-                type="checkbox"
-                v-model="access.tenants[t].write"
-              />命令下发</label
-            ><label
-              ><input
-                type="checkbox"
-                :disabled="!catalog.diagnosable[t]"
-                v-model="access.tenants[t].diagnose"
-              />命令诊断</label
+                :disabled="!catalog.alertsAvailable"
+                v-model="access.platformAlerts"
+              />平台值班员</label
             >
           </div>
-        </div>
+        </fieldset>
+        <label v-if="revision"
+          ><input type="checkbox" v-model="access.disabled" />停用账号</label
+        >
+        <p v-if="revision" class="muted">保存变更后，该人员需要重新登录。</p>
       </fieldset>
-      <fieldset>
-        <legend>平台角色 · 跨租户</legend>
-        <div class="checks">
-          <label
-            ><input
-              type="checkbox"
-              v-model="access.manageUsers"
-            />人员管理员</label
-          ><label><input type="checkbox" v-model="access.audit" />审计员</label
-          ><label
-            ><input
-              type="checkbox"
-              :disabled="!catalog.alertsAvailable"
-              v-model="access.platformAlerts"
-            />平台值班员</label
-          >
-        </div>
-      </fieldset>
-      <label v-if="revision"
-        ><input type="checkbox" v-model="access.disabled" />停用账号</label
-      >
-      <p v-if="revision" class="muted">保存变更后，该人员需要重新登录。</p>
       <p v-if="formError" role="alert">{{ formError }}</p>
       <div class="form-actions">
         <button type="button" :disabled="saving" @click="modal?.close()">

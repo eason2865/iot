@@ -14,6 +14,7 @@ import (
 )
 
 type alertScope struct {
+	Rule    string    `json:"rule"`
 	Service string    `json:"service"`
 	Stage   string    `json:"stage"`
 	At      time.Time `json:"at"`
@@ -23,6 +24,9 @@ func (s alertScope) start() time.Time { return s.At.Add(-5 * time.Minute) }
 func (s alertScope) services() []string {
 	switch s.Service {
 	case "iot-pipeline":
+		if s.Rule == "iot-kafka-setup" {
+			return []string{"iot-core", "telemetry-ingestor", "device-worker"}
+		}
 		return []string{"telemetry-ingestor", "device-worker"}
 	case "telemetry-ingestor", "device-worker", "management-api", "iot-core":
 		return []string{s.Service}

@@ -94,7 +94,7 @@ func TestIsTelemetryDuplicate(t *testing.T) {
 
 func TestCommandDeliveryUsesStoredStatus(t *testing.T) {
 	store := newMemoryStore()
-	event := Command{ID: "c", TenantID: "t", DeviceID: "d"}
+	event := Command{ID: "c", TenantID: "t", DeviceID: "d", DispatchAttempts: 1}
 	worker := &Worker{store: store}
 	for _, tc := range []struct {
 		status  contracts.CommandStatus

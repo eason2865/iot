@@ -68,7 +68,7 @@ func (p *podLogs) get(ctx context.Context, path string, q url.Values, limit int6
 // Keep timestamps and platform-generated event names. Dynamic log suffixes can
 // contain device payloads, other tenants' identifiers and connection strings.
 func logEvent(line string) string {
-	for _, marker := range []string{"telemetry decode error", "telemetry store error", "tdengine write error", "command unmarshal error", "command ack store error after retries", "mqtt publish error", "mqtt bridge error", "telemetry fetch error", "command fetch error", "mqtt bridge inbox write error", "mqtt bridge dead-letter error", "command ack rejected", "tdengine completion mark error"} {
+	for _, marker := range []string{"telemetry decode error", "telemetry store error", "tdengine write error", "command decode error", "Kafka setup stopped until configuration is corrected and service restarted", "Kafka setup waiting", "command ack store error after retries", "mqtt publish error", "mqtt bridge error", "telemetry fetch error", "command fetch error", "mqtt bridge inbox write error", "mqtt bridge dead-letter error", "command ack rejected", "tdengine completion mark error"} {
 		if strings.Contains(line, marker+":") {
 			if reason := diagnosticReason(line); reason != "" {
 				return marker + " · " + reason
@@ -91,7 +91,8 @@ func logEvent(line string) string {
 	return ""
 }
 func (p *podLogs) read(ctx context.Context, s alertScope) (string, error) {
-	lines := []string{}
+	const limit = 40
+	var lines, background []string
 	for _, svc := range s.services() {
 		raw, err := p.get(ctx, "", url.Values{"labelSelector": {"app=" + svc}, "limit": {"4"}}, 1<<20)
 		if err != nil {
@@ -115,21 +116,32 @@ func (p *podLogs) read(ctx context.Context, s alertScope) (string, error) {
 				if err != nil || at.Before(s.start()) || at.After(s.At) {
 					continue
 				}
-				if event := logEvent(msg); event != "" {
-					lines = append(lines, stamp+"  "+name+"  "+event)
+				event := logEvent(msg)
+				if event == "" {
+					continue
 				}
-				if len(lines) == 40 {
+				// Busy HTTP pods must not fill the result before we inspect
+				// the other services for Kafka setup failures.
+				if s.Rule == "iot-kafka-setup" && !strings.HasPrefix(event, "Kafka setup ") {
+					if len(background) < limit {
+						background = append(background, stamp+"  "+name+"  "+event)
+					}
+					continue
+				}
+				lines = append(lines, stamp+"  "+name+"  "+event)
+				if len(lines) == limit {
 					break
 				}
 			}
-			if len(lines) == 40 {
+			if len(lines) == limit {
 				break
 			}
 		}
-		if len(lines) == 40 {
+		if len(lines) == limit {
 			break
 		}
 	}
+	lines = append(lines, background[:min(len(background), limit-len(lines))]...)
 	if len(lines) == 0 {
 		return "当前 Pod 在告警窗口内未读到可展示的日志事件。", nil
 	}

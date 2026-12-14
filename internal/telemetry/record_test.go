@@ -85,3 +85,17 @@ func TestLiveAndRecoveredTelemetryRejectAmbiguousFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestTelemetryIDsPreserveUnicodeIdentity(t *testing.T) {
+	for _, tc := range []struct{ encoded, want string }{
+		{`\ud800`, ""}, {`\ud801`, ""}, {`\udfff`, ""}, {`\ud800\ud800`, ""},
+		{`\ufffd`, "�"}, {`\ud83d\ude80`, "🚀"}, {`\\ud800`, `\ud800`},
+	} {
+		fields := `"msgId":"` + tc.encoded + `","deviceId":"d","tenantId":"t","ts":1700000000000,"type":"telemetry","version":"v1","payload":{}`
+		env, e := contracts.DecodeEnvelope([]byte("{" + fields + "}"))
+		rec, r := Decode([]byte(`{"receivedAt":"2024-01-01T00:00:00Z",` + fields + "}"))
+		if (tc.want == "") != (e != nil) || (tc.want == "") != (r != nil) || env.MsgID != tc.want || rec.MsgID != tc.want {
+			t.Errorf("%s: envelope=%q %v record=%q %v", tc.encoded, env.MsgID, e, rec.MsgID, r)
+		}
+	}
+}

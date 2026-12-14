@@ -88,7 +88,7 @@ cold_test TestColdStartSinkRecovery
 
 suite_test platform TestE2ELoadMultiTenantMultiDevice TestE2ESchemeTelemetryCommandAck \
   TestE2EDeviceReceiptsDistinguishRejectedSamples TestE2ETelemetryCompensation TestE2ECompensateLargePayloads
-suite_test dlq-replay TestE2EBatchReplaySkipsPermanentRecords
+suite_test dlq-replay TestE2EBatchReplaySkipsPermanentRecords TestE2EAckReplayPostgres
 
 "${compose[@]}" stop emqx
 "${compose[@]}" up -d --force-recreate --no-deps device-worker

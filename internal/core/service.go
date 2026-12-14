@@ -207,9 +207,6 @@ func (s *Service) CreateCommand(ctx context.Context, req *corev1.CreateCommandRe
 	if !contracts.IsValidTenantID(req.GetTenantId()) || !contracts.IsValidTopicPart(req.GetDeviceId()) {
 		return nil, status.Error(codes.InvalidArgument, "tenantId or deviceId contains invalid MQTT topic characters")
 	}
-	if err := platform.ValidateCommandInput(req.GetTenantId(), req.GetDeviceId(), req.GetPayload()); err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
-	}
 	if err := contracts.ValidateIdempotencyKey(req.GetIdempotencyKey()); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}

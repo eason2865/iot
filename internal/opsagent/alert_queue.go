@@ -199,7 +199,8 @@ func (s *Server) processAlert(parent context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(parent, 65*time.Second)
 	defer cancel()
 	q := s.alerts
-	var id, message string
+	var id string
+	var stored []byte
 	var raw []byte
 	var pending []string
 	var attempt int
@@ -207,7 +208,7 @@ func (s *Server) processAlert(parent context.Context) (bool, error) {
  SELECT event_id FROM ops_alert_jobs WHERE finished_at IS NULL AND available_at<=now()
  ORDER BY available_at,event_id LIMIT 1 FOR UPDATE SKIP LOCKED)
  UPDATE ops_alert_jobs j SET attempts=j.attempts+1,available_at=now()+interval '90 seconds'
- FROM picked WHERE j.event_id=picked.event_id RETURNING j.event_id,j.event,j.message,j.attempts,j.pending_channels`).Scan(&id, &raw, &message, &attempt, pgtype.NewMap().SQLScanner(&pending))
+ FROM picked WHERE j.event_id=picked.event_id RETURNING j.event_id,j.event,j.report,j.attempts,j.pending_channels`).Scan(&id, &raw, &stored, &attempt, pgtype.NewMap().SQLScanner(&pending))
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -218,9 +219,18 @@ func (s *Server) processAlert(parent context.Context) (bool, error) {
 	if err = json.Unmarshal(raw, &event); err != nil {
 		return true, err
 	}
-	if message == "" {
-		message = s.alertMessage(ctx, event)
-		result, err := q.db.ExecContext(ctx, "UPDATE ops_alert_jobs SET message=$3 WHERE event_id=$1 AND attempts=$2", id, attempt, message)
+	var analysis alertAnalysis
+	if len(stored) > 0 {
+		if err := json.Unmarshal(stored, &analysis); err != nil {
+			return true, err
+		}
+	} else {
+		analysis = s.analyzeAlert(ctx, event)
+		stored, err = json.Marshal(analysis)
+		if err != nil {
+			return true, err
+		}
+		result, err := q.db.ExecContext(ctx, "UPDATE ops_alert_jobs SET report=$3 WHERE event_id=$1 AND attempts=$2", id, attempt, stored)
 		if err != nil {
 			return true, err
 		}
@@ -228,7 +238,7 @@ func (s *Server) processAlert(parent context.Context) (bool, error) {
 			return true, nil
 		}
 	}
-	report := alertReport{EventID: id, Alert: event, Summary: alertRules[event.Rule].title, Analysis: message}
+	report := alertReport{EventID: id, Alert: event, Summary: alertRules[event.Rule].title, Analysis: analysis.notification(event)}
 	for _, channel := range pending {
 		if err := q.outputs.send(ctx, s, channel, report); err != nil {
 			if ctx.Err() != nil {

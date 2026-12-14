@@ -95,6 +95,7 @@ func TestCancelledRolloutRevokesPublishedNotification(t *testing.T) {
 	if err := s.db.QueryRow("SELECT detail->>'reason' FROM command_events WHERE command_id=$1 AND event_type='failed'", event.ID).Scan(&reason); err != nil || reason != "ota_cancelled" {
 		t.Fatal(reason, err)
 	}
+	ordinary = claimNotice(t, s, ordinary.ID)
 	if _, err := s.AdmitCommandDelivery(ctx, ordinary, commandDeliveryLease); err != nil {
 		t.Fatal("unrelated command revoked", err)
 	}
@@ -379,6 +380,7 @@ func TestOTAResumePublishesNewKafkaOffset(t *testing.T) {
 	reader := kafka.NewReader(cfg)
 	defer reader.Close()
 	worker := &Worker{store: s, commandReader: reader, mqtt: commandTraceMQTT{}, ackTimeout: time.Minute, metrics: NewMetrics()}
+	worker.readiness.confirm(worker.readiness.reset())
 	consume := func() int64 {
 		t.Helper()
 		msg, err := reader.FetchMessage(ctx)

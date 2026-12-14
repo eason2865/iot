@@ -146,6 +146,9 @@ func ensureKafkaTopicsUntil(ctx context.Context, brokers []string, cfg KafkaTopi
 		if ctx.Err() != nil {
 			return fmt.Errorf("Kafka topic initialization failed (%v): %w", last, ctx.Err())
 		}
+		if delay == 500*time.Millisecond {
+			log.Printf("Kafka setup waiting: %v", last)
+		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():

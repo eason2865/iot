@@ -30,8 +30,8 @@ func decodeCommandEvent(value []byte) (Command, error) {
 	if err := json.Unmarshal(value, &cmd); err != nil {
 		return Command{}, err
 	}
-	if cmd.DispatchAttempts < 0 {
-		return Command{}, errors.New("negative command dispatchAttempts")
+	if cmd.DispatchAttempts <= 0 {
+		return Command{}, errors.New("command dispatchAttempts must be positive")
 	}
 	return cmd, nil
 }
@@ -50,8 +50,13 @@ func (w *Worker) handleCommand(ctx context.Context, msg kafka.Message) error {
 		w.metrics.IncDeviceWorker("command", "filtered")
 		return w.commandReader.CommitMessages(ctx, msg)
 	}
-	// Replays and redeliveries must pass the same persisted eligibility check.
 	consumedAt := time.Now()
+	// Keep the offset uncommitted while reconnecting. A TCP connection alone
+	// is insufficient: the current session must also be able to receive ACKs.
+	if err := w.waitForDownlink(ctx); err != nil {
+		return err
+	}
+	// Recheck expiry, revocation and notification sequence after waiting.
 	storedCommand, deliver, lookupErr := w.commandForDelivery(ctx, cmd)
 	if lookupErr != nil {
 		return fmt.Errorf("command delivery lookup: %w", lookupErr)
@@ -65,19 +70,32 @@ func (w *Worker) handleCommand(ctx context.Context, msg kafka.Message) error {
 	return w.deliverCommand(ctx, msg, storedCommand, consumedAt)
 }
 
+func (w *Worker) waitForDownlink(ctx context.Context) error {
+	if w.mqtt == nil {
+		return errors.New("MQTT downlink not configured")
+	}
+	if w.downlinkReady() {
+		return ctx.Err()
+	}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			if w.downlinkReady() {
+				return ctx.Err()
+			}
+		}
+	}
+}
+
 func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Command, consumedAt time.Time) (retErr error) {
 	ctx = commandDeliveryContext(ctx, msg.Headers, cmd.traceParent)
 	ctx, span := startCommandSpan(ctx, "command.kafka.consume", cmd.ID, trace.SpanKindConsumer, trace.WithTimestamp(consumedAt))
 	defer func() { endCommandSpan(span, retErr) }()
 	commandElapsed(span, "iot.command.kafka_age_ms", msg.Time, consumedAt)
-	if w.mqtt == nil {
-		// Commit the Kafka record and leave retries to the dispatcher.
-		span.SetStatus(codes.Error, "mqtt unavailable")
-		log.Printf("command undeliverable: mqtt downlink not configured: tenant=%s device=%s id=%s", cmd.TenantID, cmd.DeviceID, cmd.ID)
-		w.metrics.IncDeviceWorker("command", "error")
-		return w.commandReader.CommitMessages(ctx, msg)
-	}
-
 	topic, err := contracts.BuildCommandTopic(cmd.TenantID, cmd.DeviceID)
 	if err != nil {
 		span.SetStatus(codes.Error, "invalid command topic")

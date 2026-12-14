@@ -81,6 +81,13 @@ func TestAckReplayWithDMLOnlyRole(t *testing.T) {
 	if err = replayAck(t.Context(), item, payload, store); !platform.IsPermanentAckError(err) {
 		t.Fatalf("replay without delivery should be rejected permanently: %v", err)
 	}
+	{
+		notices, err := owner.ClaimCommandsForDispatchContext(t.Context(), 1, time.Minute)
+		if err != nil || len(notices) != 1 || notices[0].ID != command.ID {
+			t.Fatal(notices, err)
+		}
+		command = notices[0]
+	}
 	if _, err = owner.AdmitCommandDelivery(t.Context(), command, time.Minute); err != nil {
 		t.Fatal(err)
 	}
@@ -92,6 +99,13 @@ func TestAckReplayWithDMLOnlyRole(t *testing.T) {
 	failedCommand, err := owner.CreateCommandWithKey(t.Context(), "t", "d", "", nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	{
+		notices, err := owner.ClaimCommandsForDispatchContext(t.Context(), 1, time.Minute)
+		if err != nil || len(notices) != 1 || notices[0].ID != failedCommand.ID {
+			t.Fatal(notices, err)
+		}
+		failedCommand = notices[0]
 	}
 	if _, err = owner.AdmitCommandDelivery(t.Context(), failedCommand, time.Minute); err != nil {
 		t.Fatal(err)

@@ -14,6 +14,8 @@ import (
 
 	"github.com/segmentio/kafka-go"
 	metadataAPI "github.com/segmentio/kafka-go/protocol/metadata"
+
+	"iot/internal/kafkatest"
 )
 
 func TestKafkaTopicFixturePrimesReconciliationCache(t *testing.T) {
@@ -90,7 +92,7 @@ func TestReconcileKafkaTopicsPreservesUnmanagedConfigs(t *testing.T) {
 	if err = created.Errors[topic]; err != nil {
 		t.Fatal(err)
 	}
-	if err = waitForKafkaTopicMetadata(ctx, client, topic); err != nil {
+	if err = kafkatest.WaitForTopic(ctx, client, topic); err != nil {
 		t.Fatal(err)
 	}
 	desired := []kafka.TopicConfig{{Topic: topic, NumPartitions: 1, ReplicationFactor: 1, ConfigEntries: []kafka.ConfigEntry{{ConfigName: "retention.ms", ConfigValue: "200000"}, {ConfigName: "min.insync.replicas", ConfigValue: "1"}}}}
@@ -117,40 +119,6 @@ func TestReconcileKafkaTopicsPreservesUnmanagedConfigs(t *testing.T) {
 	}
 }
 
-// CreateTopics success does not imply topic/leader metadata has reached every
-// broker. Establish that prerequisite before testing one-shot reconciliation.
-func waitForKafkaTopicMetadata(ctx context.Context, client *kafka.Client, topic string) error {
-	var last error
-	for {
-		metadata, err := client.Metadata(ctx, &kafka.MetadataRequest{Topics: []string{topic}})
-		if err == nil {
-			err = fmt.Errorf("topic %s metadata is not ready", topic)
-			for _, item := range metadata.Topics {
-				if item.Name != topic {
-					continue
-				}
-				if item.Error != nil {
-					err = item.Error
-					break
-				}
-				ready := len(item.Partitions) > 0
-				for _, partition := range item.Partitions {
-					ready = ready && partition.Error == nil && partition.Leader.Host != "" && len(partition.Replicas) > 0 && len(partition.Isr) > 0
-				}
-				if ready {
-					return nil
-				}
-			}
-		}
-		last = err
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("waiting for %s metadata (%v): %w", topic, last, ctx.Err())
-		case <-time.After(25 * time.Millisecond):
-		}
-	}
-}
-
 type delayedTopicMetadata struct {
 	calls       int
 	unavailable bool
@@ -172,7 +140,7 @@ func (d *delayedTopicMetadata) RoundTrip(_ context.Context, _ net.Addr, _ kafka.
 func TestKafkaMetadataSetupWaitsForTopicAndLeaderReadiness(t *testing.T) {
 	transport := &delayedTopicMetadata{}
 	client := &kafka.Client{Addr: kafka.TCP("broker:9092"), Transport: transport}
-	if err := waitForKafkaTopicMetadata(t.Context(), client, "new-topic"); err != nil {
+	if err := kafkatest.WaitForTopic(t.Context(), client, "new-topic"); err != nil {
 		t.Fatal(err)
 	}
 	if transport.calls != 3 {
@@ -181,7 +149,7 @@ func TestKafkaMetadataSetupWaitsForTopicAndLeaderReadiness(t *testing.T) {
 	transport.unavailable = true
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
 	defer cancel()
-	if err := waitForKafkaTopicMetadata(ctx, client, "new-topic"); err == nil || !strings.Contains(err.Error(), "context deadline exceeded") {
+	if err := kafkatest.WaitForTopic(ctx, client, "new-topic"); err == nil || !strings.Contains(err.Error(), "context deadline exceeded") {
 		t.Fatalf("missing setup deadline: %v", err)
 	}
 }

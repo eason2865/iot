@@ -23,6 +23,26 @@ type alertReport struct {
 	Analysis string     `json:"analysis"`
 }
 
+func (a alertAnalysis) notification(e alertEvent) string {
+	scope := e.Service
+	if e.Stage != "" {
+		scope += " / " + e.Stage
+	}
+	phase := "触发"
+	if e.Status == "resolved" {
+		phase = "恢复"
+	}
+	body := fmt.Sprintf("IoT 告警补充分析 · %s\n%s\n范围：%s\n窗口：%s", phase, alertRules[e.Rule].title, scope, a.Evidence.text())
+	switch a.ModelStatus {
+	case "ok":
+		return body + "\n模型建议（待核实）：" + a.Advice
+	case "disabled":
+		return body + "\n模型：未配置"
+	default:
+		return body + "\n模型：暂不可用"
+	}
+}
+
 type reportOutputs struct {
 	robotURL, signingKey     string
 	webhookURL, webhookToken string

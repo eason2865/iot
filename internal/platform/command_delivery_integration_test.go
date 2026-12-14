@@ -22,6 +22,10 @@ func TestRevocationSeparatesAdmittedAndPendingDownlinks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		cmd = claimNotice(t, s, cmd.ID)
+		if err := s.MarkCommandPublishedContext(ctx, cmd.ID, cmd.DispatchAttempts); err != nil {
+			t.Fatal(err)
+		}
 		return cmd
 	}
 	pending, earlyAck, sent := newCommand(), newCommand(), newCommand()
@@ -72,6 +76,7 @@ func TestConcurrentDisableAndDeliveryAdmissionAgree(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		cmd = claimNotice(t, s, cmd.ID)
 		var admitted Command
 		var admitErr, disableErr error
 		var calls sync.WaitGroup
@@ -110,6 +115,7 @@ func TestStaleDeliveryAdmissionRecoveredAndFenced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cmd = claimNotice(t, s, cmd.ID)
 	older, err := s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease)
 	if err != nil {
 		t.Fatal(err)
@@ -160,6 +166,7 @@ func TestRevokedAbandonedDeliveryCannotRetryAfterReactivation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cmd = claimNotice(t, s, cmd.ID)
 	if _, err = s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease); err != nil {
 		t.Fatal(err)
 	}
@@ -218,6 +225,7 @@ func TestAckDeadlineUsesDatabaseClock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cmd = claimNotice(t, s, cmd.ID)
 	cmd, err = s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease)
 	if err != nil {
 		t.Fatal(err)
@@ -247,6 +255,7 @@ func TestLateResultBeforeExpiryScan(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			cmd = claimNotice(t, s, cmd.ID)
 			cmd, err = s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease)
 			if err != nil {
 				t.Fatal(err)
@@ -336,6 +345,7 @@ func TestDispatchExpiryDoesNotShortenAckDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cmd = claimNotice(t, s, cmd.ID)
 	cmd, err = s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease)
 	if err != nil {
 		t.Fatal(err)
@@ -390,6 +400,9 @@ func TestCommandResultRequiresDeliveryAdmission(t *testing.T) {
  FROM commands WHERE id=$1`, cmd.ID, status).Scan(&untouched); err != nil || !untouched {
 					t.Fatalf("unattempted ACK changed command: %v", err)
 				}
+				if status == CommandStatusCreated {
+					cmd = claimNotice(t, s, cmd.ID)
+				}
 				admitted, err := s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease)
 				if err != nil {
 					t.Fatal(err)
@@ -422,6 +435,7 @@ func TestUnconfirmedDeliveryWindowClosesBeforeOrAfterSweep(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		cmd = claimNotice(t, s, cmd.ID)
 		if _, err = s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease); err != nil {
 			t.Fatal(err)
 		}
@@ -471,6 +485,7 @@ func TestAbandonedDeliveryResultIndependentOfSweep(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		cmd = claimNotice(t, s, cmd.ID)
 		if _, err = s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease); err != nil {
 			t.Fatal(err)
 		}
@@ -513,6 +528,15 @@ func TestUnclaimedPublicationRetriesWithinDefaultTTL(t *testing.T) {
 	if err != nil || n != 1 || ended != 0 {
 		t.Fatal(n, ended, err)
 	}
+}
+
+func claimNotice(t *testing.T, s *PostgresStore, id string) Command {
+	t.Helper()
+	rows, err := s.ClaimCommandsForDispatchContext(t.Context(), 1, time.Minute)
+	if err != nil || len(rows) != 1 || rows[0].ID != id {
+		t.Fatalf("claim %s: %v %v", id, rows, err)
+	}
+	return rows[0]
 }
 
 func publishNotice(t *testing.T, s *PostgresStore) Command {

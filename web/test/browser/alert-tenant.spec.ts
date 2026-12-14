@@ -1,7 +1,12 @@
 import { test, expect } from "@playwright/test";
 
+const report = {
+  evidence: {start:"2025-12-31T23:55:00Z", end:"2026-01-01T00:00:00Z",measure:"异常数",metric:"2",traces:"3 条"},
+  modelStatus: "ok", advice:"检查上游",
+};
+
 test("a tenant change discards visible and in-flight alert previews", async ({ page }) => {
-  const alert = { id: "unit", service: "device-worker", title: "设备消息异常", status: "firing", at: "2026-01-01T00:00:00Z", report: "发现错误", delivery: "exhausted", pendingChannels: ["webhook"] };
+  const alert = { id: "unit", service: "device-worker", title: "设备消息异常", status: "firing", at: "2026-01-01T00:00:00Z", rule: "iot-dlq-writes", report, delivery: "exhausted", pendingChannels: ["webhook"] };
   const confirmations: string[] = [];
   let calls = 0;
   const delayed = Promise.withResolvers<void>();
@@ -37,6 +42,9 @@ test("a tenant change discards visible and in-flight alert previews", async ({ p
   await page.goto("./#/a/alerts");
   await expect(page.getByRole("cell", { name: "重试已耗尽" })).toBeVisible();
   await open();
+  await expect(page.getByRole("dialog")).toContainText("异常数：2；Tempo：3 条");
+  await page.getByText("模型建议（待核实）",{exact:true}).click();
+  await expect(page.getByText("检查上游",{exact:true})).toBeVisible();
   await expect(page.getByRole("dialog")).toContainText("待送达渠道 · webhook（重试已耗尽）");
   await ask();
   await expect(confirm).toBeVisible();
@@ -64,7 +72,7 @@ test("manual status refresh supersedes a slow command poll", async ({page}) => {
     const path = new URL(route.request().url()).pathname;
     const json = (json: unknown) => route.fulfill({json});
     if (path.endsWith("/session")) return json({user:"operator",platformAlerts:true,tenants:{a:{write:true}}});
-    if (path.endsWith("/alerts")) return json({items:[{id:"unit",service:"device-worker",title:"设备消息异常",status:"firing",at:"2026-01-01T00:00:00Z",report:"发现错误"}]});
+    if (path.endsWith("/alerts")) return json({items:[{id:"unit",service:"device-worker",title:"设备消息异常",status:"firing",at:"2026-01-01T00:00:00Z",rule:"iot-dlq-writes", report}]});
     if (path.endsWith("/messages")) return json({answer:"请确认",preview:{kind:"command",device:"meter",tenant:"a",token:"token",operationId:"op",expires:Math.floor(Date.now()/1000)+300}});
     if (path.endsWith("/confirmations")) return json({id:"cmd"});
     if (path.endsWith("/commands/cmd")) {

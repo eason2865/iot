@@ -7,6 +7,7 @@ import (
 
 	"github.com/segmentio/kafka-go"
 
+	"iot/internal/command"
 	"iot/internal/contracts"
 	"iot/internal/telemetry"
 )
@@ -17,6 +18,9 @@ func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (k
 	msg.Topic = item.SourceTopic
 	msg.Value = value
 	var device string
+	if command.NoticeConsumed(item.Stage) {
+		return msg, fmt.Errorf("stage %s is diagnostic only: command notification consumed; recovery belongs to the dispatcher", item.Stage)
+	}
 	switch item.Stage {
 	case contracts.StageMQTTKafka:
 		env, err := contracts.DecodeEnvelope(value)
@@ -40,7 +44,7 @@ func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (k
 			return msg, err
 		}
 		device = id
-	case contracts.StageCommandDecode, contracts.StageCommandTopic, contracts.StageCommandEncode, contracts.StageCommandMQTT:
+	case contracts.StageCommandDecode:
 		cmd, err := decodeCommandEvent(value)
 		if err != nil {
 			return msg, err

@@ -90,11 +90,11 @@ func (hook *Webhook) Deliver(ctx context.Context, db *sql.DB) (bool, error) {
 	// A final attempt still owns its event while the HTTP request is in flight.
 	// Its short lease lets another replica release the following event after a crash.
 	err := db.QueryRowContext(ctx, `UPDATE fleet_webhook_outbox o SET attempts=o.attempts+1,
-		available_at=now()+CASE WHEN o.attempts=7 THEN interval '30 seconds'
+		available_at=now()+CASE WHEN o.attempts+1=`+attemptLimitSQL+` THEN interval '30 seconds'
 			ELSE make_interval(secs=>30*(1<<o.attempts)) END
-		WHERE id=(SELECT id FROM fleet_webhook_outbox WHERE tenant_id=$1 AND sent_at IS NULL AND attempts<8 AND available_at<=now()
+		WHERE id=(SELECT id FROM fleet_webhook_outbox WHERE tenant_id=$1 AND sent_at IS NULL AND attempts<`+attemptLimitSQL+` AND available_at<=now()
 			AND NOT EXISTS (SELECT 1 FROM fleet_webhook_outbox prior WHERE prior.alarm_id=fleet_webhook_outbox.alarm_id
-				AND prior.id<fleet_webhook_outbox.id AND prior.sent_at IS NULL AND (prior.attempts<8 OR prior.available_at>now()))
+				AND prior.id<fleet_webhook_outbox.id AND prior.sent_at IS NULL AND (prior.attempts<`+attemptLimitSQL+` OR prior.available_at>now()))
 			ORDER BY available_at,id LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING id,event,body`, hook.tenant).Scan(&id, &event, &payload)
 	if errors.Is(err, sql.ErrNoRows) {

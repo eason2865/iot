@@ -33,8 +33,124 @@ func (c *rejectedPublishClient) Publish(string, byte, bool, interface{}) mqtt.To
 	return rejectedPublishToken{}
 }
 
+type reconnectClient struct {
+	commandTraceMQTT
+	connected atomic.Bool
+	calls     atomic.Int32
+	checked   chan struct{}
+}
+
+func (c *reconnectClient) IsConnectionOpen() bool {
+	connected := c.connected.Load()
+	select {
+	case c.checked <- struct{}{}:
+	default:
+	}
+	return connected
+}
+func (c *reconnectClient) Publish(string, byte, bool, interface{}) mqtt.Token {
+	c.calls.Add(1)
+	return acceptedCommandPublish{}
+}
+
+func TestReconnectBeforeCommandAdmission(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	brokers, topic := regressionKafkaTopic(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	writer := NewBusinessKafkaWriter(brokers, topic)
+	defer writer.Close()
+	cfg := kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, MinBytes: 1, MaxBytes: 2 << 20}
+	reader := kafka.NewReader(cfg)
+	defer reader.Close()
+	for _, scenario := range []string{"reconnect", "expired", "cancel"} {
+		t.Run(scenario, func(t *testing.T) {
+			if _, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil); err != nil {
+				t.Fatal(err)
+			}
+			event := publishNotice(t, s)
+			raw, _ := json.Marshal(event)
+			if err := writer.WriteMessages(ctx, kafka.Message{Key: []byte("d"), Value: raw}); err != nil {
+				t.Fatal(err)
+			}
+			msg, err := reader.FetchMessage(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := &reconnectClient{checked: make(chan struct{}, 1)}
+			w := &Worker{store: s, mqtt: client, commandReader: reader, ackTimeout: time.Minute}
+			w.readiness.confirm(w.readiness.reset())
+			run, stop := context.WithCancel(ctx)
+			defer stop()
+			done := make(chan error, 1)
+			go func() { done <- w.handleCommand(run, msg) }()
+			waitCheck := func() {
+				t.Helper()
+				select {
+				case <-client.checked:
+				case err := <-done:
+					t.Fatalf("early completion %v", err)
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+			}
+			waitCheck()
+			generation := w.readiness.reset()
+			client.connected.Store(true)
+			waitCheck()
+			var attempts int
+			readAttempts := func() int {
+				if err := s.db.QueryRow("SELECT delivery_attempt FROM commands WHERE id=$1", event.ID).Scan(&attempts); err != nil {
+					t.Fatal(err)
+				}
+				return attempts
+			}
+			if readAttempts() != 0 || client.calls.Load() != 0 {
+				t.Fatal("delivery before subscriptions ready")
+			}
+			if scenario == "expired" {
+				if _, err = s.db.Exec("UPDATE commands SET expires_at=now()-interval '1 second',created_at=now()-interval '1 hour' WHERE id=$1", event.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "cancel" {
+				stop()
+			} else {
+				w.readiness.confirm(generation)
+			}
+			select {
+			case err := <-done:
+				if scenario == "cancel" {
+					if !errors.Is(err, context.Canceled) {
+						t.Fatal(err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			want := 0
+			if scenario == "reconnect" {
+				want = 1
+			}
+			if readAttempts() != want || int(client.calls.Load()) != want {
+				t.Fatalf("attempts=%d calls=%d", attempts, client.calls.Load())
+			}
+			lag, err := consumerLag(ctx, &kafka.Client{Addr: kafka.TCP(brokers...)}, cfg)
+			var wantLag int64
+			if scenario == "cancel" {
+				wantLag = 1
+			}
+			if err != nil || lag != wantLag {
+				t.Fatalf("lag=%d err=%v", lag, err)
+			}
+		})
+	}
+}
+
 func TestInvalidEventRejectedAndMQTTFailureKeepsAdmission(t *testing.T) {
-	for _, attempt := range []int{-1, 1, 2} {
+	for _, attempt := range []int{-1, 0, 1, 2} {
 		t.Run(fmt.Sprint(attempt), func(t *testing.T) {
 			s := isolatedPostgresStore(t)
 			brokers, topic := regressionKafkaTopic(t)
@@ -66,6 +182,7 @@ func TestInvalidEventRejectedAndMQTTFailureKeepsAdmission(t *testing.T) {
 			defer dlqWriter.Close()
 			mqttClient := &rejectedPublishClient{}
 			worker := &Worker{store: s, mqtt: mqttClient, commandReader: reader, dlqWriter: dlqWriter}
+			worker.readiness.confirm(worker.readiness.reset())
 			done := make(chan error, 1)
 			go func() {
 				defer func() {
@@ -96,7 +213,7 @@ func TestInvalidEventRejectedAndMQTTFailureKeepsAdmission(t *testing.T) {
 					t.Fatal(err)
 				}
 				wantStage := contracts.StageCommandMQTT
-				if attempt < 0 {
+				if attempt <= 0 {
 					wantStage = contracts.StageCommandDecode
 				}
 				if letter.Stage != wantStage || letter.ValueBase64 != base64.StdEncoding.EncodeToString(raw) {
@@ -108,7 +225,7 @@ func TestInvalidEventRejectedAndMQTTFailureKeepsAdmission(t *testing.T) {
 			if err = s.db.QueryRow(`SELECT status,delivery_lease_until>NOW() IS TRUE FROM commands WHERE id=$1`, cmd.ID).Scan(&state, &admitted); err != nil {
 				t.Fatal(err)
 			}
-			if attempt < 0 {
+			if attempt <= 0 {
 				if mqttClient.calls.Load() != 0 || state != "published" {
 					t.Fatalf("invalid event delivered: calls=%d state=%s", mqttClient.calls.Load(), state)
 				}

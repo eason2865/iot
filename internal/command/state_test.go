@@ -64,3 +64,16 @@ func TestFirstResult(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalDeadlineIgnoresClockSkew(t *testing.T) {
+	start := time.Now()
+	for _, skew := range []time.Duration{-45 * time.Second, 45 * time.Second} {
+		observed := start.UTC().Add(skew)
+		for _, remaining := range []time.Duration{-time.Second, 0, 15 * time.Second} {
+			until := command.LocalDeadline(start, observed, observed.Add(remaining))
+			if until.Sub(start) != remaining {
+				t.Errorf("skew=%s: got %s, want %s", skew, until.Sub(start), remaining)
+			}
+		}
+	}
+}

@@ -112,7 +112,7 @@ REST acknowledgement body:
   A fast result can arrive while the broker confirmation is still in flight.
 - Repeating the same result is idempotent and returns 200 with no additional
   ACK or audit event. A different result after a recorded result returns 409.
-  A result received at or after a sent command’s deadline records a timeout even if the expiry scan has not run. A late result preserves the timeout, expiry or dispatch failure and records the device result and a single `late_ack` event.
+  PostgreSQL sets the ACK deadline when recording `sent` and timestamps the locking read for each result. A result received at or after a sent command’s deadline records a timeout even if the expiry scan has not run. A late result preserves the timeout, expiry or dispatch failure and records the device result and a single `late_ack` event.
 - MQTT ACKs retain `commandId`, `tenantId`, `deviceId` matching the source topic,
   and require the same `status`/`errorCode`/`payload` fields. The worker acknowledges malformed ACKs, unknown or unattempted commands and conflicting
   results to the broker and discards them. For accepted ACKs it acknowledges
@@ -148,7 +148,7 @@ After publishing, POST to `/device-api/v1/tenants/{tenant}/devices/{device}/tele
 
 Both device endpoints return HTTP 401 for invalid or revoked credentials. HTTP 503 indicates a temporary service failure. Retry the request with the same credentials.
 
-MQTT telemetry may carry `backfill: true` for buffered samples. The inbox preserves the event timestamp, applies normal message-ID deduplication and records receipt time. Historical delivery bypasses live status, latest-value and alarm transitions. The same rule applies to delayed records received before the device was reactivated. Kafka recovery checks millisecond timestamps against the original server receive time, from 2000-01-01 UTC through five minutes after receipt. [Edge operation](modbus-edge.md)
+MQTT telemetry may carry `backfill: true` for buffered samples. The inbox preserves the event timestamp, applies normal message-ID deduplication and records receipt time. Historical delivery bypasses live status, latest-value and alarm transitions. The same rule applies to samples from a previous device activation. The platform captures the activation version and receipt time from PostgreSQL. Devices do not supply the version. If MQTT ingress cannot obtain that snapshot, Kafka recovery treats the sample as historical. Kafka recovery checks millisecond timestamps against the original server receive time, from 2000-01-01 UTC through five minutes after receipt. [Edge operation](modbus-edge.md)
 
 ## Product models and fleet operations
 

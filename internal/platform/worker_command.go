@@ -119,7 +119,7 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 	if time.Until(cmd.deliveryUntil) <= 2*mqttPublishTimeout {
 		return errors.New("insufficient MQTT command delivery lease remaining")
 	}
-	if !cmd.ExpiresAt.IsZero() && !time.Now().Before(cmd.ExpiresAt) {
+	if !cmd.publishUntil.IsZero() && time.Until(cmd.publishUntil) <= 0 {
 		// The expiry sweep finalizes the command once this lease is clear.
 		return w.commandReader.CommitMessages(ctx, msg)
 	}
@@ -145,7 +145,7 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 		}
 		return nil
 	}
-	if err := w.store.MarkCommandSentContext(ctx, cmd, time.Now().UTC().Add(w.ackTimeout)); err != nil {
+	if err := w.store.MarkCommandSentContext(ctx, cmd, w.ackTimeout); err != nil {
 		return fmt.Errorf("command mark sent: id=%s: %w", cmd.ID, err)
 	}
 	w.metrics.IncDeviceWorker("command", "ok")

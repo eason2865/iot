@@ -47,7 +47,7 @@ func TestTimestampRangeRejectionDoesNotBlockCompensation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows, next, err := s.ClaimUnwrittenTelemetry(t.Context(), time.Now().Add(time.Hour), 0, nil, 1)
+	rows, next, err := s.ClaimUnwrittenTelemetry(t.Context(), 0, 0, nil, 1)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("scan: %v %v", rows, err)
 	}
@@ -58,7 +58,7 @@ func TestTimestampRangeRejectionDoesNotBlockCompensation(t *testing.T) {
 	if !worker.compensateTelemetryRows(t.Context(), rows, s) {
 		t.Fatal("permanent timestamp rejection prevented cursor advance")
 	}
-	rows, _, err = s.ClaimUnwrittenTelemetry(t.Context(), time.Now().Add(time.Hour), next, nil, 1)
+	rows, _, err = s.ClaimUnwrittenTelemetry(t.Context(), 0, next, nil, 1)
 	if err != nil || len(rows) != 1 || rows[0].MsgID != "healthy" {
 		t.Fatalf("later batch: %v %v", rows, err)
 	}
@@ -127,7 +127,7 @@ func TestHistoricalOversizedRowDoesNotBlockRealTDengine(t *testing.T) {
 	if _, err = s.db.Exec(`UPDATE telemetry_records SET msg_id=$1 WHERE msg_id='historical'`, poison); err != nil {
 		t.Fatal(err)
 	}
-	rows, next, err := s.ClaimUnwrittenTelemetry(t.Context(), time.Now().Add(time.Hour), 0, nil, 500)
+	rows, next, err := s.ClaimUnwrittenTelemetry(t.Context(), 0, 0, nil, 500)
 	if err != nil || len(rows) != 2 || next == 0 {
 		t.Fatalf("scan=%+v next=%d err=%v", rows, next, err)
 	}
@@ -167,7 +167,7 @@ func TestSameMillisecondTelemetryAndReplay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	records, _, err := s.ClaimUnwrittenTelemetry(t.Context(), time.Now().Add(time.Minute), 0, nil, 10)
+	records, _, err := s.ClaimUnwrittenTelemetry(t.Context(), 0, 0, nil, 10)
 	if err != nil || len(records) != 2 {
 		t.Fatalf("inbox: %v %v", records, err)
 	}
@@ -228,7 +228,7 @@ func TestCompensationWorkersLeaseDisjointBoundedPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	claim := func() []telemetry.Record {
-		rows, _, err := s.ClaimUnwrittenTelemetry(t.Context(), time.Now(), 0, []string{"t"}, 500)
+		rows, _, err := s.ClaimUnwrittenTelemetry(t.Context(), 0, 0, []string{"t"}, 500)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -262,7 +262,7 @@ func TestSmallPayloadsUseFullCompensationPage(t *testing.T) {
 	}
 	var cursor int64
 	for _, want := range []int{128, 128, 128, 128, 88, 0} {
-		rows, next, err := s.ClaimUnwrittenTelemetry(t.Context(), time.Now(), cursor, nil, 500)
+		rows, next, err := s.ClaimUnwrittenTelemetry(t.Context(), 0, cursor, nil, 500)
 		if err != nil || len(rows) != want {
 			t.Fatalf("got=%d want=%d err=%v", len(rows), want, err)
 		}
@@ -280,7 +280,7 @@ func TestCompensationReclaimsEarlyLeaseDuringContinuousBacklog(t *testing.T) {
 	now := time.Now()
 	for page := 0; page < 10; page++ {
 		after, probe := cursor.Start(now)
-		rows, next, err := s.ClaimUnwrittenTelemetry(t.Context(), now, after, nil, telemetry.MaxClaimSize)
+		rows, next, err := s.ClaimUnwrittenTelemetry(t.Context(), 0, after, nil, telemetry.MaxClaimSize)
 		if err != nil || len(rows) == 0 {
 			t.Fatalf("page %d: %d rows %v", page, len(rows), err)
 		}

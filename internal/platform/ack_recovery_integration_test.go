@@ -27,7 +27,7 @@ func TestMQTTResultRecoveryAfterWorkerReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.MarkCommandSentContext(t.Context(), cmd, time.Now().Add(time.Minute)); err != nil {
+	if err := store.MarkCommandSentContext(t.Context(), cmd, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	ack, _ := json.Marshal(CommandAckMessage{CommandID: cmd.ID, TenantID: "t", DeviceID: "d", Status: "acked"})

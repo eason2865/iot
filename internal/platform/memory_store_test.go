@@ -187,13 +187,13 @@ func (s *memoryStore) AdmitCommandDelivery(ctx context.Context, event Command, l
 	return cmd, nil
 }
 
-func (s *memoryStore) MarkCommandSentContext(_ context.Context, attempt Command, deadline time.Time) error {
+func (s *memoryStore) MarkCommandSentContext(_ context.Context, attempt Command, ackTimeout time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cmd := s.commands[attempt.ID]
 	rule := command.Deliver.Rule()
 	if cmd.deliveryAttempt > 0 && cmd.deliveryAttempt == attempt.deliveryAttempt && rule.Allows(cmd.Status) {
-		cmd.Status, cmd.DeadlineAt = rule.To, deadline
+		cmd.Status, cmd.DeadlineAt = rule.To, time.Now().Add(ackTimeout)
 		s.commands[cmd.ID] = cmd
 	}
 	return nil

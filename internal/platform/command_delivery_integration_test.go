@@ -45,7 +45,7 @@ func TestRevocationSeparatesAdmittedAndPendingDownlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, admission := range []Command{earlyAck, sent} {
-		if err := s.MarkCommandSentContext(ctx, admission, time.Now().Add(time.Minute)); err != nil {
+		if err := s.MarkCommandSentContext(ctx, admission, time.Minute); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -90,7 +90,7 @@ func TestConcurrentDisableAndDeliveryAdmissionAgree(t *testing.T) {
 		}
 		want := CommandStatusFailed
 		if admitErr == nil {
-			if err := s.MarkCommandSentContext(ctx, admitted, time.Now().Add(time.Minute)); err != nil {
+			if err := s.MarkCommandSentContext(ctx, admitted, time.Minute); err != nil {
 				t.Fatal(err)
 			}
 			want = CommandStatusSent
@@ -113,7 +113,7 @@ func TestStaleDeliveryAdmissionRecoveredAndFenced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	staleBefore := time.Now().Add(-time.Minute)
+	staleBefore := time.Minute
 	requeued, ended, err := s.RecoverStaleCommandsContext(ctx, staleBefore, maxDispatchAttempts)
 	if err != nil || requeued != 0 || ended != 0 {
 		t.Fatalf("live lease reaped: requeued=%d ended=%d err=%v", requeued, ended, err)
@@ -136,14 +136,14 @@ func TestStaleDeliveryAdmissionRecoveredAndFenced(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.MarkCommandSentContext(ctx, older, time.Now().Add(time.Minute)); err != nil {
+	if err = s.MarkCommandSentContext(ctx, older, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	current, err := s.GetCommandContext(ctx, cmd.ID)
 	if err != nil || current.Status == CommandStatusSent {
 		t.Fatalf("older completion overwrote new admission: %+v, %v", current, err)
 	}
-	if err = s.MarkCommandSentContext(ctx, newer, time.Now().Add(time.Minute)); err != nil {
+	if err = s.MarkCommandSentContext(ctx, newer, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	current, err = s.GetCommandContext(ctx, cmd.ID)
@@ -170,7 +170,7 @@ func TestRevokedAbandonedDeliveryCannotRetryAfterReactivation(t *testing.T) {
 	if _, err = s.db.ExecContext(ctx, `UPDATE commands SET delivery_lease_until=NOW()-interval '1s' WHERE id=$1`, cmd.ID); err != nil {
 		t.Fatal(err)
 	}
-	stale := time.Now().Add(-time.Minute)
+	stale := time.Minute
 	requeued, ended, err := s.RecoverStaleCommandsContext(ctx, stale, maxDispatchAttempts)
 	if err != nil || requeued != 0 || ended != 0 {
 		t.Fatalf("revoked admission must wait for possible ACK: requeued=%d ended=%d err=%v", requeued, ended, err)
@@ -178,7 +178,7 @@ func TestRevokedAbandonedDeliveryCannotRetryAfterReactivation(t *testing.T) {
 	if _, err := s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease); !IsNotFound(err) {
 		t.Fatalf("revoked admission retried after activation: %v", err)
 	}
-	requeued, ended, err = s.RecoverStaleCommandsContext(ctx, time.Now(), maxDispatchAttempts)
+	requeued, ended, err = s.RecoverStaleCommandsContext(ctx, 0, maxDispatchAttempts)
 	if err != nil || requeued != 0 || ended != 1 {
 		t.Fatalf("revoked admission did not expire: requeued=%d ended=%d err=%v", requeued, ended, err)
 	}
@@ -210,6 +210,33 @@ func TestIdempotentCreateSurvivesDeviceDisable(t *testing.T) {
 	}
 }
 
+func TestAckDeadlineUsesDatabaseClock(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err = s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.MarkCommandSentContext(ctx, cmd, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := s.GetCommandContext(ctx, cmd.ID)
+	if err != nil || sent.DeadlineAt.Sub(sent.UpdatedAt) != 30*time.Second {
+		t.Fatalf("deadline: %+v %v", sent, err)
+	}
+	if count, err := s.ExpireCommandsContext(ctx); err != nil || count != 0 {
+		t.Fatalf("expired=%d %v", count, err)
+	}
+	got, err := s.AckCommandResultContext(ctx, cmd.ID, "t", "d", contracts.CommandResult{Status: CommandStatusAcked})
+	if err != nil || got.Status != CommandStatusAcked || !got.UpdatedAt.Before(sent.DeadlineAt) {
+		t.Fatalf("on-time result: %+v %v", got, err)
+	}
+}
+
 func TestLateResultBeforeExpiryScan(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
@@ -223,7 +250,10 @@ func TestLateResultBeforeExpiryScan(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = s.MarkCommandSentContext(ctx, cmd, time.Now().Add(-10*time.Minute)); err != nil {
+			if err = s.MarkCommandSentContext(ctx, cmd, time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.db.Exec("UPDATE commands SET deadline_at=now()-interval '10 minutes' WHERE id=$1", cmd.ID); err != nil {
 				t.Fatal(err)
 			}
 			for range 2 {
@@ -232,7 +262,7 @@ func TestLateResultBeforeExpiryScan(t *testing.T) {
 					t.Fatalf("late result: %+v err=%v", got, err)
 				}
 			}
-			if n, err := s.ExpireCommandsContext(ctx, time.Now()); err != nil || n != 0 {
+			if n, err := s.ExpireCommandsContext(ctx); err != nil || n != 0 {
 				t.Fatalf("subsequent expiry transitioned %d commands: %v", n, err)
 			}
 			var events string
@@ -286,7 +316,7 @@ func TestDispatchWindowSurvivesRetryAndKafkaDelay(t *testing.T) {
 	if _, err = s.AdmitCommandDelivery(ctx, claimed[0], commandDeliveryLease); !IsNotFound(err) {
 		t.Fatal("admitted expired Kafka record", err)
 	}
-	if n, err := s.ExpireCommandsContext(ctx, time.Now()); err != nil || n != 2 {
+	if n, err := s.ExpireCommandsContext(ctx); err != nil || n != 2 {
 		t.Fatal(n, err)
 	}
 	var events int
@@ -314,11 +344,11 @@ func TestDispatchExpiryDoesNotShortenAckDeadline(t *testing.T) {
 	}
 	for _, sent := range []bool{false, true} {
 		if sent {
-			if err = s.MarkCommandSentContext(ctx, cmd, time.Now().Add(time.Minute)); err != nil {
+			if err = s.MarkCommandSentContext(ctx, cmd, time.Minute); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if n, err := s.ExpireCommandsContext(ctx, time.Now()); err != nil || n != 0 {
+		if n, err := s.ExpireCommandsContext(ctx); err != nil || n != 0 {
 			t.Fatal(sent, n, err)
 		}
 	}
@@ -369,7 +399,7 @@ func TestCommandResultRequiresDeliveryAdmission(t *testing.T) {
 						t.Fatalf("fast ACK failed: %+v err=%v", got, err)
 					}
 				}
-				if err := s.MarkCommandSentContext(ctx, admitted, time.Now().Add(time.Minute)); err != nil {
+				if err := s.MarkCommandSentContext(ctx, admitted, time.Minute); err != nil {
 					t.Fatal(err)
 				}
 				var durable bool

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { useAlarmRules } from "./useAlarmRules";
-import { finishReads } from "./workspaceActions";
+import { finishReads, useAction } from "./workspaceActions";
 import type { Request } from "../../request";
 import type { Grant } from "../../workspace";
 import type { Alarm, Model, ModelSummary, Rule } from "./types";
@@ -11,15 +11,22 @@ import { modelKey } from "./modelCatalog";
 const props = defineProps<{
   request: Request;
   grant: Grant;
-  busy: boolean;
-  run: (work: () => Promise<void>) => Promise<void>;
+  signal: AbortSignal;
+  loadMoreModels: () => Promise<void>;
   models: ModelSummary[];
   definition: (id: string, version: number) => Promise<Model>;
   moreModels: boolean;
   loadModels: () => Promise<void>;
 }>();
-const emit = defineEmits<{ message: [string]; history: [Alarm]; moreModels: [] }>();
-const { request } = props;
+const emit = defineEmits<{ history: [Alarm] }>();
+const { request, signal } = props;
+const ruleAction = reactive(useAction(signal));
+const alarmAction = reactive(useAction(signal));
+const delivery = reactive(useAction(signal));
+// Replacing a rule also closes its active alarms. Serialize that write with both lists.
+const savingRule = ref(false);
+const alarmBusy = computed(() => savingRule.value || alarmAction.busy);
+const refreshDisabled = computed(() => ruleAction.busy || alarmBusy.value || delivery.busy);
 const { alarms, nextAlarm, openedAlarm, loadAlarms, refreshOpenedAlarm, refreshLoadedAlarms } =
   useAlarmList(request);
 const {
@@ -37,9 +44,15 @@ const {
 } = useAlarmRules(props);
 
 async function createRule() {
-  if (!(await saveRule())) return;
-  emit("message", "告警规则已启用");
-  await finishReads(refreshLoadedAlarms(), loadRules());
+  if (alarmBusy.value) return;
+  savingRule.value = true;
+  try {
+    if (!(await saveRule())) return;
+    ruleAction.message = "告警规则已启用";
+    await finishReads(refreshLoadedAlarms(), loadRules());
+  } finally {
+    savingRule.value = false;
+  }
 }
 const analyzing = ref(false);
 function webhookEventLabel(event: string) {
@@ -73,7 +86,7 @@ async function retryDelivery(item: FailedDelivery) {
   if (!globalThis.confirm(`补发告警 #${item.alarmId} 的${webhookEventLabel(item.event)}通知？`))
     return;
   await request(`/webhook-failures/${item.id}/retries`, "POST");
-  emit("message", "已加入补发队列，等待接收端确认");
+  delivery.message = "已加入补发队列，等待接收端确认";
   await loadFailures();
 }
 
@@ -84,7 +97,7 @@ function selectAlarm(alarm: Alarm) {
   note.value = question.value = answer.value = "";
 }
 async function confirmAlarm() {
-  if (!openedAlarm.value) return;
+  if (!openedAlarm.value || savingRule.value) return;
   const id = openedAlarm.value.id;
   await request("/alarms/" + id + "/confirmation", "POST", { note: note.value });
   await refreshOpenedAlarm();
@@ -115,43 +128,45 @@ const metricLabel = (r: Rule) =>
     : (props.models.find((m) => m.id === r.productId && m.version === r.modelVersion)?.metricLabels[
         r.metric
       ] ?? r.metric);
-async function load(refresh = false) {
+function load(refresh = false) {
+  if (refreshDisabled.value) return;
   const preserveSelection = refresh && openedAlarm.value;
-  await finishReads(
-    loadRules(),
-    preserveSelection ? refreshLoadedAlarms() : loadAlarms(),
-    loadFailures(),
-  );
-  if (!preserveSelection) {
+  void ruleAction.run(async () => {
+    await loadRules();
+    if (preserveSelection) return;
     await props.loadModels();
     const current = props.models.find((m) => modelKey(m) === ruleModelKey.value) ?? props.models[0];
     await chooseRuleModel(current ? modelKey(current) : "");
-  }
+  });
+  void alarmAction.run(() => preserveSelection ? refreshLoadedAlarms() : loadAlarms());
+  void delivery.run(() => loadFailures());
 }
-defineExpose({ load });
+defineExpose({ load, refreshDisabled });
 </script>
 
 <template>
   <div>
     <section>
       <h2>业务规则</h2>
-      <form v-if="grant.write" class="filterbar lookup" @submit.prevent="run(createRule)">
+      <p v-if="ruleAction.failure" class="error" role="alert">{{ ruleAction.failure }}</p>
+      <p v-if="ruleAction.message" role="status">{{ ruleAction.message }}</p>
+      <form v-if="grant.write" class="filterbar lookup" @submit.prevent="ruleAction.run(createRule)">
         <label
           >产品与版本<select
             :value="ruleModelKey"
-            :disabled="busy"
-            @change="run(() => chooseRuleModel(($event.target as HTMLSelectElement).value))"
+            :disabled="ruleAction.busy"
+            @change="ruleAction.run(() => chooseRuleModel(($event.target as HTMLSelectElement).value))"
           >
             <option v-for="m in models" :key="modelKey(m)" :value="modelKey(m)">
               {{ m.label }} · v{{ m.version }}
             </option>
           </select></label
         >
-        <button v-if="moreModels" type="button" :disabled="busy" @click="emit('moreModels')">
+        <button v-if="moreModels" type="button" :disabled="ruleAction.busy" @click="ruleAction.run(loadMoreModels)">
           加载更多模型
         </button>
         <label
-          >条件<select v-model="rule.metric" :disabled="busy">
+          >条件<select v-model="rule.metric" :disabled="ruleAction.busy">
             <option v-for="m in ruleModel?.metrics" :key="m.key" :value="m.key">
               {{ m.label }}
             </option>
@@ -159,7 +174,7 @@ defineExpose({ load });
           </select></label
         >
         <label v-if="rule.metric !== 'offline'"
-          >方向<select v-model="rule.direction" :disabled="busy || resolvingRule">
+          >方向<select v-model="rule.direction" :disabled="ruleAction.busy || resolvingRule">
             <option value="above">高于</option>
             <option value="below">低于</option>
           </select></label
@@ -167,7 +182,7 @@ defineExpose({ load });
         <label v-if="rule.metric !== 'offline'"
           >阈值<input
             v-model.number="rule.threshold"
-            :disabled="busy || resolvingRule"
+            :disabled="ruleAction.busy || resolvingRule"
             type="number"
             required
             step="any"
@@ -175,13 +190,13 @@ defineExpose({ load });
         <label
           >持续秒数<input
             v-model.number="rule.durationSeconds"
-            :disabled="busy || resolvingRule"
+            :disabled="ruleAction.busy || resolvingRule"
             type="number"
             min="1"
             max="86400"
             required
         /></label>
-        <button :disabled="busy || !ruleModel || resolvingRule">
+        <button :disabled="ruleAction.busy || alarmBusy || !ruleModel || resolvingRule">
           {{ existingRule ? "替换规则" : "添加规则" }}
         </button>
       </form>
@@ -208,12 +223,13 @@ defineExpose({ load });
         </tbody>
       </table>
       <p v-else class="muted">尚未配置规则</p>
-      <button v-if="nextRule" :disabled="busy" @click="run(() => loadRules(true))">
+      <button v-if="nextRule" :disabled="ruleAction.busy" @click="ruleAction.run(() => loadRules(true))">
         加载更多规则
       </button>
     </section>
     <section class="grid">
       <h2 class="padded">设备告警记录</h2>
+      <p v-if="alarmAction.failure" class="error" role="alert">{{ alarmAction.failure }}</p>
       <table v-if="alarms.length">
         <thead>
           <tr>
@@ -226,7 +242,7 @@ defineExpose({ load });
         <tbody>
           <tr v-for="alarm in alarms" :key="alarm.id">
             <td>
-              <button class="record-button" :disabled="busy" @click="selectAlarm(alarm)">
+              <button class="record-button" :disabled="alarmBusy" @click="selectAlarm(alarm)">
                 {{ metricLabel(alarm.rule) }} · #{{ alarm.id }}
               </button>
             </td>
@@ -240,12 +256,14 @@ defineExpose({ load });
         </tbody>
       </table>
       <p v-else class="empty">暂无设备告警</p>
-      <button v-if="nextAlarm" :disabled="busy" @click="run(() => loadAlarms(true))">
+      <button v-if="nextAlarm" :disabled="alarmBusy" @click="alarmAction.run(() => loadAlarms(true))">
         加载更多
       </button>
     </section>
     <section class="grid">
       <h2 class="padded">通知投递失败</h2>
+      <p v-if="delivery.failure" class="error" role="alert">{{ delivery.failure }}</p>
+      <p v-if="delivery.message" role="status">{{ delivery.message }}</p>
       <table v-if="failedDeliveries.length">
         <thead>
           <tr>
@@ -261,13 +279,13 @@ defineExpose({ load });
             <td>#{{ item.alarmId }} · {{ webhookEventLabel(item.event) }}</td>
             <td>{{ date(item.createdAt) }}</td>
             <td v-if="grant.write">
-              <button :disabled="busy" @click="run(() => retryDelivery(item))">补发通知</button>
+              <button :disabled="delivery.busy" @click="delivery.run(() => retryDelivery(item))">补发通知</button>
             </td>
           </tr>
         </tbody>
       </table>
       <p v-else class="empty">暂无重试耗尽的通知</p>
-      <button v-if="nextFailure" :disabled="busy" @click="run(() => loadFailures(true))">
+      <button v-if="nextFailure" :disabled="delivery.busy" @click="delivery.run(() => loadFailures(true))">
         加载更多通知
       </button>
     </section>
@@ -284,14 +302,14 @@ defineExpose({ load });
         <dd>{{ openedAlarm.confirmedBy || "—" }} {{ date(openedAlarm.confirmedAt) }}</dd>
       </dl>
       <p v-if="openedAlarm.note">{{ openedAlarm.note }}</p>
-      <button :disabled="busy" @click="emit('history', openedAlarm!)">查看告警时段曲线</button>
+      <button :disabled="alarmBusy" @click="emit('history', openedAlarm!)">查看告警时段曲线</button>
       <form
         v-if="grant.write && !openedAlarm.confirmedAt"
         class="filterbar lookup"
-        @submit.prevent="run(confirmAlarm)"
+        @submit.prevent="alarmAction.run(confirmAlarm)"
       >
-        <label>处理记录<input v-model="note" maxlength="300" /></label
-        ><button :disabled="busy">确认告警</button>
+        <label>处理记录<input v-model="note" :disabled="alarmBusy" maxlength="300" /></label
+        ><button :disabled="alarmBusy">确认告警</button>
       </form>
       <form v-if="grant.diagnose" class="filterbar lookup" @submit.prevent="analyze">
         <label

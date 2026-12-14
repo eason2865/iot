@@ -64,7 +64,11 @@ const labels: Record<string, string> = { active: "启用", disabled: "停用", r
 const date = (value?: string) =>
   value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
 const modelLabel = (id: string) => models.value.find((model) => model.id === id)?.label ?? id;
-defineExpose({ refreshDisabled: computed(() => busy.value || otaPanel.value?.refreshDisabled) });
+const alarmsBusy = computed(() => alarmPanel.value?.refreshDisabled);
+defineExpose({
+  refreshDisabled: computed(() => busy.value || otaPanel.value?.refreshDisabled ||
+    (tab.value === "alarms" && alarmsBusy.value)),
+});
 async function openTab(next: typeof tab.value) {
   tab.value = next;
   if (next === "models") await ensureModels();
@@ -81,7 +85,7 @@ async function openTab(next: typeof tab.value) {
   if (next === "alarms") {
     visitedAlarms.value = true;
     await nextTick();
-    await alarmPanel.value?.load();
+    alarmPanel.value?.load();
   }
 }
 
@@ -123,7 +127,7 @@ watch(
     run(async () => {
       if (tab.value === "models") return refreshModels();
       if (tab.value === "alarms") {
-        await alarmPanel.value?.load(true);
+        alarmPanel.value?.load(true);
         return;
       }
       await openTab(tab.value);
@@ -347,15 +351,13 @@ async function openAlarmHistory(alarm: Alarm) {
     v-show="tab === 'alarms'"
     :request="request"
     :grant="grant"
-    :busy="busy"
+    :signal="signal"
     ref="alarmPanel"
     :models="models"
     :definition="definition"
     :load-models="ensureModels"
     :more-models="hasMore"
-    @more-models="run(loadMore)"
-    :run="run"
-    @message="message = $event"
+    :load-more-models="loadMore"
     @history="(alarm) => run(() => openAlarmHistory(alarm))"
   />
 </template>

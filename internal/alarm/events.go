@@ -9,6 +9,14 @@ import (
 	"iot/internal/telemetry"
 )
 
+func (r Rule) breached(value float64) bool {
+	return r.Direction == "above" && value > r.Threshold || r.Direction == "below" && value < r.Threshold
+}
+
+func (r Rule) sustained(since, at time.Time) bool {
+	return at.Sub(since) >= time.Duration(r.DurationSec)*time.Second
+}
+
 func EvaluateSample(ctx context.Context, tx *sql.Tx, rec telemetry.Record, product string, version int, measurements map[string]float64) error {
 	rules, err := scanRules(tx.QueryContext(ctx, activeRuleSelect+` AND product_id=$2 AND model_version=$3 AND created_at<=$4 ORDER BY id FOR SHARE`, rec.TenantID, product, version, rec.ReceivedAt))
 	if err != nil {
@@ -44,7 +52,7 @@ func EvaluateSample(ctx context.Context, tx *sql.Tx, rec telemetry.Record, produ
 		if !ok {
 			continue
 		}
-		breach := rule.Direction == "above" && value > rule.Threshold || rule.Direction == "below" && value < rule.Threshold
+		breach := rule.breached(value)
 		var since sql.NullTime
 		err := tx.QueryRowContext(ctx, `INSERT INTO fleet_alarm_state(rule_id,tenant_id,device_id,since,last_sample)
 			VALUES($1,$2,$3,CASE WHEN $5 THEN $4::timestamptz END,$4)
@@ -58,7 +66,7 @@ func EvaluateSample(ctx context.Context, tx *sql.Tx, rec telemetry.Record, produ
 		if err != nil {
 			return err
 		}
-		if breach && rec.ReceivedAt.Sub(since.Time) < time.Duration(rule.DurationSec)*time.Second {
+		if breach && !rule.sustained(since.Time, rec.ReceivedAt) {
 			continue
 		}
 		if err := transition(ctx, tx, rule.ID, rec.TenantID, rec.DeviceID, rec.ReceivedAt, &value, breach); err != nil {

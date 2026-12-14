@@ -53,3 +53,23 @@ func TestScanRevisitsExpiredLeasesWithoutLosingForwardProgress(t *testing.T) {
 		t.Fatal("empty forward scan should idle")
 	}
 }
+
+func TestLiveStateRequiresCurrentActivation(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		version        int64
+		backfill, want bool
+	}{
+		{0, false, false}, {1, true, false}, {1, false, true}, {2, false, false},
+	} {
+		rec := Record{TenantID: "t", DeviceID: "d", MsgID: "m", Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{}`), Ts: now.UnixMilli(), ReceivedAt: now.Add(45 * time.Second), Backfill: tc.backfill, ActivationVersion: tc.version}
+		data, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := Decode(data)
+		if err != nil || got.ActivationVersion != tc.version || got.AppliesToLiveState(1) != tc.want {
+			t.Errorf("case %+v: %+v %v", tc, got, err)
+		}
+	}
+}

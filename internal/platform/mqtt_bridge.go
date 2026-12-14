@@ -183,7 +183,7 @@ func (b *MQTTBridge) reservePublisher() bool {
 }
 
 func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
-	env, err := contracts.ParseEnvelope(msg.Payload())
+	env, err := contracts.DecodeEnvelope(msg.Payload())
 	if err != nil {
 		b.deadLetter(msg, StageMQTTDecode, err, false)
 		return
@@ -193,13 +193,16 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 		b.deadLetter(msg, StageMQTTIdentity, errIdentityMismatch, false)
 		return
 	}
-	rec := telemetry.Record{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts, Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: time.Now().UTC()}
+	rec := telemetry.Record{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts, Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload}
 	durable := false
 	if b.persistTelemetry != nil {
 		var stored telemetry.Record
 		storeErr := b.persistUntilKafkaReady(func(ctx context.Context) error {
 			var err error
 			stored, err = b.persistTelemetry(ctx, rec)
+			if err != nil && !stored.ReceivedAt.IsZero() {
+				rec = stored
+			}
 			return err
 		})
 		if errors.Is(storeErr, errTelemetryRejected) {
@@ -209,12 +212,25 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 			}
 			return
 		}
+		if errors.Is(storeErr, contracts.ErrInvalidEnvelope) {
+			b.deadLetter(msg, StageMQTTDecode, storeErr, false)
+			return
+		}
 		if storeErr == nil || IsTelemetryDuplicate(storeErr) {
 			rec = stored
 			durable = true
 			msg.Ack()
 		} else {
 			log.Printf("mqtt bridge inbox write error: msg=%s err=%v", env.MsgID, storeErr)
+		}
+	}
+	if rec.ReceivedAt.IsZero() {
+		rec.ReceivedAt, rec.Backfill = time.Now().UTC(), true
+	}
+	if !durable {
+		if err := contracts.ValidateTelemetryTime(rec.Ts, rec.ReceivedAt); err != nil {
+			b.deadLetter(msg, StageMQTTDecode, err, false)
+			return
 		}
 	}
 	if durable && !publishImmediately {

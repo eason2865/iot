@@ -102,3 +102,9 @@ func (o Observation) FirstResult(result contracts.CommandStatus) (Decision, erro
 	}
 	return Decision{Status: result, Event: string(result)}, nil
 }
+
+// LocalDeadline projects a database window onto the process monotonic clock.
+// Anchor it before the query so time in transit can only shorten the window.
+func LocalDeadline(started, observed, deadline time.Time) time.Time {
+	return started.Add(deadline.Sub(observed))
+}

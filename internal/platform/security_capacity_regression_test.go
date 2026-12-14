@@ -88,7 +88,7 @@ type independentScanStore struct {
 	scans chan struct{}
 }
 
-func (s *independentScanStore) ExpireCommandsContext(context.Context, time.Time) (int64, error) {
+func (s *independentScanStore) ExpireCommandsContext(context.Context) (int64, error) {
 	select {
 	case s.scans <- struct{}{}:
 	default:
@@ -140,7 +140,7 @@ func TestExpiryCommitsWhileRealPostgresPublisherIsBlocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.MarkCommandSentContext(t.Context(), exp, time.Now().Add(time.Hour)); err != nil {
+	if err = s.MarkCommandSentContext(t.Context(), exp, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.CreateCommandWithKey(t.Context(), "t", "d", "", nil); err != nil {

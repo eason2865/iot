@@ -10,18 +10,25 @@ import (
 )
 
 type Record struct {
-	Backfill bool            `json:"backfill,omitempty"`
-	MsgID    string          `json:"msgId"`
-	TenantID string          `json:"tenantId"`
-	DeviceID string          `json:"deviceId"`
-	Ts       int64           `json:"ts"`
-	Type     string          `json:"type"`
-	Version  string          `json:"version"`
-	Payload  json.RawMessage `json:"payload"`
+	// Assigned by the ingress database, never supplied by a device envelope.
+	ActivationVersion int64           `json:"activationVersion,omitempty"`
+	Backfill          bool            `json:"backfill,omitempty"`
+	MsgID             string          `json:"msgId"`
+	TenantID          string          `json:"tenantId"`
+	DeviceID          string          `json:"deviceId"`
+	Ts                int64           `json:"ts"`
+	Type              string          `json:"type"`
+	Version           string          `json:"version"`
+	Payload           json.RawMessage `json:"payload"`
 	// TDengineWritten is an internal sink-completion marker used only for DLQ
 	// replay compensation; it must not be exposed on the management API.
 	TDengineWritten bool      `json:"-"`
 	ReceivedAt      time.Time `json:"receivedAt"`
+}
+
+// AppliesToLiveState fences delayed records even when wall clocks disagree.
+func (record Record) AppliesToLiveState(activationVersion int64) bool {
+	return !record.Backfill && record.ActivationVersion == activationVersion
 }
 
 // Decode reads a Kafka record with its original server receive time.

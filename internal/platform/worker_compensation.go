@@ -45,11 +45,10 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 	}
 	for ctx.Err() == nil {
 		delay := tdengineCompensateInterval
-		now := time.Now().UTC()
+		now := time.Now()
 		afterID, probe := cursor.Start(now)
-		cutoff := now.Add(-tdengineCompensateMinAge)
 		scanCtx, cancelScan := context.WithTimeout(ctx, 5*time.Second)
-		rows, nextID, err := w.compensation.ClaimUnwrittenTelemetry(scanCtx, cutoff, afterID, tenants, telemetry.MaxClaimSize)
+		rows, nextID, err := w.compensation.ClaimUnwrittenTelemetry(scanCtx, tdengineCompensateMinAge, afterID, tenants, telemetry.MaxClaimSize)
 		cancelScan()
 		if err != nil {
 			log.Printf("tdengine compensation scan error: %v", err)
@@ -73,7 +72,7 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 
 type telemetryCompensationStore interface {
 	telemetryCompletionMarker
-	ClaimUnwrittenTelemetry(context.Context, time.Time, int64, []string, int) ([]telemetry.Record, int64, error)
+	ClaimUnwrittenTelemetry(context.Context, time.Duration, int64, []string, int) ([]telemetry.Record, int64, error)
 }
 
 var _ telemetryCompensationStore = (*PostgresStore)(nil)

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onMounted, watch } from "vue";
+import { computed, onMounted, watch } from "vue";
 import { otaStates as states } from "./ota";
 import type { Request } from "../../request";
-import { finishReads, useWorkspaceActions } from "./workspaceActions";
+import { useAction, useWorkspaceActions } from "./workspaceActions";
 import { useFirmwareUpload } from "./useFirmwareUpload";
 import { useRollout } from "./useRollout";
 const props = withDefaults(
@@ -26,8 +26,12 @@ const {
   message: notice,
   signal,
 } = useWorkspaceActions(props.api, props.base + "/ota/");
+const {
+  busy: firmwareBusy, run: manageFirmware, failure: firmwareError, message: firmwareNotice,
+} = useAction(signal);
+const { busy: inventoryBusy, run: readInventory, failure: inventoryError } = useAction(signal);
 const { releases, nextFirmware, loadFirmware, file, imageFile, uploadUrl, upload, publish } =
-  useFirmwareUpload(request, props.uploadOrigin, signal, notice);
+  useFirmwareUpload(request, props.uploadOrigin, signal, firmwareNotice);
 const {
   jobs,
   detail,
@@ -47,17 +51,19 @@ const {
   control,
 } = useRollout(request, releases, notice, props.jobId);
 
+const refreshDisabled = computed(() => busy.value || firmwareBusy.value || inventoryBusy.value);
 function refresh() {
+  if (refreshDisabled.value) return;
+  void act(refreshJobs);
   // Keep the loaded pages and ordered selection together while editing a rollout.
-  if (props.jobId || selection.value) return refreshJobs();
-  return finishReads(loadFirmware(), loadInventory(), refreshJobs());
+  if (!props.jobId && !selection.value) {
+    void manageFirmware(() => loadFirmware());
+    void readInventory(() => loadInventory());
+  }
 }
-defineExpose({ refreshDisabled: busy });
-onMounted(() => act(refresh));
-watch(
-  () => props.refreshKey,
-  () => act(refresh),
-);
+defineExpose({ refreshDisabled });
+onMounted(refresh);
+watch(() => props.refreshKey, refresh);
 </script>
 <template>
   <p v-if="error" role="alert" class="error">{{ error }}</p>
@@ -65,33 +71,35 @@ watch(
   <p v-if="jobId && busy" role="status">正在读取发布任务…</p>
   <section v-if="!jobId" class="ota-panel">
     <h2>OTA 固件升级</h2>
-    <form v-if="editable" class="filterbar lookup" @submit.prevent="act(publish)">
+    <p v-if="firmwareError" role="alert" class="error">{{ firmwareError }}</p>
+    <p v-if="firmwareNotice" role="status">{{ firmwareNotice }}</p>
+    <form v-if="editable" class="filterbar lookup" @submit.prevent="manageFirmware(publish)">
       <label
         >签名固件清单（JSON）<input
           type="file"
-          :disabled="busy"
+          :disabled="firmwareBusy"
           accept=".json,application/json"
           @change="file = ($event.target as HTMLInputElement).files?.[0]"
       /></label>
       <label v-if="uploadOrigin"
-        ><input type="checkbox" :disabled="busy" v-model="upload" />同时上传固件文件</label
+        ><input type="checkbox" :disabled="firmwareBusy" v-model="upload" />同时上传固件文件</label
       >
       <template v-if="upload"
         ><label
           >固件文件<input
             type="file"
-            :disabled="busy"
+            :disabled="firmwareBusy"
             required
             @change="imageFile = ($event.target as HTMLInputElement).files?.[0]" /></label
         ><label
           >对象存储预签名 PUT 地址<input
             v-model.trim="uploadUrl"
-            :disabled="busy"
+            :disabled="firmwareBusy"
             type="url"
             required
             autocomplete="off" /></label
       ></template>
-      <button :disabled="busy || !file">
+      <button :disabled="firmwareBusy || !file">
         {{ upload ? "上传并登记" : "验签并登记" }}
       </button>
     </form>
@@ -114,14 +122,15 @@ watch(
       </tbody>
     </table>
     <p v-else class="muted">暂无已登记的固件。</p>
-    <button v-if="nextFirmware" :disabled="busy" @click="act(() => loadFirmware(true))">
+    <button v-if="nextFirmware" :disabled="firmwareBusy" @click="manageFirmware(() => loadFirmware(true))">
       加载更多固件
     </button>
-    <form v-if="editable && releases.length" @submit.prevent="act(create)">
+    <p v-if="inventoryError" role="alert" class="error">{{ inventoryError }}</p>
+    <form v-if="editable && releases.length" @submit.prevent="!refreshDisabled && act(create)">
       <h3>分批升级</h3>
       <div class="filterbar lookup">
         <label
-          >目标固件<select :disabled="busy" v-model="selection" required>
+          >目标固件<select :disabled="refreshDisabled" v-model="selection" required>
             <option value="">选择固件</option>
             <option v-for="e in releases" :key="e.id" :value="e.id">
               {{ modelLabel(e.firmware.product) }} · {{ e.firmware.hardware }} ·
@@ -132,7 +141,7 @@ watch(
         <label
           >每批台数<input
             type="number"
-            :disabled="busy"
+            :disabled="refreshDisabled"
             min="1"
             max="500"
             required
@@ -140,7 +149,7 @@ watch(
         ><label
           >每批失败几台暂停<input
             type="number"
-            :disabled="busy"
+            :disabled="refreshDisabled"
             min="1"
             :max="batchSize"
             required
@@ -148,14 +157,14 @@ watch(
         ><label
           >批次时限（分钟）<input
             type="number"
-            :disabled="busy"
+            :disabled="refreshDisabled"
             min="1"
             max="10080"
             required
             v-model.number="timeout"
         /></label>
       </div>
-      <fieldset v-if="selection" :disabled="busy">
+      <fieldset v-if="selection" :disabled="refreshDisabled">
         <legend>兼容设备（按勾选顺序分批）</legend>
         <label v-for="d in eligible" :key="d.device"
           ><input type="checkbox" v-model="devices" :value="d.device" /> {{ d.device }} ·
@@ -170,13 +179,13 @@ watch(
         <button
           v-if="nextInventory"
           type="button"
-          :disabled="busy"
-          @click="act(() => loadInventory(true))"
+          :disabled="refreshDisabled"
+          @click="readInventory(() => loadInventory(true))"
         >
           加载更多设备
         </button>
       </fieldset>
-      <button :disabled="busy || !devices.length || devices.length > 500">
+      <button :disabled="refreshDisabled || !devices.length || devices.length > 500">
         发布到 {{ devices.length }} 台设备
       </button>
     </form>

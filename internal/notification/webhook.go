@@ -103,23 +103,10 @@ func (hook *Webhook) Deliver(ctx context.Context, db *sql.DB) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	body, err := json.Marshal(struct {
-		ID    int64           `json:"id"`
-		Event string          `json:"event"`
-		Data  json.RawMessage `json:"data"`
-	}{id, event, payload})
+	req, err := hook.signedRequest(ctx, id, event, payload)
 	if err != nil {
 		return true, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, hook.url, bytes.NewReader(body))
-	if err != nil {
-		return true, errors.New("invalid fleet webhook request")
-	}
-	mac := hmac.New(sha256.New, hook.key)
-	mac.Write(body)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Idempotency-Key", strconv.FormatInt(id, 10))
-	req.Header.Set("X-IoT-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	res, err := hook.client.Do(req)
 	if err != nil {
 		return true, fmt.Errorf("webhook request failed for event %d", id)
@@ -133,3 +120,24 @@ func (hook *Webhook) Deliver(ctx context.Context, db *sql.DB) (bool, error) {
 }
 
 func (hook *Webhook) Tenant() string { return hook.tenant }
+
+func (hook *Webhook) signedRequest(ctx context.Context, id int64, event string, payload json.RawMessage) (*http.Request, error) {
+	body, err := json.Marshal(struct {
+		ID    int64           `json:"id"`
+		Event string          `json:"event"`
+		Data  json.RawMessage `json:"data"`
+	}{id, event, payload})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, hook.url, bytes.NewReader(body))
+	if err != nil {
+		return nil, errors.New("invalid fleet webhook request")
+	}
+	mac := hmac.New(sha256.New, hook.key)
+	mac.Write(body)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", strconv.FormatInt(id, 10))
+	req.Header.Set("X-IoT-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	return req, nil
+}

@@ -19,7 +19,7 @@ func TestEnvelopeRequiresObjectPayload(t *testing.T) {
 			member = `,"payload":` + payload
 		}
 		raw := fmt.Sprintf(`{"msgId":"m","tenantId":"t","deviceId":"d","ts":%d,"type":"temp","version":"v1"%s}`, time.Now().UnixMilli(), member)
-		if _, err := ParseEnvelope([]byte(raw)); (err == nil) != valid {
+		if _, err := DecodeEnvelope([]byte(raw)); (err == nil) != valid {
 			t.Errorf("MQTT payload %q: %v", payload, err)
 		}
 	}

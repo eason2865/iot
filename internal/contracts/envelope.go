@@ -44,29 +44,38 @@ type Envelope struct {
 	Payload   json.RawMessage `json:"payload"`
 }
 
-func ParseEnvelope(raw []byte) (Envelope, error) {
+// DecodeEnvelope checks structure. The caller checks clock skew against the
+// ingress receipt, which may be a database timestamp or a stored DLQ timestamp.
+func DecodeEnvelope(raw []byte) (Envelope, error) {
 	var env Envelope
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return Envelope{}, fmt.Errorf("%w: %v", ErrInvalidEnvelope, err)
 	}
-	if err := ValidateEnvelope(env); err != nil {
+	if err := ValidateEnvelopeFields(env); err != nil {
 		return Envelope{}, err
 	}
 	return env, nil
 }
 
-// ValidateEnvelope checks a new sample at ingress.
+// ValidateEnvelope checks a sample at the edge, before a server receipt exists.
 func ValidateEnvelope(env Envelope) error {
+	if err := ValidateEnvelopeFields(env); err != nil {
+		return err
+	}
+	return ValidateTelemetryTime(env.Ts, time.Now())
+}
+
+func ValidateEnvelopeFields(env Envelope) error {
 	if err := ValidateTelemetryPayload(env.Payload); err != nil {
 		return err
 	}
 	if env.Ts <= 0 {
 		return ErrInvalidEnvelope
 	}
-	if err := ValidateTelemetryFields(env); err != nil {
-		return err
+	if env.Ts < minEnvelopeTsMillis || time.UnixMilli(env.Ts).UTC().Year() > 9999 {
+		return ErrEnvelopeTimestampOutOfRange
 	}
-	return ValidateTelemetryTime(env.Ts, time.Now())
+	return ValidateTelemetryFields(env)
 }
 
 // ValidateTelemetryTime also bounds timestamps to the RFC3339 cursor range.

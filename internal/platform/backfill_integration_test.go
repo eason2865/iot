@@ -56,7 +56,7 @@ func TestBackfillKeepsHistoryWithoutChangingCurrentState(t *testing.T) {
 	if err != nil || len(alarms) != 0 {
 		t.Fatalf("alarms: %+v %v", alarms, err)
 	}
-	unwritten, _, err := s.ClaimUnwrittenTelemetry(ctx, time.Now().Add(time.Minute), 0, nil, 10)
+	unwritten, _, err := s.ClaimUnwrittenTelemetry(ctx, 0, 0, nil, 10)
 	if err != nil || len(unwritten) != 2 || !unwritten[0].Backfill {
 		t.Fatalf("compensation: %+v %v", unwritten, err)
 	}
@@ -93,10 +93,11 @@ func TestDelayedTelemetryRespectsReactivationAndSiteTransfer(t *testing.T) {
 	sample := func(id string) telemetry.Record {
 		// Use the binding clock even when the database runs inside a VM.
 		var now time.Time
-		if err := s.db.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+		var version int64
+		if err := s.db.QueryRowContext(ctx, "SELECT clock_timestamp(),activation_version FROM devices WHERE tenant_id='t' AND device_id='meter'").Scan(&now, &version); err != nil {
 			t.Fatal(err)
 		}
-		return telemetry.Record{TenantID: "t", DeviceID: "meter", MsgID: id, Ts: now.UnixMilli(), Type: "telemetry", Version: "v1", Payload: []byte(`{"activePowerKw":42,"soc":90}`), ReceivedAt: now}
+		return telemetry.Record{TenantID: "t", DeviceID: "meter", MsgID: id, Ts: now.UnixMilli(), Type: "telemetry", Version: "v1", Payload: []byte(`{"activePowerKw":42,"soc":90}`), ReceivedAt: now, ActivationVersion: version}
 	}
 	restore := func(rec telemetry.Record) {
 		t.Helper()
@@ -118,6 +119,7 @@ func TestDelayedTelemetryRespectsReactivationAndSiteTransfer(t *testing.T) {
 	old := sample("old")
 	change(device.Update{Lifecycle: "disabled"})
 	change(device.Update{Lifecycle: "active"})
+	old.ReceivedAt = old.ReceivedAt.Add(45 * time.Second)
 	restore(old)
 	status, err := s.GetDeviceStatusContext(ctx, "t", "meter")
 	if err != nil || status.Online || !status.LastSeenAt.IsZero() {
@@ -141,8 +143,18 @@ func TestDelayedTelemetryRespectsReactivationAndSiteTransfer(t *testing.T) {
 	restore(sample("arrived"))
 	change(device.Update{SiteID: &west})
 	checkSite("west", 1)
-	rows, _, err := s.ClaimUnwrittenTelemetry(ctx, time.Now().Add(time.Minute), 0, nil, 10)
-	if err != nil || len(rows) != 4 {
-		t.Fatalf("history rows=%d err=%v", len(rows), err)
+	var count int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM telemetry_records WHERE tenant_id='t' AND device_id='meter'").Scan(&count); err != nil || count != 4 {
+		t.Fatalf("history rows=%d err=%v", count, err)
+	}
+	// The skewed receipt is in history but not yet due on the database clock.
+	rows, _, err := s.ClaimUnwrittenTelemetry(ctx, 0, 0, nil, 10)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("eligible rows=%d err=%v", len(rows), err)
+	}
+	for _, row := range rows {
+		if row.MsgID == "old" || row.ActivationVersion != 1 {
+			t.Fatalf("unexpected receipt: %+v", row)
+		}
 	}
 }

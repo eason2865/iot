@@ -8,7 +8,7 @@ import (
 	"iot/internal/contracts"
 )
 
-func TestParseEnvelope(t *testing.T) {
+func TestDecodeEnvelope(t *testing.T) {
 	raw := []byte(`{
   "msgId": "b7a0d8c8-4f8b-4b1e-9d7d-3ad4d7fe1d2a",
   "tenantId": "t1",
@@ -23,32 +23,32 @@ func TestParseEnvelope(t *testing.T) {
   }
 }`)
 
-	got, err := contracts.ParseEnvelope(raw)
+	got, err := contracts.DecodeEnvelope(raw)
 	if err != nil {
-		t.Fatalf("ParseEnvelope() error = %v", err)
+		t.Fatalf("DecodeEnvelope() error = %v", err)
 	}
 
 	if got.MsgID != "b7a0d8c8-4f8b-4b1e-9d7d-3ad4d7fe1d2a" {
-		t.Fatalf("ParseEnvelope().MsgID = %q, want %q", got.MsgID, "b7a0d8c8-4f8b-4b1e-9d7d-3ad4d7fe1d2a")
+		t.Fatalf("DecodeEnvelope().MsgID = %q, want %q", got.MsgID, "b7a0d8c8-4f8b-4b1e-9d7d-3ad4d7fe1d2a")
 	}
 	if got.TenantID != "t1" {
-		t.Fatalf("ParseEnvelope().TenantID = %q, want %q", got.TenantID, "t1")
+		t.Fatalf("DecodeEnvelope().TenantID = %q, want %q", got.TenantID, "t1")
 	}
 	if got.DeviceID != "d1" {
-		t.Fatalf("ParseEnvelope().DeviceID = %q, want %q", got.DeviceID, "d1")
+		t.Fatalf("DecodeEnvelope().DeviceID = %q, want %q", got.DeviceID, "d1")
 	}
 	if got.Type != "telemetry" {
-		t.Fatalf("ParseEnvelope().Type = %q, want %q", got.Type, "telemetry")
+		t.Fatalf("DecodeEnvelope().Type = %q, want %q", got.Type, "telemetry")
 	}
 	if got.Version != "v1" {
-		t.Fatalf("ParseEnvelope().Version = %q, want %q", got.Version, "v1")
+		t.Fatalf("DecodeEnvelope().Version = %q, want %q", got.Version, "v1")
 	}
 	if got.TraceID != "trace-001" {
-		t.Fatalf("ParseEnvelope().TraceID = %q, want %q", got.TraceID, "trace-001")
+		t.Fatalf("DecodeEnvelope().TraceID = %q, want %q", got.TraceID, "trace-001")
 	}
 }
 
-func TestParseEnvelopeRejectsInvalidTopicIdentifiers(t *testing.T) {
+func TestDecodeEnvelopeRejectsInvalidTopicIdentifiers(t *testing.T) {
 	raw := []byte(`{
   "msgId": "msg-1",
   "tenantId": "tenant/a",
@@ -59,8 +59,8 @@ func TestParseEnvelopeRejectsInvalidTopicIdentifiers(t *testing.T) {
   "payload": {}
 }`)
 
-	if _, err := contracts.ParseEnvelope(raw); err == nil {
-		t.Fatal("ParseEnvelope() error = nil, want error")
+	if _, err := contracts.DecodeEnvelope(raw); err == nil {
+		t.Fatal("DecodeEnvelope() error = nil, want error")
 	}
 }
 

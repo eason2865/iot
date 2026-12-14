@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"time"
 
 	"iot/internal/device"
 
@@ -200,8 +199,8 @@ func (s *PostgresStore) GetDeviceStatusContext(ctx context.Context, tenantID, de
 	defer cancel()
 	var status DeviceStatus
 	var lastSeen sql.NullTime
-	err := s.db.QueryRowContext(ctx, `SELECT tenant_id, device_id, connected, last_seen_at FROM device_state WHERE tenant_id = $1 AND device_id = $2`,
-		tenantID, deviceID).Scan(&status.TenantID, &status.DeviceID, &status.Online, &lastSeen)
+	err := s.db.QueryRowContext(ctx, `SELECT tenant_id, device_id, connected AND ($3::interval <= interval '0' OR last_seen_at >= statement_timestamp()-$3::interval OR last_seen_at IS NULL), last_seen_at FROM device_state WHERE tenant_id = $1 AND device_id = $2`,
+		tenantID, deviceID, s.ttl.String()).Scan(&status.TenantID, &status.DeviceID, &status.Online, &lastSeen)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return DeviceStatus{}, ErrNotFound
@@ -210,22 +209,19 @@ func (s *PostgresStore) GetDeviceStatusContext(ctx context.Context, tenantID, de
 	}
 	if lastSeen.Valid {
 		status.LastSeenAt = lastSeen.Time
-		if s.ttl > 0 && time.Since(lastSeen.Time) > s.ttl {
-			status.Online = false
-		}
 	}
 	return status, nil
 }
 
 type activeDevice struct {
-	product       string
-	version       int
-	reactivatedAt sql.NullTime
+	product           string
+	version           int
+	activationVersion int64
 }
 
 func requireDevice(ctx context.Context, tx *sql.Tx, tenantID, deviceID string) (activeDevice, error) {
 	var d activeDevice
-	err := tx.QueryRowContext(ctx, `SELECT product_id,model_version,reactivated_at FROM devices WHERE tenant_id=$1 AND device_id=$2 AND lifecycle='active' AND secret_hash<>'' FOR SHARE`, tenantID, deviceID).Scan(&d.product, &d.version, &d.reactivatedAt)
+	err := tx.QueryRowContext(ctx, `SELECT product_id,model_version,activation_version FROM devices WHERE tenant_id=$1 AND device_id=$2 AND lifecycle='active' AND secret_hash<>'' FOR SHARE`, tenantID, deviceID).Scan(&d.product, &d.version, &d.activationVersion)
 	if err == sql.ErrNoRows {
 		err = fmt.Errorf("active device %w", ErrNotFound)
 	}

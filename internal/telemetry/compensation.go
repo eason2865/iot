@@ -58,14 +58,14 @@ func MarkWritten(ctx context.Context, db *sql.DB, msgID, tenantID, deviceID stri
 
 // Claim only the prefix fitting the byte budget. Materialize IDs and sizes,
 // so PostgreSQL never returns an oversized page to the worker.
-func ClaimUnwritten(ctx context.Context, db *sql.DB, olderThan time.Time, afterID int64, tenantIDs []string, limit int) ([]Record, int64, error) {
+func ClaimUnwritten(ctx context.Context, db *sql.DB, minAge time.Duration, afterID int64, tenantIDs []string, limit int) ([]Record, int64, error) {
 	const payloadBudget = 8 << 20
 	limit = min(limit, MaxClaimSize)
 	if limit < 1 {
 		return nil, afterID, nil
 	}
 	query := `WITH candidates AS (
- SELECT id,payload_bytes AS bytes FROM telemetry_records WHERE NOT tdengine_written AND received_at <= $1 AND id > $2
+ SELECT id,payload_bytes AS bytes FROM telemetry_records WHERE NOT tdengine_written AND received_at <= statement_timestamp()-$1::interval AND id > $2
  AND (compensation_until IS NULL OR compensation_until<=statement_timestamp())
  AND (coalesce(cardinality($4::text[]),0)=0 OR tenant_id=ANY($4))
  ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED
@@ -74,8 +74,8 @@ func ClaimUnwritten(ctx context.Context, db *sql.DB, olderThan time.Time, afterI
  ), claimed AS (
  UPDATE telemetry_records r SET compensation_until=statement_timestamp()+interval '2 minutes'
  FROM budgeted c WHERE r.id=c.id AND c.total<=$5 RETURNING r.*
- ) SELECT id,msg_id,tenant_id,device_id,ts,type,version,payload,received_at,backfill FROM claimed ORDER BY id`
-	args := []any{olderThan, afterID, limit, tenantIDs, payloadBudget}
+ ) SELECT id,msg_id,tenant_id,device_id,ts,type,version,payload,received_at,backfill,activation_version FROM claimed ORDER BY id`
+	args := []any{minAge.String(), afterID, limit, tenantIDs, payloadBudget}
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, afterID, err
@@ -86,7 +86,7 @@ func ClaimUnwritten(ctx context.Context, db *sql.DB, olderThan time.Time, afterI
 	for rows.Next() {
 		var rec Record
 		var payload []byte
-		if err := rows.Scan(&cursor, &rec.MsgID, &rec.TenantID, &rec.DeviceID, &rec.Ts, &rec.Type, &rec.Version, &payload, &rec.ReceivedAt, &rec.Backfill); err != nil {
+		if err := rows.Scan(&cursor, &rec.MsgID, &rec.TenantID, &rec.DeviceID, &rec.Ts, &rec.Type, &rec.Version, &payload, &rec.ReceivedAt, &rec.Backfill, &rec.ActivationVersion); err != nil {
 			return nil, afterID, err
 		}
 		rec.Payload = json.RawMessage(payload)

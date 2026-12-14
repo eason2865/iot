@@ -13,7 +13,7 @@ import (
 // ErrDuplicateTelemetry marks a telemetry envelope already stored for the
 // same (msg_id, tenant_id, device_id), so downstream sinks stay idempotent
 // when a DLQ replay re-publishes the message.
-var ErrDuplicateTelemetry = errors.New("duplicate telemetry message")
+var ErrDuplicateTelemetry = telemetry.ErrDuplicate
 
 // errIdentityMismatch marks a message whose envelope tenant/device identity
 // does not match the MQTT topic it arrived on (identity spoofing attempt).

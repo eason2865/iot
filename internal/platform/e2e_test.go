@@ -823,15 +823,15 @@ func TestE2ETelemetryCompensation(t *testing.T) {
 	if _, err := db.Exec(`UPDATE telemetry_records SET received_at=NOW()-interval '3 minutes' WHERE msg_id=$1 AND tenant_id=$2`, first.MsgID, tenant); err != nil {
 		t.Fatal(err)
 	}
-	rows, cursor, err := store.ClaimUnwrittenTelemetry(context.Background(), time.Now(), 0, []string{tenant}, 1)
+	rows, cursor, err := store.ClaimUnwrittenTelemetry(context.Background(), 0, 0, []string{tenant}, 1)
 	if err != nil || len(rows) != 1 || cursor == 0 {
 		t.Fatalf("scoped scan len=%d cursor=%d err=%v", len(rows), cursor, err)
 	}
-	next, _, err := store.ClaimUnwrittenTelemetry(context.Background(), time.Now(), cursor, []string{tenant}, 1)
+	next, _, err := store.ClaimUnwrittenTelemetry(context.Background(), 0, cursor, []string{tenant}, 1)
 	if err != nil || len(next) != 0 {
 		t.Fatalf("cursor did not advance: %v %v", next, err)
 	}
-	foreign, _, err := store.ClaimUnwrittenTelemetry(context.Background(), time.Now(), 0, []string{"not-this-tenant"}, 1)
+	foreign, _, err := store.ClaimUnwrittenTelemetry(context.Background(), 0, 0, []string{"not-this-tenant"}, 1)
 	if err != nil || len(foreign) != 0 {
 		t.Fatal("scan leaked foreign tenants")
 	}

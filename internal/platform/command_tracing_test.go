@@ -92,7 +92,9 @@ func TestCommandTraceAcrossDispatchDeliveryAckAndTimeout(t *testing.T) {
 			if ack.acks.Load() != 1 {
 				t.Fatal("ACK not persisted")
 			}
-		} else if expired, err := store.ExpireCommandsContext(ctx, time.Now().Add(2*time.Minute)); err != nil || expired != 1 {
+		} else if _, err := store.db.Exec("UPDATE commands SET deadline_at=now()-interval '1 second' WHERE id=$1", cmd.ID); err != nil {
+			t.Fatal(err)
+		} else if expired, err := store.ExpireCommandsContext(ctx); err != nil || expired != 1 {
 			t.Fatalf("expired=%d err=%v", expired, err)
 		}
 

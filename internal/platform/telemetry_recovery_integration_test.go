@@ -186,7 +186,7 @@ func TestRestoredPayloadMatchesCompensation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, _, err := s.ClaimUnwrittenTelemetry(t.Context(), time.Now().Add(time.Minute), 0, []string{"t"}, 1)
+	rows, _, err := s.ClaimUnwrittenTelemetry(t.Context(), 0, 0, []string{"t"}, 1)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("claims=%d err=%v", len(rows), err)
 	}
@@ -218,5 +218,66 @@ func TestRecoveryRejectsIncompleteRecordsBeforeUpdatingState(t *testing.T) {
 	var samples, seen int
 	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM telemetry_records),(SELECT count(*) FROM device_state WHERE last_seen_at IS NOT NULL)`).Scan(&samples, &seen); err != nil || samples != 0 || seen != 0 {
 		t.Fatalf("samples=%d seen=%d err=%v", samples, seen, err)
+	}
+}
+
+// Simulate a row lock outlasting the MQTT inbox attempt while Kafka is starting.
+// The retry must carry the original admission, even across a complete disable/enable cycle.
+func TestInboxRetryCannotAdoptNewActivation(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	lock, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	if _, err = lock.ExecContext(ctx, "SELECT 1 FROM devices WHERE tenant_id='t' AND device_id='d' FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	attempt, cancel := context.WithTimeout(ctx, time.Second)
+	old, err := s.PersistTelemetryContext(attempt, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "blocked", Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: []byte("{}")})
+	cancel()
+	if err == nil || old.ReceivedAt.IsZero() || old.Backfill {
+		t.Fatalf("lost original snapshot: %+v %v", old, err)
+	}
+	if err = lock.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"disabled", "active"} {
+		if err = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: state}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retry, err := s.PersistTelemetryContext(ctx, old)
+	if err != nil || !retry.ReceivedAt.Equal(old.ReceivedAt) || retry.ActivationVersion != old.ActivationVersion {
+		t.Fatalf("retry: %+v %v", retry, err)
+	}
+	status, err := s.GetDeviceStatusContext(ctx, "t", "d")
+	if err != nil || status.Online || !status.LastSeenAt.IsZero() {
+		t.Fatalf("reactivation: %+v %v", status, err)
+	}
+	fresh, err := s.RecordTelemetryContext(ctx, contracts.Envelope{TenantID: "t", DeviceID: "d", MsgID: "fresh", Ts: old.Ts, Type: "telemetry", Version: "v1", Payload: old.Payload})
+	if err != nil || fresh.ActivationVersion != old.ActivationVersion+1 {
+		t.Fatalf("new sample: %+v %v", fresh, err)
+	}
+	status, err = s.GetDeviceStatusContext(ctx, "t", "d")
+	if err != nil || !status.Online || !status.LastSeenAt.Equal(fresh.ReceivedAt) {
+		t.Fatalf("fresh: %+v %v", status, err)
+	}
+}
+
+func TestInboxWithoutSnapshotRecoversAsHistory(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	offline, cancel := context.WithCancel(ctx)
+	cancel()
+	rec, err := s.PersistTelemetryContext(offline, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "offline", Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: []byte("{}")})
+	if err == nil || !rec.Backfill || rec.ReceivedAt.IsZero() {
+		t.Fatalf("fallback: %+v %v", rec, err)
+	}
+	if _, err = s.RestoreTelemetryContext(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	status, err := s.GetDeviceStatusContext(ctx, "t", "d")
+	if err != nil || status.Online || !status.LastSeenAt.IsZero() {
+		t.Fatalf("offline sample affected liveness: %+v %v", status, err)
 	}
 }

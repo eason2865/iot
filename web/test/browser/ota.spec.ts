@@ -39,6 +39,8 @@ test("signed firmware selection separates products and preserves batch order", a
     firmwareId: "gateway",
   };
   let uploaded = false;
+  let resumeUpload!: () => void;
+  const pendingUpload = new Promise<void>((resolve) => { resumeUpload = resolve; });
   await page.route("https://artifacts.test/t1.bin?put=yes", async (route) => {
     expect(route.request().method()).toBe("PUT");
     expect(route.request().postDataBuffer()).toEqual(bytes);
@@ -46,6 +48,7 @@ test("signed firmware selection separates products and preserves batch order", a
     expect(route.request().headers()["x-amz-checksum-sha256"]).toBe(
       Buffer.from(sha256, "hex").toString("base64"),
     );
+    await pendingUpload;
     uploaded = true;
     return route.fulfill({
       status: 200,
@@ -132,7 +135,19 @@ test("signed firmware selection separates products and preserves batch order", a
   await page
     .getByLabel("对象存储预签名 PUT 地址")
     .fill("https://artifacts.test/t1.bin?put=yes");
-  await page.getByRole("button", { name: "上传并登记" }).click();
+  const upload = page.getByRole("button", { name: "上传并登记" });
+  const started = page.waitForRequest("https://artifacts.test/t1.bin?put=yes");
+  await upload.click();
+  await started;
+  try {
+    await expect(upload).toBeDisabled();
+    const jobsLoaded = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith("/ota/jobs"));
+    await page.getByRole("button", { name: "刷新状态" }).click();
+    await jobsLoaded;
+    await expect(upload).toBeDisabled();
+  } finally {
+    resumeUpload();
+  }
   await expect(page.getByText("固件清单已验签并登记")).toBeVisible();
   await expect(page.getByRole("option", { name: /现场网关/ })).toHaveCount(1);
   await page.getByLabel("目标固件").selectOption("storage");

@@ -41,8 +41,8 @@ Core also coordinates firmware releases for devices whose bound product model de
 - `internal/opsagent`: 租户鉴权、固定只读诊断工具、证据汇总、可选模型建议，以及 Grafana 告警队列和钉钉与 HTTPS Webhook 报告投递。
 - `internal/adminapi`: Management API 的 REST 网关，负责 HTTP 到 IoT Core 的协议转换。
 - `internal/managementwire` 让控制台与管理 API 共用 Core 调用、请求参数和响应格式，各入口独立鉴权。
-- `internal/device` 管理设备凭据和生命周期变更，`internal/command` 定义派发、投递、到期和回执的状态转换。
-- `internal/telemetry` 负责遥测记录校验和时序补写任务领取，`internal/energy` 按当前站点归属汇总能源测点。
+- `internal/device` 管理设备凭据和生命周期变更，`internal/command` 定义命令状态转换，负责到期扫描和投递恢复。
+- `internal/telemetry` 负责遥测校验、收件去重、在线状态与最新测点写入、时序补写任务领取，`internal/energy` 按当前站点归属汇总能源测点。
 - `internal/alarm` 负责阈值和离线告警计算、事件入队，`internal/notification` 负责签名 Webhook 投递。
 - `internal/platform` 协调跨模块 PostgreSQL 事务，连接 MQTT、Kafka 和 TDengine，运行 Worker 并采集指标。
 - `internal/console` provides authenticated console routes and serves the Vue console. Vue pages live under `web/src/features/` by workspace, including devices, commands, fleet operations, access management and platform monitoring.

@@ -175,7 +175,7 @@ func (s *Service) IngestTelemetry(ctx context.Context, req *corev1.IngestTelemet
 	envelope := envelopeFromPB(req)
 	// The REST ingest path must enforce the same envelope contract as the MQTT
 	// path; otherwise malformed records reach Kafka and poison the worker/DLQ.
-	if err := contracts.ValidateEnvelope(envelope); err != nil {
+	if err := contracts.ValidateEnvelopeFields(envelope); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid telemetry envelope: %v", err)
 	}
 	record, err := s.repo.RecordTelemetryContext(ctx, envelope)
@@ -202,7 +202,7 @@ func (s *Service) IngestTelemetry(ctx context.Context, req *corev1.IngestTelemet
 
 func (s *Service) RecordTelemetry(ctx context.Context, req *corev1.RecordTelemetryRequest) (*corev1.RecordTelemetryResponse, error) {
 	envelope := envelopeFromRecordPB(req.GetTelemetry())
-	if err := contracts.ValidateEnvelope(envelope); err != nil {
+	if err := contracts.ValidateEnvelopeFields(envelope); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid telemetry envelope: %v", err)
 	}
 	record, err := s.repo.RecordTelemetryContext(ctx, envelope)

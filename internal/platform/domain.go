@@ -30,6 +30,7 @@ type DeviceStatus struct {
 type Command struct {
 	traceParent      string                   // Durable server context, excluded from wire formats.
 	deliveryAttempt  int                      // Local token for the worker that admitted the MQTT publish.
+	publishUntil     time.Time                // Local monotonic deadline derived from the database dispatch window.
 	deliveryUntil    time.Time                // The worker must start publishing before this lease expires.
 	ID               string                   `json:"id"`
 	TenantID         string                   `json:"tenantId"`

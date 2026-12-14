@@ -22,8 +22,8 @@ type CommandDispatchStore interface {
 	ClaimCommandsForDispatchContext(ctx context.Context, limit int, lease time.Duration) ([]Command, error)
 	MarkCommandPublishedContext(ctx context.Context, id string, attempt int) error
 	RescheduleCommandContext(ctx context.Context, id string, attempt int, retryAfter time.Duration) error
-	ExpireCommandsContext(ctx context.Context, now time.Time) (int64, error)
-	RecoverStaleCommandsContext(ctx context.Context, staleBefore time.Time, maxAttempts int) (int64, int64, error)
+	ExpireCommandsContext(ctx context.Context) (int64, error)
+	RecoverStaleCommandsContext(ctx context.Context, staleFor time.Duration, maxAttempts int) (int64, int64, error)
 }
 
 type CommandDispatcher struct {
@@ -93,13 +93,12 @@ func (d *CommandDispatcher) dispatchOnce(ctx context.Context) {
 func (d *CommandDispatcher) scanCommands(ctx context.Context) {
 	// Requeue commands stranded in 'published' (Kafka event never confirmed by
 	// the worker) and fail commands that exhausted dispatch attempts.
-	staleBefore := time.Now().UTC().Add(-d.timeout)
-	if requeued, ended, err := d.store.RecoverStaleCommandsContext(ctx, staleBefore, maxDispatchAttempts); err != nil {
+	if requeued, ended, err := d.store.RecoverStaleCommandsContext(ctx, d.timeout, maxDispatchAttempts); err != nil {
 		log.Printf("command recovery scan error: %v", err)
 	} else if requeued > 0 || ended > 0 {
 		log.Printf("command recovery scan requeued %d, ended %d commands", requeued, ended)
 	}
-	if expired, err := d.store.ExpireCommandsContext(ctx, time.Now().UTC()); err != nil {
+	if expired, err := d.store.ExpireCommandsContext(ctx); err != nil {
 		log.Printf("command timeout scan error: %v", err)
 	} else if expired > 0 {
 		log.Printf("command expiry scan finalized %d commands", expired)
@@ -125,12 +124,12 @@ func (d *CommandDispatcher) dispatchPending(ctx context.Context) {
 func (d *CommandDispatcher) dispatchClaimed(ctx context.Context, command Command) {
 	ctx, span := startCommandSpan(withCommandParent(ctx, command.traceParent), "command.dispatch", command.ID, trace.SpanKindInternal)
 	span.SetAttributes(attribute.Int("iot.command.attempt", command.DispatchAttempts))
-	commandElapsed(span, "iot.command.age_at_dispatch_ms", command.CreatedAt, time.Now())
+	commandElapsed(span, "iot.command.age_at_dispatch_ms", command.CreatedAt, command.UpdatedAt)
 	var err error
 	defer func() { endCommandSpan(span, err) }()
 	budget := d.lease / 2
-	if !command.ExpiresAt.IsZero() {
-		budget = min(budget, time.Until(command.ExpiresAt))
+	if !command.publishUntil.IsZero() {
+		budget = min(budget, time.Until(command.publishUntil))
 		if budget <= 0 {
 			return
 		}

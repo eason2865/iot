@@ -52,7 +52,7 @@ type WorkerStore interface {
 	RestoreTelemetryContext(context.Context, telemetry.Record) (telemetry.Record, error)
 	CommandResultStore
 	AdmitCommandDelivery(context.Context, Command, time.Duration) (Command, error)
-	MarkCommandSentContext(context.Context, Command, time.Time) error
+	MarkCommandSentContext(context.Context, Command, time.Duration) error
 }
 
 type Worker struct {

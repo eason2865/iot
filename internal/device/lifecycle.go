@@ -49,10 +49,12 @@ func (c Change) Withdrawn() bool {
 // Apply shares its transaction with OTA withdrawal, alarm closure and command revocation.
 func (c Change) Apply(ctx context.Context, tx *sql.Tx, tenant, id string) error {
 	update, nextHash := c.update, c.hash
+	const reactivating = `(lifecycle<>'active' OR secret_hash='')
+			AND COALESCE(NULLIF($4,''),lifecycle)='active' AND COALESCE($5,secret_hash)<>''`
 	res, err := tx.ExecContext(ctx, `UPDATE devices SET site_id=COALESCE($3,site_id),lifecycle=COALESCE(NULLIF($4,''),lifecycle),
 		site_bound_at=CASE WHEN site_id IS DISTINCT FROM COALESCE($3,site_id) THEN clock_timestamp() ELSE site_bound_at END,
-		reactivated_at=CASE WHEN (lifecycle<>'active' OR secret_hash='')
-			AND COALESCE(NULLIF($4,''),lifecycle)='active' AND COALESCE($5,secret_hash)<>''
+		activation_version=activation_version+CASE WHEN `+reactivating+` THEN 1 ELSE 0 END,
+		reactivated_at=CASE WHEN `+reactivating+`
 			THEN clock_timestamp() ELSE reactivated_at END,
 		secret_hash=COALESCE($5,secret_hash),updated_at=now()
 		WHERE tenant_id=$1 AND device_id=$2 AND lifecycle<>'retired'`, tenant, id, update.SiteID, update.Lifecycle, nextHash)

@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS devices (
 );
 
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS reactivated_at TIMESTAMPTZ;
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS activation_version BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS site_bound_at TIMESTAMPTZ;
 
 CREATE INDEX IF NOT EXISTS idx_devices_site ON devices(tenant_id,site_id,device_id);
@@ -68,6 +69,7 @@ CREATE TABLE IF NOT EXISTS telemetry_records (
   received_at TIMESTAMPTZ NOT NULL,
   UNIQUE (msg_id, tenant_id, device_id)
 );
+ALTER TABLE telemetry_records ADD COLUMN IF NOT EXISTS activation_version BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE telemetry_records ADD COLUMN IF NOT EXISTS backfill BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS telemetry_rejections (

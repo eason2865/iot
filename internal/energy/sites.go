@@ -20,10 +20,22 @@ type Site struct {
 	Metrics   map[string]SiteMetric `json:"metrics"`
 }
 
+// Only additive metrics qualify for a site sum. Storage and VPP meters
+// remain in separate groups to avoid double-counting an aggregate meter.
+var totals = []string{"activePowerKw", "availableEnergyKwh", "availableUpKw", "availableDownKw"}
+
+func emptyMetrics(product string) map[string]SiteMetric {
+	metrics := map[string]SiteMetric{}
+	model, _ := productmodel.Template(product)
+	for _, key := range totals {
+		if _, ok := model.FindMetric(key); ok {
+			metrics[key] = SiteMetric{}
+		}
+	}
+	return metrics
+}
+
 func ListSites(ctx context.Context, db *sql.DB, tenant, afterSite, afterProduct string) ([]Site, error) {
-	// Only additive metrics qualify for a site sum. Storage and VPP meters
-	// remain in separate groups to avoid double-counting an aggregate meter.
-	totals := []string{"activePowerKw", "availableEnergyKwh", "availableUpKw", "availableDownKw"}
 	rows, err := db.QueryContext(ctx, `WITH active AS (
 			SELECT device_id,site_id,product_id,GREATEST(site_bound_at,reactivated_at) AS valid_from FROM devices WHERE tenant_id=$1 AND site_id<>'' AND lifecycle='active'
 				AND (site_id,product_id)>($5,$6) AND secret_hash<>'' AND product_id IN ($2,$3)
@@ -52,14 +64,7 @@ func ListSites(ctx context.Context, db *sql.DB, tenant, afterSite, afterProduct 
 			return nil, err
 		}
 		if len(sites) == 0 || sites[len(sites)-1].SiteID != siteID || sites[len(sites)-1].ProductID != product {
-			metrics := map[string]SiteMetric{}
-			model, _ := productmodel.Template(product)
-			for _, key := range totals {
-				if _, ok := model.FindMetric(key); ok {
-					metrics[key] = SiteMetric{}
-				}
-			}
-			sites = append(sites, Site{SiteID: siteID, ProductID: product, Devices: devices, Metrics: metrics})
+			sites = append(sites, Site{SiteID: siteID, ProductID: product, Devices: devices, Metrics: emptyMetrics(product)})
 		}
 		if key != "" {
 			sites[len(sites)-1].Metrics[key] = coverage

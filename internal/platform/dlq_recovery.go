@@ -20,7 +20,7 @@ func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (k
 	var device string
 	switch item.Stage {
 	case StageMQTTKafka:
-		env, err := contracts.ParseEnvelope(value)
+		env, err := contracts.DecodeEnvelope(value)
 		if err != nil {
 			return msg, err
 		}
@@ -36,7 +36,7 @@ func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (k
 			return msg, err
 		}
 		msg.Topic = telemetryTopic
-		msg.Value, err = json.Marshal(telemetry.Record{MsgID: env.MsgID, TenantID: tenant, DeviceID: id, Ts: env.Ts, Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: received})
+		msg.Value, err = json.Marshal(telemetry.Record{MsgID: env.MsgID, TenantID: tenant, DeviceID: id, Ts: env.Ts, Backfill: true, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: received})
 		if err != nil {
 			return msg, err
 		}

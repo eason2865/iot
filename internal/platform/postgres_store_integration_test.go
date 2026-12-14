@@ -64,7 +64,7 @@ func TestFinalDispatchAttemptKeepsActiveLease(t *testing.T) {
 	if err != nil || len(claimed) != 1 || claimed[0].DispatchAttempts != 10 {
 		t.Fatalf("claim=%v err=%v", claimed, err)
 	}
-	_, failed, err := s.RecoverStaleCommandsContext(t.Context(), time.Now().Add(-time.Minute), 10)
+	_, failed, err := s.RecoverStaleCommandsContext(t.Context(), time.Minute, 10)
 	if err != nil || failed != 0 {
 		t.Fatalf("active last attempt failed: count=%d err=%v", failed, err)
 	}
@@ -75,7 +75,7 @@ func TestFinalDispatchAttemptKeepsActiveLease(t *testing.T) {
 	if err != nil || len(claimed) != 0 {
 		t.Fatalf("exhausted attempt reclaimed: %v %v", claimed, err)
 	}
-	_, failed, err = s.RecoverStaleCommandsContext(t.Context(), time.Now().Add(-time.Minute), 10)
+	_, failed, err = s.RecoverStaleCommandsContext(t.Context(), time.Minute, 10)
 	if err != nil || failed != 1 {
 		t.Fatalf("expired final lease not failed: %d %v", failed, err)
 	}
@@ -156,11 +156,11 @@ func TestCommandTransitionAuditAtomicity(t *testing.T) {
 				case "published":
 					return s.MarkCommandPublishedContext(t.Context(), cmd.ID, 10)
 				case "delivered":
-					return s.MarkCommandSentContext(t.Context(), cmd, time.Now().Add(time.Minute))
+					return s.MarkCommandSentContext(t.Context(), cmd, time.Minute)
 				case "timeout":
-					_, err = s.ExpireCommandsContext(t.Context(), time.Now())
+					_, err = s.ExpireCommandsContext(t.Context())
 				case "requeued", "failed":
-					_, _, err = s.RecoverStaleCommandsContext(t.Context(), time.Now().Add(-time.Minute), 10)
+					_, _, err = s.RecoverStaleCommandsContext(t.Context(), time.Minute, 10)
 				}
 				return err
 			}

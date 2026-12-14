@@ -21,6 +21,11 @@ export function useWorkspaceActions(api: Request, base: string) {
     return result;
   };
 
+  return { request, signal, ...useAction(signal) };
+}
+
+// One lock and feedback channel per group of operations that mutate the same data.
+export function useAction(signal: AbortSignal) {
   const busy = ref(false);
   const failure = ref("");
   const message = ref("");
@@ -40,7 +45,7 @@ export function useWorkspaceActions(api: Request, base: string) {
     }
   }
 
-  return { request, signal, run, busy, failure, message };
+  return { run, busy, failure, message };
 }
 
 // Keep controls locked until every parallel read has finished, even if one

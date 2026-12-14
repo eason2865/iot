@@ -32,7 +32,7 @@ func (b *captureBroker) Publish(topic string, qos byte, retained bool, data any)
 	if topic != "tenant/station/device/bms/telemetry" || qos != 1 || retained {
 		b.t.Fatalf("unexpected delivery %s %d %v", topic, qos, retained)
 	}
-	env, err := contracts.ParseEnvelope(data.([]byte))
+	env, err := contracts.DecodeEnvelope(data.([]byte))
 	if err != nil {
 		b.t.Fatal(err)
 	}

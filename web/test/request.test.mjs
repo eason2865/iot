@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createConsoleRequest } from "../src/request.ts";
+import { createConsoleRequest, formatPayload } from "../src/request.ts";
+
+test("lossless reads preserve numeric tokens without changing ordinary API types", async (t) => {
+  const payload = '{"values":[0,-0,1.2300,1e+120,9007199254740993,"9007199254740993"]}';
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response(`{"ts":1700000000000,"value":1.25,"payload":${payload}}`),
+  );
+  const request = createConsoleRequest({ value: { user: "operator" } });
+  const sample = await request("/sample", { lossless: true });
+  assert.equal(sample.ts, 1700000000000);
+  assert.equal(formatPayload(sample.payload), payload);
+  assert.equal((await request("/ordinary")).value, 1.25);
+});
 
 test("expired CSV import sends the original bytes and clears the active session", async (t) => {
   const session = { value: { user: "operator" } };

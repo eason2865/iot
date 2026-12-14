@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS fleet_alarm_state (
   PRIMARY KEY (rule_id,device_id),
   FOREIGN KEY (tenant_id,device_id) REFERENCES devices ON DELETE CASCADE
 );
+CREATE INDEX IF NOT EXISTS idx_fleet_alarm_state_device ON fleet_alarm_state(tenant_id,device_id);
 
 CREATE TABLE IF NOT EXISTS fleet_alarms (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

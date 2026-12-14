@@ -5,7 +5,7 @@ import RecordButton from "../../RecordButton.vue";
 import CommandTimeline from "./CommandTimeline.vue";
 import CommandTable from "./CommandTable.vue";
 import { usePageRequest } from "../../usePageRequest";
-import type { Request } from "../../request";
+import { formatPayload, type Request } from "../../request";
 import {
   commandLabel,
   commandStates,
@@ -75,6 +75,7 @@ function load(more = false) {
     if (props.id) {
       const result = await props.api<CommandRecord>(
         props.base + "/commands/" + encodeURIComponent(props.id),
+        { lossless: true },
       );
       if (current()) command.value = result;
       return;
@@ -168,13 +169,13 @@ watch(
       <dd>{{ stamp(command.updatedAt) }}</dd>
     </dl>
     <h3>下发载荷</h3>
-    <pre>{{ JSON.stringify(command.payload, null, 2) }}</pre>
+    <pre>{{ formatPayload(command.payload, 2) }}</pre>
     <h3>执行结果</h3>
     <p v-if="command.status === 'timeout' && !command.result" class="muted">
       未在期限内收到回执，无法确认设备是否收到或执行了命令。请先核实设备状态，再决定是否重发。
     </p>
     <pre>{{
-      command.result ? JSON.stringify(command.result, null, 2) : "暂无设备回执"
+      command.result ? formatPayload(command.result, 2) : "暂无设备回执"
     }}</pre>
     <button
       v-if="grant?.diagnose"

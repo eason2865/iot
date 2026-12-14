@@ -128,10 +128,8 @@ func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, id string
 		if err := ota.WithdrawDevice(ctx, tx, tenant, id); err != nil {
 			return err
 		}
-		if update.Lifecycle == "retired" {
-			if err := alarm.Close(ctx, tx, tenant, id, 0, "device_retired"); err != nil {
-				return err
-			}
+		if err := alarm.WithdrawDevice(ctx, tx, tenant, id, update.Lifecycle == "retired"); err != nil {
+			return err
 		}
 		if err := revokeCommandDelivery(ctx, tx, tenant, id); err != nil {
 			return err

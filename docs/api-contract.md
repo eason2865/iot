@@ -178,7 +178,7 @@ Under `/console/api/tenants/{tenant}/fleet`, the `/devices/{device}/history`
 resource accepts `metric`, `from`, and `to` with optional `format=csv` or
 `clock=received`. GET `/rules` returns up to 50 active rules in `items`, ordered by ID. Pass the returned `next` value as `after` for the next page. To look up the current rule for one condition, supply `productId`, `modelVersion` and `metric` together. POST `/rules` accepts `productId`, `modelVersion`,
 `metric`, `threshold`, `direction`, and `durationSeconds`. An omitted model
-version selects the latest. Rules evaluate only devices bound to that version. To correct a rule, POST its replacement with the current `replacesId`. Replacement closes active alarms and emits a `rule_replaced` notification. Historical alarms retain the original rule.
+version selects the latest. Rules evaluate only devices bound to that version. Disabling a device or revoking its credentials resets threshold timers. The first out-of-range sample after reactivation starts a new interval. Existing alarms stay open until recovery, retirement or rule replacement. To correct a rule, POST its replacement with the current `replacesId`. Replacement closes active alarms and emits a `rule_replaced` notification. Historical alarms retain the original rule.
 [Console workflow](console.md#产品物模型)
 
 ## Deployment

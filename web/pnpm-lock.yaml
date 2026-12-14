@@ -14,6 +14,9 @@ importers:
       '@lucide/vue':
         specifier: 1.84.0
         version: 1.84.0(vue@3.5.46(typescript@5.9.3))
+      lossless-json:
+        specifier: 4.3.4
+        version: 4.3.4
       vue:
         specifier: ^3.5.0
         version: 3.5.46(typescript@5.9.3)
@@ -471,6 +474,9 @@ packages:
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
     os: [darwin]
 
+  lossless-json@4.3.4:
+    resolution: {integrity: sha512-zfmBtt+IgL7aiem9qNhAmW8/kZOVzA0Y219UNj/FN7p21hQ4ZOghT4y9FzxQAm/64e4wi4jR7lBXUXy2IrjaMA==}
+
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
 
@@ -927,6 +933,8 @@ snapshots:
 
   fsevents@2.3.3:
     optional: true
+
+  lossless-json@4.3.4: {}
 
   magic-string@0.30.21:
     dependencies:

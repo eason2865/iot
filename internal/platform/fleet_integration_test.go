@@ -375,3 +375,62 @@ func TestFleetImportAndRotationUseDeviceSecretBounds(t *testing.T) {
 	check(short+"b", true)
 	check(registration.Secret, false)
 }
+
+func TestThresholdDurationRestartsAfterAccessWithdrawal(t *testing.T) {
+	const secret = "example-local-device-secret"
+	for _, tc := range []struct {
+		name              string
+		withdraw, restore device.Update
+	}{
+		{"disabled", device.Update{Lifecycle: "disabled"}, device.Update{Lifecycle: "active"}},
+		{"revoked", device.Update{Revoke: true}, device.Update{Secret: secret}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, ctx := isolatedPostgresStore(t), t.Context()
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			must(s.ImportFleetDevices(ctx, "t", []FleetRegistration{{"battery", productmodel.StorageProduct, "site", secret}}))
+			must(s.SaveFleetRule(ctx, "t", 0, alarm.Rule{ProductID: productmodel.StorageProduct, Metric: "soc", Threshold: 75, Direction: "above", DurationSec: 3}))
+			var start time.Time
+			must(s.db.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&start))
+			sample := func(id string, ms int, version int64, payload string) {
+				t.Helper()
+				at := start.Add(time.Duration(ms) * time.Millisecond)
+				_, err := s.RestoreTelemetryContext(ctx, telemetry.Record{TenantID: "t", DeviceID: "battery", MsgID: id, Type: "telemetry", Version: "v1", Ts: at.UnixMilli(), ReceivedAt: at, ActivationVersion: version, Payload: []byte(payload)})
+				must(err)
+			}
+			check := func(want int, recovered bool) {
+				t.Helper()
+				alarms, err := s.FleetAlarms(ctx, "t", 0, 0)
+				must(err)
+				if len(alarms) != want || want > 0 && (alarms[0].Retired != nil || (alarms[0].Recovered != nil) != recovered) {
+					t.Fatalf("want %d alarms, recovered=%t, got %+v", want, recovered, alarms)
+				}
+			}
+			const high = `{"soc":90}`
+			sample("first", 0, 0, high)
+			sample("pending", 1650, 0, high)
+			check(0, false)
+			must(s.UpdateFleetDevice(ctx, "t", "battery", tc.withdraw))
+			must(s.UpdateFleetDevice(ctx, "t", "battery", tc.restore))
+			sample("resumed", 3150, 1, high)
+			check(0, false)
+			sample("almost", 6149, 1, high)
+			check(0, false)
+			sample("due", 6150, 1, high)
+			check(1, false)
+			// An open alarm survives another withdrawal until a normal sample recovers it.
+			must(s.UpdateFleetDevice(ctx, "t", "battery", tc.withdraw))
+			check(1, false)
+			must(s.UpdateFleetDevice(ctx, "t", "battery", tc.restore))
+			sample("still-high", 7000, 2, high)
+			check(1, false)
+			sample("normal", 8000, 2, `{"soc":70}`)
+			check(1, true)
+		})
+	}
+}

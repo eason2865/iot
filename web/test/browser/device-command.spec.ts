@@ -140,3 +140,34 @@ test("command rows distinguish delivery failures, device failures and late resul
   await page.getByRole("button", { name: "cmd-3" }).click();
   await expect(page.getByText(/无法确认设备是否收到或执行/)).toBeVisible();
 });
+
+test("command, ACK and raw telemetry display numeric literals without rounding", async ({ page }) => {
+  const payload = '{"serial":9007199254740993,"nested":[-9007199254740995,1.234567890123456789,"9007199254740993"]}';
+  const ack = '{"status":"acked","payload":{"counter":18446744073709551615}}';
+  await page.route("**/console/api/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session"))
+      return route.fulfill({ json: { user: "operator", tenants: { t: {} } } });
+    if (path.endsWith("/commands/cmd-1"))
+      return route.fulfill({
+        contentType: "application/json",
+        body: `{"id":"cmd-1","deviceId":"d","status":"acked","payload":${payload},"result":${ack}}`,
+      });
+    if (path.endsWith("/devices/d"))
+      return route.fulfill({ json: { deviceId: "d", productId: "sensor" } });
+    if (path.endsWith("/telemetry"))
+      return route.fulfill({
+        contentType: "application/json",
+        body: `{"items":[{"msgId":"m","type":"sample","ts":1700000000000,"payload":${payload}}]}`,
+      });
+    return route.fulfill({ json: { online: true } });
+  });
+  await page.goto("./#/t/commands/cmd-1");
+  const blocks = page.locator("pre");
+  await expect(blocks).toHaveCount(2);
+  expect((await blocks.allTextContents()).map((s) => s.replace(/\s/g, ""))).toEqual([payload, ack]);
+  await page.getByRole("button", { name: "d", exact: true }).click();
+  const row = page.getByRole("row").filter({ hasText: "sample" });
+  await expect(row.locator("code")).toHaveText(payload);
+  await expect(row.getByRole("cell").first()).toContainText("2023");
+});

@@ -92,6 +92,18 @@ func transition(ctx context.Context, tx *sql.Tx, rule int64, tenant, device stri
 	return err
 }
 
+// WithdrawDevice runs under the lifecycle transaction's device lock. Threshold
+// timers belong to one activation. Open incidents survive temporary withdrawal.
+func WithdrawDevice(ctx context.Context, tx *sql.Tx, tenant, device string, retired bool) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM fleet_alarm_state WHERE tenant_id=$1 AND device_id=$2`, tenant, device); err != nil {
+		return err
+	}
+	if retired {
+		return Close(ctx, tx, tenant, device, 0, "device_retired")
+	}
+	return nil
+}
+
 func Close(ctx context.Context, tx *sql.Tx, tenant, device string, rule int64, reason string) error {
 	_, err := tx.ExecContext(ctx, `WITH closed AS (
 			UPDATE fleet_alarms SET retired_at=statement_timestamp()

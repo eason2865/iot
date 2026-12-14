@@ -1,17 +1,34 @@
+import { LosslessNumber, parse, stringify } from "lossless-json";
+
+export type RequestOptions = string | { method?: string; lossless?: boolean };
+
 export type Request = <T>(
   path: string,
-  method?: string,
+  options?: RequestOptions,
   body?: unknown,
   idempotencyKey?: string,
 ) => Promise<T>;
 
+// Keep ordinary integers (notably telemetry timestamps) usable by date formatters.
+// All other numeric tokens retain the exact digits and scale sent by the API.
+function parsePayloadNumber(token: string) {
+  const n = Number(token);
+  return Number.isSafeInteger(n) && String(n) === token ? n : new LosslessNumber(token);
+}
+
+export function formatPayload(value: unknown, indent?: number) {
+  return stringify(value, null, indent);
+}
+
 export function createConsoleRequest<S>(session: { value: S | undefined }): Request {
   return async function request<T>(
     path: string,
-    method = "GET",
+    options: RequestOptions = "GET",
     body?: unknown,
     key?: string,
   ): Promise<T> {
+    const { method = "GET", lossless } =
+      typeof options === "string" ? { method: options } : options;
     const requestingSession = session.value;
     const payload = body instanceof Blob ? body : JSON.stringify(body);
     const res = await fetch("/console/api" + path, {
@@ -39,6 +56,8 @@ export function createConsoleRequest<S>(session: { value: S | undefined }): Requ
       }
       throw Error(message.trim() || String(res.status));
     }
-    return res.status === 204 ? (undefined as T) : res.json();
+    if (res.status === 204) return undefined as T;
+    if (lossless) return parse(await res.text(), undefined, parsePayloadNumber) as T;
+    return res.json();
   };
 }

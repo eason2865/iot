@@ -1,5 +1,5 @@
 import { onBeforeUnmount, ref } from "vue";
-import type { Request } from "../../request";
+import type { Request, RequestOptions } from "../../request";
 import { messageOf } from "../../workspace";
 
 // The router keys each workspace by tenant/resource. Once it is gone, stop
@@ -11,12 +11,12 @@ export function useWorkspaceActions(api: Request, base: string) {
 
   const request: Request = async <T>(
     path: string,
-    method?: string,
+    options?: RequestOptions,
     body?: unknown,
     key?: string,
   ) => {
     signal.throwIfAborted();
-    const result = await api<T>(base + path, method, body, key);
+    const result = await api<T>(base + path, options, body, key);
     signal.throwIfAborted();
     return result;
   };

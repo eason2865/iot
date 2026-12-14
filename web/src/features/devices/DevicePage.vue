@@ -9,7 +9,7 @@ import type { Device as FleetDevice, Model } from "../fleet/types";
 import RegisterDevice from "./RegisterDevice.vue";
 import CommandTable from "../commands/CommandTable.vue";
 import RecordButton from "../../RecordButton.vue";
-import type { Request } from "../../request";
+import { formatPayload, type Request } from "../../request";
 import {
   stamp,
   type CommandRecord,
@@ -88,6 +88,7 @@ function load(more = false) {
     if (tab.value === "telemetry") {
       const page = await props.api<Page<Sample>>(
         endpoint + "/telemetry?" + params,
+        { lossless: true },
       );
       if (current()) {
         telemetry.value.push(...page.items);
@@ -298,7 +299,7 @@ watch(
           <td>{{ stamp(s.ts) }}</td>
           <td>{{ s.type }}</td>
           <td>
-            <code>{{ JSON.stringify(s.payload) }}</code>
+            <code>{{ formatPayload(s.payload) }}</code>
           </td>
         </tr>
       </tbody>

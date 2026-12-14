@@ -67,7 +67,7 @@ type traceEvidence struct {
 	Stages []stage `json:"stages,omitempty"`
 }
 
-var knownStages = map[string]bool{"command.create": true, "command.dispatch": true, "command.kafka.publish": true, "command.kafka.consume": true, "command.mqtt.publish": true, "command.ack": true, "command.timeout": true, "command.requeued": true, "command.failed": true}
+var knownStages = map[string]bool{"command.create": true, "command.dispatch": true, "command.kafka.publish": true, "command.kafka.consume": true, "command.mqtt.publish": true, "command.ack": true, "command.timeout": true, "command.expired": true, "command.requeued": true, "command.failed": true}
 
 type tempoSpan struct {
 	Name              string
@@ -101,9 +101,10 @@ func (s *Server) trace(ctx context.Context, cmd command) traceEvidence {
 		return out
 	}
 	partial = partial || capped
-	if cmd.Status == contracts.CommandStatusTimeout && !slices.ContainsFunc(stages, func(v stage) bool { return v.Name == "command.timeout" }) {
+	terminalName := "command." + string(cmd.Status)
+	if (cmd.Status == contracts.CommandStatusTimeout || cmd.Status == contracts.CommandStatusExpired) && !slices.ContainsFunc(stages, func(v stage) bool { return v.Name == terminalName }) {
 		// A trace split across Tempo blocks can return earlier spans alone in a broad search.
-		terminal, incomplete, err := s.searchCommandStages(ctx, window, cmd.ID, "command.timeout")
+		terminal, incomplete, err := s.searchCommandStages(ctx, window, cmd.ID, terminalName)
 		if err != nil && len(stages) == 0 {
 			return out
 		}

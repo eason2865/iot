@@ -13,13 +13,19 @@ import (
 	"time"
 )
 
-type ruleSpec struct{ title, service, metric, filters, measure string }
+type ruleSpec struct{ title, service, metric, filters, measure, unit string }
 
 var alertRules = map[string]ruleSpec{
-	"iot-management-api-http-5xx":    {"Management API HTTP 5xx 持续出现", "management-api", "iot_http_requests_total", `status="5xx"`, "HTTP 5xx"},
-	"iot-management-api-healthz-qps": {"Management API healthz QPS 超过 1", "management-api", "iot_http_requests_total", `route="/healthz",status="2xx"`, "healthz 2xx"},
-	"iot-dlq-writes":                 {"DLQ 正在产生死信", "iot-pipeline", "iot_dlq_publish_total", `result="ok"`, "成功写入死信"},
-	"iot-dlq-write-failures":         {"死信写入失败（消息未保全）", "iot-pipeline", "iot_dlq_publish_total", `result="error"`, "写入死信失败"},
+	"iot-management-api-http-5xx":    {"Management API HTTP 5xx 持续出现", "management-api", "iot_http_requests_total", `status="5xx"`, "HTTP 5xx", "次/秒"},
+	"iot-management-api-healthz-qps": {"Management API healthz QPS 超过 1", "management-api", "iot_http_requests_total", `route="/healthz",status="2xx"`, "healthz 2xx", "次/秒"},
+	"iot-dlq-writes":                 {"DLQ 正在产生死信", "iot-pipeline", "iot_dlq_publish_total", `result="ok"`, "成功写入死信", "次/秒"},
+	"iot-dlq-write-failures":         {"死信写入失败（消息未保全）", "iot-pipeline", "iot_dlq_publish_total", `result="error"`, "写入死信失败", "次/秒"},
+	"iot-command-backlog":            {"设备命令等待下发超时", "iot-core", "iot_backlog_oldest_seconds", "queue=\"command\"", "最早待下发命令", "秒"},
+	"iot-offline-backlog":            {"离线告警扫描积压", "iot-core", "iot_backlog_oldest_seconds", "queue=\"offline\"", "超出离线阈值的最长时间", "秒"},
+	"iot-tdengine-backlog":           {"时序写入积压", "iot-core", "iot_backlog_oldest_seconds", "queue=\"tdengine\"", "最早待写遥测", "秒"},
+	"iot-webhook-backlog":            {"业务通知投递积压", "iot-core", "iot_backlog_oldest_seconds", "queue=\"webhook\"", "最早待投递通知", "秒"},
+	"iot-webhook-exhausted":          {"业务通知重试耗尽", "iot-core", "iot_backlog_records", "queue=\"webhook_exhausted\"", "未送达通知", "条"},
+	"iot-kafka-lag":                  {"Kafka 消费积压", "device-worker", "iot_kafka_consumer_lag", "", "最大消费组积压", "条"},
 }
 var ruleByTitle = func() map[string]string {
 	m := make(map[string]string)
@@ -56,14 +62,20 @@ func (e alertEvent) selectors() (prom, trace string) {
 		trace = "resource.service.name = " + strconv.Quote(e.Service)
 	}
 	spec := alertRules[e.Rule]
-	filters := prom + "," + spec.filters
+	filters := prom
+	if spec.filters != "" {
+		filters += "," + spec.filters
+	}
+	if !strings.HasSuffix(spec.metric, "_total") {
+		return "max(" + spec.metric + "{" + filters + "})", "{ " + trace + " && status = error }"
+	}
 	if e.Stage != "" {
 		filters += ",stage=" + strconv.Quote(e.Stage)
 	}
 	return "sum(rate(" + spec.metric + "{" + filters + "}[5m]))", "{ " + trace + " && status = error }"
 }
 
-func (s *Server) alertRate(ctx context.Context, query string, at time.Time) string {
+func (s *Server) alertMetric(ctx context.Context, query string, at time.Time, unit string) string {
 	v := url.Values{"query": {query}, "time": {at.Format(time.RFC3339Nano)}}
 	var result struct {
 		Status string
@@ -90,7 +102,7 @@ func (s *Server) alertRate(ctx context.Context, query string, at time.Time) stri
 	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 {
 		return "无有效样本"
 	}
-	return fmt.Sprintf("%.4g 次/秒", n)
+	return fmt.Sprintf("%.4g %s", n, unit)
 }
 
 func (s *Server) alertTraces(ctx context.Context, query string, start, end time.Time) string {
@@ -114,7 +126,7 @@ func (s *Server) alertTraces(ctx context.Context, query string, start, end time.
 func (s *Server) alertMessage(ctx context.Context, e alertEvent) string {
 	start := e.At.Add(-5 * time.Minute)
 	prom, trace := e.selectors()
-	metric := s.alertRate(ctx, prom, e.At)
+	metric := s.alertMetric(ctx, prom, e.At, alertRules[e.Rule].unit)
 	traces := s.alertTraces(ctx, trace, start, e.At)
 	scope := e.Service
 	if e.Stage != "" {

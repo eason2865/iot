@@ -48,6 +48,16 @@ func TestColdStartCoreWithoutKafka(t *testing.T) {
 		t.Fatalf("command=%+v err=%v", got, err)
 	}
 
+	// No publisher is available. A short-lived command must be finalized
+	// independently and must never be claimed after broker recovery.
+	var queued platform.Command
+	e2ePostJSON(t, base+"/api/v1/tenants/cold-core/devices/meter/commands", map[string]any{"ttlSeconds": 1}, &queued)
+	if queued.ExpiresAt.Sub(queued.CreatedAt) != time.Second {
+		t.Fatalf("wrong dispatch window: %+v", queued)
+	}
+	waitFor(t, 10*time.Second, func() bool {
+		return e2eGetJSON(base+"/api/v1/tenants/cold-core/commands/"+queued.ID, &got) == nil && got.Status == platform.CommandStatusExpired && got.ExpiresAt.Equal(queued.ExpiresAt)
+	})
 	// Seed a previously delivered command to simulate a Core restart with Kafka down.
 	var expired platform.Command
 	e2ePostJSON(t, base+"/api/v1/tenants/cold-core/devices/meter/commands", map[string]any{"payload": map[string]any{"switch": "off"}}, &expired)
@@ -273,7 +283,9 @@ func TestColdStartWorkerWithoutTDengine(t *testing.T) {
 	}
 	defer db.Close()
 	var dispatched bool
-	if err = db.QueryRow(`SELECT status IN ('published','sent','acked') FROM commands WHERE tenant_id='cold-core' AND status<>'timeout'`).Scan(&dispatched); err != nil || !dispatched {
+	if err = db.QueryRow(`SELECT count(*) FILTER (WHERE status IN ('published','sent','acked'))=1
+ AND count(*) FILTER (WHERE status='expired' AND dispatch_attempts=0 AND delivery_attempt=0)=1
+ FROM commands WHERE tenant_id='cold-core'`).Scan(&dispatched); err != nil || !dispatched {
 		t.Fatalf("queued command did not resume: %v", err)
 	}
 	res, err := db.Exec(`UPDATE telemetry_records SET received_at=NOW()-interval '3 minutes' WHERE tenant_id='cold-worker' AND NOT tdengine_written`)
@@ -475,6 +487,9 @@ func testDeviceDelivery(t *testing.T, tenantID string, checkTimeSeries bool) {
 	}, &created)
 
 	gotCommand := waitForCommandEnvelope(t, commandCh)
+	if !gotCommand.ExpiresAt.Equal(created.ExpiresAt) || created.ExpiresAt.Sub(created.CreatedAt) != 5*time.Minute {
+		t.Fatalf("MQTT deadline=%s command=%+v", gotCommand.ExpiresAt, created)
+	}
 	if gotCommand.ID == "" {
 		t.Fatalf("command downlink missing id: %+v", gotCommand)
 	}
@@ -556,6 +571,7 @@ func TestE2EDeviceReceiptsDistinguishRejectedSamples(t *testing.T) {
 }
 
 type commandEnvelope struct {
+	ExpiresAt time.Time       `json:"expiresAt"`
 	ID        string          `json:"id"`
 	TenantID  string          `json:"tenantId"`
 	DeviceID  string          `json:"deviceId"`

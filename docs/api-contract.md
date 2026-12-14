@@ -12,14 +12,14 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
 | --- | --- | --- |
 | POST | `/api/v1/tenants` | `{ "id": "t", "name": "Factory" }`; global token |
 | GET | `/api/v1/tenants` | `pageSize`, `cursor`; global token |
-| GET | `/api/v1/tenants/{tenantId}/overview` | Device count, command count and failed/timeout count for commands created in the rolling 24-hour window, plus 24 hourly telemetry counts by receipt time. `windowStart` is inclusive. |
+| GET | `/api/v1/tenants/{tenantId}/overview` | Device count, command count and failed/timeout/expired count for commands created in the rolling 24-hour window, plus 24 hourly telemetry counts by receipt time. `windowStart` is inclusive. |
 | POST | `/api/v1/tenants/{tenantId}/devices` | `{ "deviceId": "d", "productId": "p", "secret": "<unique-device-secret>" }` |
 | GET | `/api/v1/tenants/{tenantId}/devices` | `pageSize`, `cursor`; tenant-scoped |
 | GET | `/api/v1/tenants/{tenantId}/devices/{deviceId}` | None |
 | GET | `/api/v1/tenants/{tenantId}/devices/{deviceId}/status` | None |
 | POST | `/api/v1/tenants/{tenantId}/devices/{deviceId}/telemetry` | `msgId`, Unix milliseconds `ts`, `type`, `version`, object `payload` |
 | GET | `/api/v1/tenants/{tenantId}/devices/{deviceId}/telemetry` | `pageSize`, `cursor`, `startTime`, `endTime`, `type`, `sort` |
-| POST | `/api/v1/tenants/{tenantId}/devices/{deviceId}/commands` | `{ "payload": { "switch": "on" } }`; optional `Idempotency-Key` header |
+| POST | `/api/v1/tenants/{tenantId}/devices/{deviceId}/commands` | `{ "payload": { "switch": "on" }, "ttlSeconds": 60 }`; optional `Idempotency-Key` header |
 | GET | `/api/v1/tenants/{tenantId}/commands` | `pageSize`, `cursor`, `deviceId`, `status`, `startTime`, `endTime`, `sort` |
 | GET | `/api/v1/tenants/{tenantId}/devices/{deviceId}/commands` | Same filters except `deviceId`, which is fixed by the path |
 | GET | `/api/v1/tenants/{tenantId}/commands/{commandId}` | None |
@@ -46,9 +46,20 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
 - Telemetry `payload` must be an object. Command `payload` must be an object
   when supplied; omission explicitly means `{}`. `null`, arrays and scalars
   are rejected. The raw command API accepts device-specific JSON. In alert chat, the gateway validates the command and its parameters against the device’s published model version.
-- Command creation returns 201; telemetry acceptance returns 202. Request keys
-  retain tenant-scoped JSONB equality and conflict semantics. Creation does not
-  imply device execution has succeeded.
+- Command creation returns 201 and telemetry acceptance returns 202. A command
+  accepts optional integer `ttlSeconds` (1–86400, default 300). The server fixes
+  `expiresAt` at creation. Retrying the same tenant-scoped idempotency key
+  returns the original deadline. A different device, JSONB payload or effective
+  TTL returns 409.
+- Dispatch and MQTT delivery admission both require an unexpired command.
+  After expiry the platform stops new attempts and records `expired` with
+  `dispatch_window_elapsed` and the delivery attempt count. An in-flight publish
+  can still finish. A confirmed publish starts a separate ACK timeout.
+  Expiry does not prove that an earlier attempt never reached the device.
+- The MQTT downlink carries the same UTC `expiresAt`. Devices should synchronize
+  their clocks, deduplicate by command ID and reject stale new actions with
+  `failed` and `COMMAND_EXPIRED`. A duplicate of an executed command must
+  return its original result.
 
 ## Filtering and cursors
 
@@ -72,8 +83,8 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
   Cursors are opaque pagination positions, not authorization credentials or
   snapshot isolation. Changing command status during a traversal changes the
   current matching set.
-- Command `status` accepts `created`, `published`, `sent`, `acked`, `failed` and
-  `timeout`. Unknown values are rejected. `type` follows telemetry field bounds.
+- Command `status` accepts `created`, `published`, `sent`, `acked`, `failed`,
+  `timeout` and `expired`. Unknown values are rejected. `type` follows telemetry field bounds.
 
 ## Execution results
 
@@ -98,7 +109,7 @@ REST acknowledgement body:
   `status`, `errorCode` and `payload`.
 - Repeating the same result is idempotent and returns 200 with no additional
   ACK or audit event. A different result after a recorded result returns 409.
-  A result received at or after a sent command’s deadline records a timeout even if the expiry scan has not run. A late result preserves the timeout or dispatch failure and records the device result and a single `late_ack` event.
+  A result received at or after a sent command’s deadline records a timeout even if the expiry scan has not run. A late result preserves the timeout, expiry or dispatch failure and records the device result and a single `late_ack` event.
 - MQTT ACKs retain `commandId`, `tenantId`, `deviceId` matching the source topic,
   and require the same `status`/`errorCode`/`payload` fields. The worker acknowledges malformed ACKs, unknown commands and conflicting
   results to the broker and discards them. For accepted ACKs it acknowledges
@@ -193,7 +204,7 @@ An empty body or `{}` requests the default diagnosis. The optional question acce
 | `trace` | Source state and matching command stages ordered by start time, with duration in milliseconds and span status |
 | `modelStatus`, `modelAdvice` | Model availability and optional generated advice, separate from verified evidence |
 
-Source states are `ok`, `disabled`, `unavailable`, and (for queries) `no_data`. Trace results can also be `partial` when the search window or result cap was exceeded. For a persisted timeout, the agent also searches for `command.timeout` if the initial search misses it. Both searches use the same command ID, time window and shared deadline. When this fallback is needed and only one search yields stages, the response retains that evidence and reports `partial`. Tempo searches up to 24 hours around the command, eight traces and 64 spans per span set. Export latency, sampling and retention can yield no data. Prometheus uses the fixed `min(up{job="device-worker"})` instant query. A successful scrape does not establish device connectivity.
+Source states are `ok`, `disabled`, `unavailable`, and (for queries) `no_data`. Trace results can also be `partial` when the search window or result cap was exceeded. For a persisted timeout or expiry, the agent also searches for the corresponding `command.timeout` or `command.expired` span if the initial search misses it. Both searches use the same command ID, time window and shared deadline. When this fallback is needed and only one search yields stages, the response retains that evidence and reports `partial`. Tempo searches up to 24 hours around the command, eight traces and 64 spans per span set. Export latency, sampling and retention can yield no data. Prometheus uses the fixed `min(up{job="device-worker"})` instant query. A successful scrape does not establish device connectivity.
 
 HTTP 401 covers an invalid operator credential or tenant mismatch. An authorized lookup of a missing command returns 404. HTTP 502 indicates that command evidence could not be verified. HTTP 429 indicates eight diagnoses are already in flight on that replica. Optional upstream failures return 200 with the available evidence. The unauthenticated `GET /healthz` checks the agent process.
 

@@ -47,3 +47,21 @@ DOCKER_GATEWAY_HOST=10.20.30.40 IOT_POSTGRES_DSN=postgres://host.docker.internal
 DOCKER_GATEWAY_HOST=gateway.test IOT_POSTGRES_DSN= check_local_postgres gateway.test 5432 ""
 DOCKER_GATEWAY_HOST=gateway.test IOT_POSTGRES_DSN=postgres://db.test:5544/iot check_local_postgres db.test 5544 ""
 DOCKER_GATEWAY_HOST= IOT_VALUES_FILE=charts/iot/values-production.yaml IOT_POSTGRES_DSN=postgres://db.test:5544/iot check_local_postgres db.test 5544 ""
+
+# Pool overrides must reach only the intended process, including maxIdle=0.
+helm template iot charts/iot -f charts/iot/values-production.yaml \
+  --set alertAssistant.enabled=true,alertAssistant.alerts.enabled=true \
+  --set postgres.pools.device-worker.maxOpen=3,postgres.pools.device-worker.maxIdle=0,postgres.pools.device-worker.lifetime=15m |
+  ruby -ryaml -e '
+    deployments = YAML.load_stream(STDIN.read).compact.select { |doc| doc["kind"] == "Deployment" }
+    limits = {"iot-core"=>10, "telemetry-ingestor"=>10, "device-worker"=>3, "management-api"=>12, "ops-agent"=>5}
+    limits.each do |name, limit|
+      pod = deployments.find { |doc| doc.dig("metadata", "name") == name }
+      abort "Missing deployment #{name}" unless pod
+      env = pod.dig("spec","template","spec","containers",0,"env").to_h { |e| [e["name"],e["value"]] }
+      worker = name == "device-worker"
+      abort "Unexpected pool budget for #{name}" unless env["POSTGRES_MAX_OPEN_CONNS"] == limit.to_s &&
+        env["POSTGRES_MAX_IDLE_CONNS"] == (worker ? "0" : nil) &&
+        env["POSTGRES_CONN_MAX_LIFETIME"] == (worker ? "15m" : "30m")
+    end
+  '

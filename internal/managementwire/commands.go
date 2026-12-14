@@ -12,8 +12,13 @@ import (
 	corev1 "iot/proto/core/v1"
 )
 
-func SubmitCommand(ctx context.Context, client corev1.CoreServiceClient, tenant, device, key string, payload json.RawMessage) (contracts.CommandResponse, error) {
-	res, err := client.CreateCommand(ctx, &corev1.CreateCommandRequest{TenantId: tenant, DeviceId: device, IdempotencyKey: key, Payload: payload})
+type CommandRequest struct {
+	Payload    json.RawMessage `json:"payload"`
+	TTLSeconds *int32          `json:"ttlSeconds,omitempty"`
+}
+
+func SubmitCommand(ctx context.Context, client corev1.CoreServiceClient, tenant, device, key string, req CommandRequest) (contracts.CommandResponse, error) {
+	res, err := client.CreateCommand(ctx, &corev1.CreateCommandRequest{TenantId: tenant, DeviceId: device, IdempotencyKey: key, Payload: req.Payload, TtlSeconds: req.TTLSeconds})
 	if err != nil {
 		return contracts.CommandResponse{}, err
 	}
@@ -32,6 +37,7 @@ func Command(command *corev1.Command) contracts.CommandResponse {
 		Payload:   json.RawMessage(command.GetPayload()),
 		CreatedAt: Timestamp(command.GetCreatedAt()),
 		UpdatedAt: Timestamp(command.GetUpdatedAt()),
+		ExpiresAt: Timestamp(command.GetExpiresAt()),
 		Result:    resultFromPB(command.GetResult()),
 	}
 }

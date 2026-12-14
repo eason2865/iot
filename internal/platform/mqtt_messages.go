@@ -14,6 +14,7 @@ type CommandDownlink struct {
 	Status    contracts.CommandStatus `json:"status"`
 	Payload   json.RawMessage         `json:"payload"`
 	CreatedAt time.Time               `json:"createdAt"`
+	ExpiresAt time.Time               `json:"expiresAt"`
 	UpdatedAt time.Time               `json:"updatedAt"`
 }
 

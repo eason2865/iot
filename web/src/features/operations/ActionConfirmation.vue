@@ -33,7 +33,7 @@ async function refresh(polls = 0) {
       const cmd = await props.api<CommandRecord>(`/tenants/${encodeURIComponent(p.tenant)}/commands/${encodeURIComponent(commandId)}`);
       if (!active) return;
       message.value = `命令 ${cmd.id} · ${commandStates[cmd.status] ?? cmd.status}${cmd.result?.errorCode ? " · " + cmd.result.errorCode : ""}`;
-      if (polls > 0 && !["acked","failed","timeout"].includes(cmd.status))
+      if (polls > 0 && !["acked","failed","timeout","expired"].includes(cmd.status))
         timer = setTimeout(() => void refresh(polls - 1), 5000);
       return;
     }

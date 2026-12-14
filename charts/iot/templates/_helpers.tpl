@@ -39,3 +39,18 @@ topologySpreadConstraints:
 {{- define "iot.appImage" -}}
 {{- default (printf "iot-app:%s" .Chart.AppVersion) .Values.images.app -}}
 {{- end -}}
+
+{{- define "iot.postgresPool" -}}
+{{- $pool := index .root.Values.postgres.pools .name -}}
+{{- if or (lt (int $pool.maxOpen) 1) (and (hasKey $pool "maxIdle") (or (lt (int $pool.maxIdle) 0) (gt (int $pool.maxIdle) (int $pool.maxOpen)))) -}}
+{{- fail (printf "invalid postgres.pools.%s connection limits" .name) -}}
+{{- end -}}
+- name: POSTGRES_MAX_OPEN_CONNS
+  value: {{ $pool.maxOpen | quote }}
+{{- if hasKey $pool "maxIdle" }}
+- name: POSTGRES_MAX_IDLE_CONNS
+  value: {{ $pool.maxIdle | quote }}
+{{- end }}
+- name: POSTGRES_CONN_MAX_LIFETIME
+  value: {{ default "30m" $pool.lifetime | quote }}
+{{- end }}

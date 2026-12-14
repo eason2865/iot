@@ -35,7 +35,7 @@
 <path d="M266 288 L80 288" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
 <text x="173.0" y="282" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">201 Created</text>
 <path d="M448 329 L626 329" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<text x="537.0" y="323" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">Claim dispatch lease</text>
+<text x="537.0" y="323" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">Check TTL + claim dispatch</text>
 <path d="M448 366 L808 366" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
 <text x="628.0" y="360" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">Publish command + traceparent</text>
 <path d="M448 399 L626 399" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
@@ -43,7 +43,7 @@
 <path d="M808 438 L987 438" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
 <text x="897.5" y="432" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">Consume command</text>
 <path d="M987 453 L626 453" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<text x="738" y="448" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">Claim delivery lease</text>
+<text x="738" y="448" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">Recheck TTL + claim delivery</text>
 <path d="M987 473 L1162 473" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
 <text x="1074.5" y="467" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">MQTT QoS 1 publish</text>
 <path d="M1162 509 L987 509" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
@@ -56,7 +56,7 @@
 <text x="806.5" y="611" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">Commit device result</text>
 <path d="M987 653 L1162 653" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
 <text x="1074.5" y="647" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">ack-receipt</text>
-<text x="26" y="687" text-anchor="start" font-size="15" font-weight="400" fill="#e7f0fa">The device keeps its result until ack-receipt arrives. A late ACK records the result and preserves the timeout.</text>
+<text x="26" y="687" text-anchor="start" font-size="15" font-weight="400" fill="#e7f0fa">Expiry stops new attempts. Devices keep results until ack-receipt arrives. Late ACKs preserve the terminal state.</text>
 <rect x="22" y="711" width="1195" height="109" rx="10" fill="#153331" stroke="#437975"/>
 <text x="40" y="740" text-anchor="start" font-size="18" font-weight="650" fill="#83e2d3">Read-only diagnosis after creation</text>
 <text x="40" y="770" text-anchor="start" font-size="16" font-weight="400" fill="#e7f0fa">Console → management-api → ops-agent · tenant command GET, Prometheus scrape health and Tempo command stages</text>

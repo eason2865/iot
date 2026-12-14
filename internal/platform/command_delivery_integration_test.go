@@ -240,3 +240,88 @@ func TestLateResultBeforeExpiryScan(t *testing.T) {
 		})
 	}
 }
+
+func TestDispatchWindowSurvivesRetryAndKafkaDelay(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	for _, ttl := range []int32{0, -1, 86401} {
+		if _, err := s.CreateCommandWithTTL(ctx, "t", "d", "", nil, &ttl); !errors.Is(err, contracts.ErrInvalidPayload) {
+			t.Fatalf("ttl=%d: %v", ttl, err)
+		}
+	}
+	ttl := int32(60)
+	create := func() Command {
+		c, err := s.CreateCommandWithTTL(ctx, "t", "d", "expiry-test", nil, &ttl)
+		if err != nil || c.ExpiresAt.Sub(c.CreatedAt) != time.Minute {
+			t.Fatalf("command=%+v err=%v", c, err)
+		}
+		return c
+	}
+	cmd := create()
+	if retry := create(); retry.ID != cmd.ID || !retry.ExpiresAt.Equal(cmd.ExpiresAt) {
+		t.Fatal("retry extended deadline")
+	}
+	ttl++
+	if _, err := s.CreateCommandWithTTL(ctx, "t", "d", "expiry-test", nil, &ttl); !errors.Is(err, ErrIdempotencyConflict) {
+		t.Fatalf("changed TTL: %v", err)
+	}
+	claimed, err := s.ClaimCommandsForDispatchContext(ctx, 1, time.Minute)
+	if err != nil || len(claimed) != 1 {
+		t.Fatal(claimed, err)
+	}
+	if err = s.MarkCommandPublishedContext(ctx, cmd.ID, claimed[0].DispatchAttempts); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
+	if err != nil || pending.ExpiresAt.Sub(pending.CreatedAt) != 5*time.Minute {
+		t.Fatal(pending, err)
+	}
+	if _, err = s.db.Exec("UPDATE commands SET expires_at=expires_at-interval '1 day',created_at=created_at-interval '1 day',next_dispatch_at=now()"); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.ClaimCommandsForDispatchContext(ctx, 2, time.Minute); err != nil || len(rows) != 0 {
+		t.Fatal(rows, err)
+	}
+	if _, err = s.AdmitCommandDelivery(ctx, claimed[0], commandDeliveryLease); !IsNotFound(err) {
+		t.Fatal("admitted expired Kafka record", err)
+	}
+	if n, err := s.ExpireCommandsContext(ctx, time.Now()); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	var events int
+	if err = s.db.QueryRow("SELECT count(*) FROM command_events WHERE event_type='expired' AND detail->>'reason'='dispatch_window_elapsed'").Scan(&events); err != nil || events != 2 {
+		t.Fatal(events, err)
+	}
+	got, err := s.AckCommandResultContext(ctx, cmd.ID, "t", "d", contracts.CommandResult{Status: CommandStatusAcked})
+	if err != nil || got.Status != CommandStatusExpired {
+		t.Fatal(got, err)
+	}
+}
+
+func TestDispatchExpiryDoesNotShortenAckDeadline(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err = s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("UPDATE commands SET expires_at=now()"); err != nil {
+		t.Fatal(err)
+	}
+	for _, sent := range []bool{false, true} {
+		if sent {
+			if err = s.MarkCommandSentContext(ctx, cmd, time.Now().Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n, err := s.ExpireCommandsContext(ctx, time.Now()); err != nil || n != 0 {
+			t.Fatal(sent, n, err)
+		}
+	}
+	got, err := s.AckCommandResultContext(ctx, cmd.ID, "t", "d", contracts.CommandResult{Status: CommandStatusAcked})
+	if err != nil || got.Status != CommandStatusAcked {
+		t.Fatal(got, err)
+	}
+}

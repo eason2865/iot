@@ -14,12 +14,12 @@ import (
 const (
 	tdengineCompensateInterval = 30 * time.Second
 	tdengineCompensateMinAge   = 2 * time.Minute
-	tdengineCompensateBatch    = 500
+	tdengineCompensateBatch    = 128
 )
 
 // compensateUnwrittenTelemetry periodically rewrites PostgreSQL telemetry rows
 // whose TDengine write never landed. It is best-effort by design: failures are
-// logged and retried on the next tick, so a TDengine outage never blocks or
+// logged and retried after backoff, so a TDengine outage never blocks or
 // kills the main consumers. The tenant allowlist applies here too — a scoped
 // worker must not write another tenant's rows.
 func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
@@ -42,37 +42,32 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 	for tenant := range w.tenantAllowlist {
 		tenants = append(tenants, tenant)
 	}
-	ticker := time.NewTicker(tdengineCompensateInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
+	for ctx.Err() == nil {
+		delay := tdengineCompensateInterval
 		cutoff := time.Now().UTC().Add(-tdengineCompensateMinAge)
-		for remaining := tdengineCompensateBatch; remaining > 0 && ctx.Err() == nil; {
-			scanCtx, cancelScan := context.WithTimeout(ctx, 5*time.Second)
-			rows, nextID, err := w.compensation.ClaimUnwrittenTelemetry(scanCtx, cutoff, afterID, tenants, remaining)
-			cancelScan()
-			if err != nil {
-				log.Printf("tdengine compensation scan error: %v", err)
-				w.metrics.IncDeviceWorker("telemetry_compensate", "scan_error")
-				break
-			}
-			if len(rows) == 0 {
-				afterID = 0
-				break
-			}
-			// Finish or abandon this page before its database lease expires.
+		scanCtx, cancelScan := context.WithTimeout(ctx, 5*time.Second)
+		rows, nextID, err := w.compensation.ClaimUnwrittenTelemetry(scanCtx, cutoff, afterID, tenants, tdengineCompensateBatch)
+		cancelScan()
+		switch {
+		case err != nil:
+			log.Printf("tdengine compensation scan error: %v", err)
+			w.metrics.IncDeviceWorker("telemetry_compensate", "scan_error")
+		case len(rows) == 0:
+			afterID = 0
+		default:
+			// Keep one page in flight per worker, bounded by the database lease.
 			writeCtx, cancel := context.WithTimeout(ctx, time.Minute)
 			finished := w.compensateTelemetryRows(writeCtx, rows, w.compensation)
 			cancel()
-			if !finished {
-				break
+			if finished {
+				afterID = nextID
+				delay = 100 * time.Millisecond
 			}
-			afterID = nextID
-			remaining -= len(rows)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
 		}
 	}
 }
@@ -112,7 +107,6 @@ func (w *Worker) compensateTelemetryRows(ctx context.Context, rows []TelemetryRe
 			w.metrics.IncDeviceWorker("telemetry_compensate", "mark_error")
 			continue
 		}
-		log.Printf("tdengine compensation wrote: tenant=%s device=%s msg=%s", rec.TenantID, rec.DeviceID, rec.MsgID)
 		w.metrics.IncDeviceWorker("telemetry_compensate", "ok")
 	}
 	return true

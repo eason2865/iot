@@ -77,9 +77,10 @@
 
 - MQTT 认证统一回调 `iot-core` 内部认证端点，设备用户名为 `tenantId:deviceId`，设备密钥在注册或轮换时提供，数据库保存 bcrypt 哈希；EMQX `authorization.no_match=deny`，由认证响应下发精确租户/设备 ACL。生产环境应再通过 NetworkPolicy、服务身份认证和 TLS 保护回调端点。
 - 健康探针 `/healthz`、`/readyz` 和 MQTT Schema 可公开访问。`/api/v1/tenants` 下的管理接口使用运行时 Secret 提供的 Bearer 令牌。人员在 `/console/` 登录，边缘采集器使用设备凭据访问 `/device-api/`。可选配置 `MANAGEMENT_API_TOKENS` 将令牌绑定到指定租户，单个租户令牌泄露时无法访问其他租户数据。
+- 普通命令的 `ttlSeconds` 默认 300 秒。派发和 MQTT 投递均检查 `expiresAt`。超过下发期限后不再发起新尝试，已确认下发的命令按回执期限处理。
 - 命令创建先写 PostgreSQL `created` 状态；`iot-core` 多副本通过 `FOR UPDATE SKIP LOCKED` 领取租约，发布到 Kafka 成功后变为 `published`，Worker 收到 Broker 的 QoS 1 PUBACK 后记录 `sent` 和设备回执截止时间，达到 deadline 未 ACK 变为 `timeout`，ACK 写入 `command_ack` 和 `command_events`。命令 ID 使用 UUIDv7，便于排序和跨副本唯一。
-- Kafka 尚未就绪时，Core 仍可提供设备鉴权和基于 PostgreSQL 的接口。新命令留在数据库等待派发，REST 遥测已收件但发布失败时返回可重试的服务错误。
-- PostgreSQL 和 EMQX 可用时，Kafka 中断期间接入服务仍将有效 MQTT 遥测写入收件表，Worker 根据收件记录补写 TDengine。此时重启 Worker 也能接收已发命令的设备回执。Kafka 启动期间若 PostgreSQL 写入超时，接入服务会重试未确认的遥测。新命令等待 Kafka 恢复后派发。接入服务将格式错误或设备标识不匹配的 MQTT 消息写入 PostgreSQL 后确认收件。Kafka 恢复后，任一接入副本都可接手并投递到 `iot.dlq`，投递语义为至少一次。
+- Kafka 尚未就绪时，Core 仍可提供设备鉴权和基于 PostgreSQL 的接口。新命令在有效期内等待派发，REST 遥测已收件但发布失败时返回可重试的服务错误。
+- PostgreSQL 和 EMQX 可用时，Kafka 中断期间接入服务仍将有效 MQTT 遥测写入收件表，Worker 根据收件记录补写 TDengine。此时重启 Worker 也能接收已发命令的设备回执。Kafka 启动期间若 PostgreSQL 写入超时，接入服务会重试未确认的遥测。Kafka 恢复后仅派发仍在有效期内的命令。接入服务将格式错误或设备标识不匹配的 MQTT 消息写入 PostgreSQL 后确认收件。Kafka 恢复后，任一接入副本都可接手并投递到 `iot.dlq`，投递语义为至少一次。
 - TDengine 尚未就绪时，Worker 可下发命令、处理回执、检查离线告警和投递 Webhook。已收件遥测在 PostgreSQL 中等待补写，时序表结构验证通过后恢复写入。EMQX 不可用期间重启 Worker，离线设备扫描和通知入队仍会运行。只要 PostgreSQL 和 TDengine 可用，已收件遥测也能完成时序补写。
 - 需要重放的解码、存储和投递错误记录会写入 `iot.dlq`，成功后才提交原消费位点。人工检查 `stage/error` 后使用 `dlq-replay --limit N` 重放，工具会输出永久不可重放记录的死信分区、位点和原因，并推进重放消费组。找不到命令或与已存结果冲突的 ACK 会被跳过，已有结果保留。暂时性存储或发布故障会保留位点，`-dry-run` 保留所有位点。
 - 租户和命令列表使用 keyset cursor 分页，单页上限 100；禁止在 REST 层一次性拉取全表。
@@ -100,6 +101,14 @@
 
 可选租户 Token 使用 Secret 中的 JSON token→tenant 映射，列出租户需要全局管理 Token。Kafka 新 topic 的分区数可配；现存分区及副本变更由运维执行，动态配置在启动时对账。命令重投跳过已 sent/终态，ACK 有限重试与人工重放保留终态语义；PostgreSQL 遥测完成标记支持后台补偿。投递租约过期后，设备可能再次收到相同命令 ID，需要在设备端去重。[命令执行与恢复](api-contract.md#execution-results)
 
+### 积压与连接预算
+
+在 [Pipeline 看板](../monitoring/grafana/dashboards/iot-pipeline.json) 同时查看积压量、最老记录年龄、Kafka 消费组滞后、设备在线率、连接等待，以及从命令创建到首次设备结果的 P95/P99。延迟统计包含迟到结果，不包含无回执命令。在线率分母是拥有凭据的活跃设备，分子取五分钟内在线的设备。多副本共享同一数据库或消费组的统计应取最大值。采集失败时检查采集状态，缺少样本不能按零积压处理。
+
+- 从 [Grafana 告警目录](../monitoring/grafana/alerts) 导入规则并配置通知策略。默认下发等待、离线扫描滞后超过 60 秒，时序写入、Webhook 等待超过 300 秒，通知重试耗尽超过 0 条或 Kafka 单个消费组主题积压超过 10000 条，持续一分钟触发。按业务时效和现场吞吐调整。
+- 每个 Worker 每 5 秒最多扫描 10 批离线设备，每批 100 台。Webhook 最多并发 4 个请求，同一告警按事件顺序投递。时序补偿领取至少两分钟前的未写记录，每页最多 128 条且载荷合计不超过 8 MiB。成功后间隔 100 毫秒继续领取，空闲或暂时失败后等待 30 秒。
+- 通过 `postgres.pools.<服务名>` 设置 `maxOpen`、`maxIdle` 和 `lifetime`，对应 `POSTGRES_MAX_OPEN_CONNS`、`POSTGRES_MAX_IDLE_CONNS` 和 `POSTGRES_CONN_MAX_LIFETIME`。默认空闲上限为 5 与最大连接数的较小值，连接寿命 30 分钟。生产 HPA 上限下，三个业务库客户端最多合计 180 条连接。启用控制台库和单副本 Agent 队列时可另占 72 和 5 条。按实际 PostgreSQL 实例合计，并为滚动发布、迁移和管理连接预留空间。
+
 ## 生产配置与数据库发布
 
 Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭据，Worker 另读 TDengine 及可选的租户告警 Webhook 配置。gRPC 两端各自只挂载 CA、本端证书和私钥。
@@ -108,7 +117,7 @@ Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭�
 
 使用 `charts/iot/values-production.yaml` 叠加默认配置，替换其中的内部 DNS、镜像与 Secret。该配置启用 mTLS、四个 HPA、节点/可用区分散和 startup probes；Kafka 新 topic 为 6 分区、RF=3、min ISR=2。集群需提供 metrics-server 和足够故障域，现有 topic 的分区与副本需运维单独调整。调度分散采用 ScheduleAnyway，是软约束。
 
-先以迁移角色注入 POSTGRES_DSN 执行镜像中的 `/usr/local/bin/migrate`，然后发布配置 `postgres.autoMigrate=false` 的业务服务；业务数据库角色不需 DDL 权限。迁移与启动使用同一份嵌入 SQL，并以事务锁串行执行。迁移前按数据平台要求完成备份。
+当前初始化脚本面向空业务库。已有测试库请改用新库，避免缺少命令有效期和遥测载荷大小字段。先以迁移角色注入 POSTGRES_DSN 执行镜像中的 `/usr/local/bin/migrate`，然后发布配置 `postgres.autoMigrate=false` 的业务服务；业务数据库角色不需 DDL 权限。迁移与启动使用同一份嵌入 SQL，并以事务锁串行执行。迁移前按数据平台要求完成备份。
 
 命令重试使用 Idempotency-Key。排查遥测延迟或丢失时，用同一组 `tenant_id`、`device_id`、`msg_id` 核对三个位置。
 
@@ -175,9 +184,9 @@ tracing:
 2. 在 Agent 专用 Secret（默认 `iot-ops-agent`）中增加 `OPS_ALERT_DSN`（运行账号 DSN）、`OPS_GRAFANA_TOKEN`（独立随机 Bearer 凭据）。启用钉钉补充通知时设置 `OPS_DINGTALK_URL`（包含机器人 access_token 的完整 URL）。加签机器人另外设置 `OPS_DINGTALK_SECRET`。若启用关键词校验，放行「IoT 告警补充分析」。接入通知网关时设置 `OPS_REPORT_WEBHOOK_URL` 为 HTTPS 端点，按需设置独立 Bearer 凭据 `OPS_REPORT_WEBHOOK_TOKEN`。两种渠道可以同时启用。通过 Secret 管理工具写入这些值；轮换后滚动更新 Agent。
 3. 设置 `alertAssistant.enabled=true`、`alertAssistant.alerts.enabled=true` 和 Pod 可访问的 `alertAssistant.prometheusURL`。按需配置 `alertAssistant.tempoURL` 和共享的 `languageModel`。仅启用告警时可省略 `OPS_TENANTS`。使用当前环境的 Helm values 发布。
 4. 在 Grafana 的「告警 → 联系人」中打开规则使用的联系人，保留已有通知渠道，再添加指向 Agent 的 Webhook 集成。使用默认 Grafana JSON、POST、Bearer，凭据填 `OPS_GRAFANA_TOKEN`，启用恢复通知。集群内地址为 `http://ops-agent.iot.svc:8084/api/v1/webhooks/grafana`。本地 Compose 可在部署使用的上下文运行 `COMPOSE_PROFILES=ops-alerts scripts/port-forward-local-monitoring.py` 启动转发，地址见[联系人样例](../monitoring/grafana/notifications/ops-agent-contact.json)。使用样例时，将 `name` 设为告警规则实际使用的联系人名称。通过 API 配置时，在内存中补入 `settings.authorization_credentials`。跨信任边界使用 HTTPS 或服务网格。保留 Max Alerts 为 0，按告警规则分组，每组最多 128 个实例。
-5. 用仓库的 healthz QPS 规则做联调。提高测试请求速率后，先检查原始通知，再检查包含服务、UTC 时间窗和证据的补充通知。Grafana 的通用 TestAlert 不属于这四条规则，会返回 204。恢复通知按恢复时刻重新取证。
+5. 用仓库的 healthz QPS 规则做联调。提高测试请求速率后，先检查原始通知，再检查包含服务、UTC 时间窗和证据的补充通知。Grafana 的通用 TestAlert 不属于受支持的规则，会返回 204。恢复通知按恢复时刻重新取证。
 
-规则由 `rule_uid` 标签识别。已有同名规则可直接使用；自定义过标题的实例请添加对应的规则 UID 标签。支持管理 API 的 5xx、healthz QPS、成功写入死信及死信写入失败。Agent 取触发或恢复时刻之前五分钟的 Prometheus 平均速率，并查询同一服务与时间窗的 Tempo 错误链路，最多五条。死信有已识别的 job、stage 时缩小指标范围。原始注解、业务载荷和任意标签不会送入模型。
+规则由 `rule_uid` 标签识别。已有同名规则可直接使用；自定义过标题的实例请添加对应的规则 UID 标签。积压规则取触发或恢复时刻的数量或时长，管理 API 的 5xx、healthz QPS 和死信规则取此前五分钟的平均速率。Agent 查询同一服务与时间窗的 Tempo 错误链路，最多五条。死信有已识别的 job、stage 时缩小指标范围。原始注解、业务载荷和任意标签不会送入模型。
 
 HTTP 202 表示本组中受支持的告警已持久化。共享队列按「规则、指纹、本次开始时间、触发/恢复」去重，处理记录在结束后保留七天。控制台「AI 告警助手」显示每份报告的投递状态，部分送达时可在会话中查看剩余渠道。入队时记录启用的渠道。钉钉响应 `errcode=0` 确认送达。失败最多尝试六次，重试复用已保存的报告并跳过已确认的渠道。进程退出后其他副本可在租约到期后接手。远端已收取消息但回包丢失时可能重复送达。检查队列中 `finished_at IS NOT NULL AND cardinality(pending_channels) > 0` 的记录及 Agent 日志可定位最终失败。
 

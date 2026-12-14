@@ -237,10 +237,17 @@ func TestShippedRulesMatchAlertTools(t *testing.T) {
 		}
 		var rule struct {
 			Title  string
+			Data   []struct{ Model struct{ Expr string } }
 			Labels map[string]string
 		}
 		if err = json.Unmarshal(b, &rule); err != nil || rule.Title != spec.title || rule.Labels["rule_uid"] != id {
 			t.Fatal(id, err)
+		}
+		if spec.unit != "次/秒" {
+			query, _ := makeEvent(id, grafanaAlert{}).selectors()
+			if len(rule.Data) == 0 || rule.Data[0].Model.Expr != query {
+				t.Fatalf("mismatched backlog evidence for %s: %s", id, query)
+			}
 		}
 	}
 }

@@ -388,6 +388,7 @@ type Command struct {
 	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	Result        *CommandResult         `protobuf:"bytes,8,opt,name=result,proto3" json:"result,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -474,6 +475,13 @@ func (x *Command) GetUpdatedAt() *timestamppb.Timestamp {
 func (x *Command) GetResult() *CommandResult {
 	if x != nil {
 		return x.Result
+	}
+	return nil
+}
+
+func (x *Command) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
 	}
 	return nil
 }
@@ -1389,6 +1397,7 @@ type CreateCommandRequest struct {
 	Payload  []byte                 `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`
 	// Optional tenant-scoped key for safe retries; changed input returns AlreadyExists.
 	IdempotencyKey string `protobuf:"bytes,4,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	TtlSeconds     *int32 `protobuf:"varint,5,opt,name=ttl_seconds,json=ttlSeconds,proto3,oneof" json:"ttl_seconds,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -1449,6 +1458,13 @@ func (x *CreateCommandRequest) GetIdempotencyKey() string {
 		return x.IdempotencyKey
 	}
 	return ""
+}
+
+func (x *CreateCommandRequest) GetTtlSeconds() int32 {
+	if x != nil && x.TtlSeconds != nil {
+		return *x.TtlSeconds
+	}
+	return 0
 }
 
 type CreateCommandResponse struct {
@@ -2014,7 +2030,7 @@ const file_proto_core_v1_core_proto_rawDesc = "" +
 	"\x06status\x18\x01 \x01(\tR\x06status\x12\x1d\n" +
 	"\n" +
 	"error_code\x18\x02 \x01(\tR\terrorCode\x12\x18\n" +
-	"\apayload\x18\x03 \x01(\fR\apayload\"\xab\x02\n" +
+	"\apayload\x18\x03 \x01(\fR\apayload\"\xe6\x02\n" +
 	"\aCommand\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +
@@ -2025,7 +2041,9 @@ const file_proto_core_v1_core_proto_rawDesc = "" +
 	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"updated_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12.\n" +
-	"\x06result\x18\b \x01(\v2\x16.core.v1.CommandResultR\x06result\"9\n" +
+	"\x06result\x18\b \x01(\v2\x16.core.v1.CommandResultR\x06result\x129\n" +
+	"\n" +
+	"expires_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"9\n" +
 	"\x13CreateTenantRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"\x86\x01\n" +
@@ -2087,12 +2105,15 @@ const file_proto_core_v1_core_proto_rawDesc = "" +
 	"\x16RecordTelemetryRequest\x126\n" +
 	"\ttelemetry\x18\x01 \x01(\v2\x18.core.v1.TelemetryRecordR\ttelemetry\"K\n" +
 	"\x17RecordTelemetryResponse\x120\n" +
-	"\x06record\x18\x01 \x01(\v2\x18.core.v1.TelemetryRecordR\x06record\"\x93\x01\n" +
+	"\x06record\x18\x01 \x01(\v2\x18.core.v1.TelemetryRecordR\x06record\"\xc9\x01\n" +
 	"\x14CreateCommandRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\x12\x18\n" +
 	"\apayload\x18\x03 \x01(\fR\apayload\x12'\n" +
-	"\x0fidempotency_key\x18\x04 \x01(\tR\x0eidempotencyKey\"C\n" +
+	"\x0fidempotency_key\x18\x04 \x01(\tR\x0eidempotencyKey\x12$\n" +
+	"\vttl_seconds\x18\x05 \x01(\x05H\x00R\n" +
+	"ttlSeconds\x88\x01\x01B\x0e\n" +
+	"\f_ttl_seconds\"C\n" +
 	"\x15CreateCommandResponse\x12*\n" +
 	"\acommand\x18\x01 \x01(\v2\x10.core.v1.CommandR\acommand\"\xa2\x02\n" +
 	"\x13ListCommandsRequest\x12\x1b\n" +
@@ -2202,57 +2223,58 @@ var file_proto_core_v1_core_proto_depIdxs = []int32{
 	32, // 3: core.v1.Command.created_at:type_name -> google.protobuf.Timestamp
 	32, // 4: core.v1.Command.updated_at:type_name -> google.protobuf.Timestamp
 	4,  // 5: core.v1.Command.result:type_name -> core.v1.CommandResult
-	1,  // 6: core.v1.GetDeviceResponse.device:type_name -> core.v1.Device
-	2,  // 7: core.v1.GetDeviceStatusResponse.status:type_name -> core.v1.DeviceStatus
-	0,  // 8: core.v1.ListTenantsResponse.tenants:type_name -> core.v1.Tenant
-	1,  // 9: core.v1.ListDevicesResponse.devices:type_name -> core.v1.Device
-	32, // 10: core.v1.ListTelemetryRequest.start_time:type_name -> google.protobuf.Timestamp
-	32, // 11: core.v1.ListTelemetryRequest.end_time:type_name -> google.protobuf.Timestamp
-	3,  // 12: core.v1.ListTelemetryResponse.records:type_name -> core.v1.TelemetryRecord
-	3,  // 13: core.v1.IngestTelemetryResponse.record:type_name -> core.v1.TelemetryRecord
-	3,  // 14: core.v1.RecordTelemetryRequest.telemetry:type_name -> core.v1.TelemetryRecord
-	3,  // 15: core.v1.RecordTelemetryResponse.record:type_name -> core.v1.TelemetryRecord
-	5,  // 16: core.v1.CreateCommandResponse.command:type_name -> core.v1.Command
-	32, // 17: core.v1.ListCommandsRequest.start_time:type_name -> google.protobuf.Timestamp
-	32, // 18: core.v1.ListCommandsRequest.end_time:type_name -> google.protobuf.Timestamp
-	5,  // 19: core.v1.ListCommandsResponse.commands:type_name -> core.v1.Command
-	5,  // 20: core.v1.GetCommandResponse.command:type_name -> core.v1.Command
-	4,  // 21: core.v1.AckCommandRequest.result:type_name -> core.v1.CommandResult
-	5,  // 22: core.v1.AckCommandResponse.command:type_name -> core.v1.Command
-	32, // 23: core.v1.TenantOverview.window_start:type_name -> google.protobuf.Timestamp
-	30, // 24: core.v1.CoreService.GetTenantOverview:input_type -> core.v1.TenantOverviewRequest
-	6,  // 25: core.v1.CoreService.CreateTenant:input_type -> core.v1.CreateTenantRequest
-	12, // 26: core.v1.CoreService.ListTenants:input_type -> core.v1.ListTenantsRequest
-	7,  // 27: core.v1.CoreService.CreateDevice:input_type -> core.v1.CreateDeviceRequest
-	14, // 28: core.v1.CoreService.ListDevices:input_type -> core.v1.ListDevicesRequest
-	8,  // 29: core.v1.CoreService.GetDevice:input_type -> core.v1.GetDeviceRequest
-	10, // 30: core.v1.CoreService.GetDeviceStatus:input_type -> core.v1.GetDeviceStatusRequest
-	16, // 31: core.v1.CoreService.ListTelemetry:input_type -> core.v1.ListTelemetryRequest
-	18, // 32: core.v1.CoreService.IngestTelemetry:input_type -> core.v1.IngestTelemetryRequest
-	20, // 33: core.v1.CoreService.RecordTelemetry:input_type -> core.v1.RecordTelemetryRequest
-	22, // 34: core.v1.CoreService.CreateCommand:input_type -> core.v1.CreateCommandRequest
-	24, // 35: core.v1.CoreService.ListCommands:input_type -> core.v1.ListCommandsRequest
-	26, // 36: core.v1.CoreService.GetCommand:input_type -> core.v1.GetCommandRequest
-	28, // 37: core.v1.CoreService.AckCommand:input_type -> core.v1.AckCommandRequest
-	31, // 38: core.v1.CoreService.GetTenantOverview:output_type -> core.v1.TenantOverview
-	0,  // 39: core.v1.CoreService.CreateTenant:output_type -> core.v1.Tenant
-	13, // 40: core.v1.CoreService.ListTenants:output_type -> core.v1.ListTenantsResponse
-	1,  // 41: core.v1.CoreService.CreateDevice:output_type -> core.v1.Device
-	15, // 42: core.v1.CoreService.ListDevices:output_type -> core.v1.ListDevicesResponse
-	9,  // 43: core.v1.CoreService.GetDevice:output_type -> core.v1.GetDeviceResponse
-	11, // 44: core.v1.CoreService.GetDeviceStatus:output_type -> core.v1.GetDeviceStatusResponse
-	17, // 45: core.v1.CoreService.ListTelemetry:output_type -> core.v1.ListTelemetryResponse
-	19, // 46: core.v1.CoreService.IngestTelemetry:output_type -> core.v1.IngestTelemetryResponse
-	21, // 47: core.v1.CoreService.RecordTelemetry:output_type -> core.v1.RecordTelemetryResponse
-	23, // 48: core.v1.CoreService.CreateCommand:output_type -> core.v1.CreateCommandResponse
-	25, // 49: core.v1.CoreService.ListCommands:output_type -> core.v1.ListCommandsResponse
-	27, // 50: core.v1.CoreService.GetCommand:output_type -> core.v1.GetCommandResponse
-	29, // 51: core.v1.CoreService.AckCommand:output_type -> core.v1.AckCommandResponse
-	38, // [38:52] is the sub-list for method output_type
-	24, // [24:38] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	32, // 6: core.v1.Command.expires_at:type_name -> google.protobuf.Timestamp
+	1,  // 7: core.v1.GetDeviceResponse.device:type_name -> core.v1.Device
+	2,  // 8: core.v1.GetDeviceStatusResponse.status:type_name -> core.v1.DeviceStatus
+	0,  // 9: core.v1.ListTenantsResponse.tenants:type_name -> core.v1.Tenant
+	1,  // 10: core.v1.ListDevicesResponse.devices:type_name -> core.v1.Device
+	32, // 11: core.v1.ListTelemetryRequest.start_time:type_name -> google.protobuf.Timestamp
+	32, // 12: core.v1.ListTelemetryRequest.end_time:type_name -> google.protobuf.Timestamp
+	3,  // 13: core.v1.ListTelemetryResponse.records:type_name -> core.v1.TelemetryRecord
+	3,  // 14: core.v1.IngestTelemetryResponse.record:type_name -> core.v1.TelemetryRecord
+	3,  // 15: core.v1.RecordTelemetryRequest.telemetry:type_name -> core.v1.TelemetryRecord
+	3,  // 16: core.v1.RecordTelemetryResponse.record:type_name -> core.v1.TelemetryRecord
+	5,  // 17: core.v1.CreateCommandResponse.command:type_name -> core.v1.Command
+	32, // 18: core.v1.ListCommandsRequest.start_time:type_name -> google.protobuf.Timestamp
+	32, // 19: core.v1.ListCommandsRequest.end_time:type_name -> google.protobuf.Timestamp
+	5,  // 20: core.v1.ListCommandsResponse.commands:type_name -> core.v1.Command
+	5,  // 21: core.v1.GetCommandResponse.command:type_name -> core.v1.Command
+	4,  // 22: core.v1.AckCommandRequest.result:type_name -> core.v1.CommandResult
+	5,  // 23: core.v1.AckCommandResponse.command:type_name -> core.v1.Command
+	32, // 24: core.v1.TenantOverview.window_start:type_name -> google.protobuf.Timestamp
+	30, // 25: core.v1.CoreService.GetTenantOverview:input_type -> core.v1.TenantOverviewRequest
+	6,  // 26: core.v1.CoreService.CreateTenant:input_type -> core.v1.CreateTenantRequest
+	12, // 27: core.v1.CoreService.ListTenants:input_type -> core.v1.ListTenantsRequest
+	7,  // 28: core.v1.CoreService.CreateDevice:input_type -> core.v1.CreateDeviceRequest
+	14, // 29: core.v1.CoreService.ListDevices:input_type -> core.v1.ListDevicesRequest
+	8,  // 30: core.v1.CoreService.GetDevice:input_type -> core.v1.GetDeviceRequest
+	10, // 31: core.v1.CoreService.GetDeviceStatus:input_type -> core.v1.GetDeviceStatusRequest
+	16, // 32: core.v1.CoreService.ListTelemetry:input_type -> core.v1.ListTelemetryRequest
+	18, // 33: core.v1.CoreService.IngestTelemetry:input_type -> core.v1.IngestTelemetryRequest
+	20, // 34: core.v1.CoreService.RecordTelemetry:input_type -> core.v1.RecordTelemetryRequest
+	22, // 35: core.v1.CoreService.CreateCommand:input_type -> core.v1.CreateCommandRequest
+	24, // 36: core.v1.CoreService.ListCommands:input_type -> core.v1.ListCommandsRequest
+	26, // 37: core.v1.CoreService.GetCommand:input_type -> core.v1.GetCommandRequest
+	28, // 38: core.v1.CoreService.AckCommand:input_type -> core.v1.AckCommandRequest
+	31, // 39: core.v1.CoreService.GetTenantOverview:output_type -> core.v1.TenantOverview
+	0,  // 40: core.v1.CoreService.CreateTenant:output_type -> core.v1.Tenant
+	13, // 41: core.v1.CoreService.ListTenants:output_type -> core.v1.ListTenantsResponse
+	1,  // 42: core.v1.CoreService.CreateDevice:output_type -> core.v1.Device
+	15, // 43: core.v1.CoreService.ListDevices:output_type -> core.v1.ListDevicesResponse
+	9,  // 44: core.v1.CoreService.GetDevice:output_type -> core.v1.GetDeviceResponse
+	11, // 45: core.v1.CoreService.GetDeviceStatus:output_type -> core.v1.GetDeviceStatusResponse
+	17, // 46: core.v1.CoreService.ListTelemetry:output_type -> core.v1.ListTelemetryResponse
+	19, // 47: core.v1.CoreService.IngestTelemetry:output_type -> core.v1.IngestTelemetryResponse
+	21, // 48: core.v1.CoreService.RecordTelemetry:output_type -> core.v1.RecordTelemetryResponse
+	23, // 49: core.v1.CoreService.CreateCommand:output_type -> core.v1.CreateCommandResponse
+	25, // 50: core.v1.CoreService.ListCommands:output_type -> core.v1.ListCommandsResponse
+	27, // 51: core.v1.CoreService.GetCommand:output_type -> core.v1.GetCommandResponse
+	29, // 52: core.v1.CoreService.AckCommand:output_type -> core.v1.AckCommandResponse
+	39, // [39:53] is the sub-list for method output_type
+	25, // [25:39] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_proto_core_v1_core_proto_init() }
@@ -2260,6 +2282,7 @@ func file_proto_core_v1_core_proto_init() {
 	if File_proto_core_v1_core_proto != nil {
 		return
 	}
+	file_proto_core_v1_core_proto_msgTypes[22].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

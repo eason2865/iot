@@ -15,6 +15,7 @@ import (
 
 type Metrics struct {
 	registry               *prometheus.Registry
+	commandLatency         prometheus.Histogram
 	httpRequestsTotal      *prometheus.CounterVec
 	httpRequestDuration    *prometheus.HistogramVec
 	grpcRequestsTotal      *prometheus.CounterVec
@@ -131,6 +132,11 @@ func NewMetrics() *Metrics {
 		m.demoTopologyDevices,
 		m.demoTopologyAgents,
 	)
+	m.commandLatency = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name: "iot_command_result_duration_seconds", Help: "Time from creation to the first persisted device result, including late results.",
+		Buckets: []float64{.05, .1, .25, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 21600, 86400},
+	})
+	m.registry.MustRegister(m.commandLatency)
 	m.seedSeries()
 	return m
 }

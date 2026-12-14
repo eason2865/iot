@@ -45,6 +45,8 @@ func Run() error {
 		return err
 	}
 	defer store.Close()
+	store.AttachMetrics(metrics)
+	go store.MonitorBacklog(ctx)
 	publisher, err := platform.NewPendingKafkaPublisher(bootstrap.KafkaPublisherConfig(), metrics)
 	if err != nil {
 		return err

@@ -84,6 +84,7 @@ spec:
             - configMapRef:
                 name: iot-common-config
           env:
+            {{- include "iot.postgresPool" (dict "root" . "name" "management-api") | nindent 12 }}
             - name: OTA_UPLOAD_ORIGIN
               value: {{ .Values.ota.uploadOrigin | quote }}
             {{- if (.Values.console | default dict).podLogs }}

@@ -31,6 +31,7 @@ export const commandStates: Record<string, string> = {
   acked: "已回执",
   failed: "执行失败",
   timeout: "已超时",
+  expired: "下发已过期",
 };
 
 export type CommandTrace = {
@@ -48,6 +49,7 @@ export type CommandRecord = {
   id: string;
   deviceId: string;
   status: string;
+  expiresAt?: string;
   payload: unknown;
   result?: { errorCode?: string; payload: unknown };
   updatedAt: string;

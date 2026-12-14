@@ -178,7 +178,7 @@ func (s *Server) answerAlert(w http.ResponseWriter, r *http.Request) {
 		}
 		prom, trace := event.selectors()
 		start := event.At.Add(-5 * time.Minute)
-		metric := s.alertRate(r.Context(), prom, event.At)
+		metric := s.alertMetric(r.Context(), prom, event.At, alertRules[event.Rule].unit)
 		traces := s.alertTraces(r.Context(), trace, start, event.At)
 		answer := fmt.Sprintf("%s · %s 至 %s (UTC)\nPrometheus · %s：%s\nTempo：%s", event.Service, start.UTC().Format(time.DateTime), event.At.UTC().Format(time.DateTime), alertRules[event.Rule].measure, metric, traces)
 		json.NewEncoder(w).Encode(map[string]any{"answer": answer, "observed": true})

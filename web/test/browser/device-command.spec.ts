@@ -10,6 +10,7 @@ for (const scenario of ["success", "retry", "leave"] as const) {
       const json = (body: unknown) => route.fulfill({ json: body });
       if (path.endsWith("/session")) return json({ user: "operator", deviceAccess: true, tenants: { t: { write: true } } });
       if (path.endsWith("/devices/d/commands") && route.request().method() === "POST") {
+        expect(route.request().postDataJSON()).toEqual({ payload: {}, ttlSeconds: 45 });
         keys.push(route.request().headers()["idempotency-key"]);
         if (keys.length === 1) {
           await hold;
@@ -19,11 +20,12 @@ for (const scenario of ["success", "retry", "leave"] as const) {
       }
       if (path.endsWith("/access")) return json({ protocol: "mqtt", productId: "sensor" });
       if (path.endsWith("/devices/d")) return json({ deviceId: "d", productId: "sensor" });
-      if (path.endsWith("/commands/cmd-1")) return json({ id: "cmd-1", deviceId: "d", status: "created" });
+      if (path.endsWith("/commands/cmd-1")) return json({ id: "cmd-1", deviceId: "d", status: "created", expiresAt: new Date(Date.now() + 45000).toISOString() });
       return json({ items: [] });
     });
     await page.goto("./#/t/devices/d");
     await page.getByRole("button", { name: "下发命令", exact: true }).click();
+    await page.getByLabel("下发有效期（秒）").fill("45");
     const send = page.getByRole("button", { name: "确认下发" });
     await send.click();
     await expect.poll(() => keys.length).toBe(1);
@@ -49,5 +51,6 @@ for (const scenario of ["success", "retry", "leave"] as const) {
     }
     expect(keys[0]).toBeTruthy();
     await expect(page).toHaveURL(/#\/t\/commands\/cmd-1$/);
+    await expect(page.getByText(/剩余 \d+ 秒/)).toBeVisible();
   });
 }

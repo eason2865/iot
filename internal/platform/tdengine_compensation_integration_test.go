@@ -221,7 +221,7 @@ func TestTDengineRefusesTableMissingMessageKey(t *testing.T) {
 func TestCompensationWorkersLeaseDisjointBoundedPages(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	_, err := s.db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at)
- SELECT 't','d',i::text,1,'test','v1','{}',now()-interval '3 minutes' FROM generate_series(1,20)i`)
+ SELECT 't','d',i::text,1,'test','v1',jsonb_build_object('raw',repeat('x',950000)),now()-interval '3 minutes' FROM generate_series(1,20)i`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,5 +249,21 @@ func TestCompensationWorkersLeaseDisjointBoundedPages(t *testing.T) {
 	next := claim()
 	if len(next) != 5 || next[0].MsgID != a[0].MsgID {
 		t.Fatalf("takeover: %+v", next)
+	}
+}
+
+func TestSmallPayloadsUseFullCompensationPage(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	if _, err := s.db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,received_at)
+ SELECT 't','d',i::text,1,'test','v1',now()-interval '3 minutes' FROM generate_series(1,600)i`); err != nil {
+		t.Fatal(err)
+	}
+	var cursor int64
+	for _, want := range []int{128, 128, 128, 128, 88, 0} {
+		rows, next, err := s.ClaimUnwrittenTelemetry(t.Context(), time.Now(), cursor, nil, 500)
+		if err != nil || len(rows) != want {
+			t.Fatalf("got=%d want=%d err=%v", len(rows), want, err)
+		}
+		cursor = next
 	}
 }

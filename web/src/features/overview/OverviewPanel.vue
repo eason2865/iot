@@ -56,7 +56,7 @@ const cards = computed(() => [
     label: "异常命令",
     value: props.summary.unsuccessfulCommands,
     icon: TriangleAlert,
-    detail: "失败或超时 · 近 24 小时",
+    detail: "失败、超时或过期 · 近 24 小时",
     tone: "amber",
   },
 ]);

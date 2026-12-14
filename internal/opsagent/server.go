@@ -197,6 +197,7 @@ var findings = map[contracts.CommandStatus]string{
 	contracts.CommandStatusSent:      "平台已记录 MQTT 下发，正在等待设备回执。",
 	contracts.CommandStatusAcked:     "平台已持久化设备成功回执。",
 	contracts.CommandStatusFailed:    "命令已失败。可结合回执或派发阶段的追踪区分失败来源。",
+	contracts.CommandStatusExpired:   "已超过下发有效期，平台停止投递。请结合设备回执核实此前的投递结果。",
 	contracts.CommandStatusTimeout:   "命令已超时。请核对 MQTT 下发确认和设备回执记录；仅凭超时状态无法确定设备是否收到命令。",
 }
 

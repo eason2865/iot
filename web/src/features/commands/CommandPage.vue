@@ -46,6 +46,21 @@ const filterStatus = ref(""),
   filterDevice = ref(""),
   appliedDevice = ref(""),
   next = ref("");
+const remaining = ref<number>();
+watch(command, (value, _, onCleanup) => {
+  remaining.value = undefined;
+  if (!value?.expiresAt || !["created", "published"].includes(value.status)) return;
+  const deadline = Date.parse(value.expiresAt);
+  if (!Number.isFinite(deadline)) return;
+  const update = () => Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+  remaining.value = update();
+  if (!remaining.value) return;
+  const timer = setInterval(() => {
+    remaining.value = update();
+    if (!remaining.value) clearInterval(timer);
+  }, 1000);
+  onCleanup(() => clearInterval(timer));
+});
 const diagnosing = ref(false);
 const { busy, error, run } = usePageRequest();
 defineExpose({ refreshDisabled: busy });
@@ -140,6 +155,15 @@ watch(
           {{ command.deviceId }}
         </RecordButton>
       </dd>
+      <template v-if="command.expiresAt">
+        <dt>下发截止</dt>
+        <dd>
+          {{ stamp(command.expiresAt) }}
+          <span v-if="remaining !== undefined">
+            {{ remaining ? '剩余 ' + remaining + ' 秒' : '已到期，请刷新查看最终状态' }}
+          </span>
+        </dd>
+      </template>
       <dt>更新时间</dt>
       <dd>{{ stamp(command.updatedAt) }}</dd>
     </dl>

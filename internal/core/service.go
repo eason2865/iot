@@ -22,7 +22,7 @@ type Repository interface {
 	CreateDeviceContext(context.Context, platform.Device) (platform.Device, error)
 	GetDeviceContext(context.Context, string, string) (platform.Device, error)
 	GetDeviceStatusContext(context.Context, string, string) (platform.DeviceStatus, error)
-	CreateCommandWithKey(context.Context, string, string, string, json.RawMessage) (platform.Command, error)
+	CreateCommandWithTTL(context.Context, string, string, string, json.RawMessage, *int32) (platform.Command, error)
 	GetCommandContext(context.Context, string) (platform.Command, error)
 	TenantOverview(context.Context, string, time.Time) (platform.TenantOverview, error)
 	ListTenantsPageContext(context.Context, platform.PageRequest) ([]platform.Tenant, string, error)
@@ -227,7 +227,7 @@ func (s *Service) CreateCommand(ctx context.Context, req *corev1.CreateCommandRe
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	// CommandDispatcher claims and publishes the stored command asynchronously.
-	command, err := s.repo.CreateCommandWithKey(ctx, req.GetTenantId(), req.GetDeviceId(), req.GetIdempotencyKey(), req.GetPayload())
+	command, err := s.repo.CreateCommandWithTTL(ctx, req.GetTenantId(), req.GetDeviceId(), req.GetIdempotencyKey(), req.GetPayload(), req.TtlSeconds)
 	if err != nil {
 		return nil, mapRepoError(err)
 	}
@@ -379,6 +379,7 @@ func commandToPB(command platform.Command) *corev1.Command {
 		Payload:   []byte(command.Payload),
 		CreatedAt: toTimestamp(command.CreatedAt),
 		UpdatedAt: toTimestamp(command.UpdatedAt),
+		ExpiresAt: toTimestamp(command.ExpiresAt),
 		Result:    resultToPB(command.Result),
 	}
 }

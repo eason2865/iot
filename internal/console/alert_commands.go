@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"iot/internal/contracts"
 	"iot/internal/fleetwire"
+	"iot/internal/managementwire"
 	"iot/internal/productmodel"
 	pb "iot/proto/core/v1"
 	"net/http"
@@ -110,7 +111,7 @@ func (g *gateway) confirmDeviceCommand(w http.ResponseWriter, r *http.Request, a
 		if !ok {
 			return
 		}
-		cmd, err := g.submitCommand(r, a.ID, payload)
+		cmd, err := g.submitCommand(r, a.ID, managementwire.CommandRequest{Payload: payload})
 		if err != nil {
 			tenantRPCError(w, err)
 			return

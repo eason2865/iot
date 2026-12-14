@@ -81,6 +81,7 @@ spec:
             - configMapRef:
                 name: iot-common-config
           env:
+            {{- include "iot.postgresPool" (dict "root" . "name" "iot-core") | nindent 12 }}
             {{- range $key := list "POSTGRES_DSN" "EMQX_INTERNAL_PASSWORD" "IOT_CORE_MQTT_AUTH_TOKEN" }}
             - name: {{ $key }}
               valueFrom:

@@ -455,6 +455,10 @@ func (a *tenantAgent) subscribe() error {
 			DeviceID:  downlink.DeviceID,
 			Status:    "acked",
 		}
+		if !downlink.ExpiresAt.IsZero() && !time.Now().Before(downlink.ExpiresAt) {
+			ack.Status = "failed"
+			ack.ErrorCode = "COMMAND_EXPIRED"
+		}
 		body, err := a.outbox.save(ack)
 		if err != nil {
 			if a.metrics != nil {

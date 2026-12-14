@@ -22,6 +22,7 @@ type CommandResponse struct {
 	Status    CommandStatus   `json:"status"`
 	Payload   json.RawMessage `json:"payload"`
 	CreatedAt time.Time       `json:"createdAt"`
+	ExpiresAt time.Time       `json:"expiresAt"`
 	UpdatedAt time.Time       `json:"updatedAt"`
 	Result    *CommandResult  `json:"result,omitempty"`
 }

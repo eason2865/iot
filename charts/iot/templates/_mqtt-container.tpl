@@ -14,6 +14,7 @@
     - configMapRef:
         name: iot-common-config
   env:
+    {{- include "iot.postgresPool" . | nindent 4 }}
     {{- $keys := list "POSTGRES_DSN" "EMQX_PASSWORD" }}
     {{- if eq .name "device-worker" }}
     {{- $keys = concat $keys (list "TDENGINE_DSN" "FLEET_WEBHOOK_TENANT" "FLEET_WEBHOOK_URL" "FLEET_WEBHOOK_SECRET") }}

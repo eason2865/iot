@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"iot/internal/runtimeconfig"
+
 	"github.com/jackc/pgx/v5/pgtype"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -54,7 +56,10 @@ func newAlertQueue(s *Server) (*alertQueue, error) {
 	if err != nil {
 		return nil, errors.New("invalid alert queue connection settings")
 	}
-	db.SetMaxOpenConns(5)
+	if err := runtimeconfig.ConfigurePostgresPool(db, 5); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &alertQueue{db: db, token: token, consoleToken: consoleToken, outputs: outputs, wake: make(chan struct{}, 1)}, nil
 }
 

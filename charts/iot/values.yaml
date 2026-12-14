@@ -115,6 +115,13 @@ topologySpread:
 # Disable automatic DDL after running the migrate binary with a migration role.
 postgres:
   autoMigrate: true
+  # Per process. Omit maxIdle to use min(5, maxOpen); lifetime defaults to 30m.
+  pools:
+    iot-core: {maxOpen: 10}
+    telemetry-ingestor: {maxOpen: 10}
+    device-worker: {maxOpen: 10}
+    management-api: {maxOpen: 12}
+    ops-agent: {maxOpen: 5}
 
 # Opt in after provisioning tenant credentials in a dedicated Secret.
 alertAssistant:

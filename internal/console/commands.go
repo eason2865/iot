@@ -12,12 +12,12 @@ import (
 	"iot/internal/managementwire"
 )
 
-func (g *gateway) submitCommand(r *http.Request, key string, payload json.RawMessage) (contracts.CommandResponse, error) {
+func (g *gateway) submitCommand(r *http.Request, key string, req managementwire.CommandRequest) (contracts.CommandResponse, error) {
 	if g.core == nil {
 		return contracts.CommandResponse{}, status.Error(codes.Unavailable, "device service unavailable")
 	}
 	tenant, device := r.PathValue("tenant"), r.PathValue("device")
-	cmd, err := managementwire.SubmitCommand(r.Context(), g.core, tenant, device, key, payload)
+	cmd, err := managementwire.SubmitCommand(r.Context(), g.core, tenant, device, key, req)
 	if err == nil {
 		if scope, ok := r.Context().Value(auditKey{}).(*auditScope); ok {
 			scope.command = cmd.ID
@@ -42,14 +42,12 @@ func (g *gateway) createDeviceCommand(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "需要一个命令请求标识", 400)
 		return
 	}
-	var req struct {
-		Payload json.RawMessage `json:"payload"`
-	}
+	var req managementwire.CommandRequest
 	if err := contracts.DecodeRequestJSON(http.MaxBytesReader(w, r.Body, 1<<20), &req); err != nil {
 		invalidTenantRequest(w)
 		return
 	}
-	cmd, err := g.submitCommand(r, keys[0], req.Payload)
+	cmd, err := g.submitCommand(r, keys[0], req)
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		w.WriteHeader(managementwire.HTTPStatus(err))

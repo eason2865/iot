@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS telemetry_records (
   version TEXT NOT NULL,
   payload JSONB NOT NULL DEFAULT '{}'::jsonb,
   compensation_until timestamptz,
+  payload_bytes INTEGER GENERATED ALWAYS AS (octet_length(payload::text)) STORED,
   tdengine_written BOOLEAN NOT NULL DEFAULT FALSE,
   received_at TIMESTAMPTZ NOT NULL,
   UNIQUE (msg_id, tenant_id, device_id)
@@ -89,6 +90,7 @@ CREATE TABLE IF NOT EXISTS commands (
   result JSONB,
   next_dispatch_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   dispatch_attempts INTEGER NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ NOT NULL DEFAULT (now() + interval '5 minutes'),
   deadline_at TIMESTAMPTZ CHECK (status <> 'sent' OR deadline_at IS NOT NULL),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -120,6 +122,7 @@ CREATE TABLE IF NOT EXISTS command_events (
 
 CREATE INDEX IF NOT EXISTS idx_devices_tenant ON devices(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_commands_tenant_device ON commands(tenant_id, device_id);
+CREATE INDEX IF NOT EXISTS idx_commands_expiry ON commands(expires_at) WHERE status IN ('created','published');
 CREATE INDEX IF NOT EXISTS idx_commands_dispatch ON commands(status, next_dispatch_at);
 CREATE INDEX IF NOT EXISTS idx_telemetry_tenant_device ON telemetry_records(tenant_id, device_id, received_at DESC);
 

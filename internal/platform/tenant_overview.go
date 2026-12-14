@@ -22,7 +22,7 @@ func (s *PostgresStore) TenantOverview(ctx context.Context, tenant string, start
  FROM telemetry_records WHERE tenant_id=$1 AND received_at >= $2 AND received_at < $3 GROUP BY 1
  ), device_counts AS (SELECT count(*) AS devices FROM devices WHERE tenant_id=$1),
  command_counts AS (
- SELECT count(*) AS commands, count(*) FILTER (WHERE status IN ('timeout','failed')) AS unsuccessful
+ SELECT count(*) AS commands, count(*) FILTER (WHERE status IN ('timeout','failed','expired')) AS unsuccessful
  FROM commands WHERE tenant_id=$1 AND created_at >= $2 AND created_at < $3
  )
  SELECT devices,commands,unsuccessful,coalesce(hourly.n,0)

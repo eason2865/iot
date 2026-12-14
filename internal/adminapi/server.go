@@ -88,8 +88,11 @@ func Run() error {
 		if err != nil {
 			return fmt.Errorf("invalid console database configuration")
 		}
-		consoleDB.SetMaxOpenConns(12)
 		defer consoleDB.Close()
+		if err := runtimeconfig.ConfigurePostgresPool(consoleDB, 12); err != nil {
+			return err
+		}
+		metrics.RegisterPool(consoleDB, "console")
 	}
 	routes, err := console.Wrap(router.NewRouter(), os.Getenv("CONSOLE_CONFIG"), runtimeconfig.EnvOrDefault("CONSOLE_AGENT_URL", "http://ops-agent:8084"), tenantTokens, consoleDB, client.Conn(), metrics)
 	if err != nil {
@@ -424,14 +427,12 @@ func (s *Server) createCommandHandler(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req struct {
-		Payload json.RawMessage `json:"payload"`
-	}
+	var req managementwire.CommandRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	command, err := managementwire.SubmitCommand(r.Context(), s.rpc, params.TenantID, params.DeviceID, r.Header.Get("Idempotency-Key"), req.Payload)
+	command, err := managementwire.SubmitCommand(r.Context(), s.rpc, params.TenantID, params.DeviceID, r.Header.Get("Idempotency-Key"), req)
 	if err != nil {
 		writeRPCError(w, err)
 		return

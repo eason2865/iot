@@ -50,6 +50,7 @@ spec:
             - name: http
               containerPort: 8084
           env:
+            {{- include "iot.postgresPool" (dict "root" . "name" "ops-agent") | nindent 12 }}
             - name: OPS_MANAGEMENT_URL
               value: {{ .Values.alertAssistant.managementURL | quote }}
             - name: OPS_PROMETHEUS_URL

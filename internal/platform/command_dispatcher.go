@@ -102,7 +102,7 @@ func (d *CommandDispatcher) scanCommands(ctx context.Context) {
 	if expired, err := d.store.ExpireCommandsContext(ctx, time.Now().UTC()); err != nil {
 		log.Printf("command timeout scan error: %v", err)
 	} else if expired > 0 {
-		log.Printf("command timeout scan marked %d commands", expired)
+		log.Printf("command expiry scan finalized %d commands", expired)
 	}
 }
 
@@ -128,7 +128,14 @@ func (d *CommandDispatcher) dispatchClaimed(ctx context.Context, command Command
 	commandElapsed(span, "iot.command.age_at_dispatch_ms", command.CreatedAt, time.Now())
 	var err error
 	defer func() { endCommandSpan(span, err) }()
-	publishCtx, cancel := context.WithTimeout(ctx, d.lease/2)
+	budget := d.lease / 2
+	if !command.ExpiresAt.IsZero() {
+		budget = min(budget, time.Until(command.ExpiresAt))
+		if budget <= 0 {
+			return
+		}
+	}
+	publishCtx, cancel := context.WithTimeout(ctx, budget)
 	err = d.publisher.PublishCommand(publishCtx, command)
 	cancel()
 	if err != nil {

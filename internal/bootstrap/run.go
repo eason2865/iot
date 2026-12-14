@@ -158,6 +158,7 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 		return nil, err
 	}
 	res.store = store
+	store.AttachMetrics(res.metrics)
 	res.closers = append(res.closers, store.Close)
 
 	switch serviceName {

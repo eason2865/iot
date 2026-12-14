@@ -14,6 +14,7 @@ const (
 	CommandStatusAcked   CommandStatus = "acked"
 	CommandStatusFailed  CommandStatus = "failed"
 	CommandStatusTimeout CommandStatus = "timeout"
+	CommandStatusExpired CommandStatus = "expired"
 )
 
 type CommandEvent string
@@ -25,6 +26,7 @@ const (
 	CommandEventAcked     CommandEvent = "acked"
 	CommandEventFailed    CommandEvent = "failed"
 	CommandEventTimeout   CommandEvent = "timeout"
+	CommandEventExpired   CommandEvent = "expired"
 )
 
 var ErrInvalidCommandTransition = errors.New("invalid command transition")
@@ -33,6 +35,8 @@ func AdvanceCommandStatus(current CommandStatus, event CommandEvent) (CommandSta
 	switch current {
 	case CommandStatusCreated:
 		switch event {
+		case CommandEventExpired:
+			return CommandStatusExpired, nil
 		case CommandEventFailed:
 			return CommandStatusFailed, nil
 		case CommandEventPublished:
@@ -44,6 +48,8 @@ func AdvanceCommandStatus(current CommandStatus, event CommandEvent) (CommandSta
 		}
 	case CommandStatusPublished:
 		switch event {
+		case CommandEventExpired:
+			return CommandStatusExpired, nil
 		case CommandEventDelivered:
 			return CommandStatusSent, nil
 		case CommandEventAcked:

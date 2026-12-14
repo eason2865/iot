@@ -52,6 +52,7 @@ message Command {
   google.protobuf.Timestamp created_at = 6;
   google.protobuf.Timestamp updated_at = 7;
   CommandResult result = 8;
+  google.protobuf.Timestamp expires_at = 9;
 }
 
 message CreateTenantRequest {
@@ -149,6 +150,7 @@ message CreateCommandRequest {
   bytes payload = 3;
   // Optional tenant-scoped key for safe retries; changed input returns AlreadyExists.
   string idempotency_key = 4;
+  optional int32 ttl_seconds = 5;
 }
 
 message CreateCommandResponse {

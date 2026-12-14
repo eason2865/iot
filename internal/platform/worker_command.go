@@ -108,6 +108,7 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 		Payload:   cmd.Payload,
 		CreatedAt: cmd.CreatedAt,
 		UpdatedAt: cmd.UpdatedAt,
+		ExpiresAt: cmd.ExpiresAt,
 	})
 	if err != nil {
 		span.SetStatus(codes.Error, "encoding failed")
@@ -117,6 +118,10 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 	}
 	if time.Until(cmd.deliveryUntil) <= 2*mqttPublishTimeout {
 		return errors.New("insufficient MQTT command delivery lease remaining")
+	}
+	if !cmd.ExpiresAt.IsZero() && !time.Now().Before(cmd.ExpiresAt) {
+		// The expiry sweep finalizes the command once this lease is clear.
+		return w.commandReader.CommitMessages(ctx, msg)
 	}
 	err = w.publishMQTTCommand(ctx, cmd.ID, topic, payload)
 	if err != nil {

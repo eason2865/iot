@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"sync"
 	"time"
 
 	"iot/internal/contracts"
@@ -70,23 +71,34 @@ func (s *PostgresStore) RunFleetMaintenance(ctx context.Context, tenants []strin
 	}
 }
 
+const webhookConcurrency = 4
+
 func (s *PostgresStore) RunFleetWebhook(ctx context.Context, hook *FleetWebhook) {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			s.deliverFleetWebhookBatch(ctx, hook)
-		}
+	// Four independent senders claim one event at a time. The outbox query
+	// serializes open and recovery for a single alarm across all replicas.
+	var senders sync.WaitGroup
+	for range webhookConcurrency {
+		senders.Go(func() {
+			for ctx.Err() == nil {
+				delay := 5 * time.Second
+				if s.deliverFleetWebhookBatch(ctx, hook) {
+					delay = 100 * time.Millisecond
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(delay):
+				}
+			}
+		})
 	}
+	senders.Wait()
 }
 
-func (s *PostgresStore) deliverFleetWebhookBatch(ctx context.Context, hook *FleetWebhook) {
+func (s *PostgresStore) deliverFleetWebhookBatch(ctx context.Context, hook *FleetWebhook) bool {
 	for range 32 {
 		if ctx.Err() != nil {
-			return
+			return false
 		}
 		op, cancel := context.WithTimeout(ctx, 10*time.Second)
 		claimed, err := s.deliverFleetWebhook(op, hook)
@@ -95,9 +107,10 @@ func (s *PostgresStore) deliverFleetWebhookBatch(ctx context.Context, hook *Flee
 			log.Printf("fleet webhook delivery pending: %v", err)
 		}
 		if !claimed {
-			return
+			return false
 		}
 	}
+	return true
 }
 
 func (s *PostgresStore) deliverFleetWebhook(ctx context.Context, hook *FleetWebhook) (bool, error) {

@@ -43,7 +43,8 @@ const profile = ref<AccessProfile>();
 const boundModel = ref<Model>();
 const registering = ref(false),
   editing = ref(false),
-  payload = ref("{}");
+  payload = ref("{}"),
+  ttlSeconds = ref(300);
 let pending: { path: string; body: string; key: string } | undefined;
 const { busy, error, run, guard } = usePageRequest();
 const { busy: sending, error: sendError, run: submit } = usePageRequest();
@@ -157,13 +158,14 @@ async function send() {
       throw Error("请输入 JSON 对象");
     const target =
         props.base + "/devices/" + encodeURIComponent(props.id) + "/commands",
-      body = JSON.stringify(data);
+      request = { payload: data, ttlSeconds: ttlSeconds.value },
+      body = JSON.stringify(request);
     if (!pending || pending.path !== target || pending.body !== body)
       pending = { path: target, body, key: crypto.randomUUID() };
     const c = await props.api<CommandRecord>(
       target,
       "POST",
-      { payload: data },
+      request,
       pending.key,
     );
     if (current()) {
@@ -241,7 +243,9 @@ watch(
           rows="4"
           required
         ></textarea></label
-      ><button class="primary" :disabled="sending || busy">确认下发</button>
+      >
+      <label>下发有效期（秒）<input v-model.number="ttlSeconds" type="number" min="1" max="86400" required /></label>
+      <button class="primary" :disabled="sending || busy">确认下发</button>
     </form>
     <div class="tabs">
       <button

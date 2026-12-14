@@ -78,6 +78,7 @@ type Command struct {
 	Status           contracts.CommandStatus  `json:"status"`
 	Payload          json.RawMessage          `json:"payload"`
 	CreatedAt        time.Time                `json:"createdAt"`
+	ExpiresAt        time.Time                `json:"expiresAt"`
 	UpdatedAt        time.Time                `json:"updatedAt"`
 	DispatchAttempts int                      `json:"dispatchAttempts"`
 	DeadlineAt       time.Time                `json:"deadlineAt,omitempty"`
@@ -91,4 +92,5 @@ const (
 	CommandStatusAcked     = contracts.CommandStatusAcked
 	CommandStatusFailed    = contracts.CommandStatusFailed
 	CommandStatusTimeout   = contracts.CommandStatusTimeout
+	CommandStatusExpired   = contracts.CommandStatusExpired
 )

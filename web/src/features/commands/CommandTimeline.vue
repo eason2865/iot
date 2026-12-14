@@ -21,6 +21,7 @@ const stageLabels: Record<string, string> = {
   "command.kafka.consume": "消费 Kafka 命令",
   "command.mqtt.publish": "向 MQTT 发布命令",
   "command.ack": "处理设备回执",
+  "command.expired": "下发有效期已过",
   "command.timeout": "记录命令超时",
   "command.requeued": "重新排队",
   "command.failed": "记录失败",

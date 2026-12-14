@@ -47,7 +47,7 @@ func NormalizeListRequest(page PageRequest, kind string) (PageRequest, error) {
 	}
 	if page.Status != "" {
 		switch contracts.CommandStatus(page.Status) {
-		case contracts.CommandStatusCreated, contracts.CommandStatusPublished, contracts.CommandStatusSent, contracts.CommandStatusAcked, contracts.CommandStatusFailed, contracts.CommandStatusTimeout:
+		case contracts.CommandStatusCreated, contracts.CommandStatusPublished, contracts.CommandStatusSent, contracts.CommandStatusAcked, contracts.CommandStatusFailed, contracts.CommandStatusTimeout, contracts.CommandStatusExpired:
 		default:
 			return page, fmt.Errorf("%w: invalid command status", ErrInvalidPage)
 		}

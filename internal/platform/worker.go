@@ -278,6 +278,9 @@ func (w *Worker) Run(ctx context.Context) error {
 		defer w.telemetryReader.Close()
 		defer w.commandReader.Close()
 		consumers, consumerCtx := errgroup.WithContext(groupCtx)
+		if w.metrics != nil {
+			consumers.Go(func() error { w.monitorConsumerLag(consumerCtx); return nil })
+		}
 		consumers.Go(func() error { return w.consumeTelemetry(consumerCtx) })
 		consumers.Go(func() error { return w.consumeCommands(consumerCtx) })
 		return consumers.Wait()

@@ -23,7 +23,7 @@ func ValidateCommandInput(tenant, device string, payload json.RawMessage) error 
 	}
 	// Reserve the longest dispatcher state, timestamp precision and attempt value.
 	stamp := time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
-	value, err := json.Marshal(Command{ID: strings.Repeat("x", 36), TenantID: tenant, DeviceID: device, Payload: payload, Status: CommandStatusPublished, CreatedAt: stamp, UpdatedAt: stamp, DeadlineAt: stamp, DispatchAttempts: 2147483647})
+	value, err := json.Marshal(Command{ID: strings.Repeat("x", 36), TenantID: tenant, DeviceID: device, Payload: payload, Status: CommandStatusPublished, CreatedAt: stamp, UpdatedAt: stamp, DeadlineAt: stamp, ExpiresAt: stamp, DispatchAttempts: 2147483647})
 	if err != nil {
 		return err
 	}

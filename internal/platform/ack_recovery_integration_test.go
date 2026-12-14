@@ -8,6 +8,7 @@ import (
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+
 	"iot/internal/contracts"
 )
 
@@ -22,7 +23,11 @@ func TestMQTTResultRecoveryAfterWorkerReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`UPDATE commands SET status='sent',deadline_at=now()+interval '1 minute' WHERE id=$1`, cmd.ID); err != nil {
+	cmd, err = store.AdmitCommandDelivery(t.Context(), cmd, commandDeliveryLease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkCommandSentContext(t.Context(), cmd, time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	ack, _ := json.Marshal(CommandAckMessage{CommandID: cmd.ID, TenantID: "t", DeviceID: "d", Status: "acked"})

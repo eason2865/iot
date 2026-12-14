@@ -4,15 +4,19 @@ import (
 	"context"
 	"crypto/hmac"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"time"
 
 	"iot/internal/contracts"
+	"iot/internal/managementwire"
+	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
 
@@ -25,20 +29,43 @@ func alertAccess(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+type alertDraft struct {
+	Answer   string               `json:"answer"`
+	Observed bool                 `json:"observed,omitempty"`
+	Tool     *contracts.AlertTool `json:"tool,omitempty"`
+}
+
+func (g *gateway) askAlert(ctx context.Context, id string, body io.Reader) (alertDraft, int, error) {
+	var draft alertDraft
+	if _, err := hex.DecodeString(id); err != nil || len(id) != 64 {
+		return draft, 400, errors.New("告警标识无效")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, g.agent+"/api/v1/alerts/"+id+"/messages", body)
+	if err != nil {
+		return draft, 400, errors.New("请求无效")
+	}
+	request.Header.Set("Authorization", "Bearer "+g.AlertToken)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := g.callAgent(request)
+	if err != nil {
+		return draft, 502, err
+	}
+	defer response.Body.Close()
+	reply := io.LimitReader(response.Body, 2<<20)
+	if response.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(reply)
+		return draft, response.StatusCode, errors.New(strings.TrimSpace(string(raw)))
+	}
+	if err := contracts.DecodeRequestJSON(reply, &draft); err != nil || (draft.Tool == nil) == (draft.Answer == "") {
+		return draft, 502, errors.New("助手回复格式无效")
+	}
+	return draft, http.StatusOK, nil
+}
+
 func (g *gateway) alertConversation(w http.ResponseWriter, r *http.Request) {
-	response := httptest.NewRecorder()
-	g.platformOps(response, r)
-	if response.Code != http.StatusOK {
-		http.Error(w, strings.TrimSpace(response.Body.String()), response.Code)
-		return
-	}
-	var draft struct {
-		Answer   string               `json:"answer"`
-		Observed bool                 `json:"observed,omitempty"`
-		Tool     *contracts.AlertTool `json:"tool,omitempty"`
-	}
-	if err := contracts.DecodeRequestJSON(response.Body, &draft); err != nil || (draft.Tool == nil) == (draft.Answer == "") {
-		http.Error(w, "助手回复格式无效", 502)
+	draft, code, err := g.askAlert(r.Context(), r.PathValue("id"), http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil {
+		http.Error(w, err.Error(), code)
 		return
 	}
 	if draft.Tool == nil {
@@ -67,17 +94,16 @@ func (g *gateway) alertConversation(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "命令服务暂不可用", 503)
 			return
 		}
-		res, err := g.core.GetCommand(r.Context(), &corev1.GetCommandRequest{TenantId: tenant, Id: tool.Target})
+		cmd, err := managementwire.GetCommand(r.Context(), g.core, platform.ManagementParameters{TenantID: tenant, CommandID: tool.Target})
 		if err != nil {
 			tenantRPCError(w, err)
 			return
 		}
-		cmd := res.GetCommand()
-		if cmd.GetId() != tool.Target || cmd.GetTenantId() != tenant {
+		if cmd.ID != tool.Target || cmd.TenantID != tenant {
 			http.Error(w, "命令查询结果无效", 502)
 			return
 		}
-		reply(w, map[string]any{"observed": true, "answer": fmt.Sprintf("租户 %s · 设备 %s · 命令 %s\n状态：%s", tenant, cmd.GetDeviceId(), cmd.GetId(), cmd.GetStatus())})
+		reply(w, map[string]any{"observed": true, "answer": fmt.Sprintf("租户 %s · 设备 %s · 命令 %s\n状态：%s", tenant, cmd.DeviceID, cmd.ID, cmd.Status)})
 		return
 	}
 	if tool.Name != contracts.ReadDeviceShadow && tool.Name != contracts.ProposeInterval {

@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"time"
 
+	"iot/internal/telemetry"
+
 	"github.com/segmentio/kafka-go"
+
 	"iot/internal/contracts"
 )
 
@@ -29,8 +32,11 @@ func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (k
 		if err != nil || received.IsZero() {
 			return msg, fmt.Errorf("mqtt.kafka replay requires valid occurredAt")
 		}
+		if err := contracts.ValidateTelemetryTime(env.Ts, received); err != nil {
+			return msg, err
+		}
 		msg.Topic = telemetryTopic
-		msg.Value, err = json.Marshal(TelemetryRecord{MsgID: env.MsgID, TenantID: tenant, DeviceID: id, Ts: env.Ts, Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: received})
+		msg.Value, err = json.Marshal(telemetry.Record{MsgID: env.MsgID, TenantID: tenant, DeviceID: id, Ts: env.Ts, Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: received})
 		if err != nil {
 			return msg, err
 		}
@@ -48,7 +54,7 @@ func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (k
 		}
 		device = cmd.DeviceID
 	case StageTelemetryDecode, StageTelemetryPostgres, StageTelemetryTDengine:
-		rec, err := DecodeTelemetryRecord(value)
+		rec, err := telemetry.Decode(value)
 		if err != nil {
 			return msg, err
 		}

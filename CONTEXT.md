@@ -6,7 +6,7 @@ The [service architecture](docs/images/architecture.svg) shows deployment bounda
 
 Core owns product measurements, tenant-scoped device identities, and per-device access profiles. The gateway calls DeviceAccessService for protocol configuration and FleetService for device operations, product models, history, and rules on the same Core gRPC connection. Devices bind the latest published model at registration. Device and rule versions stay pinned. The built-in storage, VPP and connected-vehicle templates are available alongside tenant-defined products. The edge collector persists its last validated profile and queues samples per device until the device API confirms receipt or permanent model rejection. It releases rejected samples and reports the reason. Historical uploads populate history without changing current state. A site-local `modbus-edge` process reads its authenticated register mapping, polls the configured TCP endpoint and sends model measurements to the existing MQTT ingress. Native MQTT devices also support command results and versioned shadow synchronization.
 
-The fleet workspace offers device shadows, numeric history, and tenant business alarms. The energy site view uses the built-in storage and VPP templates. Site totals use the latest received value of each measurement and expose fresh and stale device counts. Device charts and CSV exports share the [numeric history query](docs/console.md#设备台账与历史曲线). The device worker evaluates offline rules and delivers signed alarm webhooks from the business database outbox. A tenant writer can requeue an exhausted event through the console and Core. The worker uses the original event ID when sending it again. See the [fleet workspace guide](docs/console.md#设备工作台).
+The fleet workspace offers device shadows, numeric history, and tenant business alarms. The energy site view uses the built-in storage and VPP templates. Site totals only include measurements received during the current site assignment and activation period. Each metric reports fresh and stale device counts. Device charts and CSV exports share the [numeric history query](docs/console.md#设备台账与历史曲线). The device worker evaluates offline rules and delivers signed alarm webhooks from the business database outbox. A tenant writer can requeue an exhausted event through the console and Core. The worker uses the original event ID when sending it again. See the [fleet workspace guide](docs/console.md#设备工作台).
 
 Core also owns the InsightService. The insights package forecasts device-bound numeric measurements and optionally schedules storage. PostgreSQL stores version-checked profiles and immutable run snapshots. The console reads and writes these through tenant-authorized routes. Core and the alert assistant share the languageModel endpoint, model name, and credential. The vehicle assistant in Core uses the same language model for single-vehicle questions. Core computes daily telemetry summaries and an optional trip-end charge estimate from observed energy use per kilometre. The time-series forecast provider is configured separately. See [measurement insights](docs/measurement-insights.md).
 
@@ -33,14 +33,18 @@ Core also coordinates firmware releases for devices whose bound product model de
 
 ## Module Ownership
 
-- `internal/contracts`: 外部契约和领域约束，包括 topic、Envelope、命令状态机、REST 响应形状（`CommandResponse`）。发布的 [MQTT Schema](docs/mqtt-envelope.schema.json) 由服务嵌入并通过 HTTP 提供。
+- `internal/contracts`: 外部契约和领域约束，包括 topic、Envelope、命令状态值、REST 响应形状（`CommandResponse`）。发布的 [MQTT Schema](docs/mqtt-envelope.schema.json) 由服务嵌入并通过 HTTP 提供。
 - `internal/productmodel`: 通用数值物模型、测点与指令参数校验、预置行业模板。
 - `internal/edge` 保存现场配置与待确认样本，负责按平台回执补传和回收队列。`internal/protocol/modbus` 负责寄存器采集。
 - `internal/ota` 管理签名清单、升级批次和设备安装结果。`internal/insights` 处理测点预测与车辆分析。
 - `internal/core`: IoT Core 服务实现，承载核心业务用例。
 - `internal/opsagent`: 租户鉴权、固定只读诊断工具、证据汇总、可选模型建议，以及 Grafana 告警队列和钉钉与 HTTPS Webhook 报告投递。
 - `internal/adminapi`: Management API 的 REST 网关，负责 HTTP 到 IoT Core 的协议转换。
-- `internal/platform` 负责 PostgreSQL 仓储、MQTT 与 Kafka 消息处理、命令投递、TDengine 写入与补偿，以及运行指标。
+- `internal/managementwire` 让控制台与管理 API 共用 Core 调用、请求参数和响应格式，各入口独立鉴权。
+- `internal/device` 管理设备凭据和生命周期变更，`internal/command` 定义派发、投递、到期和回执的状态转换。
+- `internal/telemetry` 负责遥测记录校验和时序补写任务领取，`internal/energy` 按当前站点归属汇总能源测点。
+- `internal/alarm` 负责阈值和离线告警计算、事件入队，`internal/notification` 负责签名 Webhook 投递。
+- `internal/platform` 协调跨模块 PostgreSQL 事务，连接 MQTT、Kafka 和 TDengine，运行 Worker 并采集指标。
 - `internal/console` provides authenticated console routes and serves the Vue console. Vue pages live under `web/src/features/` by workspace, including devices, commands, fleet operations, access management and platform monitoring.
 - `internal/bootstrap`: Core、接入服务和 Worker 共用的 PostgreSQL 与 Kafka 启动配置，以及接入服务和 Worker 的运行时装配。
 - `internal/observability`: 跨服务的结构化日志、请求 ID 传播、追踪配置及导出器生命周期。

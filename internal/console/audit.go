@@ -8,12 +8,34 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"time"
 
 	"iot/internal/contracts"
 )
+
+// auditResponse forwards writes to the original connection. The audit needs
+// only the final HTTP status, never a second copy of a sensitive response.
+type auditResponse struct {
+	http.ResponseWriter
+	code int
+}
+
+func (w *auditResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *auditResponse) WriteHeader(code int) {
+	if w.code == 0 && code >= 200 {
+		w.code = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *auditResponse) Write(p []byte) (int, error) {
+	if w.code == 0 {
+		w.code = http.StatusOK
+	}
+	return w.ResponseWriter.Write(p)
+}
 
 type auditKey struct{}
 type auditScope struct {
@@ -93,28 +115,25 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 			http.Error(w, "无法记录操作，未执行请求", 503)
 			return
 		}
-		result := httptest.NewRecorder()
+		result := &auditResponse{ResponseWriter: w}
 		scope := &auditScope{id: id, command: command}
 		next(result, r.WithContext(context.WithValue(r.Context(), auditKey{}, scope)))
+		if result.code == 0 {
+			result.code = http.StatusOK
+		}
 		// An interrupted cross-service write retains the intent as unconfirmed.
 		// Finalize even if the browser disconnected after the upstream committed.
-		if !(action == "account.create" || action == "account.update") || result.Code >= 300 {
+		if !(action == "account.create" || action == "account.update") || result.code >= 300 {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
-			_, err = g.db.ExecContext(ctx, "UPDATE console_audit SET http_status=$2,finished_at=clock_timestamp(),command_id=$3 WHERE id=$1 AND finished_at IS NULL", id, result.Code, scope.command)
+			_, err = g.db.ExecContext(ctx, "UPDATE console_audit SET http_status=$2,finished_at=clock_timestamp(),command_id=$3 WHERE id=$1 AND finished_at IS NULL", id, result.code, scope.command)
 			cancel()
 			if err != nil {
 				log.Printf("console audit result unconfirmed: event=%d", id)
 			}
 		}
-		for key, values := range result.Header() {
-			for _, v := range values {
-				w.Header().Add(key, v)
-			}
-		}
-		w.WriteHeader(result.Code)
-		w.Write(result.Body.Bytes())
 	}
 }
+
 func (g *gateway) listAudit(w http.ResponseWriter, r *http.Request) {
 	if !current(r).Audit {
 		http.Error(w, "需要审计查看权限", 403)

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/device"
+
 	"iot/internal/contracts"
 )
 
@@ -32,7 +34,7 @@ func TestRevocationSeparatesAdmittedAndPendingDownlinks(t *testing.T) {
 			t.Fatalf("second worker admitted the same attempt: %v", err)
 		}
 	}
-	if err := s.UpdateFleetDevice(ctx, "t", "d", FleetDeviceUpdate{Revoke: true}); err != nil {
+	if err := s.UpdateFleetDevice(ctx, "t", "d", device.Update{Revoke: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.AdmitCommandDelivery(ctx, pending, commandDeliveryLease); !IsNotFound(err) {
@@ -62,7 +64,7 @@ func TestConcurrentDisableAndDeliveryAdmissionAgree(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
 	for i := 0; i < 12; i++ {
-		if err := s.UpdateFleetDevice(ctx, "t", "d", FleetDeviceUpdate{Lifecycle: "active"}); err != nil {
+		if err := s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "active"}); err != nil {
 			t.Fatal(err)
 		}
 		cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
@@ -79,7 +81,7 @@ func TestConcurrentDisableAndDeliveryAdmissionAgree(t *testing.T) {
 		})
 		calls.Go(func() {
 			<-ready
-			disableErr = s.UpdateFleetDevice(ctx, "t", "d", FleetDeviceUpdate{Lifecycle: "disabled"})
+			disableErr = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "disabled"})
 		})
 		close(ready)
 		calls.Wait()
@@ -161,7 +163,7 @@ func TestRevokedAbandonedDeliveryCannotRetryAfterReactivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, lifecycle := range []string{"disabled", "active"} {
-		if err = s.UpdateFleetDevice(ctx, "t", "d", FleetDeviceUpdate{Lifecycle: lifecycle}); err != nil {
+		if err = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: lifecycle}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -193,7 +195,7 @@ func TestIdempotentCreateSurvivesDeviceDisable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.UpdateFleetDevice(ctx, "t", "d", FleetDeviceUpdate{Lifecycle: "disabled"}); err != nil {
+	if err = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "disabled"}); err != nil {
 		t.Fatal(err)
 	}
 	retry, err := s.CreateCommandWithKey(ctx, "t", "d", "same-key", json.RawMessage(`{"value":1.00}`))
@@ -292,7 +294,7 @@ func TestDispatchWindowSurvivesRetryAndKafkaDelay(t *testing.T) {
 		t.Fatal(events, err)
 	}
 	got, err := s.AckCommandResultContext(ctx, cmd.ID, "t", "d", contracts.CommandResult{Status: CommandStatusAcked})
-	if err != nil || got.Status != CommandStatusExpired {
+	if !errors.Is(err, ErrAcknowledgementConflict) {
 		t.Fatal(got, err)
 	}
 }
@@ -323,5 +325,60 @@ func TestDispatchExpiryDoesNotShortenAckDeadline(t *testing.T) {
 	got, err := s.AckCommandResultContext(ctx, cmd.ID, "t", "d", contracts.CommandResult{Status: CommandStatusAcked})
 	if err != nil || got.Status != CommandStatusAcked {
 		t.Fatal(got, err)
+	}
+}
+
+func TestCommandResultRequiresDeliveryAdmission(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	for _, status := range []contracts.CommandStatus{CommandStatusCreated, CommandStatusPublished} {
+		for _, result := range []contracts.CommandStatus{CommandStatusAcked, CommandStatusFailed} {
+			t.Run(string(status)+"/"+string(result), func(t *testing.T) {
+				cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if status == CommandStatusPublished {
+					claimed, err := s.ClaimCommandsForDispatchContext(ctx, 1, time.Minute)
+					if err != nil || len(claimed) != 1 || claimed[0].ID != cmd.ID {
+						t.Fatal(claimed, err)
+					}
+					cmd = claimed[0]
+					if err := s.MarkCommandPublishedContext(ctx, cmd.ID, cmd.DispatchAttempts); err != nil {
+						t.Fatal(err)
+					}
+				}
+				ack := contracts.CommandResult{Status: result}
+				_, err = s.AckCommandResultContext(ctx, cmd.ID, "t", "d", ack)
+				if !errors.Is(err, ErrAcknowledgementConflict) || !IsPermanentAckError(err) {
+					t.Fatalf("unattempted ACK must be permanent: %v", err)
+				}
+				var untouched bool
+				if err := s.db.QueryRow(`SELECT status=$2 AND result IS NULL AND delivery_attempt=0
+ AND NOT EXISTS (SELECT FROM command_ack WHERE command_id=$1)
+ AND NOT EXISTS (SELECT FROM command_events WHERE command_id=$1 AND event_type NOT IN ('created','published'))
+ FROM commands WHERE id=$1`, cmd.ID, status).Scan(&untouched); err != nil || !untouched {
+					t.Fatalf("unattempted ACK changed command: %v", err)
+				}
+				admitted, err := s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					got, err := s.AckCommandResultContext(ctx, cmd.ID, "t", "d", ack)
+					if err != nil || got.Status != result || got.Result == nil || got.Result.Status != result {
+						t.Fatalf("fast ACK failed: %+v err=%v", got, err)
+					}
+				}
+				if err := s.MarkCommandSentContext(ctx, admitted, time.Now().Add(time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+				var durable bool
+				if err := s.db.QueryRow(`SELECT status=$2 AND (SELECT count(*) FROM command_ack WHERE command_id=$1)=1
+ AND (SELECT count(*) FROM command_events WHERE command_id=$1 AND event_type=$2)=1
+ FROM commands WHERE id=$1`, cmd.ID, result).Scan(&durable); err != nil || !durable {
+					t.Fatalf("fast ACK was overwritten or duplicated: %v", err)
+				}
+			})
+		}
 	}
 }

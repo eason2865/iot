@@ -11,6 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/energy"
+
+	"iot/internal/alarm"
+
 	"github.com/zeromicro/go-zero/rest"
 	"github.com/zeromicro/go-zero/rest/router"
 	"google.golang.org/grpc"
@@ -202,7 +206,7 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 		}
 	}
 	w = request("GET", base+"/sites", "", 200)
-	var sites struct{ Items []platform.EnergySite }
+	var sites struct{ Items []energy.Site }
 	if err := json.Unmarshal(w.Body.Bytes(), &sites); err != nil || len(sites.Items) != 1 {
 		t.Fatalf("site response: %s, %v", w.Body.String(), err)
 	}
@@ -227,12 +231,12 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	request("GET", base+"/alarms", "", 200)
-	alarm := fmt.Sprintf("%s/alarms/%d", base, id)
-	request("POST", alarm+"/confirmation", `{"note":"private operator note"}`, 204)
-	if got := request("GET", alarm, "", 200); !strings.Contains(got.Body.String(), "private operator note") {
+	alarmPath := fmt.Sprintf("%s/alarms/%d", base, id)
+	request("POST", alarmPath+"/confirmation", `{"note":"private operator note"}`, 204)
+	if got := request("GET", alarmPath, "", 200); !strings.Contains(got.Body.String(), "private operator note") {
 		t.Fatalf("confirmation missing in detail: %s", got.Body)
 	}
-	request("POST", alarm+"/analysis", `{"question":"why"}`, 200)
+	request("POST", alarmPath+"/analysis", `{"question":"why"}`, 200)
 	request("PATCH", base+"/devices/battery", `{"revoke":true}`, 204)
 	checkDeviceAccess(h, "t", secret, 401)
 	// Check the management contract across real gRPC pages and a lookup beyond page one.
@@ -240,10 +244,10 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 		SELECT 't','test-meter',1,'metric-'||n,1,'above',1 FROM generate_series(1,120) n`); err != nil {
 		t.Fatal(err)
 	}
-	readPage := func(path string) ([]platform.FleetRule, string) {
+	readPage := func(path string) ([]alarm.Rule, string) {
 		t.Helper()
 		var page struct {
-			Items []platform.FleetRule
+			Items []alarm.Rule
 			Next  string
 		}
 		if err := json.Unmarshal(request("GET", path, "", 200).Body.Bytes(), &page); err != nil {

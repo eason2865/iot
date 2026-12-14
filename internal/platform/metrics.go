@@ -363,7 +363,7 @@ func routeLabel(path string) string {
 	case "/healthz", "/readyz", "/metrics", "/schemas/mqtt-envelope.json":
 		return path
 	}
-	if tail, ok := strings.CutPrefix(path, "/console/api/tenants/"); ok && strings.HasSuffix(tail, "/commands") {
+	if tail, ok := strings.CutPrefix(path, "/console/api/tenants/"); ok {
 		path = "/api/v1/tenants/" + tail
 	}
 	r := &http.Request{Method: http.MethodGet, URL: &url.URL{Path: path}}

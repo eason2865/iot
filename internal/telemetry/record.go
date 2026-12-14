@@ -1,0 +1,50 @@
+// Package telemetry defines durable readings and recovery policy.
+package telemetry
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"iot/internal/contracts"
+)
+
+type Record struct {
+	Backfill bool            `json:"backfill,omitempty"`
+	MsgID    string          `json:"msgId"`
+	TenantID string          `json:"tenantId"`
+	DeviceID string          `json:"deviceId"`
+	Ts       int64           `json:"ts"`
+	Type     string          `json:"type"`
+	Version  string          `json:"version"`
+	Payload  json.RawMessage `json:"payload"`
+	// TDengineWritten is an internal sink-completion marker used only for DLQ
+	// replay compensation; it must not be exposed on the management API.
+	TDengineWritten bool      `json:"-"`
+	ReceivedAt      time.Time `json:"receivedAt"`
+}
+
+// Decode reads a Kafka record with its original server receive time.
+func Decode(value []byte) (Record, error) {
+	var record Record
+	if err := json.Unmarshal(value, &record); err != nil {
+		return Record{}, err
+	}
+	if err := record.ValidateRecoveryFields(); err != nil {
+		return Record{}, err
+	}
+	if err := contracts.ValidateTelemetryPayload(record.Payload); err != nil {
+		return Record{}, err
+	}
+	return record, nil
+}
+
+func (record Record) ValidateRecoveryFields() error {
+	if record.ReceivedAt.IsZero() {
+		return fmt.Errorf("%w: telemetry receivedAt is required", contracts.ErrInvalidEnvelope)
+	}
+	if err := contracts.ValidateTelemetryTime(record.Ts, record.ReceivedAt); err != nil {
+		return err
+	}
+	return contracts.ValidateTelemetryFields(contracts.Envelope{TenantID: record.TenantID, DeviceID: record.DeviceID, MsgID: record.MsgID, Type: record.Type, Version: record.Version})
+}

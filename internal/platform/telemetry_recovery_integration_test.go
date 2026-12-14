@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/device"
+	"iot/internal/telemetry"
+
 	"iot/internal/contracts"
 
 	"github.com/segmentio/kafka-go"
@@ -18,7 +21,7 @@ func TestKafkaTelemetryRequiresOriginalReceiveTime(t *testing.T) {
 	brokers, topic := regressionKafkaTopic(t)
 	_, dlqTopic := regressionKafkaTopic(t)
 	received := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Microsecond)
-	rec := TelemetryRecord{MsgID: "historical", TenantID: "t", DeviceID: "d", Ts: received.UnixMilli(), Type: "temp", Version: "v1", Payload: []byte(`{}`), ReceivedAt: received}
+	rec := telemetry.Record{MsgID: "historical", TenantID: "t", DeviceID: "d", Ts: received.UnixMilli(), Type: "temp", Version: "v1", Payload: []byte(`{}`), ReceivedAt: received}
 	value, err := json.Marshal(rec)
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +61,7 @@ func TestKafkaTelemetryRequiresOriginalReceiveTime(t *testing.T) {
 	if item.Stage != StageTelemetryDecode || item.SourceTopic != topic || item.ValueBase64 != base64.StdEncoding.EncodeToString(missing) {
 		t.Fatalf("record missing receivedAt was not retained in the decode DLQ: %+v", item)
 	}
-	var stored []TelemetryRecord
+	var stored []telemetry.Record
 	for ctx.Err() == nil {
 		stored, _, err = s.ListTelemetryPageContext(ctx, PageRequest{TenantID: "t", DeviceID: "d"})
 		if err != nil {
@@ -146,7 +149,7 @@ func TestReplayUsesReceiptAfterRetirement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.UpdateFleetDevice(ctx, "t", "d", FleetDeviceUpdate{Lifecycle: "retired"}); err != nil {
+	if err = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "retired"}); err != nil {
 		t.Fatal(err)
 	}
 	rec.Payload = []byte(`{"v":2}`)
@@ -178,7 +181,7 @@ func TestReplayUsesReceiptAfterRetirement(t *testing.T) {
 
 func TestRestoredPayloadMatchesCompensation(t *testing.T) {
 	s := isolatedPostgresStore(t)
-	rec := TelemetryRecord{MsgID: "normalized", TenantID: "t", DeviceID: "d", Type: "telemetry", Version: "v1", Ts: time.Now().UnixMilli(), ReceivedAt: time.Now().UTC(), Payload: json.RawMessage(`{"z":1,"a":2.00}`)}
+	rec := telemetry.Record{MsgID: "normalized", TenantID: "t", DeviceID: "d", Type: "telemetry", Version: "v1", Ts: time.Now().UnixMilli(), ReceivedAt: time.Now().UTC(), Payload: json.RawMessage(`{"z":1,"a":2.00}`)}
 	first, err := s.RestoreTelemetryContext(t.Context(), rec)
 	if err != nil {
 		t.Fatal(err)
@@ -201,10 +204,10 @@ func TestRecoveryRejectsIncompleteRecordsBeforeUpdatingState(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := DecodeTelemetryRecord(raw); err == nil {
+		if _, err := telemetry.Decode(raw); err == nil {
 			t.Fatalf("decoder accepted missing %s", field)
 		}
-		var rec TelemetryRecord
+		var rec telemetry.Record
 		if err := json.Unmarshal(raw, &rec); err != nil {
 			t.Fatal(err)
 		}

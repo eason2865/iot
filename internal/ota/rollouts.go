@@ -8,23 +8,47 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"time"
+
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/emptypb"
+
 	"iot/internal/contracts"
 	pb "iot/proto/core/v1"
-	"time"
 )
 
-func (s *Service) CreateRollout(ctx context.Context, in *pb.CreateRolloutRequest) (*emptypb.Empty, error) {
-	if id, err := uuid.Parse(in.Id); err != nil || id.String() != in.Id || !digest.MatchString(in.FirmwareId) || len(in.Devices) == 0 || len(in.Devices) > 500 || in.BatchSize < 1 || in.BatchSize > 500 || in.FailureLimit < 1 || in.FailureLimit > in.BatchSize || in.BatchTimeoutMinutes < 1 || in.BatchTimeoutMinutes > 10080 {
-		return nil, invalid("请选择 1–500 台设备、有效批次大小、每批失败阈值和 1–10080 分钟时限")
+func validateRollout(in *pb.CreateRolloutRequest) error {
+	if in == nil {
+		return invalid("缺少发布任务")
+	}
+	if id, err := uuid.Parse(in.Id); err != nil || id.String() != in.Id {
+		return invalid("发布任务 ID 必须为规范格式的 UUID")
+	}
+	switch {
+	case !digest.MatchString(in.FirmwareId):
+		return invalid("固件 ID 必须为 SHA-256 摘要")
+	case len(in.Devices) == 0 || len(in.Devices) > 500:
+		return invalid("请选择 1–500 台设备")
+	case in.BatchSize < 1 || in.BatchSize > 500:
+		return invalid("每批设备数必须为 1–500")
+	case in.FailureLimit < 1 || in.FailureLimit > in.BatchSize:
+		return invalid("失败阈值必须在 1 和每批设备数之间")
+	case in.BatchTimeoutMinutes < 1 || in.BatchTimeoutMinutes > 10080:
+		return invalid("每批时限必须为 1–10080 分钟")
 	}
 	seen := map[string]bool{}
 	for _, d := range in.Devices {
 		if seen[d] || contracts.ValidateDeviceIdentity(in.Tenant, d) != nil {
-			return nil, invalid("设备重复或标识无效")
+			return invalid("设备重复或标识无效")
 		}
 		seen[d] = true
+	}
+	return nil
+}
+
+func (s *Service) CreateRollout(ctx context.Context, in *pb.CreateRolloutRequest) (*emptypb.Empty, error) {
+	if err := validateRollout(in); err != nil {
+		return nil, err
 	}
 	raw, err := json.Marshal(in)
 	if err != nil {

@@ -1,0 +1,96 @@
+package telemetry
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"time"
+)
+
+const (
+	MaxClaimSize    = 128
+	maxForwardPages = 8
+	headInterval    = 30 * time.Second
+)
+
+// ScanCursor periodically checks for expired leases behind the forward scan.
+// A head probe never discards forward progress, even if the same permanently
+// rejected records become eligible again on every probe.
+type ScanCursor struct {
+	after    int64
+	pages    int
+	nextHead time.Time
+}
+
+func (c *ScanCursor) Start(now time.Time) (after int64, probe bool) {
+	if c.after != 0 && (c.pages >= maxForwardPages || !now.Before(c.nextHead)) {
+		return 0, true
+	}
+	if c.after == 0 {
+		c.nextHead = now.Add(headInterval)
+	}
+	return c.after, false
+}
+
+// Finish returns whether the worker should continue without the idle delay.
+func (c *ScanCursor) Finish(now time.Time, probe bool, next int64, empty bool) bool {
+	if probe {
+		c.nextHead = now.Add(headInterval)
+		c.pages = 0
+		return true
+	}
+	if empty {
+		*c = ScanCursor{}
+		return false
+	}
+	c.after = next
+	c.pages++
+	return true
+}
+
+// MarkWritten records that the telemetry row was persisted to
+// TDengine, so a later DLQ replay does not write it twice.
+func MarkWritten(ctx context.Context, db *sql.DB, msgID, tenantID, deviceID string) error {
+	_, err := db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_written = TRUE, compensation_until=NULL WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
+		msgID, tenantID, deviceID)
+	return err
+}
+
+// Claim only the prefix fitting the byte budget. Materialize IDs and sizes,
+// so PostgreSQL never returns an oversized page to the worker.
+func ClaimUnwritten(ctx context.Context, db *sql.DB, olderThan time.Time, afterID int64, tenantIDs []string, limit int) ([]Record, int64, error) {
+	const payloadBudget = 8 << 20
+	limit = min(limit, MaxClaimSize)
+	if limit < 1 {
+		return nil, afterID, nil
+	}
+	query := `WITH candidates AS (
+ SELECT id,payload_bytes AS bytes FROM telemetry_records WHERE NOT tdengine_written AND received_at <= $1 AND id > $2
+ AND (compensation_until IS NULL OR compensation_until<=statement_timestamp())
+ AND (coalesce(cardinality($4::text[]),0)=0 OR tenant_id=ANY($4))
+ ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED
+ ), budgeted AS (
+ SELECT id,sum(bytes) OVER (ORDER BY id) AS total FROM candidates
+ ), claimed AS (
+ UPDATE telemetry_records r SET compensation_until=statement_timestamp()+interval '2 minutes'
+ FROM budgeted c WHERE r.id=c.id AND c.total<=$5 RETURNING r.*
+ ) SELECT id,msg_id,tenant_id,device_id,ts,type,version,payload,received_at,backfill FROM claimed ORDER BY id`
+	args := []any{olderThan, afterID, limit, tenantIDs, payloadBudget}
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, afterID, err
+	}
+	defer rows.Close()
+	var out []Record
+	cursor := afterID
+	for rows.Next() {
+		var rec Record
+		var payload []byte
+		if err := rows.Scan(&cursor, &rec.MsgID, &rec.TenantID, &rec.DeviceID, &rec.Ts, &rec.Type, &rec.Version, &payload, &rec.ReceivedAt, &rec.Backfill); err != nil {
+			return nil, afterID, err
+		}
+		rec.Payload = json.RawMessage(payload)
+		out = append(out, rec)
+	}
+	return out, cursor, rows.Err()
+}

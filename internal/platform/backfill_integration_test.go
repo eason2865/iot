@@ -5,6 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/device"
+
+	"iot/internal/alarm"
+	"iot/internal/telemetry"
+
 	"iot/internal/contracts"
 	"iot/internal/productmodel"
 )
@@ -15,7 +20,7 @@ func TestBackfillKeepsHistoryWithoutChangingCurrentState(t *testing.T) {
 	if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{{"battery", productmodel.StorageProduct, "site", "example-device-secret"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SaveFleetRule(ctx, "t", 0, FleetRule{ProductID: productmodel.StorageProduct, Metric: "soc", Direction: "above", Threshold: 75, DurationSec: 1}); err != nil {
+	if err := s.SaveFleetRule(ctx, "t", 0, alarm.Rule{ProductID: productmodel.StorageProduct, Metric: "soc", Direction: "above", Threshold: 75, DurationSec: 1}); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Second)
@@ -67,5 +72,77 @@ func TestAccessProfileForNonEnergyProduct(t *testing.T) {
 	got, err := s.DeviceAccess(ctx, "t", "d")
 	if err != nil || len(got.Registers) != 1 || got.Registers[0] != p.Registers[0] {
 		t.Fatalf("round trip: %+v %v", got, err)
+	}
+}
+
+func TestDelayedTelemetryRespectsReactivationAndSiteTransfer(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{{"meter", productmodel.StorageProduct, "east", "example-device-secret"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveFleetRule(ctx, "t", 0, alarm.Rule{ProductID: productmodel.StorageProduct, Metric: "soc", Direction: "above", Threshold: 75, DurationSec: 1}); err != nil {
+		t.Fatal(err)
+	}
+	change := func(u device.Update) {
+		t.Helper()
+		if err := s.UpdateFleetDevice(ctx, "t", "meter", u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sample := func(id string) telemetry.Record {
+		// Use the binding clock even when the database runs inside a VM.
+		var now time.Time
+		if err := s.db.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+			t.Fatal(err)
+		}
+		return telemetry.Record{TenantID: "t", DeviceID: "meter", MsgID: id, Ts: now.UnixMilli(), Type: "telemetry", Version: "v1", Payload: []byte(`{"activePowerKw":42,"soc":90}`), ReceivedAt: now}
+	}
+	restore := func(rec telemetry.Record) {
+		t.Helper()
+		if _, err := s.RestoreTelemetryContext(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkSite := func(site string, fresh int) {
+		t.Helper()
+		sites, err := s.EnergySites(ctx, "t", "", "")
+		if err != nil || len(sites) != 1 || sites[0].SiteID != site {
+			t.Fatalf("sites %+v: %v", sites, err)
+		}
+		m := sites[0].Metrics["activePowerKw"]
+		if m.FreshDevices != fresh || (m.Value != nil) != (fresh == 1) {
+			t.Fatalf("site %s: %+v", site, m)
+		}
+	}
+	old := sample("old")
+	change(device.Update{Lifecycle: "disabled"})
+	change(device.Update{Lifecycle: "active"})
+	restore(old)
+	status, err := s.GetDeviceStatusContext(ctx, "t", "meter")
+	if err != nil || status.Online || !status.LastSeenAt.IsZero() {
+		t.Fatalf("old sample changed status %+v: %v", status, err)
+	}
+	for _, table := range []string{"fleet_alarm_state", "device_metric_latest"} {
+		var count int
+		if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM "+table+" WHERE device_id='meter'").Scan(&count); err != nil || count != 0 {
+			t.Fatalf("%s: %d %v", table, count, err)
+		}
+	}
+	checkSite("east", 0)
+	restore(sample("current"))
+	checkSite("east", 1)
+	inFlight := sample("moving")
+	west := "west"
+	change(device.Update{SiteID: &west})
+	checkSite("west", 0)
+	restore(inFlight)
+	checkSite("west", 0)
+	restore(sample("arrived"))
+	change(device.Update{SiteID: &west})
+	checkSite("west", 1)
+	rows, _, err := s.ClaimUnwrittenTelemetry(ctx, time.Now().Add(time.Minute), 0, nil, 10)
+	if err != nil || len(rows) != 4 {
+		t.Fatalf("history rows=%d err=%v", len(rows), err)
 	}
 }

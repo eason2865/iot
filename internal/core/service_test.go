@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/telemetry"
+
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -185,14 +187,14 @@ func (pagedFakeRepo) ListCommandsPageContext(_ context.Context, page platform.Pa
 // a previous attempt wrote PostgreSQL but failed to publish to Kafka.
 type dupRepo struct{ fakeRepo }
 
-func (dupRepo) RecordTelemetryContext(_ context.Context, env contracts.Envelope) (platform.TelemetryRecord, error) {
-	return platform.TelemetryRecord{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID}, platform.ErrDuplicateTelemetry
+func (dupRepo) RecordTelemetryContext(_ context.Context, env contracts.Envelope) (telemetry.Record, error) {
+	return telemetry.Record{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID}, platform.ErrDuplicateTelemetry
 }
 
 // countingPublisher records how many times telemetry was published.
 type countingPublisher struct{ telemetry int }
 
-func (p *countingPublisher) PublishTelemetry(context.Context, platform.TelemetryRecord) error {
+func (p *countingPublisher) PublishTelemetry(context.Context, telemetry.Record) error {
 	p.telemetry++
 	return nil
 }

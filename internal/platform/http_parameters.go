@@ -27,11 +27,26 @@ func ManagementRequest(r *http.Request) (ManagementParameters, error) {
 	if p, ok := r.Context().Value(managementParametersKey{}).(ManagementParameters); ok {
 		return p, nil
 	}
+	return parseManagementRequest(r, "/api/v1/")
+}
+
+// ConsoleManagementRequest uses the same validation as the bearer API. An
+// encoded slash must never change the scope authorized by the console mux.
+func ConsoleManagementRequest(r *http.Request) (ManagementParameters, error) {
+	p, err := parseManagementRequest(r, "/console/api/")
+	if err == nil && (p.TenantID != r.PathValue("tenant") || p.DeviceID != r.PathValue("device") || p.CommandID != r.PathValue("command")) {
+		return ManagementParameters{}, fmt.Errorf("%w: ambiguous resource path", contracts.ErrInvalidEnvelope)
+	}
+	return p, err
+}
+
+func parseManagementRequest(r *http.Request, prefix string) (ManagementParameters, error) {
 	p := ManagementParameters{}
-	if !strings.HasPrefix(r.URL.Path, "/api/v1/") {
+	path, ok := strings.CutPrefix(r.URL.Path, prefix)
+	if !ok {
 		return p, ErrNotFound
 	}
-	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/"), "/")
+	parts := strings.Split(path, "/")
 	if len(parts) == 1 && parts[0] == "tenants" {
 		p.Resource = "tenants"
 	} else {

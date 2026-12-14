@@ -14,6 +14,9 @@ func TestMQTTFailedResultIsDurableAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.AdmitCommandDelivery(t.Context(), cmd, commandDeliveryLease); err != nil {
+		t.Fatal(err)
+	}
 	worker := NewWorker(WorkerConfig{}, s, nil, nil)
 	defer worker.acks.cancel()
 	raw := []byte(`{"commandId":"` + cmd.ID + `","tenantId":"t","deviceId":"d","status":"failed","errorCode":"DEVICE_ERROR","payload":{"reason":"blocked"}}`)
@@ -42,6 +45,9 @@ func TestDeviceResultAndAuditRollbackTogether(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	cmd, err := s.CreateCommandWithKey(t.Context(), "t", "d", "", nil)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AdmitCommandDelivery(t.Context(), cmd, commandDeliveryLease); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.db.Exec(`ALTER TABLE command_events ADD CONSTRAINT refuse_result CHECK(event_type <> 'failed')`); err != nil {

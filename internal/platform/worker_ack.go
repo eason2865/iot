@@ -12,6 +12,7 @@ import (
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/segmentio/kafka-go"
+
 	"iot/internal/contracts"
 )
 
@@ -116,6 +117,12 @@ func DecodeCommandAck(topic string, value []byte) (CommandAckMessage, contracts.
 	return ack, result, nil
 }
 
+// IsPermanentAckError keeps live consumption and batch replay from retrying
+// foreign commands, unattempted downlinks or conflicting device results.
+func IsPermanentAckError(err error) bool {
+	return IsNotFound(err) || errors.Is(err, ErrAcknowledgementConflict)
+}
+
 func (w *Worker) handleAckMessage(client mqtt.Client, msg mqtt.Message) {
 	if !w.admitMQTTMessage() {
 		return
@@ -134,7 +141,7 @@ func (w *Worker) handleAckMessage(client mqtt.Client, msg mqtt.Message) {
 	if w.store != nil {
 		for attempt := 0; attempt < ackStoreAttempts; attempt++ {
 			err = w.applyAck(ack, result)
-			if err == nil || IsNotFound(err) || errors.Is(err, ErrAcknowledgementConflict) {
+			if err == nil || IsPermanentAckError(err) {
 				break
 			}
 			if attempt+1 < ackStoreAttempts {
@@ -148,9 +155,8 @@ func (w *Worker) handleAckMessage(client mqtt.Client, msg mqtt.Message) {
 			}
 		}
 	}
-	if IsNotFound(err) || errors.Is(err, ErrAcknowledgementConflict) {
-		// Unknown/foreign commands are intentionally rejected, not retried.
-		w.rejectAck(msg, "unknown command")
+	if IsPermanentAckError(err) {
+		w.rejectAck(msg, err.Error())
 		return
 	}
 	if err != nil {

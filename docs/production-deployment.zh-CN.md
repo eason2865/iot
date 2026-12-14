@@ -78,11 +78,11 @@
 - MQTT 认证统一回调 `iot-core` 内部认证端点，设备用户名为 `tenantId:deviceId`，设备密钥在注册或轮换时提供，数据库保存 bcrypt 哈希；EMQX `authorization.no_match=deny`，由认证响应下发精确租户/设备 ACL。生产环境应再通过 NetworkPolicy、服务身份认证和 TLS 保护回调端点。
 - 健康探针 `/healthz`、`/readyz` 和 MQTT Schema 可公开访问。`/api/v1/tenants` 下的管理接口使用运行时 Secret 提供的 Bearer 令牌。人员在 `/console/` 登录，边缘采集器使用设备凭据访问 `/device-api/`。可选配置 `MANAGEMENT_API_TOKENS` 将令牌绑定到指定租户，单个租户令牌泄露时无法访问其他租户数据。
 - 普通命令的 `ttlSeconds` 默认 300 秒。派发和 MQTT 投递均检查 `expiresAt`。超过下发期限后不再发起新尝试，已确认下发的命令按回执期限处理。
-- 命令创建先写 PostgreSQL `created` 状态；`iot-core` 多副本通过 `FOR UPDATE SKIP LOCKED` 领取租约，发布到 Kafka 成功后变为 `published`，Worker 收到 Broker 的 QoS 1 PUBACK 后记录 `sent` 和设备回执截止时间，达到 deadline 未 ACK 变为 `timeout`，ACK 写入 `command_ack` 和 `command_events`。命令 ID 使用 UUIDv7，便于排序和跨副本唯一。
+- 命令创建先写 PostgreSQL `created` 状态；`iot-core` 多副本通过 `FOR UPDATE SKIP LOCKED` 领取租约，发布到 Kafka 成功后变为 `published`，Worker 收到 Broker 的 QoS 1 PUBACK 后记录 `sent` 和设备回执截止时间，达到 deadline 未 ACK 变为 `timeout`，ACK 写入 `command_ack` 和 `command_events`。命令 ID 使用 UUIDv7，便于排序和跨副本唯一。首次回执必须已有投递尝试。设备快速返回结果时，回执可能先于 `sent` 落库。
 - Kafka 尚未就绪时，Core 仍可提供设备鉴权和基于 PostgreSQL 的接口。新命令在有效期内等待派发，REST 遥测已收件但发布失败时返回可重试的服务错误。
 - PostgreSQL 和 EMQX 可用时，Kafka 中断期间接入服务仍将有效 MQTT 遥测写入收件表，Worker 根据收件记录补写 TDengine。此时重启 Worker 也能接收已发命令的设备回执。Kafka 启动期间若 PostgreSQL 写入超时，接入服务会重试未确认的遥测。Kafka 恢复后仅派发仍在有效期内的命令。接入服务将格式错误或设备标识不匹配的 MQTT 消息写入 PostgreSQL 后确认收件。Kafka 恢复后，任一接入副本都可接手并投递到 `iot.dlq`，投递语义为至少一次。
 - TDengine 尚未就绪时，Worker 可下发命令、处理回执、检查离线告警和投递 Webhook。已收件遥测在 PostgreSQL 中等待补写，时序表结构验证通过后恢复写入。EMQX 不可用期间重启 Worker，离线设备扫描和通知入队仍会运行。只要 PostgreSQL 和 TDengine 可用，已收件遥测也能完成时序补写。
-- 需要重放的解码、存储和投递错误记录会写入 `iot.dlq`，成功后才提交原消费位点。人工检查 `stage/error` 后使用 `dlq-replay --limit N` 重放，工具会输出永久不可重放记录的死信分区、位点和原因，并推进重放消费组。找不到命令或与已存结果冲突的 ACK 会被跳过，已有结果保留。暂时性存储或发布故障会保留位点，`-dry-run` 保留所有位点。
+- 需要重放的解码、存储和投递错误记录会写入 `iot.dlq`，成功后才提交原消费位点。人工检查 `stage/error` 后使用 `dlq-replay --limit N` 重放，工具会输出永久不可重放记录的死信分区、位点和原因，并推进重放消费组。找不到命令、尚无投递尝试或与已存结果冲突的 ACK 会被跳过，已有结果保留。暂时性存储或发布故障会保留位点，`-dry-run` 保留所有位点。
 - 租户和命令列表使用 keyset cursor 分页，单页上限 100；禁止在 REST 层一次性拉取全表。
 - TDengine 使用 `telemetry_v2` 超级表和每设备子表，`tenant_id/device_id` 为 Tags，保存 `msg_id/type/version/payload_hash/payload_bytes`；完整 payload 的权威副本为 PostgreSQL JSONB，摘要和字节数均按 PostgreSQL 中 `payload::text` 的 UTF-8 字节计算。
 - 当前源码和构建基线为 Go `1.27.1`，`go.mod` 固定 `go 1.27.0` 与 `toolchain go1.27.1`；生产镜像构建应在 CI 中安装同一工具链并锁定依赖校验和。
@@ -106,7 +106,7 @@
 在 [Pipeline 看板](../monitoring/grafana/dashboards/iot-pipeline.json) 同时查看积压量、最老记录年龄、Kafka 消费组滞后、设备在线率、连接等待，以及从命令创建到首次设备结果的 P95/P99。延迟统计包含迟到结果，不包含无回执命令。在线率分母是拥有凭据的活跃设备，分子取五分钟内在线的设备。多副本共享同一数据库或消费组的统计应取最大值。采集失败时检查采集状态，缺少样本不能按零积压处理。
 
 - 从 [Grafana 告警目录](../monitoring/grafana/alerts) 导入规则并配置通知策略。默认下发等待、离线扫描滞后超过 60 秒，时序写入、Webhook 等待超过 300 秒，通知重试耗尽超过 0 条或 Kafka 单个消费组主题积压超过 10000 条，持续一分钟触发。按业务时效和现场吞吐调整。
-- 每个 Worker 每 5 秒最多扫描 10 批离线设备，每批 100 台。Webhook 最多并发 4 个请求，同一告警按事件顺序投递。时序补偿领取至少两分钟前的未写记录，每页最多 128 条且载荷合计不超过 8 MiB。成功后间隔 100 毫秒继续领取，空闲或暂时失败后等待 30 秒。
+- 每个 Worker 每 5 秒最多扫描 10 批离线设备，每批 100 台。Webhook 最多并发 4 个请求，同一告警按事件顺序投递。时序补偿领取至少两分钟前的未写记录，每页最多 128 条且载荷合计不超过 8 MiB。成功后间隔 100 毫秒继续领取，空闲或暂时失败后等待 30 秒。连续补写时，每推进 8 页或满 30 秒，在下一页领取前回查一次队首，以接管已到期的租约。
 - 通过 `postgres.pools.<服务名>` 设置 `maxOpen`、`maxIdle` 和 `lifetime`，对应 `POSTGRES_MAX_OPEN_CONNS`、`POSTGRES_MAX_IDLE_CONNS` 和 `POSTGRES_CONN_MAX_LIFETIME`。默认空闲上限为 5 与最大连接数的较小值，连接寿命 30 分钟。生产 HPA 上限下，三个业务库客户端最多合计 180 条连接。启用控制台库和单副本 Agent 队列时可另占 72 和 5 条。按实际 PostgreSQL 实例合计，并为滚动发布、迁移和管理连接预留空间。
 
 ## 生产配置与数据库发布

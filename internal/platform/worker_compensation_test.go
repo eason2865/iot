@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 
+	"iot/internal/telemetry"
+
 	dto "github.com/prometheus/client_model/go"
 )
 
@@ -45,11 +47,11 @@ func TestCompensationSkipsPermanentFieldsButRetriesOutages(t *testing.T) {
 			}
 			defer db.Close()
 			worker := &Worker{metrics: NewMetrics(), tdengine: &TDengineWriter{db: db, database: "test", table: "telemetry_v2"}}
-			poison := TelemetryRecord{TenantID: "t", DeviceID: "d", MsgID: strings.Repeat("x", 65), Type: "temp", Version: "v1", Ts: 1730000000000}
+			poison := telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: strings.Repeat("x", 65), Type: "temp", Version: "v1", Ts: 1730000000000}
 			good := poison
 			good.MsgID = "healthy"
 			marked := recordingTelemetryMarker{}
-			advance := worker.compensateTelemetryRows(t.Context(), []TelemetryRecord{poison, good}, marked)
+			advance := worker.compensateTelemetryRows(t.Context(), []telemetry.Record{poison, good}, marked)
 			if advance == outage {
 				t.Fatalf("advance=%v outage=%v", advance, outage)
 			}

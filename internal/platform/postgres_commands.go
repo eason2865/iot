@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,8 +15,12 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
+	"iot/internal/command"
 	"iot/internal/contracts"
 )
+
+// Keep this projection in scanCommandRow order. Operation-specific columns follow it.
+const commandColumns = `c.id,c.tenant_id,c.device_id,c.status,c.payload,c.created_at,c.updated_at,c.dispatch_attempts,c.deadline_at,c.result,c.trace_parent,c.expires_at`
 
 // CreateCommandWithKey atomically reuses a tenant-scoped request key. A changed
 // device, payload or TTL conflicts instead of executing a second device action.
@@ -104,8 +109,8 @@ func (s *PostgresStore) CreateCommandWithTTL(ctx context.Context, tenantID, devi
 
 func findIdempotentCommand(ctx context.Context, tx *sql.Tx, tenant, device, key string, payload []byte, ttl int32) (Command, error) {
 	var matched bool
-	row := tx.QueryRowContext(ctx, `SELECT id,tenant_id,device_id,status,payload,created_at,updated_at,dispatch_attempts,deadline_at,result,trace_parent,expires_at,
- (device_id=$3 AND payload=$4::jsonb AND expires_at-created_at=make_interval(secs=>$5::int)) FROM commands WHERE tenant_id=$1 AND idempotency_key=$2`, tenant, key, device, payload, ttl)
+	row := tx.QueryRowContext(ctx, `SELECT `+commandColumns+`,
+ (device_id=$3 AND payload=$4::jsonb AND expires_at-created_at=make_interval(secs=>$5::int)) FROM commands c WHERE tenant_id=$1 AND idempotency_key=$2`, tenant, key, device, payload, ttl)
 	command, err := scanCommandRow(row, &matched)
 	if err == nil && !matched {
 		return Command{}, ErrIdempotencyConflict
@@ -137,11 +142,12 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 	}
 	defer tx.Rollback()
 	var observedAt time.Time
-	var dispatchExpired bool
+	var lease sql.NullTime
 	var attempts int
-	cmd, err := scanCommandRow(tx.QueryRowContext(ctx, `SELECT id, tenant_id, device_id, status, payload, created_at, updated_at, dispatch_attempts, deadline_at, result, trace_parent, expires_at, statement_timestamp(),
- expires_at<=statement_timestamp() AND (delivery_lease_until IS NULL OR delivery_lease_until<=statement_timestamp()),delivery_attempt
- FROM commands WHERE id = $1 FOR UPDATE`, id), &observedAt, &dispatchExpired, &attempts)
+	var sameResult bool
+	cmd, err := scanCommandRow(tx.QueryRowContext(ctx, `SELECT `+commandColumns+`,
+ statement_timestamp(),delivery_lease_until,delivery_attempt,COALESCE(result=$2::jsonb,false)
+ FROM commands c WHERE id=$1 FOR UPDATE`, id, encoded), &observedAt, &lease, &attempts, &sameResult)
 	if err == sql.ErrNoRows {
 		return Command{}, fmt.Errorf("command %w", ErrNotFound)
 	}
@@ -163,52 +169,37 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 	// ACK delivery is at-least-once. Duplicate or late ACKs are harmless and
 	// must not turn a healthy consumer into an error loop.
 	if cmd.Result != nil {
-		var equal bool
-		if err = tx.QueryRowContext(ctx, `SELECT result=$2::jsonb FROM commands WHERE id=$1`, id, encoded).Scan(&equal); err != nil {
-			return Command{}, err
-		}
-		if !equal {
-			return Command{}, ErrAcknowledgementConflict
+		if !sameResult {
+			return Command{}, fmt.Errorf("%w: different execution result", ErrAcknowledgementConflict)
 		}
 		return cmd, tx.Commit()
 	}
-	next := cmd.Status
-	event := string(normalized.Status)
-	// The database observed this ACK when its locking SELECT began. Apply the
-	// same inclusive deadlines as the expiry scan, even if no scanner has run.
-	if dispatchExpired && (next == CommandStatusCreated || next == CommandStatusPublished) {
-		next = CommandStatusExpired
-		if _, err = tx.ExecContext(ctx, `INSERT INTO command_events(command_id,event_type,detail) VALUES ($1,'expired',jsonb_build_object('reason','dispatch_window_elapsed','deliveryAttempts',$2::int))`, id, attempts); err != nil {
-			return Command{}, err
-		}
+	decision, err := (command.Observation{
+		Status: cmd.Status, Attempts: attempts, ObservedAt: observedAt,
+		ExpiresAt: cmd.ExpiresAt, LeaseUntil: lease.Time, DeadlineAt: cmd.DeadlineAt,
+	}).FirstResult(normalized.Status)
+	if err != nil {
+		return Command{}, err
 	}
-	if next == contracts.CommandStatusSent && !cmd.DeadlineAt.IsZero() && !observedAt.Before(cmd.DeadlineAt) {
-		next = contracts.CommandStatusTimeout
-		if _, err = tx.ExecContext(ctx, `INSERT INTO command_events(command_id,event_type) VALUES($1,'timeout')`, id); err != nil {
-			return Command{}, err
-		}
-	}
-	if next == contracts.CommandStatusTimeout || next == contracts.CommandStatusFailed || next == contracts.CommandStatusExpired {
-		event = "late_ack"
-	} else {
-		next, err = contracts.AdvanceCommandStatus(cmd.Status, contracts.CommandEvent(normalized.Status))
-		if err != nil {
+	if decision.Before != "" {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO command_events(command_id,event_type,detail)
+ VALUES ($1,$2,CASE WHEN $2='expired' THEN jsonb_build_object('reason','dispatch_window_elapsed','deliveryAttempts',$3::int) ELSE '{}'::jsonb END)`, id, decision.Before, attempts); err != nil {
 			return Command{}, err
 		}
 	}
 	now := time.Now().UTC()
-	_, err = tx.ExecContext(ctx, `UPDATE commands SET status=$1,updated_at=$2,result=$4::jsonb,delivery_lease_until=NULL WHERE id=$3`, next, now, id, encoded)
+	_, err = tx.ExecContext(ctx, `UPDATE commands SET status=$1,updated_at=$2,result=$4::jsonb,delivery_lease_until=NULL WHERE id=$3`, decision.Status, now, id, encoded)
 	if err != nil {
 		return Command{}, err
 	}
-	cmd.Status = next
+	cmd.Status = decision.Status
 	cmd.UpdatedAt = now
 	cmd.Result = &normalized
 	if _, err = tx.ExecContext(ctx, `INSERT INTO command_ack(command_id,tenant_id,device_id,ack_status,ack_payload,created_at)
  VALUES($1,$2,$3,$4,$5::jsonb,$6)`, id, tenantID, deviceID, normalized.Status, encoded, now); err != nil {
 		return Command{}, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO command_events(command_id,event_type,detail) VALUES($1,$2,$3::jsonb)`, id, event, encoded); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO command_events(command_id,event_type,detail) VALUES($1,$2,$3::jsonb)`, id, decision.Event, encoded); err != nil {
 		return Command{}, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -235,7 +226,7 @@ func (s *PostgresStore) ClaimCommandsForDispatchContext(ctx context.Context, lim
   ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT $1
 ) UPDATE commands c SET dispatch_attempts = c.dispatch_attempts + 1, next_dispatch_at = NOW() + $2::interval, updated_at = NOW()
 FROM claimed WHERE c.id = claimed.id
-RETURNING c.id, c.tenant_id, c.device_id, c.status, c.payload, c.created_at, c.updated_at, c.dispatch_attempts, c.deadline_at, c.result, c.trace_parent,c.expires_at`, limit, lease.String(), maxDispatchAttempts)
+RETURNING `+commandColumns, limit, lease.String(), maxDispatchAttempts)
 	if err != nil {
 		return nil, err
 	}
@@ -250,9 +241,8 @@ RETURNING c.id, c.tenant_id, c.device_id, c.status, c.payload, c.created_at, c.u
 func (s *PostgresStore) MarkCommandPublishedContext(ctx context.Context, id string, attempt int) error {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	_, err := s.updateCommandsWithEvent(ctx, `UPDATE commands SET status = 'published', updated_at = NOW()
- WHERE id = $1 AND status = 'created' AND dispatch_attempts = $2 AND next_dispatch_at > NOW() AND expires_at > clock_timestamp() RETURNING id`, "published", id, attempt)
-	return err
+	return s.transitionCommand(ctx, command.Publish, `updated_at=NOW()`,
+		`id=$1 AND dispatch_attempts=$2 AND next_dispatch_at>NOW() AND expires_at>clock_timestamp()`, id, attempt)
 }
 
 // MarkCommandSentContext transitions a command to sent once the MQTT downlink
@@ -264,10 +254,8 @@ func (s *PostgresStore) MarkCommandPublishedContext(ctx context.Context, id stri
 func (s *PostgresStore) MarkCommandSentContext(ctx context.Context, cmd Command, deadline time.Time) error {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	_, err := s.updateCommandsWithEvent(ctx, `UPDATE commands SET status = 'sent', deadline_at = $3, updated_at = NOW(), delivery_lease_until = NULL
- WHERE id = $1 AND delivery_attempt = $2 AND delivery_lease_until IS NOT NULL
- AND status IN ('created', 'published') RETURNING id`, "delivered", cmd.ID, cmd.deliveryAttempt, deadline)
-	return err
+	return s.transitionCommand(ctx, command.Deliver, `deadline_at=$3,updated_at=NOW(),delivery_lease_until=NULL`,
+		`id=$1 AND delivery_attempt=$2 AND delivery_attempt>0 AND delivery_lease_until IS NOT NULL`, cmd.ID, cmd.deliveryAttempt, deadline)
 }
 
 func (s *PostgresStore) RescheduleCommandContext(ctx context.Context, id string, attempt int, retryAfter time.Duration) error {
@@ -283,12 +271,12 @@ func (s *PostgresStore) RescheduleCommandContext(ctx context.Context, id string,
 func (s *PostgresStore) ExpireCommandsContext(ctx context.Context, now time.Time) (int64, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	expired, err := s.updateCommandBatchWithEvent(ctx, `status='expired',updated_at=statement_timestamp(),delivery_lease_until=NULL`,
-		`status IN ('created','published') AND expires_at<=statement_timestamp() AND (delivery_lease_until IS NULL OR delivery_lease_until<=statement_timestamp())`, "expired")
+	expired, err := s.updateCommandBatchWithEvent(ctx, command.Expire, `updated_at=statement_timestamp(),delivery_lease_until=NULL`,
+		`expires_at<=statement_timestamp() AND (delivery_lease_until IS NULL OR delivery_lease_until<=statement_timestamp())`)
 	if err != nil {
 		return 0, err
 	}
-	timedOut, err := s.updateCommandBatchWithEvent(ctx, `status='timeout',updated_at=$1`, `status='sent' AND deadline_at <= $1`, "timeout", now)
+	timedOut, err := s.updateCommandBatchWithEvent(ctx, command.Timeout, `updated_at=$1`, `deadline_at <= $1`, now)
 	return expired + timedOut, err
 }
 
@@ -299,31 +287,32 @@ func (s *PostgresStore) ExpireCommandsContext(ctx context.Context, now time.Time
 func (s *PostgresStore) RecoverStaleCommandsContext(ctx context.Context, staleBefore time.Time, maxAttempts int) (int64, int64, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	requeued, err := s.updateCommandBatchWithEvent(ctx, `status='created',next_dispatch_at=NOW(),updated_at=NOW(),delivery_lease_until=NULL`,
-		`status IN ('created','published') AND expires_at>statement_timestamp() AND NOT delivery_revoked AND dispatch_attempts < $2 AND delivery_attempt < $2
-		AND (delivery_lease_until <= NOW() OR (status='published' AND delivery_lease_until IS NULL AND updated_at <= $1))`, "requeued", staleBefore, maxAttempts)
+	requeued, err := s.updateCommandBatchWithEvent(ctx, command.Requeue, `next_dispatch_at=NOW(),updated_at=NOW(),delivery_lease_until=NULL`,
+		`expires_at>statement_timestamp() AND NOT delivery_revoked AND dispatch_attempts < $2 AND delivery_attempt < $2
+		AND (delivery_lease_until <= NOW() OR (status='published' AND delivery_lease_until IS NULL AND updated_at <= $1))`, staleBefore, maxAttempts)
 	if err != nil {
 		return 0, 0, err
 	}
-	failed, err := s.updateCommandBatchWithEvent(ctx, `status='failed',updated_at=NOW()`,
-		`expires_at>statement_timestamp() AND delivery_attempt=0 AND dispatch_attempts >= $2 AND ((status='created' AND next_dispatch_at <= NOW()) OR (status='published' AND updated_at <= $1))`, "failed", staleBefore, maxAttempts)
+	failed, err := s.updateCommandBatchWithEvent(ctx, command.FailDispatch, `updated_at=NOW()`,
+		`expires_at>statement_timestamp() AND delivery_attempt=0 AND dispatch_attempts >= $2 AND ((status='created' AND next_dispatch_at <= NOW()) OR (status='published' AND updated_at <= $1))`, staleBefore, maxAttempts)
 	if err != nil {
 		return requeued, 0, err
 	}
-	timedOut, err := s.updateCommandBatchWithEvent(ctx, `status='timeout',updated_at=NOW(),delivery_lease_until=NULL`,
-		`status IN ('created','published') AND expires_at>statement_timestamp() AND delivery_attempt>0 AND (delivery_revoked OR dispatch_attempts >= $2 OR delivery_attempt >= $2)
-		AND (delivery_lease_until IS NULL OR delivery_lease_until <= NOW()) AND updated_at <= $1`, "timeout", staleBefore, maxAttempts)
+	timedOut, err := s.updateCommandBatchWithEvent(ctx, command.AbandonDelivery, `updated_at=NOW(),delivery_lease_until=NULL`,
+		`expires_at>statement_timestamp() AND delivery_attempt>0 AND (delivery_revoked OR dispatch_attempts >= $2 OR delivery_attempt >= $2)
+		AND (delivery_lease_until IS NULL OR delivery_lease_until <= NOW()) AND updated_at <= $1`, staleBefore, maxAttempts)
 	return requeued, failed + timedOut, err
 }
 
 // Skip locked commands and bound each sweep. State and audit remain one atomic
 // statement, so a slow ACK cannot hold up dispatch of an unrelated command.
-func (s *PostgresStore) updateCommandBatchWithEvent(ctx context.Context, assignment, predicate, event string, args ...any) (int64, error) {
-	args = append(args, event)
+func (s *PostgresStore) updateCommandBatchWithEvent(ctx context.Context, transition command.Transition, assignment, predicate string, args ...any) (int64, error) {
+	rule := transition.Rule()
+	args = append(args, rule.To, rule.Event)
 	rows, err := s.db.QueryContext(ctx, `WITH picked AS (
- SELECT id, updated_at FROM commands WHERE `+predicate+` ORDER BY created_at,id LIMIT 500 FOR UPDATE SKIP LOCKED
+ SELECT id, updated_at FROM commands WHERE `+commandSource(rule)+` AND `+predicate+` ORDER BY created_at,id LIMIT 500 FOR UPDATE SKIP LOCKED
  ), changed AS (
- UPDATE commands SET `+assignment+` WHERE id IN (SELECT id FROM picked) RETURNING id,trace_parent,updated_at,status,delivery_attempt
+ UPDATE commands SET status=$`+strconv.Itoa(len(args)-1)+`,`+assignment+` WHERE id IN (SELECT id FROM picked) RETURNING id,trace_parent,updated_at,status,delivery_attempt
  ), audited AS (
  INSERT INTO command_events(command_id,event_type,detail) SELECT id,$`+strconv.Itoa(len(args))+`,
  CASE WHEN status='expired' THEN jsonb_build_object('reason','dispatch_window_elapsed','deliveryAttempts',delivery_attempt) ELSE '{}'::jsonb END FROM changed RETURNING command_id
@@ -339,8 +328,8 @@ func (s *PostgresStore) updateCommandBatchWithEvent(ctx context.Context, assignm
 		if err := rows.Scan(&id, &parent, &since, &transitionedAt); err != nil {
 			return 0, err
 		}
-		_, span := startCommandSpan(withCommandParent(ctx, parent), "command."+event, id, trace.SpanKindInternal)
-		switch event {
+		_, span := startCommandSpan(withCommandParent(ctx, parent), "command."+rule.Event, id, trace.SpanKindInternal)
+		switch rule.Event {
 		case "expired":
 			span.SetStatus(codes.Error, "dispatch window expired")
 		case "timeout":
@@ -355,15 +344,24 @@ func (s *PostgresStore) updateCommandBatchWithEvent(ctx context.Context, assignm
 	return count, rows.Err()
 }
 
-func (s *PostgresStore) updateCommandsWithEvent(ctx context.Context, query, event string, args ...any) (int64, error) {
-	// One statement makes both writes atomic and uses just one pool connection.
-	args = append(args, event)
-	result, err := s.db.ExecContext(ctx, `WITH changed AS (`+query+`)
- INSERT INTO command_events (command_id, event_type) SELECT id, $`+strconv.Itoa(len(args))+` FROM changed`, args...)
-	if err != nil {
-		return 0, err
+// Only command rules supply these literals. A static predicate lets PostgreSQL
+// use the partial dispatch-expiry index even with a generic prepared plan.
+func commandSource(rule command.Rule) string {
+	statuses := make([]string, len(rule.From))
+	for i, status := range rule.From {
+		statuses[i] = "'" + strings.ReplaceAll(string(status), "'", "''") + "'"
 	}
-	return result.RowsAffected()
+	return "status IN (" + strings.Join(statuses, ",") + ")"
+}
+
+func (s *PostgresStore) transitionCommand(ctx context.Context, transition command.Transition, assignment, predicate string, args ...any) error {
+	rule := transition.Rule()
+	args = append(args, rule.To, rule.Event)
+	_, err := s.db.ExecContext(ctx, `WITH changed AS (
+ UPDATE commands SET status=$`+strconv.Itoa(len(args)-1)+`,`+assignment+`
+ WHERE `+commandSource(rule)+` AND `+predicate+` RETURNING id)
+ INSERT INTO command_events (command_id,event_type) SELECT id, $`+strconv.Itoa(len(args))+` FROM changed`, args...)
+	return err
 }
 
 func (s *PostgresStore) ListCommandsPageContext(ctx context.Context, page PageRequest) ([]Command, string, error) {
@@ -381,8 +379,8 @@ func (s *PostgresStore) ListCommandsPageContext(ctx context.Context, page PageRe
 	if page.Sort == "asc" {
 		direction, operator = "ASC", ">"
 	}
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT id,tenant_id,device_id,status,payload,created_at,updated_at,dispatch_attempts,deadline_at,result,trace_parent,expires_at
- FROM commands WHERE tenant_id=$1 AND ($2::timestamptz IS NULL OR (created_at,id) %s ($2,$3))
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT `+commandColumns+`
+ FROM commands c WHERE tenant_id=$1 AND ($2::timestamptz IS NULL OR (created_at,id) %s ($2,$3))
  AND ($4='' OR device_id=$4) AND ($5='' OR status=$5)
  AND ($6::timestamptz IS NULL OR created_at >= $6) AND ($7::timestamptz IS NULL OR created_at < $7)
  ORDER BY created_at %s,id %s LIMIT $8`, operator, direction, direction), page.TenantID, nullTime(createdAt), id, page.DeviceID, page.Status, listBoundTime(page.StartTime, page.HasStartTime), listBoundTime(page.EndTime, page.HasEndTime), page.Size+1)
@@ -451,10 +449,10 @@ func (s *PostgresStore) AdmitCommandDelivery(ctx context.Context, event Command,
 		return Command{}, err
 	}
 	row := tx.QueryRowContext(ctx, `WITH locked AS MATERIALIZED (SELECT id,expires_at FROM commands WHERE id=$1 AND tenant_id=$2 AND device_id=$3 FOR UPDATE)
- UPDATE commands SET delivery_attempt=delivery_attempt+1,delivery_lease_until=clock_timestamp()+$5::interval,updated_at=clock_timestamp()
- WHERE id=(SELECT id FROM locked WHERE expires_at > clock_timestamp()) AND dispatch_attempts=$4 AND status IN ('created','published')
+ UPDATE commands c SET delivery_attempt=delivery_attempt+1,delivery_lease_until=clock_timestamp()+$5::interval,updated_at=clock_timestamp()
+ WHERE id=(SELECT id FROM locked WHERE expires_at > clock_timestamp()) AND dispatch_attempts=$4 AND `+commandSource(command.Deliver.Rule())+`
  AND delivery_lease_until IS NULL AND NOT delivery_revoked AND delivery_attempt < $6
- RETURNING id,tenant_id,device_id,status,payload,created_at,updated_at,dispatch_attempts,deadline_at,result,trace_parent,expires_at,delivery_attempt,delivery_lease_until`,
+ RETURNING `+commandColumns+`,delivery_attempt,delivery_lease_until`,
 		event.ID, event.TenantID, event.DeviceID, event.DispatchAttempts, lease.String(), maxDispatchAttempts)
 	var attempt int
 	var until time.Time
@@ -472,7 +470,7 @@ func (s *PostgresStore) AdmitCommandDelivery(ctx context.Context, event Command,
 func (s *PostgresStore) GetCommandContext(ctx context.Context, id string) (Command, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	cmd, err := scanCommandRow(s.db.QueryRowContext(ctx, `SELECT id,tenant_id,device_id,status,payload,created_at,updated_at,dispatch_attempts,deadline_at,result,trace_parent,expires_at FROM commands WHERE id=$1`, id))
+	cmd, err := scanCommandRow(s.db.QueryRowContext(ctx, `SELECT `+commandColumns+` FROM commands c WHERE id=$1`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Command{}, ErrNotFound
 	}
@@ -503,14 +501,15 @@ func scanCommandRow(rows interface{ Scan(...any) error }, extra ...any) (Command
 func revokeCommandDelivery(ctx context.Context, tx *sql.Tx, tenant, device string) error {
 	// An admitted publish might already have reached the broker. Keep its
 	// ACK path open, but never submit another delivery after revocation.
+	rule := command.FailDispatch.Rule()
 	if _, err := tx.ExecContext(ctx, `UPDATE commands SET delivery_revoked=true WHERE tenant_id=$1 AND device_id=$2
-			AND status IN ('created','published') AND delivery_attempt>0`, tenant, device); err != nil {
+			AND `+commandSource(rule)+` AND delivery_attempt>0`, tenant, device); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `WITH canceled AS (
-			UPDATE commands SET status='failed',updated_at=now() WHERE tenant_id=$1 AND device_id=$2
-			AND status IN ('created','published') AND expires_at>statement_timestamp() AND delivery_attempt=0 RETURNING id)
+			UPDATE commands SET status=$3,updated_at=now() WHERE tenant_id=$1 AND device_id=$2
+			AND `+commandSource(rule)+` AND expires_at>statement_timestamp() AND delivery_attempt=0 RETURNING id)
 			INSERT INTO command_events(command_id,event_type,detail)
-			SELECT id,'failed','{"reason":"device_access_disabled"}'::jsonb FROM canceled`, tenant, device)
+			SELECT id,$4,'{"reason":"device_access_disabled"}'::jsonb FROM canceled`, tenant, device, rule.To, rule.Event)
 	return err
 }

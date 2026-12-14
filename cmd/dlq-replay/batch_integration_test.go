@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -83,7 +84,7 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 		t.Fatalf("republished payload=%q err=%v", msg.Value, err)
 	}
 
-	// A missing command and a conflicting result precede a recoverable ACK
+	// Missing, unattempted and conflicting ACKs precede one recoverable ACK
 	// on the same partition.
 	store, err := platform.OpenPostgresStore(os.Getenv("POSTGRES_DSN"), time.Minute, false)
 	if err != nil {
@@ -108,13 +109,26 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	if err = writer.WriteMessages(ctx, kafka.Message{Value: missing}); err != nil {
 		t.Fatal(err)
 	}
+	// The live dispatcher runs during this suite. Keep it from admitting these
+	// fixtures independently while the CLI replays the partition.
+	db, err := sql.Open("pgx", os.Getenv("POSTGRES_DSN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
 	var ids []string
-	for i := range 2 {
-		cmd, err := store.CreateCommandWithKey(ctx, tenant, "d", "", json.RawMessage(`{}`))
-		if err != nil {
+	for i := range 3 {
+		cmd := platform.Command{ID: fmt.Sprintf("%s-%d", tenant, i), TenantID: tenant, DeviceID: "d"}
+		if _, err := db.ExecContext(ctx, `INSERT INTO commands(id,tenant_id,device_id,status,next_dispatch_at)
+ VALUES ($1,$2,'d','created',now()+interval '1 hour')`, cmd.ID, tenant); err != nil {
 			t.Fatal(err)
 		}
-		if i == 0 {
+		if i > 0 {
+			if _, err = store.AdmitCommandDelivery(ctx, cmd, time.Minute); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if i == 1 {
 			if _, err = store.AckCommandResultContext(ctx, cmd.ID, tenant, "d", contracts.CommandResult{Status: contracts.CommandStatusFailed, ErrorCode: "FAULT"}); err != nil {
 				t.Fatal(err)
 			}
@@ -132,8 +146,13 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 		}
 		ids = append(ids, cmd.ID)
 	}
-	run("planned=1 replayed=1 skipped=2 dryRun=false")
+	run("planned=1 replayed=1 skipped=3 dryRun=false")
 	run("scanned=0 planned=0 replayed=0")
+	pending, err := store.GetCommandContext(ctx, ids[0])
+	if err != nil || pending.Result != nil || pending.Status != contracts.CommandStatusCreated {
+		t.Fatalf("unexpected result before admission: %v err=%v", pending, err)
+	}
+	ids = ids[1:]
 	for i, want := range []contracts.CommandStatus{contracts.CommandStatusFailed, contracts.CommandStatusAcked} {
 		got, err := store.GetCommandContext(ctx, ids[i])
 		if err != nil || got.Result == nil || got.Result.Status != want {

@@ -6,6 +6,8 @@ import (
 	"log"
 	"time"
 
+	"iot/internal/alarm"
+
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 )
@@ -69,14 +71,16 @@ func (b backlogMetrics) sample(ctx context.Context, s *PostgresStore) (err error
  SELECT o.created_at, o.attempts>=8 AND o.available_at<=now() AS exhausted
  FROM fleet_webhook_outbox o JOIN fleet_webhook_destinations d USING(tenant_id)
  WHERE o.sent_at IS NULL
- )
+ ), queues(name,records,oldest_seconds) AS (
  SELECT 'tdengine',count(*),greatest(0,extract(epoch from now()-min(received_at))) FROM telemetry_records WHERE NOT tdengine_written
- UNION ALL SELECT 'offline',count(*),greatest(0,extract(epoch from now()-min(` + offlineDueSQL + `))) ` + pendingOfflineSQL + `
+ UNION ALL  ` + alarm.OfflineBacklogSQL + `
  UNION ALL SELECT 'command',count(*),greatest(0,extract(epoch from now()-min(created_at))) FROM commands WHERE status IN ('created','published')
  UNION ALL SELECT 'webhook',count(*),greatest(0,extract(epoch from now()-min(created_at))) FROM deliveries WHERE NOT exhausted
  UNION ALL SELECT 'webhook_exhausted',count(*),greatest(0,extract(epoch from now()-min(created_at))) FROM deliveries WHERE exhausted
- UNION ALL SELECT 'devices',count(*),count(*) FILTER(WHERE st.connected AND st.last_seen_at>=now()-$1::interval)
- FROM devices d LEFT JOIN device_state st USING(tenant_id,device_id) WHERE d.lifecycle='active' AND d.secret_hash<>''`
+ ), devices_summary AS (
+ SELECT count(*) active,count(*) FILTER(WHERE st.connected AND st.last_seen_at>=now()-$1::interval) online
+ FROM devices d LEFT JOIN device_state st USING(tenant_id,device_id) WHERE d.lifecycle='active' AND d.secret_hash<>''
+ ) SELECT q.name,q.records,q.oldest_seconds,d.active,d.online FROM queues q CROSS JOIN devices_summary d`
 	rows, err := s.db.QueryContext(ctx, query, s.ttl.String())
 	if err != nil {
 		return err
@@ -87,9 +91,10 @@ func (b backlogMetrics) sample(ctx context.Context, s *PostgresStore) (err error
 		count, seconds float64
 	}
 	var samples []sample
+	var active, online float64
 	for rows.Next() {
 		var v sample
-		if err = rows.Scan(&v.name, &v.count, &v.seconds); err != nil {
+		if err = rows.Scan(&v.name, &v.count, &v.seconds, &active, &online); err != nil {
 			return err
 		}
 		samples = append(samples, v)
@@ -97,12 +102,9 @@ func (b backlogMetrics) sample(ctx context.Context, s *PostgresStore) (err error
 	if err = rows.Err(); err != nil {
 		return err
 	}
+	b.active.Set(active)
+	b.online.Set(online)
 	for _, v := range samples {
-		if v.name == "devices" {
-			b.active.Set(v.count)
-			b.online.Set(v.seconds)
-			continue
-		}
 		b.size.WithLabelValues(v.name).Set(v.count)
 		b.age.WithLabelValues(v.name).Set(v.seconds)
 	}

@@ -3,6 +3,10 @@ package console
 import (
 	"time"
 
+	"iot/internal/energy"
+
+	"iot/internal/alarm"
+
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"iot/internal/contracts"
@@ -49,18 +53,18 @@ func fleetPoint(p *corev1.FleetPoint) platform.FleetPoint {
 	return platform.FleetPoint{At: p.GetAt().AsTime(), Value: p.GetValue(), Count: int(p.GetSamples())}
 }
 
-func energySite(s *corev1.EnergySite) platform.EnergySite {
-	metrics := make(map[string]platform.SiteMetric, len(s.GetMetrics()))
+func energySite(s *corev1.EnergySite) energy.Site {
+	metrics := make(map[string]energy.SiteMetric, len(s.GetMetrics()))
 	for key, metric := range s.GetMetrics() {
-		metrics[key] = platform.SiteMetric{Value: metric.Value, FreshDevices: int(metric.GetFreshDevices()), StaleDevices: int(metric.GetStaleDevices())}
+		metrics[key] = energy.SiteMetric{Value: metric.Value, FreshDevices: int(metric.GetFreshDevices()), StaleDevices: int(metric.GetStaleDevices())}
 	}
-	return platform.EnergySite{
+	return energy.Site{
 		SiteID: s.GetSiteId(), ProductID: s.GetProductId(), Devices: int(s.GetDevices()), Metrics: metrics,
 	}
 }
 
-func fleetRule(r *corev1.FleetRule) platform.FleetRule {
-	return platform.FleetRule{
+func fleetRule(r *corev1.FleetRule) alarm.Rule {
+	return alarm.Rule{
 		ID: r.GetId(), ProductID: r.GetProductId(), ModelVersion: int(r.GetModelVersion()), Metric: r.GetMetric(), Threshold: r.GetThreshold(),
 		Direction: r.GetDirection(), DurationSec: int(r.GetDurationSeconds()),
 	}

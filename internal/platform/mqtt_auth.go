@@ -8,8 +8,6 @@ import (
 	"strings"
 
 	"iot/internal/contracts"
-
-	"golang.org/x/crypto/bcrypt"
 )
 
 const internalMQTTUsername = "iot-service"
@@ -177,18 +175,6 @@ func secureEqual(left, right string) bool {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(left), []byte(right)) == 1
-}
-
-func HashDeviceSecret(secret string) (string, error) {
-	if err := contracts.ValidateDeviceSecret(secret); err != nil {
-		return "", err
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(secret), bcrypt.DefaultCost)
-	return string(hash), err
-}
-
-func VerifyDeviceSecret(hash, secret string) bool {
-	return hash != "" && contracts.ValidateDeviceSecret(secret) == nil && bcrypt.CompareHashAndPassword([]byte(hash), []byte(secret)) == nil
 }
 
 // Service identity is authorized before this check. Ordinary device credentials

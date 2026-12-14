@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"iot/internal/telemetry"
+
 	"iot/internal/contracts"
 
 	taoserrors "github.com/taosdata/driver-go/v3/errors"
@@ -167,11 +169,11 @@ func (w *TDengineWriter) ensureSchema(ctx context.Context) error {
 	return fmt.Errorf("TDengine stable %s.%s requires msg_id COMPOSITE KEY", w.database, w.table)
 }
 
-func (w *TDengineWriter) WriteTelemetry(rec TelemetryRecord) error {
+func (w *TDengineWriter) WriteTelemetry(rec telemetry.Record) error {
 	return w.WriteTelemetryContext(context.Background(), rec)
 }
 
-func (w *TDengineWriter) WriteTelemetryContext(ctx context.Context, rec TelemetryRecord) error {
+func (w *TDengineWriter) WriteTelemetryContext(ctx context.Context, rec telemetry.Record) error {
 	if w == nil || w.db == nil {
 		return nil
 	}
@@ -219,7 +221,7 @@ func isPermanentTDengineWriteError(err error) bool {
 	return errors.As(err, &rejected) && rejected.Code&0xffff == 0x060b
 }
 
-func (w *TDengineWriter) writeRecord(ctx context.Context, rec TelemetryRecord) error {
+func (w *TDengineWriter) writeRecord(ctx context.Context, rec telemetry.Record) error {
 	if err := contracts.ValidateTelemetryFields(contracts.Envelope{TenantID: rec.TenantID, DeviceID: rec.DeviceID, MsgID: rec.MsgID, Type: rec.Type, Version: rec.Version}); err != nil {
 		return fmt.Errorf("%w: %v", errTDFieldRejected, err)
 	}

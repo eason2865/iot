@@ -156,16 +156,16 @@ async function send() {
     const data = JSON.parse(payload.value);
     if (!data || Array.isArray(data) || typeof data !== "object")
       throw Error("请输入 JSON 对象");
-    const target =
-        props.base + "/devices/" + encodeURIComponent(props.id) + "/commands",
-      request = { payload: data, ttlSeconds: ttlSeconds.value },
-      body = JSON.stringify(request);
+    const target = props.base + "/devices/" + encodeURIComponent(props.id) + "/commands";
+    // Parsing checks the outer shape only. The server must see every key and
+    // the original numeric literals, including integers beyond JS precision.
+    const body = `{"payload":${payload.value},"ttlSeconds":${JSON.stringify(ttlSeconds.value)}}`;
     if (!pending || pending.path !== target || pending.body !== body)
       pending = { path: target, body, key: crypto.randomUUID() };
     const c = await props.api<CommandRecord>(
       target,
       "POST",
-      request,
+      new Blob([body], { type: "application/json" }),
       pending.key,
     );
     if (current()) {
@@ -240,11 +240,12 @@ watch(
       <label
         >发给 {{ device.deviceId }} 的命令载荷<textarea
           v-model="payload"
+          :disabled="sending"
           rows="4"
           required
         ></textarea></label
       >
-      <label>下发有效期（秒）<input v-model.number="ttlSeconds" type="number" min="1" max="86400" required /></label>
+      <label>下发有效期（秒）<input v-model.number="ttlSeconds" :disabled="sending" type="number" min="1" max="86400" required /></label>
       <button class="primary" :disabled="sending || busy">确认下发</button>
     </form>
     <div class="tabs">

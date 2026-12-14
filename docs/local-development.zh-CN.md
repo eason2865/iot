@@ -65,7 +65,7 @@ docker compose -f monitoring/docker-compose.yml up -d grafana demo
 curl -fsS http://127.0.0.1:18084/healthz
 ```
 
-模拟器会创建租户与设备、发布 MQTT 遥测、创建命令并回 ACK。[Compose](../monitoring/docker-compose.yml) 默认创建五个租户，每个十台设备。给控制台账号授予相应租户权限后即可查看记录。如果覆盖了本地 API 令牌和 MQTT 服务密码，部署脚本和 Compose 使用同一份凭据。
+模拟器会创建租户与设备、发布 MQTT 遥测、创建命令并回 ACK。[Compose](../monitoring/docker-compose.yml) 默认创建五个租户，每个十台设备。给控制台账号授予相应租户权限后即可查看记录。如果覆盖了本地 API 令牌和 MQTT 服务密码，部署脚本和 Compose 使用同一份凭据。模拟器收到 `ack-receipt` 后停止重发，另保留执行结果 7 天。重复下发同一命令时会返回原结果。
 
 Prometheus 通过只读 ServiceAccount 逐 Pod 抓取指标，访问地址为 `http://127.0.0.1:9090`。Grafana 地址为 `http://127.0.0.1:3000`，本地初始账号和密码均为 `admin`，预置了总览、管理 API、数据链路和 Core 看板。用 `docker compose -f monitoring/docker-compose.yml --profile tracing up -d tempo` 启动 Tempo。在 Helm overlay 中设置 `tracing.batcher: otlpgrpc`，并将 `tracing.endpoint` 指向 Pod 可达的 OTLP gRPC 地址（4317 端口）。Compose 默认仅绑定回环地址，可通过 `TEMPO_BIND_IP` 指定集群可达的本机接口，再用该 overlay 滚动更新业务 Pod。[链路追踪与运维 Agent 配置](production-deployment.zh-CN.md#运维-agent)
 

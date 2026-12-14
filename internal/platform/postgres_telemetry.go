@@ -8,11 +8,15 @@ import (
 	"fmt"
 	"time"
 
+	"iot/internal/alarm"
+
+	"iot/internal/telemetry"
+
 	"iot/internal/contracts"
 )
 
-func (s *PostgresStore) RecordTelemetryContext(ctx context.Context, env contracts.Envelope) (TelemetryRecord, error) {
-	return s.PersistTelemetryContext(ctx, TelemetryRecord{
+func (s *PostgresStore) RecordTelemetryContext(ctx context.Context, env contracts.Envelope) (telemetry.Record, error) {
+	return s.PersistTelemetryContext(ctx, telemetry.Record{
 		MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts,
 		Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: time.Now().UTC(),
 	})
@@ -20,9 +24,9 @@ func (s *PostgresStore) RecordTelemetryContext(ctx context.Context, env contract
 
 // RestoreTelemetryContext preserves the server receive time from a trusted
 // Kafka record. Public ingress stamps its own time via RecordTelemetryContext.
-func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec TelemetryRecord) (TelemetryRecord, error) {
-	if err := rec.validateRecoveryFields(); err != nil {
-		return TelemetryRecord{}, err
+func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec telemetry.Record) (telemetry.Record, error) {
+	if err := rec.ValidateRecoveryFields(); err != nil {
+		return telemetry.Record{}, err
 	}
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
@@ -31,7 +35,7 @@ func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec Telemet
 		return stored, ErrDuplicateTelemetry
 	}
 	if err != sql.ErrNoRows {
-		return TelemetryRecord{}, err
+		return telemetry.Record{}, err
 	}
 	stored, err = s.PersistTelemetryContext(ctx, rec)
 	// Ingress may commit a receipt and retire the device between our initial
@@ -42,166 +46,140 @@ func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec Telemet
 			return receipt, ErrDuplicateTelemetry
 		}
 		if lookupErr != sql.ErrNoRows {
-			return TelemetryRecord{}, lookupErr
+			return telemetry.Record{}, lookupErr
 		}
 	}
 	return stored, err
 }
 
-func readTelemetryReceipt(ctx context.Context, query rowQuerier, rec TelemetryRecord) (TelemetryRecord, error) {
-	var stored TelemetryRecord
+func readTelemetryReceipt(ctx context.Context, query rowQuerier, rec telemetry.Record) (telemetry.Record, error) {
+	var stored telemetry.Record
 	var payload []byte
 	if err := query.QueryRowContext(ctx, `SELECT msg_id, tenant_id, device_id, ts, type, version, payload, received_at, backfill, tdengine_written
 			FROM telemetry_records WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
 		rec.MsgID, rec.TenantID, rec.DeviceID).
 		Scan(&stored.MsgID, &stored.TenantID, &stored.DeviceID, &stored.Ts, &stored.Type, &stored.Version, &payload, &stored.ReceivedAt, &stored.Backfill, &stored.TDengineWritten); err != nil {
-		return TelemetryRecord{}, err
+		return telemetry.Record{}, err
 	}
 	stored.Payload = json.RawMessage(payload)
 	return stored, nil
 }
 
 // PersistTelemetryContext stores a sample with the receive time set by the server.
-func (s *PostgresStore) PersistTelemetryContext(ctx context.Context, rec TelemetryRecord) (TelemetryRecord, error) {
+func (s *PostgresStore) PersistTelemetryContext(ctx context.Context, rec telemetry.Record) (telemetry.Record, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	if err := contracts.ValidateTelemetryPayload(rec.Payload); err != nil {
-		return TelemetryRecord{}, err
+		return telemetry.Record{}, err
 	}
 	rec.TDengineWritten = false
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return TelemetryRecord{}, err
+		return telemetry.Record{}, err
 	}
 	defer tx.Rollback()
-	product, version, err := requireDevice(ctx, tx, rec.TenantID, rec.DeviceID)
+	d, err := requireDevice(ctx, tx, rec.TenantID, rec.DeviceID)
 	if err != nil {
-		return TelemetryRecord{}, err
+		return telemetry.Record{}, err
 	}
 	// A message ID has one terminal outcome even if concurrent senders reuse it
 	// with different payloads. Lock only this identity, across both result tables.
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text,$2::text,$3::text)::text,0))`, rec.TenantID, rec.DeviceID, rec.MsgID); err != nil {
-		return TelemetryRecord{}, err
+		return telemetry.Record{}, err
 	}
-	model, err := lookupProductModel(ctx, tx, rec.TenantID, product, version)
+	model, err := lookupProductModel(ctx, tx, rec.TenantID, d.product, d.version)
 	if err != nil {
-		return TelemetryRecord{}, err
+		return telemetry.Record{}, err
 	}
 	measurements, err := model.Measurements(rec.Payload)
 	if err != nil {
 		return rejectModelSample(ctx, tx, rec, err.Error())
 	}
+	stored, err := insertTelemetryReceipt(ctx, tx, rec)
+	if err != nil {
+		return stored, err
+	}
+	// Replaying data from a previous activation must not resurrect live state.
+	if !stored.Backfill && (!d.reactivatedAt.Valid || !stored.ReceivedAt.Before(d.reactivatedAt.Time)) {
+		if err := applyLiveSample(ctx, tx, stored, d, measurements); err != nil {
+			return telemetry.Record{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return telemetry.Record{}, err
+	}
+	return stored, nil
+}
+
+func insertTelemetryReceipt(ctx context.Context, tx *sql.Tx, rec telemetry.Record) (telemetry.Record, error) {
 	// Recheck the actual normalized bytes as a defense against differences in
 	// PostgreSQL representation; the preflight estimate already bounds DB work.
 	var normalized []byte
 	if err := tx.QueryRowContext(ctx, `SELECT $1::jsonb`, []byte(rec.Payload)).Scan(&normalized); err != nil {
-		return TelemetryRecord{}, err
+		return telemetry.Record{}, err
 	}
 	if err := contracts.ValidateTelemetryPayload(normalized); err != nil {
-		return TelemetryRecord{}, err
+		return telemetry.Record{}, err
 	}
 	rec.Payload = normalized
-	now := time.Now().UTC()
 	res, err := tx.ExecContext(ctx, `INSERT INTO telemetry_records (msg_id, tenant_id, device_id, ts, type, version, payload, received_at,backfill)
 		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 WHERE NOT EXISTS (SELECT 1 FROM telemetry_rejections WHERE tenant_id=$2 AND device_id=$3 AND msg_id=$1)
 		ON CONFLICT (msg_id, tenant_id, device_id) DO NOTHING`,
 		rec.MsgID, rec.TenantID, rec.DeviceID, rec.Ts, rec.Type, rec.Version, normalized, rec.ReceivedAt, rec.Backfill)
 	if err != nil {
-		return TelemetryRecord{}, err
+		return telemetry.Record{}, err
 	}
 	inserted, _ := res.RowsAffected()
 	if inserted == 0 {
 		stored, err := readTelemetryReceipt(ctx, tx, rec)
 		if errors.Is(err, sql.ErrNoRows) {
-			return TelemetryRecord{}, errTelemetryRejected
+			return telemetry.Record{}, errTelemetryRejected
 		}
 		if err != nil {
-			return TelemetryRecord{}, err
+			return telemetry.Record{}, err
 		}
 		return stored, ErrDuplicateTelemetry
 	}
-	// Historical samples contribute to history and sink compensation only.
-	if rec.Backfill {
-		return rec, tx.Commit()
-	}
+	return rec, nil
+}
+
+func applyLiveSample(ctx context.Context, tx *sql.Tx, rec telemetry.Record, d activeDevice, measurements map[string]float64) error {
 	if measurements != nil {
-		if err := evaluateFleetSample(ctx, tx, rec, product, version, measurements); err != nil {
-			return TelemetryRecord{}, err
+		if err := alarm.EvaluateSample(ctx, tx, rec, d.product, d.version, measurements); err != nil {
+			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO device_state (tenant_id, device_id, connected, last_seen_at, last_msg_id, updated_at)
+	_, err := tx.ExecContext(ctx, `INSERT INTO device_state (tenant_id, device_id, connected, last_seen_at, last_msg_id, updated_at)
 		VALUES ($1,$2,true,$3,$4,$5)
 		ON CONFLICT (tenant_id, device_id) DO UPDATE SET connected = true,
 		last_seen_at = EXCLUDED.last_seen_at, last_msg_id = EXCLUDED.last_msg_id,
 		updated_at = GREATEST(device_state.updated_at, EXCLUDED.updated_at)
 		WHERE device_state.last_seen_at IS NULL OR device_state.last_seen_at < EXCLUDED.last_seen_at`,
-		rec.TenantID, rec.DeviceID, rec.ReceivedAt, rec.MsgID, now)
+		rec.TenantID, rec.DeviceID, rec.ReceivedAt, rec.MsgID, time.Now().UTC())
 	if err != nil {
-		return TelemetryRecord{}, err
+		return err
 	}
 	if len(measurements) > 0 {
 		if err := updateLatestMeasurements(ctx, tx, rec, measurements); err != nil {
-			return TelemetryRecord{}, err
+			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return TelemetryRecord{}, err
-	}
-	return rec, nil
+	return nil
 }
 
-// MarkTelemetryTDengineWrittenContext records that the telemetry row was persisted to
-// TDengine, so a later DLQ replay does not write it twice.
 func (s *PostgresStore) MarkTelemetryTDengineWrittenContext(ctx context.Context, msgID, tenantID, deviceID string) error {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	_, err := s.db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_written = TRUE, compensation_until=NULL WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
-		msgID, tenantID, deviceID)
-	return err
+	return telemetry.MarkWritten(ctx, s.db, msgID, tenantID, deviceID)
 }
 
-// Claim only the prefix fitting the byte budget. Materialize IDs and sizes,
-// so PostgreSQL never returns an oversized page to the worker.
-func (s *PostgresStore) ClaimUnwrittenTelemetry(ctx context.Context, olderThan time.Time, afterID int64, tenantIDs []string, limit int) ([]TelemetryRecord, int64, error) {
+func (s *PostgresStore) ClaimUnwrittenTelemetry(ctx context.Context, olderThan time.Time, afterID int64, tenantIDs []string, limit int) ([]telemetry.Record, int64, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	const payloadBudget = 8 << 20
-	limit = min(limit, tdengineCompensateBatch)
-	if limit < 1 {
-		return nil, afterID, nil
-	}
-	query := `WITH candidates AS (
- SELECT id,payload_bytes AS bytes FROM telemetry_records WHERE NOT tdengine_written AND received_at <= $1 AND id > $2
- AND (compensation_until IS NULL OR compensation_until<=statement_timestamp())
- AND (coalesce(cardinality($4::text[]),0)=0 OR tenant_id=ANY($4))
- ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED
- ), budgeted AS (
- SELECT id,sum(bytes) OVER (ORDER BY id) AS total FROM candidates
- ), claimed AS (
- UPDATE telemetry_records r SET compensation_until=statement_timestamp()+interval '2 minutes'
- FROM budgeted c WHERE r.id=c.id AND c.total<=$5 RETURNING r.*
- ) SELECT id,msg_id,tenant_id,device_id,ts,type,version,payload,received_at,backfill FROM claimed ORDER BY id`
-	args := []any{olderThan, afterID, limit, tenantIDs, payloadBudget}
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, afterID, err
-	}
-	defer rows.Close()
-	var out []TelemetryRecord
-	cursor := afterID
-	for rows.Next() {
-		var rec TelemetryRecord
-		var payload []byte
-		if err := rows.Scan(&cursor, &rec.MsgID, &rec.TenantID, &rec.DeviceID, &rec.Ts, &rec.Type, &rec.Version, &payload, &rec.ReceivedAt, &rec.Backfill); err != nil {
-			return nil, afterID, err
-		}
-		rec.Payload = json.RawMessage(payload)
-		out = append(out, rec)
-	}
-	return out, cursor, rows.Err()
+	return telemetry.ClaimUnwritten(ctx, s.db, olderThan, afterID, tenantIDs, limit)
 }
 
-func (s *PostgresStore) ListTelemetryPageContext(ctx context.Context, page PageRequest) ([]TelemetryRecord, string, error) {
+func (s *PostgresStore) ListTelemetryPageContext(ctx context.Context, page PageRequest) ([]telemetry.Record, string, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	page, err := NormalizeListRequest(page, "telemetry")
@@ -238,9 +216,9 @@ func (s *PostgresStore) ListTelemetryPageContext(ctx context.Context, page PageR
 	defer rows.Close()
 	next := ""
 	var budget responsePageBudget
-	var out []TelemetryRecord
+	var out []telemetry.Record
 	for rows.Next() {
-		var rec TelemetryRecord
+		var rec telemetry.Record
 		var payload []byte
 		if err := rows.Scan(&rec.MsgID, &rec.TenantID, &rec.DeviceID, &rec.Ts, &rec.Type, &rec.Version, &payload, &rec.ReceivedAt, &rec.Backfill); err != nil {
 			return nil, "", err
@@ -265,7 +243,7 @@ func (s *PostgresStore) ListTelemetryPageContext(ctx context.Context, page PageR
 
 // The inbox insert, latest measurements and alarm evaluation share one transaction.
 // Sorting the source rows gives concurrent batches the same metric lock order.
-func updateLatestMeasurements(ctx context.Context, tx *sql.Tx, rec TelemetryRecord, values map[string]float64) error {
+func updateLatestMeasurements(ctx context.Context, tx *sql.Tx, rec telemetry.Record, values map[string]float64) error {
 	data, err := json.Marshal(values)
 	if err != nil {
 		return err

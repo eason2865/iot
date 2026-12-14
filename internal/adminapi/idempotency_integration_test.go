@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"iot/internal/managementwire"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,8 +18,10 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/proto"
+
 	"iot/internal/contracts"
 	"iot/internal/core"
+	"iot/internal/managementwire"
 	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
@@ -140,7 +141,12 @@ func TestCommandIdempotencyThroughRESTAndGRPC(t *testing.T) {
 			}
 		})
 	}
-	for name, handler := range map[string]http.HandlerFunc{"tenants": server.listTenantsHandler, "tenants/t/devices": server.listDevicesHandler, "tenants/t/commands": server.listCommandsHandler, "tenants/t/devices/d/telemetry": server.listTelemetryHandler} {
+	for name, handler := range map[string]http.HandlerFunc{
+		"tenants":                       server.listTenantsHandler,
+		"tenants/t/devices":             server.resource(managementwire.Read(managementwire.ListDevices)),
+		"tenants/t/commands":            server.resource(managementwire.Read(managementwire.ListCommands)),
+		"tenants/t/devices/d/telemetry": server.resource(managementwire.Read(managementwire.ListTelemetry)),
+	} {
 		for _, query := range []string{"cursor=" + url.QueryEscape("%%%"), "cursor=%%%", "cursor=_w", "cursor=AA", "pageSize=101", "pageSize=10abc", "pageSize=1.5"} {
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/"+name+"?"+query, nil)
 			rec := httptest.NewRecorder()
@@ -191,7 +197,7 @@ func TestCommandIdempotencyThroughRESTAndGRPC(t *testing.T) {
 			path, body string
 			handler    http.HandlerFunc
 		}{
-			{"/api/v1/tenants/t/devices", `{"deviceId":"long-secret","productId":"p","secret":"` + strings.Repeat("x", 73) + `"}`, server.createDeviceHandler},
+			{"/api/v1/tenants/t/devices", `{"deviceId":"long-secret","productId":"p","secret":"` + strings.Repeat("x", 73) + `"}`, server.resource(managementwire.RegisterDevice)},
 			{"/api/v1/tenants/t/devices/d/commands", `{"payload":{"x":"\u0000"}}`, server.createCommandHandler},
 			{"/api/v1/tenants/t/devices/d/commands", `{"payload":{"x":1e1000000}}`, server.createCommandHandler},
 			{"/api/v1/tenants/t/devices/d/commands", `{"payload":{"x":"` + strings.Repeat("x", 1048400) + `"}}`, server.createCommandHandler},
@@ -304,7 +310,7 @@ func testByteBoundedRPCPages(t *testing.T, store *platform.PostgresStore, server
 		return ids, r.GetNextCursor(), r, e
 	})
 	rec := httptest.NewRecorder()
-	server.listCommandsHandler(rec, httptest.NewRequest("GET", "/api/v1/tenants/t/commands", nil))
+	server.resource(managementwire.Read(managementwire.ListCommands))(rec, httptest.NewRequest("GET", "/api/v1/tenants/t/commands", nil))
 	if rec.Code != 200 {
 		t.Fatalf("large command HTTP list status %d", rec.Code)
 	}

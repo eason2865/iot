@@ -1,0 +1,127 @@
+import { computed, ref, watch, type Ref } from "vue";
+import type { Request } from "../../request";
+import { useOTAPage, type FirmwareEntry, type InventoryDevice } from "./ota";
+import { finishReads } from "./workspaceActions";
+
+type Job = {
+  id: string;
+  product: string;
+  version: string;
+  status: string;
+  batch: number;
+  revision: number;
+  createdAt: string;
+  firmwareId: string;
+};
+type Target = { device: string; batch: number; status: string; detail: string };
+type Detail = { rollout: Job; targets: Target[] };
+
+const confirmations = {
+  pause: "暂停领取新任务？",
+  resume: "确认已检查失败原因，继续发布？",
+  cancel: "取消未领取的升级？已领取的设备将继续上报结果。",
+};
+
+export function useRollout(
+  request: Request,
+  releases: Ref<FirmwareEntry[]>,
+  notice: Ref<string>,
+  jobId?: string,
+) {
+  const {
+    items: inventory,
+    next: nextInventory,
+    load: loadInventory,
+  } = useOTAPage<InventoryDevice>(request, "inventory");
+  const { items: jobs, next: nextJob, load: loadJobs } = useOTAPage<Job>(request, "jobs");
+  const detail = ref<Detail>();
+  const selection = ref("");
+  const devices = ref<string[]>([]);
+  const batchSize = ref(1);
+  const failureLimit = ref(1);
+  const timeout = ref(60);
+  const picked = computed(() => releases.value.find((r) => r.id === selection.value)?.firmware);
+  const eligible = computed(() =>
+    inventory.value.filter(
+      (d) =>
+        picked.value &&
+        d.product === picked.value.product &&
+        d.hardware === picked.value.hardware &&
+        d.version === picked.value.fromVersion,
+    ),
+  );
+  watch(picked, (firmware) => {
+    if (!firmware) selection.value = "";
+  });
+  watch(selection, () => {
+    devices.value = [];
+  });
+  let retryId = "",
+    priorRequest = "";
+
+  async function open(id: string) {
+    if (detail.value?.rollout.id !== id) detail.value = undefined;
+    detail.value = await request<Detail>("jobs/" + encodeURIComponent(id));
+  }
+  async function refreshJobs() {
+    if (jobId) return open(jobId);
+    const id = detail.value?.rollout.id;
+    if (!id) return loadJobs();
+    await finishReads(loadJobs(), open(id));
+  }
+  async function create() {
+    if (!picked.value || !devices.value.length) throw Error("请选择固件及兼容设备");
+    const spec = {
+      firmwareId: selection.value,
+      devices: devices.value,
+      batchSize: batchSize.value,
+      failureLimit: failureLimit.value,
+      batchTimeoutMinutes: timeout.value,
+    };
+    if (
+      !confirm(
+        "为所选 " + devices.value.length + " 台设备分批发布固件 " + picked.value.version + "？",
+      )
+    )
+      return;
+    const fingerprint = JSON.stringify(spec);
+    if (fingerprint !== priorRequest) {
+      retryId = crypto.randomUUID();
+      priorRequest = fingerprint;
+    }
+    await request("jobs", "POST", { id: retryId, ...spec });
+    const id = retryId;
+    devices.value = [];
+    retryId = priorRequest = "";
+    notice.value = "发布任务已创建";
+    await finishReads(open(id), loadJobs());
+  }
+  async function control(action: keyof typeof confirmations) {
+    const j = detail.value?.rollout;
+    if (!j || !confirm(confirmations[action])) return;
+    await request("jobs/" + encodeURIComponent(j.id) + "/control", "POST", {
+      action,
+      revision: j.revision,
+    });
+    await refreshJobs();
+  }
+
+  return {
+    jobs,
+    detail,
+    nextJob,
+    nextInventory,
+    selection,
+    devices,
+    eligible,
+    batchSize,
+    failureLimit,
+    timeout,
+    loadInventory,
+    loadJobs,
+    open,
+    refreshJobs,
+    create,
+    control,
+  };
+}

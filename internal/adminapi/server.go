@@ -5,24 +5,22 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/zeromicro/go-zero/rest/httpx"
-	"iot/internal/console"
-	"iot/internal/observability"
 	"log"
 	"net/http"
 	"os"
-	"strconv"
 	"time"
 
 	"github.com/zeromicro/go-zero/core/service"
 	"github.com/zeromicro/go-zero/rest"
+	"github.com/zeromicro/go-zero/rest/httpx"
 	"github.com/zeromicro/go-zero/rest/router"
 	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/types/known/timestamppb"
-	"iot/internal/managementwire"
 
+	"iot/internal/console"
 	"iot/internal/contracts"
+	"iot/internal/managementwire"
+	"iot/internal/observability"
 	"iot/internal/platform"
 	"iot/internal/runtimeconfig"
 	corev1 "iot/proto/core/v1"
@@ -139,7 +137,7 @@ func managementHTTPConf() rest.RestConf {
 		},
 		Host:    listenHost(),
 		Port:    listenPort(),
-		Timeout: 3000,
+		Timeout: managementwire.RequestTimeout.Milliseconds(),
 		Middlewares: rest.MiddlewaresConf{
 			Trace:      false, // SafeHTTPTracingMiddleware uses an attribute allowlist.
 			Log:        false,
@@ -191,19 +189,19 @@ func (s *Server) routes() []rest.Route {
 		{Method: http.MethodGet, Path: "/healthz", Handler: s.healthHandler},
 		{Method: http.MethodGet, Path: "/readyz", Handler: s.readyHandler},
 		{Method: http.MethodGet, Path: "/schemas/mqtt-envelope.json", Handler: s.mqttEnvelopeSchemaHandler},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/overview", Handler: s.tenantOverviewHandler},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/overview", Handler: s.resource(managementwire.Read(managementwire.TenantOverview))},
 		{Method: http.MethodPost, Path: "/api/v1/tenants", Handler: s.metrics.ManagementWriteHandler(s.createTenantHandler)},
 		{Method: http.MethodGet, Path: "/api/v1/tenants", Handler: s.listTenantsHandler},
-		{Method: http.MethodPost, Path: "/api/v1/tenants/:tenantId/devices", Handler: s.metrics.ManagementWriteHandler(s.createDeviceHandler)},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices", Handler: s.listDevicesHandler},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices/:deviceId", Handler: s.getDeviceHandler},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/status", Handler: s.getDeviceStatusHandler},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/telemetry", Handler: s.listTelemetryHandler},
+		{Method: http.MethodPost, Path: "/api/v1/tenants/:tenantId/devices", Handler: s.metrics.ManagementWriteHandler(s.resource(managementwire.RegisterDevice))},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices", Handler: s.resource(managementwire.Read(managementwire.ListDevices))},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices/:deviceId", Handler: s.resource(managementwire.Read(managementwire.GetDevice))},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/status", Handler: s.resource(managementwire.Read(managementwire.GetDeviceStatus))},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/telemetry", Handler: s.resource(managementwire.Read(managementwire.ListTelemetry))},
 		{Method: http.MethodPost, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/telemetry", Handler: s.metrics.ManagementWriteHandler(s.ingestTelemetryHandler)},
 		{Method: http.MethodPost, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/commands", Handler: s.metrics.ManagementWriteHandler(s.createCommandHandler)},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/commands", Handler: s.listCommandsHandler},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/commands", Handler: s.listCommandsHandler},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/commands/:commandId", Handler: s.getCommandHandler},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/commands", Handler: s.resource(managementwire.Read(managementwire.ListCommands))},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/commands", Handler: s.resource(managementwire.Read(managementwire.ListCommands))},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/commands/:commandId", Handler: s.resource(managementwire.Read(managementwire.GetCommand))},
 		{Method: http.MethodPost, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/commands/:commandId/acknowledgements", Handler: s.metrics.ManagementWriteHandler(s.ackCommandHandler)},
 	}
 }
@@ -237,17 +235,12 @@ func (s *Server) mqttEnvelopeSchemaHandler(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, contracts.MQTTEnvelopeSchema())
 }
 
-func (s *Server) tenantOverviewHandler(w http.ResponseWriter, r *http.Request) {
-	p, ok := requestParameters(w, r)
-	if !ok {
-		return
+func (s *Server) resource(handle managementwire.Resource) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if p, ok := requestParameters(w, r); ok {
+			handle(w, r, s.rpc, p)
+		}
 	}
-	o, err := s.rpc.GetTenantOverview(r.Context(), &corev1.TenantOverviewRequest{TenantId: p.TenantID})
-	if err != nil {
-		writeRPCError(w, err)
-		return
-	}
-	writeJSON(w, 200, platform.TenantOverview{DeviceCount: o.DeviceCount, CommandCount: o.CommandCount, UnsuccessfulCommands: o.UnsuccessfulCommands, HourlyTelemetry: o.HourlyTelemetry, WindowStart: o.WindowStart.AsTime()})
 }
 
 func (s *Server) createTenantHandler(w http.ResponseWriter, r *http.Request) {
@@ -285,111 +278,6 @@ func (s *Server) listTenantsHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": tenants, "nextCursor": resp.GetNextCursor()})
 }
 
-func (s *Server) createDeviceHandler(w http.ResponseWriter, r *http.Request) {
-	params, ok := requestParameters(w, r)
-	if !ok {
-		return
-	}
-	var req struct {
-		DeviceID  string `json:"deviceId"`
-		ProductID string `json:"productId"`
-		Secret    string `json:"secret"`
-	}
-	if err := decodeJSON(r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	resp, err := s.rpc.CreateDevice(r.Context(), &corev1.CreateDeviceRequest{
-		TenantId:  params.TenantID,
-		DeviceId:  req.DeviceID,
-		ProductId: req.ProductID,
-		Secret:    req.Secret,
-	})
-	if err != nil {
-		writeRPCError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, deviceFromPB(resp))
-}
-
-func (s *Server) listDevicesHandler(w http.ResponseWriter, r *http.Request) {
-	params, ok := requestParameters(w, r)
-	if !ok {
-		return
-	}
-	pageSize, cursor, err := pageFromRequest(r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	resp, err := s.rpc.ListDevices(r.Context(), &corev1.ListDevicesRequest{PageSize: int32(pageSize), Cursor: cursor, TenantId: params.TenantID})
-	if err != nil {
-		writeRPCError(w, err)
-		return
-	}
-	devices := make([]platform.Device, 0, len(resp.GetDevices()))
-	for _, device := range resp.GetDevices() {
-		devices = append(devices, deviceFromPB(device))
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": devices, "nextCursor": resp.GetNextCursor()})
-}
-
-func (s *Server) getDeviceHandler(w http.ResponseWriter, r *http.Request) {
-	params, ok := requestParameters(w, r)
-	if !ok {
-		return
-	}
-
-	resp, err := s.rpc.GetDevice(r.Context(), &corev1.GetDeviceRequest{TenantId: params.TenantID, DeviceId: params.DeviceID})
-	if err != nil {
-		writeRPCError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, deviceFromPB(resp.GetDevice()))
-}
-
-func (s *Server) getDeviceStatusHandler(w http.ResponseWriter, r *http.Request) {
-	params, ok := requestParameters(w, r)
-	if !ok {
-		return
-	}
-
-	resp, err := s.rpc.GetDeviceStatus(r.Context(), &corev1.GetDeviceStatusRequest{TenantId: params.TenantID, DeviceId: params.DeviceID})
-	if err != nil {
-		writeRPCError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, deviceStatusFromPB(resp.GetStatus()))
-}
-
-func (s *Server) listTelemetryHandler(w http.ResponseWriter, r *http.Request) {
-	params, ok := requestParameters(w, r)
-	if !ok {
-		return
-	}
-
-	pageSize, cursor, err := pageFromRequest(r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	start, end, err := requestTimes(params.Query.Get("startTime"), params.Query.Get("endTime"))
-	if err != nil {
-		writeError(w, 400, err.Error())
-		return
-	}
-	resp, err := s.rpc.ListTelemetry(r.Context(), &corev1.ListTelemetryRequest{TenantId: params.TenantID, DeviceId: params.DeviceID, PageSize: int32(pageSize), Cursor: cursor, StartTime: start, EndTime: end, Type: params.Query.Get("type"), Sort: params.Query.Get("sort")})
-	if err != nil {
-		writeRPCError(w, err)
-		return
-	}
-	records := make([]platform.TelemetryRecord, 0, len(resp.GetRecords()))
-	for _, record := range resp.GetRecords() {
-		records = append(records, telemetryFromPB(record))
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": records, "nextCursor": resp.GetNextCursor()})
-}
-
 func (s *Server) ingestTelemetryHandler(w http.ResponseWriter, r *http.Request) {
 	params, ok := requestParameters(w, r)
 	if !ok {
@@ -419,7 +307,7 @@ func (s *Server) ingestTelemetryHandler(w http.ResponseWriter, r *http.Request) 
 		writeRPCError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, telemetryFromPB(resp.GetRecord()))
+	writeJSON(w, http.StatusAccepted, managementwire.Telemetry(resp.GetRecord()))
 }
 
 func (s *Server) createCommandHandler(w http.ResponseWriter, r *http.Request) {
@@ -433,38 +321,7 @@ func (s *Server) createCommandHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	command, err := managementwire.SubmitCommand(r.Context(), s.rpc, params.TenantID, params.DeviceID, r.Header.Get("Idempotency-Key"), req)
-	if err != nil {
-		writeRPCError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, command)
-}
-
-func (s *Server) listCommandsHandler(w http.ResponseWriter, r *http.Request) {
-	params, ok := requestParameters(w, r)
-	if !ok {
-		return
-	}
-	pageSize, cursor, err := pageFromRequest(r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	start, end, err := requestTimes(params.Query.Get("startTime"), params.Query.Get("endTime"))
-	if err != nil {
-		writeError(w, 400, err.Error())
-		return
-	}
-	resp, err := s.rpc.ListCommands(r.Context(), &corev1.ListCommandsRequest{PageSize: int32(pageSize), Cursor: cursor, TenantId: params.TenantID, DeviceId: commandDeviceFilter(params), Status: params.Query.Get("status"), StartTime: start, EndTime: end, Sort: params.Query.Get("sort")})
-	if err != nil {
-		writeRPCError(w, err)
-		return
-	}
-	commands := make([]contracts.CommandResponse, 0, len(resp.GetCommands()))
-	for _, command := range resp.GetCommands() {
-		commands = append(commands, managementwire.Command(command))
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": commands, "nextCursor": resp.GetNextCursor()})
+	managementwire.WriteResult(w, http.StatusCreated, command, err)
 }
 
 func pageFromRequest(r *http.Request) (int, string, error) {
@@ -472,14 +329,7 @@ func pageFromRequest(r *http.Request) (int, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
-	size := 0
-	if raw := params.Query.Get("pageSize"); raw != "" {
-		size, err = strconv.Atoi(raw)
-		if err != nil {
-			return 0, "", err
-		}
-	}
-	page, err := platform.NormalizePageRequest(size, params.Query.Get("cursor"))
+	page, err := managementwire.Pagination(params)
 	return page.Size, page.Cursor, err
 }
 
@@ -494,48 +344,6 @@ func requestParameters(w http.ResponseWriter, r *http.Request) (platform.Managem
 		return params, false
 	}
 	return params, true
-}
-func commandDeviceFilter(p platform.ManagementParameters) string {
-	if p.DeviceID != "" {
-		return p.DeviceID
-	}
-	return p.Query.Get("deviceId")
-}
-
-func requestTimes(start, end string) (*timestamppb.Timestamp, *timestamppb.Timestamp, error) {
-	parse := func(raw string) (*timestamppb.Timestamp, error) {
-		if raw == "" {
-			return nil, nil
-		}
-		stamp, err := time.Parse(time.RFC3339Nano, raw)
-		if err != nil || stamp.Nanosecond()%1000000 != 0 {
-			return nil, fmt.Errorf("time filters must be RFC3339 with at most millisecond precision")
-		}
-		value := timestamppb.New(stamp)
-		if err = value.CheckValid(); err != nil {
-			return nil, err
-		}
-		return value, nil
-	}
-	a, err := parse(start)
-	if err != nil {
-		return nil, nil, err
-	}
-	b, err := parse(end)
-	return a, b, err
-}
-
-func (s *Server) getCommandHandler(w http.ResponseWriter, r *http.Request) {
-	params, ok := requestParameters(w, r)
-	if !ok {
-		return
-	}
-	resp, err := s.rpc.GetCommand(r.Context(), &corev1.GetCommandRequest{Id: params.CommandID, TenantId: params.TenantID})
-	if err != nil {
-		writeRPCError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, managementwire.Command(resp.GetCommand()))
 }
 func (s *Server) ackCommandHandler(w http.ResponseWriter, r *http.Request) {
 	params, ok := requestParameters(w, r)
@@ -570,46 +378,6 @@ func serveManagementAPIMetrics(handler http.Handler, host string, port int, path
 	log.Printf("starting management-api metrics server at %s%s", addr, path)
 	if err := http.ListenAndServe(addr, mux); err != nil {
 		log.Printf("management-api metrics server stopped: %v", err)
-	}
-}
-
-func deviceFromPB(device *corev1.Device) platform.Device {
-	if device == nil {
-		return platform.Device{}
-	}
-	return platform.Device{
-		TenantID:  device.GetTenantId(),
-		DeviceID:  device.GetDeviceId(),
-		ProductID: device.GetProductId(),
-		CreatedAt: managementwire.Timestamp(device.GetCreatedAt()),
-	}
-}
-
-func deviceStatusFromPB(status *corev1.DeviceStatus) platform.DeviceStatus {
-	if status == nil {
-		return platform.DeviceStatus{}
-	}
-	return platform.DeviceStatus{
-		TenantID:   status.GetTenantId(),
-		DeviceID:   status.GetDeviceId(),
-		Online:     status.GetOnline(),
-		LastSeenAt: managementwire.Timestamp(status.GetLastSeenAt()),
-	}
-}
-
-func telemetryFromPB(record *corev1.TelemetryRecord) platform.TelemetryRecord {
-	if record == nil {
-		return platform.TelemetryRecord{}
-	}
-	return platform.TelemetryRecord{
-		MsgID:      record.GetMsgId(),
-		TenantID:   record.GetTenantId(),
-		DeviceID:   record.GetDeviceId(),
-		Ts:         record.GetTs(),
-		Type:       record.GetType(),
-		Version:    record.GetVersion(),
-		Payload:    json.RawMessage(record.GetPayload()),
-		ReceivedAt: managementwire.Timestamp(record.GetReceivedAt()),
 	}
 }
 

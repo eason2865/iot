@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS devices (
 );
 
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS reactivated_at TIMESTAMPTZ;
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS site_bound_at TIMESTAMPTZ;
 
 CREATE INDEX IF NOT EXISTS idx_devices_site ON devices(tenant_id,site_id,device_id);
 

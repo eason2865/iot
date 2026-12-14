@@ -127,7 +127,7 @@ func run() error {
 				}
 			}
 			err = plan.applyAck(ctx, ackStore)
-			if platform.IsNotFound(err) || errors.Is(err, platform.ErrAcknowledgementConflict) {
+			if platform.IsPermanentAckError(err) {
 				log.Printf("skip dlq=%s partition=%d offset=%d stage=%s reason=%v", msg.Topic, msg.Partition, msg.Offset, item.Stage, err)
 				if err := commitReplay(ctx, reader, msg, false); err != nil {
 					return err

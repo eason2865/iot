@@ -168,6 +168,9 @@ func mustSeedCommand(t *testing.T, store *memoryStore, tenantID, deviceID string
 func TestHandleAckMessageRetriesTransientStoreError(t *testing.T) {
 	base := newMemoryStore()
 	cmd := mustSeedCommand(t, base, "tenant-a", "device-1")
+	if _, err := base.AdmitCommandDelivery(t.Context(), cmd, commandDeliveryLease); err != nil {
+		t.Fatal(err)
+	}
 	store := &flakyAckStore{memoryStore: base, failures: 1}
 	worker := NewWorker(WorkerConfig{}, store, nil, nil)
 
@@ -287,5 +290,20 @@ func TestWorkerRequiresCompensationStoreWithTDengine(t *testing.T) {
 	w := NewWorker(WorkerConfig{}, &failingAckStore{}, &TDengineWriter{}, nil)
 	if err := w.Run(t.Context()); err == nil {
 		t.Fatal("TDengine worker started without compensation support")
+	}
+}
+
+func TestHandleAckMessageRejectsUnattemptedDeliveryOnce(t *testing.T) {
+	base := newMemoryStore()
+	cmd := mustSeedCommand(t, base, "t", "d")
+	store := &flakyAckStore{memoryStore: base}
+	worker := NewWorker(WorkerConfig{}, store, nil, nil)
+	defer worker.acks.cancel()
+	msg := validAckMessage()
+	msg.payload, _ = json.Marshal(CommandAckMessage{CommandID: cmd.ID, TenantID: "t", DeviceID: "d", Status: "acked"})
+	worker.handleAckMessage(nil, msg)
+	got, _ := base.GetCommand(cmd.ID)
+	if store.calls != 1 || msg.acks.Load() != 1 || got.Result != nil || got.Status != cmd.Status {
+		t.Fatalf("calls=%d PUBACKs=%d command=%+v", store.calls, msg.acks.Load(), got)
 	}
 }

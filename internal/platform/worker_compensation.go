@@ -4,6 +4,8 @@ import (
 	"context"
 	"log"
 	"time"
+
+	"iot/internal/telemetry"
 )
 
 // TDengine compensation scan: rows whose PostgreSQL record never got its
@@ -14,7 +16,6 @@ import (
 const (
 	tdengineCompensateInterval = 30 * time.Second
 	tdengineCompensateMinAge   = 2 * time.Minute
-	tdengineCompensateBatch    = 128
 )
 
 // compensateUnwrittenTelemetry periodically rewrites PostgreSQL telemetry rows
@@ -37,30 +38,28 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 		case <-time.After(5 * time.Second):
 		}
 	}
-	var afterID int64
+	var cursor telemetry.ScanCursor
 	tenants := make([]string, 0, len(w.tenantAllowlist))
 	for tenant := range w.tenantAllowlist {
 		tenants = append(tenants, tenant)
 	}
 	for ctx.Err() == nil {
 		delay := tdengineCompensateInterval
-		cutoff := time.Now().UTC().Add(-tdengineCompensateMinAge)
+		now := time.Now().UTC()
+		afterID, probe := cursor.Start(now)
+		cutoff := now.Add(-tdengineCompensateMinAge)
 		scanCtx, cancelScan := context.WithTimeout(ctx, 5*time.Second)
-		rows, nextID, err := w.compensation.ClaimUnwrittenTelemetry(scanCtx, cutoff, afterID, tenants, tdengineCompensateBatch)
+		rows, nextID, err := w.compensation.ClaimUnwrittenTelemetry(scanCtx, cutoff, afterID, tenants, telemetry.MaxClaimSize)
 		cancelScan()
-		switch {
-		case err != nil:
+		if err != nil {
 			log.Printf("tdengine compensation scan error: %v", err)
 			w.metrics.IncDeviceWorker("telemetry_compensate", "scan_error")
-		case len(rows) == 0:
-			afterID = 0
-		default:
+		} else {
 			// Keep one page in flight per worker, bounded by the database lease.
 			writeCtx, cancel := context.WithTimeout(ctx, time.Minute)
 			finished := w.compensateTelemetryRows(writeCtx, rows, w.compensation)
 			cancel()
-			if finished {
-				afterID = nextID
+			if finished && cursor.Finish(time.Now(), probe, nextID, len(rows) == 0) {
 				delay = 100 * time.Millisecond
 			}
 		}
@@ -74,7 +73,7 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 
 type telemetryCompensationStore interface {
 	telemetryCompletionMarker
-	ClaimUnwrittenTelemetry(context.Context, time.Time, int64, []string, int) ([]TelemetryRecord, int64, error)
+	ClaimUnwrittenTelemetry(context.Context, time.Time, int64, []string, int) ([]telemetry.Record, int64, error)
 }
 
 var _ telemetryCompensationStore = (*PostgresStore)(nil)
@@ -85,7 +84,7 @@ type telemetryCompletionMarker interface {
 
 // False preserves the scan cursor for transient sink failures. Permanent input
 // violations remain pending in PostgreSQL but cannot block healthy later rows.
-func (w *Worker) compensateTelemetryRows(ctx context.Context, rows []TelemetryRecord, marker telemetryCompletionMarker) bool {
+func (w *Worker) compensateTelemetryRows(ctx context.Context, rows []telemetry.Record, marker telemetryCompletionMarker) bool {
 	for _, rec := range rows {
 		if ctx.Err() != nil {
 			return false

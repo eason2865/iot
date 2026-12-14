@@ -247,3 +247,72 @@ test("device firmware links to its tenant's latest rollout independently of publ
   await expect(page.getByRole("heading", {name: "ota",exact:true})).toBeVisible();
   await expect(page.getByText("固件状态", {exact:true})).toHaveCount(0);
 });
+
+test("OTA retry reuses the job ID and leaving the tab stops follow-up requests", async ({
+  page,
+}) => {
+  const ids: string[] = [];
+  const firmware = { product: "meter", hardware: "T1", fromVersion: "1", version: "2" };
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let detailReads = 0;
+  await page.route("**/console/api/**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    const json = (body: unknown) => route.fulfill({ json: body });
+    if (path.endsWith("/session"))
+      return json({
+        user: "operator",
+        fleet: true,
+        tenants: { t: { write: true, registerDevices: true } },
+      });
+    if (path.endsWith("/models") || path.endsWith("/devices")) return json({ items: [], next: "" });
+    if (path.endsWith("/firmware")) return json({ items: [{ id: "f1", firmware }], next: "" });
+    if (path.endsWith("/inventory"))
+      return json({
+        items: [{ device: "meter-A", product: "meter", hardware: "T1", version: "1" }],
+        next: "",
+      });
+    if (path.endsWith("/jobs")) {
+      if (req.method() === "GET") return json({ items: [], next: "" });
+      ids.push(req.postDataJSON().id);
+      if (ids.length === 1) return route.fulfill({ status: 503, body: "暂不可用" });
+      await hold;
+      return route.fulfill({ status: 204 });
+    }
+    if (path.includes("/jobs/")) {
+      detailReads++;
+      return route.fulfill({ status: 404 });
+    }
+    throw Error("Unexpected route " + path);
+  });
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.goto("./#/t/fleet");
+  await page.getByRole("button", { name: "OTA 固件升级" }).click();
+  const selection = page.getByLabel("目标固件");
+  await selection.selectOption("f1");
+  await page.getByRole("checkbox", { name: /meter-A/ }).check();
+  const publish = page.getByRole("button", { name: "发布到 1 台设备" });
+  await publish.click();
+  await expect(page.getByText("暂不可用")).toBeVisible();
+  try {
+    await publish.click();
+    await expect.poll(() => ids.length).toBe(2);
+    expect(ids[0]).toBeTruthy();
+    expect(ids[1]).toBe(ids[0]);
+    await expect(selection).toBeDisabled();
+    await expect(page.getByRole("button", { name: "刷新", exact: true })).toBeDisabled();
+    await page.getByRole("button", { name: "设备与影子" }).click();
+    await expect(selection).toHaveCount(0);
+    const done = page.waitForResponse((r) => r.url().endsWith("/jobs") && r.status() === 204);
+    release();
+    await done;
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
+    await expect(page.getByRole("button", { name: "筛选", exact: true })).toBeEnabled();
+    expect(detailReads).toBe(0);
+  } finally {
+    release();
+  }
+});

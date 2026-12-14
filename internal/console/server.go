@@ -11,7 +11,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"google.golang.org/grpc"
 	"io"
 	"net/http"
 	"net/url"
@@ -21,8 +20,9 @@ import (
 	"time"
 
 	"github.com/zeromicro/go-zero/rest/httpx"
+	"google.golang.org/grpc"
+
 	"iot/internal/contracts"
-	"iot/internal/observability"
 	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
@@ -177,22 +177,7 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 		})
 	}
 	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/alerts/{id}/replay-previews", g.previewReplay)
-	commandHandler := metrics.ManagementWriteHandler(g.createDeviceCommand)
-	loggedCommand := platform.SafeHTTPLoggingMiddleware(metrics.HTTPMiddleware()(commandHandler))
-	tracedCommand := platform.SafeHTTPTracingMiddleware("management-api")(observability.RequestIDHTTPMiddleware(loggedCommand))
-	handleCommand := tracedCommand.ServeHTTP
-	if db != nil {
-		handleCommand = g.audited("command.create", handleCommand)
-	}
-	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/devices/{device}/commands", handleCommand)
-	for _, route := range []string{"GET /overview", "POST /devices", "GET /devices", "GET /devices/{device}", "GET /devices/{device}/status", "GET /devices/{device}/telemetry", "GET /devices/{device}/commands", "GET /commands", "GET /commands/{command}"} {
-		method, suffix, _ := strings.Cut(route, " ")
-		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.resource(w, r, suffix) })
-		if method == "POST" && db != nil {
-			handler = g.audited("device.register", handler)
-		}
-		g.mux.HandleFunc(method+" /console/api/tenants/{tenant}"+suffix, handler)
-	}
+	g.registerManagement(metrics)
 	g.registerCommandDiagnosis()
 	if conn != nil {
 		g.core = corev1.NewCoreServiceClient(conn)
@@ -329,62 +314,39 @@ func (g *gateway) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *gateway) registerCommandDiagnosis() {
-	const suffix = "/commands/{command}/diagnoses"
-	handle := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.resource(w, r, suffix) })
+	handle := g.diagnoseCommand
 	if g.db != nil {
 		handle = g.audited("command.diagnose", handle)
 	}
-	g.mux.HandleFunc("POST /console/api/tenants/{tenant}"+suffix, func(w http.ResponseWriter, r *http.Request) {
+	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/commands/{command}/diagnoses", func(w http.ResponseWriter, r *http.Request) {
 		if extendAgentDeadline(w) {
 			handle(w, r)
 		}
 	})
 }
 
-func (g *gateway) resource(w http.ResponseWriter, r *http.Request, suffix string) {
-	actor := current(r)
-	tenant := r.PathValue("tenant")
-	grant, ok := actor.Tenants[tenant]
-	diagnosis := strings.HasSuffix(suffix, "/diagnoses")
-	register := r.Method == "POST" && suffix == "/devices"
-	if !ok || (register && !grant.RegisterDevices) || (diagnosis && !grant.Diagnose) {
+func (g *gateway) diagnoseCommand(w http.ResponseWriter, r *http.Request) {
+	tenant, command := r.PathValue("tenant"), r.PathValue("command")
+	if !current(r).Tenants[tenant].Diagnose {
 		http.Error(w, "没有此操作权限", 403)
 		return
 	}
-	for _, key := range []string{"device", "command"} {
-		if !strings.Contains(suffix, "{"+key+"}") {
-			continue
-		}
-		id := r.PathValue(key)
-		if !contracts.IsValidTopicPart(id) {
-			http.Error(w, "标识无效", 400)
-			return
-		}
-		suffix = strings.Replace(suffix, "{"+key+"}", url.PathEscape(id), 1)
+	if !contracts.IsValidTopicPart(command) {
+		http.Error(w, "标识无效", 400)
+		return
 	}
-	path := "/api/v1/tenants/" + url.PathEscape(tenant) + suffix
+	path := "/api/v1/tenants/" + url.PathEscape(tenant) + "/commands/" + url.PathEscape(command) + "/diagnoses"
 	if r.URL.RawQuery != "" {
 		path += "?" + r.URL.RawQuery
 	}
-	target := path
-	token := g.Tenants[tenant].Management
-	if diagnosis {
-		target = g.agent + path
-		token = g.Tenants[tenant].Operator
-	}
-	request, err := http.NewRequestWithContext(r.Context(), r.Method, target, http.MaxBytesReader(w, r.Body, 1<<20))
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, g.agent+path, http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
 		http.Error(w, "请求无效", 400)
 		return
 	}
-	request.Header.Set("Authorization", "Bearer "+token)
-	request.Header.Set("Content-Type", "application/json")
-	if diagnosis {
-		g.forwardAgent(w, request)
-		return
-	}
-	request.RequestURI = request.URL.RequestURI()
-	g.Router.ServeHTTP(w, request)
+	req.Header.Set("Authorization", "Bearer "+g.Tenants[tenant].Operator)
+	req.Header.Set("Content-Type", "application/json")
+	g.forwardAgent(w, req)
 }
 
 func (g *gateway) platformOps(w http.ResponseWriter, r *http.Request) {
@@ -393,22 +355,14 @@ func (g *gateway) platformOps(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "需要平台告警权限", 403)
 		return
 	}
-	if r.Method == http.MethodGet && !extendAgentDeadline(w) {
+	if !extendAgentDeadline(w) {
 		return
 	}
 	path := "/api/v1/alerts"
 	if r.URL.Path == "/console/api/monitoring" {
 		path = "/api/v1/monitoring"
 	}
-	if r.Method == http.MethodPost {
-		id := r.PathValue("id")
-		if _, err := hex.DecodeString(id); err != nil || len(id) != 64 {
-			http.Error(w, "告警标识无效", 400)
-			return
-		}
-		path += "/" + id + "/messages"
-	}
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, g.agent+path, http.MaxBytesReader(w, r.Body, 64<<10))
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, g.agent+path, nil)
 	if err != nil {
 		http.Error(w, "请求无效", 400)
 		return
@@ -418,23 +372,31 @@ func (g *gateway) platformOps(w http.ResponseWriter, r *http.Request) {
 	g.forwardAgent(w, req)
 }
 
-func (g *gateway) forwardAgent(w http.ResponseWriter, request *http.Request) {
+func (g *gateway) callAgent(request *http.Request) (*http.Response, error) {
 	resp, err := g.client.Do(request)
 	if err != nil {
-		http.Error(w, "运维 Agent暂不可用", 502)
+		return nil, errors.New("运维 Agent暂不可用")
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		resp.Body.Close()
+		return nil, errors.New("运维 Agent凭据配置无效")
+	}
+	return resp, nil
+}
+
+func (g *gateway) forwardAgent(w http.ResponseWriter, request *http.Request) {
+	resp, err := g.callAgent(request)
+	if err != nil {
+		http.Error(w, err.Error(), 502)
 		return
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == 401 {
-		http.Error(w, "运维 Agent凭据配置无效", 502)
-		return
-	}
 	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 	w.WriteHeader(resp.StatusCode)
 	io.Copy(w, io.LimitReader(resp.Body, 2<<20))
 }
 
-// Extend the socket deadline before the audit handler buffers the reply.
+// Allow the full agent budget on the underlying connection.
 func extendAgentDeadline(w http.ResponseWriter) bool {
 	return extendWriteDeadline(w, agentWriteTimeout)
 }

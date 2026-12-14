@@ -5,11 +5,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"iot/internal/contracts"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"iot/internal/contracts"
+	"iot/internal/telemetry"
 
 	"iot/internal/platform"
 )
@@ -47,7 +49,7 @@ func TestMQTTDeadLetterReplayTargetsKafkaTelemetry(t *testing.T) {
 	if err != nil || topic != "iot.telemetry" || string(msg.Key) != "d" {
 		t.Fatalf("topic=%s err=%v", topic, err)
 	}
-	var rec platform.TelemetryRecord
+	var rec telemetry.Record
 	if err := json.Unmarshal(payload, &rec); err != nil || rec.MsgID != "m" {
 		t.Fatalf("converted record: %s err=%v", payload, err)
 	}
@@ -88,7 +90,7 @@ func TestTelemetryReplayPreservesOriginalReceiveTime(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rec, err := platform.DecodeTelemetryRecord(payload)
+			rec, err := telemetry.Decode(payload)
 			if err != nil || !rec.ReceivedAt.Equal(received) {
 				t.Fatalf("receivedAt=%v error=%v", rec.ReceivedAt, err)
 			}

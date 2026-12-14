@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/telemetry"
+
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/segmentio/kafka-go"
 	_ "github.com/taosdata/driver-go/v3/taosRestful"
@@ -433,7 +435,7 @@ func testDeviceDelivery(t *testing.T, tenantID string, checkTimeSeries bool) {
 
 	waitFor(t, 60*time.Second, func() bool {
 		var page struct {
-			Items []platform.TelemetryRecord `json:"items"`
+			Items []telemetry.Record `json:"items"`
 		}
 		if err := e2eGetJSON(baseURL+"/api/v1/tenants/"+tenantID+"/devices/"+deviceID+"/telemetry", &page); err != nil {
 			return false
@@ -783,7 +785,7 @@ func TestE2ETelemetryCompensation(t *testing.T) {
 	if _, err := store.CreateDeviceContext(t.Context(), platform.Device{TenantID: tenant, DeviceID: device, ProductID: "p", Secret: "example-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
-	first, err := store.RestoreTelemetryContext(t.Context(), platform.TelemetryRecord{MsgID: "comp-" + suffix, TenantID: tenant, DeviceID: device, Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{"z":1,"a":2.00}`), ReceivedAt: time.Now().UTC()})
+	first, err := store.RestoreTelemetryContext(t.Context(), telemetry.Record{MsgID: "comp-" + suffix, TenantID: tenant, DeviceID: device, Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{"z":1,"a":2.00}`), ReceivedAt: time.Now().UTC()})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"iot/internal/device"
+
+	"iot/internal/alarm"
+
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"iot/internal/contracts"
@@ -156,7 +160,7 @@ func (g *gateway) importFleetDevices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *gateway) updateFleetDevice(w http.ResponseWriter, r *http.Request) {
-	var input platform.FleetDeviceUpdate
+	var input device.Update
 	if decodeTenantRequest(w, r, &input) {
 		_, err := g.fleet.UpdateFleetDevice(r.Context(), &corev1.UpdateFleetDeviceRequest{
 			TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device"), SiteId: input.SiteID,
@@ -258,7 +262,7 @@ func (g *gateway) fleetRules(w http.ResponseWriter, r *http.Request) {
 
 func (g *gateway) addFleetRule(w http.ResponseWriter, r *http.Request) {
 	var rule struct {
-		platform.FleetRule
+		alarm.Rule
 		ReplacesID int64 `json:"replacesId"`
 	}
 	if decodeTenantRequest(w, r, &rule) {

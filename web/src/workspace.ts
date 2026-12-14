@@ -29,8 +29,8 @@ export const commandStates: Record<string, string> = {
   published: "已发布",
   sent: "已下发",
   acked: "已回执",
-  failed: "执行失败",
-  timeout: "已超时",
+  failed: "失败（下发或执行）",
+  timeout: "回执超时",
   expired: "下发已过期",
 };
 
@@ -47,13 +47,24 @@ export type CommandTrace = {
 export type Device = { deviceId: string; productId: string; createdAt: string };
 export type CommandRecord = {
   id: string;
+  tenantId: string;
   deviceId: string;
   status: string;
-  expiresAt?: string;
+  createdAt: string;
+  expiresAt: string;
   payload: unknown;
-  result?: { errorCode?: string; payload: unknown };
+  result?: { status: "acked" | "failed"; errorCode?: string; payload: unknown };
   updatedAt: string;
 };
+export function commandLabel({ status, result }: Pick<CommandRecord, "status" | "result">) {
+  if (status === "failed" && result?.status === "failed") return "设备执行失败";
+  const label = status === "failed" ? "下发失败" : (commandStates[status] ?? status);
+  if (result && ["timeout", "expired"].includes(status)) {
+    const outcome = result.status === "acked" ? "执行成功" : "执行失败";
+    return `${label} · 迟到回执（${outcome}）`;
+  }
+  return label;
+}
 export type Page<T> = { items: T[]; nextCursor?: string };
 export function stamp(value?: string | number) {
   return value && !String(value).startsWith("0001-")

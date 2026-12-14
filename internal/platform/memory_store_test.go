@@ -8,6 +8,9 @@ import (
 	"sync"
 	"time"
 
+	"iot/internal/telemetry"
+
+	"iot/internal/command"
 	"iot/internal/contracts"
 )
 
@@ -72,21 +75,21 @@ func (s *memoryStore) CreateDevice(d Device) (Device, error) {
 	return d, nil
 }
 
-func (s *memoryStore) RestoreTelemetryContext(ctx context.Context, rec TelemetryRecord) (TelemetryRecord, error) {
+func (s *memoryStore) RestoreTelemetryContext(ctx context.Context, rec telemetry.Record) (telemetry.Record, error) {
 	if err := ctx.Err(); err != nil {
-		return TelemetryRecord{}, err
+		return telemetry.Record{}, err
 	}
 	if err := contracts.ValidateTelemetryPayload(rec.Payload); err != nil {
-		return TelemetryRecord{}, err
+		return telemetry.Record{}, err
 	}
 	if rec.ReceivedAt.IsZero() {
-		return TelemetryRecord{}, fmt.Errorf("%w: original receive time is required", contracts.ErrInvalidEnvelope)
+		return telemetry.Record{}, fmt.Errorf("%w: original receive time is required", contracts.ErrInvalidEnvelope)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := deviceKey(rec.TenantID, rec.DeviceID)
 	if _, exists := s.devices[key]; !exists {
-		return TelemetryRecord{}, fmt.Errorf("device %w", ErrNotFound)
+		return telemetry.Record{}, fmt.Errorf("device %w", ErrNotFound)
 	}
 	return rec, nil
 }
@@ -114,13 +117,10 @@ func (s *memoryStore) CreateCommand(tenantID, deviceID string, payload json.RawM
 		Status:    contracts.CommandStatusCreated,
 		Payload:   payload,
 		CreatedAt: now,
+		ExpiresAt: now.Add(5 * time.Minute),
 		UpdatedAt: now,
 	}
-	next, err := contracts.AdvanceCommandStatus(cmd.Status, contracts.CommandEventPublished)
-	if err != nil {
-		return Command{}, err
-	}
-	cmd.Status = next
+	cmd.Status = command.Publish.Rule().To
 	cmd.UpdatedAt = time.Now().UTC()
 	s.commands[id] = cmd
 	return cmd, nil
@@ -146,25 +146,25 @@ func (s *memoryStore) AckCommandResultContext(ctx context.Context, id, tenantID,
 	if !ok || cmd.TenantID != tenantID || cmd.DeviceID != deviceID {
 		return Command{}, ErrNotFound
 	}
-	if cmd.Status == contracts.CommandStatusAcked || cmd.Status == contracts.CommandStatusTimeout || cmd.Status == contracts.CommandStatusFailed {
-		if cmd.Result != nil {
-			a, _ := json.Marshal(cmd.Result)
-			b, _ := json.Marshal(result)
-			var av, bv any
-			_ = json.Unmarshal(a, &av)
-			_ = json.Unmarshal(b, &bv)
-			if !reflect.DeepEqual(av, bv) {
-				return Command{}, ErrAcknowledgementConflict
-			}
+	if cmd.Result != nil {
+		a, _ := json.Marshal(cmd.Result)
+		b, _ := json.Marshal(result)
+		var av, bv any
+		_ = json.Unmarshal(a, &av)
+		_ = json.Unmarshal(b, &bv)
+		if !reflect.DeepEqual(av, bv) {
+			return Command{}, ErrAcknowledgementConflict
 		}
 		return cmd, nil
 	}
-	next, err := contracts.AdvanceCommandStatus(cmd.Status, contracts.CommandEvent(result.Status))
+	now := time.Now().UTC()
+	decision, err := (command.Observation{Status: cmd.Status, Attempts: cmd.deliveryAttempt, ObservedAt: now,
+		ExpiresAt: cmd.ExpiresAt, LeaseUntil: cmd.deliveryUntil, DeadlineAt: cmd.DeadlineAt}).FirstResult(result.Status)
 	if err != nil {
 		return Command{}, err
 	}
-	cmd.Status = next
-	cmd.UpdatedAt = time.Now().UTC()
+	cmd.Status = decision.Status
+	cmd.UpdatedAt = now
 	cmd.Result = &result
 	s.commands[id] = cmd
 	return cmd, nil
@@ -178,7 +178,7 @@ func (s *memoryStore) AdmitCommandDelivery(ctx context.Context, event Command, l
 	defer s.mu.Unlock()
 	cmd, ok := s.commands[event.ID]
 	if !ok || cmd.TenantID != event.TenantID || cmd.DeviceID != event.DeviceID || cmd.DispatchAttempts != event.DispatchAttempts || cmd.deliveryAttempt != 0 ||
-		(cmd.Status != CommandStatusCreated && cmd.Status != CommandStatusPublished) {
+		!command.Deliver.Rule().Allows(cmd.Status) {
 		return Command{}, ErrNotFound
 	}
 	cmd.deliveryAttempt = 1
@@ -191,8 +191,9 @@ func (s *memoryStore) MarkCommandSentContext(_ context.Context, attempt Command,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cmd := s.commands[attempt.ID]
-	if cmd.deliveryAttempt == attempt.deliveryAttempt && (cmd.Status == CommandStatusCreated || cmd.Status == CommandStatusPublished) {
-		cmd.Status, cmd.DeadlineAt = CommandStatusSent, deadline
+	rule := command.Deliver.Rule()
+	if cmd.deliveryAttempt > 0 && cmd.deliveryAttempt == attempt.deliveryAttempt && rule.Allows(cmd.Status) {
+		cmd.Status, cmd.DeadlineAt = rule.To, deadline
 		s.commands[cmd.ID] = cmd
 	}
 	return nil
@@ -207,5 +208,5 @@ func (s *memoryStore) GetCommand(id string) (Command, bool) {
 
 type noopPublisher struct{}
 
-func (noopPublisher) PublishTelemetry(context.Context, TelemetryRecord) error { return nil }
-func (noopPublisher) PublishCommand(context.Context, Command) error           { return nil }
+func (noopPublisher) PublishTelemetry(context.Context, telemetry.Record) error { return nil }
+func (noopPublisher) PublishCommand(context.Context, Command) error            { return nil }

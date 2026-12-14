@@ -5,43 +5,54 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/zeromicro/go-zero/rest/router"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zeromicro/go-zero/rest/router"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"iot/internal/platform"
+	pb "iot/proto/core/v1"
 )
+
+type consoleResources struct{ pb.CoreServiceClient }
+
+func (consoleResources) CreateDevice(_ context.Context, req *pb.CreateDeviceRequest, _ ...grpc.CallOption) (*pb.Device, error) {
+	return &pb.Device{TenantId: req.TenantId, DeviceId: req.DeviceId, ProductId: req.ProductId}, nil
+}
+
+func (consoleResources) ListDevices(ctx context.Context, req *pb.ListDevicesRequest, _ ...grpc.CallOption) (*pb.ListDevicesResponse, error) {
+	deadline, ok := ctx.Deadline()
+	if !ok || time.Until(deadline) > 3*time.Second || req.TenantId != "factory" || req.PageSize != 50 {
+		return nil, status.Error(codes.InvalidArgument, "lost tenant, pagination or deadline")
+	}
+	return &pb.ListDevicesResponse{NextCursor: "next"}, nil
+}
+
+func (consoleResources) ListCommands(_ context.Context, req *pb.ListCommandsRequest, _ ...grpc.CallOption) (*pb.ListCommandsResponse, error) {
+	if req.TenantId != "factory" || req.Status != "failed" || req.DeviceId != "meter" || req.PageSize != 3 {
+		return nil, status.Error(codes.InvalidArgument, "lost command filter")
+	}
+	return &pb.ListCommandsResponse{}, nil
+}
 
 func TestConsoleTenantSession(t *testing.T) {
 	key := strings.Repeat("x", 48)
 	cfg := config{SessionKey: strings.Repeat("s", 40), Users: map[string]account{"reader": {Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Access: Access{Tenants: map[string]Grant{"factory": {}}}}}, Tenants: map[string]credential{"factory": {Management: "api-only"}}}
 	cfg.Users["registrar"] = account{Digest: cfg.Users["reader"].Digest, Access: Access{Tenants: map[string]Grant{"factory": {RegisterDevices: true}}}}
 	raw, _ := json.Marshal(cfg)
-	upstream := router.NewRouter()
-	upstream.Handle("GET", "/api/v1/tenants/factory/devices", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer api-only" {
-			t.Error("wrong credential")
-		}
-		w.WriteHeader(200)
-	}))
-	upstream.Handle("POST", "/api/v1/tenants/factory/devices", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer api-only" {
-			t.Error("wrong registration credential")
-		}
-		w.WriteHeader(http.StatusCreated)
-	}))
-	upstream.Handle("GET", "/api/v1/tenants/factory/commands", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("status") != "failed" || r.Header.Get("Authorization") != "Bearer api-only" {
-			t.Error("command filter or tenant credential lost")
-		}
-		w.WriteHeader(200)
-	}))
-	gateway, err := Wrap(upstream, string(raw), "", map[string]string{"api-only": "factory"}, nil, nil, nil)
+	metrics := platform.NewMetrics()
+	routes, err := Wrap(router.NewRouter(), string(raw), "", map[string]string{"api-only": "factory"}, nil, nil, metrics)
 	if err != nil {
 		t.Fatal(err)
 	}
+	routes.(*gateway).core = consoleResources{}
 	var cookie *http.Cookie
 	call := func(method, path, body string, csrf bool, want int) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, "https://iot.example/console/api/"+path, strings.NewReader(body))
@@ -52,7 +63,7 @@ func TestConsoleTenantSession(t *testing.T) {
 			r.AddCookie(cookie)
 		}
 		w := httptest.NewRecorder()
-		gateway.ServeHTTP(w, r)
+		routes.ServeHTTP(w, r)
 		if w.Code != want {
 			t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body.String())
 		}
@@ -71,8 +82,16 @@ func TestConsoleTenantSession(t *testing.T) {
 	if strings.Contains(profile.Body.String(), "api-only") {
 		t.Fatal("credential returned to browser")
 	}
-	call("GET", "tenants/factory/devices", "", false, 200)
-	call("GET", "tenants/factory/commands?status=failed", "", false, 200)
+	page := call("GET", "tenants/factory/devices", "", false, 200)
+	if strings.TrimSpace(page.Body.String()) != `{"items":[],"nextCursor":"next"}` {
+		t.Fatalf("unexpected page: %s", page.Body)
+	}
+	call("GET", "tenants/factory/commands?status=failed&deviceId=meter&pageSize=3", "", false, 200)
+	call("GET", "tenants/factory/devices/meter/commands?status=failed&pageSize=3", "", false, 200)
+	call("GET", "tenants/factory/devices/meter/commands?deviceId=other", "", false, 400)
+	call("GET", "tenants/factory/devices?pageSize=3&pageSize=4", "", false, 400)
+	call("GET", "tenants/factory/devices/meter%2Fstatus", "", false, 400)
+	call("GET", "tenants/factory/devices?tenantId=other", "", false, 400)
 	call("GET", "tenants/other/devices", "", false, 403)
 	call("POST", "tenants/factory/devices/d/commands", "{}", true, 403)
 	call("POST", "tenants/factory/commands/c/diagnoses", "{}", true, 403)
@@ -82,7 +101,16 @@ func TestConsoleTenantSession(t *testing.T) {
 	call("POST", "tenants/factory/alerts/"+strings.Repeat("a", 64)+"/messages", "{}", true, 403)
 	login = call("POST", "session", fmt.Sprintf(`{"user":"registrar","key":%q}`, key), true, 204)
 	cookie = login.Result().Cookies()[0]
-	call("POST", "tenants/factory/devices", `{"deviceId":"new-device","productId":"p","secret":"example-device-secret"}`, true, 201)
+	call("POST", "tenants/factory/devices", `{"tenantId":"other","deviceId":"new-device"}`, true, 400)
+	registered := call("POST", "tenants/factory/devices", `{"deviceId":"new-device","productId":"p","secret":"example-device-secret"}`, true, 201)
+	if !strings.Contains(registered.Body.String(), `"tenantId":"factory"`) || strings.Contains(registered.Body.String(), "example-device-secret") {
+		t.Fatalf("unexpected registration result: %s", registered.Body)
+	}
+	stats := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(stats, httptest.NewRequest("GET", "/metrics", nil))
+	if !strings.Contains(stats.Body.String(), `iot_devices_total{result="ok"} 1`) || !strings.Contains(stats.Body.String(), `route="/api/v1/tenants/{tenantId}/devices"`) {
+		t.Fatal("missing registration counter or normalized route")
+	}
 	call("POST", "tenants/other/devices", "{}", true, 403)
 	call("POST", "tenants/factory/devices/d/commands", "{}", true, 403)
 	cookie.Value += "x"

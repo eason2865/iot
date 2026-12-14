@@ -53,10 +53,10 @@
 <path d="M1162 581 L987 581" stroke="#70c1bd" stroke-width="1.6" fill="none" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
 <text x="1074.5" y="575" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">设备通过 ACK topic 回执</text>
 <path d="M987 617 L626 617" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
-<text x="806.5" y="611" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">提交设备执行结果</text>
+<text x="806.5" y="611" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">核对投递尝试并提交结果</text>
 <path d="M987 653 L1162 653" stroke="#70c1bd" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
 <text x="1074.5" y="647" text-anchor="middle" font-size="13" font-weight="550" fill="#e7f0fa" stroke="#101b29" stroke-width="4" paint-order="stroke">ack-receipt</text>
-<text x="26" y="687" text-anchor="start" font-size="15" font-weight="400" fill="#e7f0fa">下发到期后停止新尝试。设备收到 ack-receipt 后才清除本地执行结果。迟到的回执保留原终态。</text>
+<text x="26" y="687" text-anchor="start" font-size="15" font-weight="400" fill="#e7f0fa">首次回执须已有投递尝试，可早于 sent 入库。设备收到 ack-receipt 后停止重发，保留结果用于去重。迟到回执保留原终态。</text>
 <rect x="22" y="711" width="1195" height="109" rx="10" fill="#153331" stroke="#437975"/>
 <text x="40" y="740" text-anchor="start" font-size="18" font-weight="650" fill="#83e2d3">创建命令后的只读诊断</text>
 <text x="40" y="770" text-anchor="start" font-size="16" font-weight="400" fill="#e7f0fa">控制台 → management-api → ops-agent · 租户命令 GET、Prometheus 抓取状态与 Tempo 命令阶段</text>

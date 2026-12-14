@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 
+	"iot/internal/telemetry"
+
+	"iot/internal/command"
 	"iot/internal/contracts"
 )
 
@@ -43,7 +46,7 @@ func IsTelemetryDuplicate(err error) bool {
 }
 
 type MessagePublisher interface {
-	PublishTelemetry(context.Context, TelemetryRecord) error
+	PublishTelemetry(context.Context, telemetry.Record) error
 	PublishCommand(context.Context, Command) error
 }
 
@@ -51,7 +54,7 @@ var ErrIdempotencyConflict = errors.New("idempotency key already used for a diff
 
 // TelemetryInbox timestamps and stores validated telemetry from the API.
 type TelemetryInbox interface {
-	RecordTelemetryContext(context.Context, contracts.Envelope) (TelemetryRecord, error)
+	RecordTelemetryContext(context.Context, contracts.Envelope) (telemetry.Record, error)
 }
 
 // CommandResultStore persists the first terminal device result atomically.
@@ -59,4 +62,4 @@ type CommandResultStore interface {
 	AckCommandResultContext(context.Context, string, string, string, contracts.CommandResult) (Command, error)
 }
 
-var ErrAcknowledgementConflict = errors.New("command already has a different execution result")
+var ErrAcknowledgementConflict = command.ErrAcknowledgementConflict

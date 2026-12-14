@@ -13,9 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/telemetry"
+
 	"github.com/zeromicro/go-zero/rest"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+
 	"iot/internal/core"
 	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
@@ -163,7 +166,7 @@ func TestCanonicalAPIContract(t *testing.T) {
 	var seen []string
 	for {
 		body := contractRequest(t, h, "GET", "/api/v1/tenants/t/devices/d/telemetry?"+filter.Encode(), "tenant-t", "", 200)
-		var rows []platform.TelemetryRecord
+		var rows []telemetry.Record
 		_ = json.Unmarshal(body["items"], &rows)
 		for _, row := range rows {
 			seen = append(seen, row.MsgID)
@@ -182,7 +185,7 @@ func TestCanonicalAPIContract(t *testing.T) {
 	}
 	boundQuery := url.Values{"startTime": {base.Add(2 * time.Minute).Format(time.RFC3339Nano)}, "endTime": {base.Add(4 * time.Minute).Format(time.RFC3339Nano)}, "type": {"temp"}}
 	bounded := contractRequest(t, h, "GET", "/api/v1/tenants/t/devices/d/telemetry?"+boundQuery.Encode(), "tenant-t", "", 200)
-	var boundaryRows []platform.TelemetryRecord
+	var boundaryRows []telemetry.Record
 	_ = json.Unmarshal(bounded["items"], &boundaryRows)
 	if len(boundaryRows) != 1 || boundaryRows[0].MsgID != "m2" {
 		t.Fatalf("half-open range failed: %s", bounded["items"])
@@ -196,6 +199,11 @@ func TestCanonicalAPIContract(t *testing.T) {
 	_ = json.Unmarshal(created["id"], &id)
 	ackPath := "/api/v1/tenants/t/devices/d/commands/" + id + "/acknowledgements"
 	result := `{"status":"failed","errorCode":"MOTOR_BLOCKED","payload":{"reason":"jammed"}}`
+	contractRequest(t, h, "POST", ackPath, "tenant-t", result, 409)
+	// Simulate the Worker admitting a publish before the broker confirms it.
+	if _, err := db.Exec("UPDATE "+schema+".commands SET delivery_attempt=1,delivery_lease_until=now()+interval '1 minute' WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
 	ack := contractRequest(t, h, "POST", ackPath, "tenant-t", result, 200)
 	var state string
 	_ = json.Unmarshal(ack["status"], &state)

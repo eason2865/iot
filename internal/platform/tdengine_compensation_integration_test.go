@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/telemetry"
+
 	"iot/internal/contracts"
 )
 
@@ -170,7 +172,7 @@ func TestSameMillisecondTelemetryAndReplay(t *testing.T) {
 		t.Fatalf("inbox: %v %v", records, err)
 	}
 	worker := Worker{store: s, tdengine: td}
-	for _, batch := range [][]TelemetryRecord{records, records[:1]} {
+	for _, batch := range [][]telemetry.Record{records, records[:1]} {
 		if !worker.compensateTelemetryRows(t.Context(), batch, s) {
 			t.Fatal("worker failed to write batch")
 		}
@@ -225,7 +227,7 @@ func TestCompensationWorkersLeaseDisjointBoundedPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim := func() []TelemetryRecord {
+	claim := func() []telemetry.Record {
 		rows, _, err := s.ClaimUnwrittenTelemetry(t.Context(), time.Now(), 0, []string{"t"}, 500)
 		if err != nil {
 			t.Fatal(err)
@@ -266,4 +268,34 @@ func TestSmallPayloadsUseFullCompensationPage(t *testing.T) {
 		}
 		cursor = next
 	}
+}
+
+func TestCompensationReclaimsEarlyLeaseDuringContinuousBacklog(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	if _, err := s.db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,received_at,compensation_until)
+ SELECT 't','d',i::text,1700000000000,'test','v1',now()-interval '3 minutes',CASE WHEN i=1 THEN now()+interval '1 minute' END FROM generate_series(1,1600)i`); err != nil {
+		t.Fatal(err)
+	}
+	var cursor telemetry.ScanCursor
+	now := time.Now()
+	for page := 0; page < 10; page++ {
+		after, probe := cursor.Start(now)
+		rows, next, err := s.ClaimUnwrittenTelemetry(t.Context(), now, after, nil, telemetry.MaxClaimSize)
+		if err != nil || len(rows) == 0 {
+			t.Fatalf("page %d: %d rows %v", page, len(rows), err)
+		}
+		if page == 0 {
+			if rows[0].MsgID != "2" {
+				t.Fatal("live lease was stolen")
+			}
+			if _, err := s.db.Exec(`UPDATE telemetry_records SET compensation_until=now()-interval '1 second' WHERE msg_id='1'`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if probe && rows[0].MsgID == "1" {
+			return
+		}
+		cursor.Finish(now, probe, next, false)
+	}
+	t.Fatal("expired lease stayed behind cursor")
 }

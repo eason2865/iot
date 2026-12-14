@@ -11,12 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/telemetry"
+
 	"github.com/eclipse/paho.mqtt.golang/packets"
 )
 
 type blockingBridgePublisher struct{ entered, release chan struct{} }
 
-func (p *blockingBridgePublisher) PublishTelemetry(context.Context, TelemetryRecord) error {
+func (p *blockingBridgePublisher) PublishTelemetry(context.Context, telemetry.Record) error {
 	close(p.entered)
 	<-p.release
 	return nil
@@ -168,7 +170,7 @@ func telemetryBridgeMessage(t *testing.T) *bridgeMessage {
 
 type failedBridgePublisher struct{}
 
-func (failedBridgePublisher) PublishTelemetry(context.Context, TelemetryRecord) error {
+func (failedBridgePublisher) PublishTelemetry(context.Context, telemetry.Record) error {
 	return errors.New("Kafka unavailable")
 }
 func (failedBridgePublisher) PublishCommand(context.Context, Command) error {
@@ -237,10 +239,10 @@ func TestBridgeShutdownDrainsPendingPublish(t *testing.T) {
 
 func TestBridgeRetriesInboxWhileKafkaIsStarting(t *testing.T) {
 	var receipts []time.Time
-	persist := func(_ context.Context, rec TelemetryRecord) (TelemetryRecord, error) {
+	persist := func(_ context.Context, rec telemetry.Record) (telemetry.Record, error) {
 		receipts = append(receipts, rec.ReceivedAt)
 		if len(receipts) == 1 {
-			return TelemetryRecord{}, context.DeadlineExceeded
+			return telemetry.Record{}, context.DeadlineExceeded
 		}
 		return rec, nil
 	}

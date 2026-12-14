@@ -6,6 +6,10 @@ import (
 	"errors"
 	"time"
 
+	"iot/internal/device"
+
+	"iot/internal/alarm"
+
 	"iot/internal/contracts"
 	"iot/internal/ota"
 )
@@ -33,18 +37,18 @@ func (s *PostgresStore) ImportFleetDevices(ctx context.Context, tenant string, d
 	}
 	hashes := make([]string, len(devices))
 	seen := make(map[string]bool, len(devices))
-	for i, device := range devices {
-		if !contracts.IsValidTopicPart(device.DeviceID) || !contracts.IsValidTopicPart(device.SiteID) || seen[device.DeviceID] {
+	for i, row := range devices {
+		if !contracts.IsValidTopicPart(row.DeviceID) || !contracts.IsValidTopicPart(row.SiteID) || seen[row.DeviceID] {
 			return contracts.ErrInvalidPayload
 		}
-		if contracts.ValidateProductID(device.ProductID) != nil {
+		if contracts.ValidateProductID(row.ProductID) != nil {
 			return contracts.ErrInvalidPayload
 		}
-		hash, err := HashDeviceSecret(device.Secret)
+		hash, err := device.HashSecret(row.Secret)
 		if err != nil {
 			return contracts.ErrInvalidPayload
 		}
-		seen[device.DeviceID], hashes[i] = true, hash
+		seen[row.DeviceID], hashes[i] = true, hash
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -59,9 +63,9 @@ func (s *PostgresStore) ImportFleetDevices(ctx context.Context, tenant string, d
 		}
 		return err
 	}
-	for i, device := range devices {
-		d := Device{TenantID: tenant, DeviceID: device.DeviceID, ProductID: device.ProductID}
-		if _, err := insertDevice(ctx, tx, d, device.SiteID, hashes[i]); err != nil {
+	for i, row := range devices {
+		d := Device{TenantID: tenant, DeviceID: row.DeviceID, ProductID: row.ProductID}
+		if _, err := insertDevice(ctx, tx, d, row.SiteID, hashes[i]); err != nil {
 			return err
 		}
 	}
@@ -104,73 +108,32 @@ func (s *PostgresStore) FleetDevices(ctx context.Context, tenant, site, product,
 	return result, rows.Err()
 }
 
-type FleetDeviceUpdate struct {
-	SiteID    *string `json:"siteId,omitempty"`
-	Lifecycle string  `json:"lifecycle,omitempty"`
-	Secret    string  `json:"secret,omitempty"`
-	Revoke    bool    `json:"revoke,omitempty"`
-}
-
-func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, device string, update FleetDeviceUpdate) error {
-	if update.SiteID != nil && *update.SiteID != "" && !contracts.IsValidTopicPart(*update.SiteID) ||
-		update.Lifecycle != "" && update.Lifecycle != "active" && update.Lifecycle != "disabled" && update.Lifecycle != "retired" ||
-		update.Revoke && update.Secret != "" {
-		return contracts.ErrInvalidPayload
-	}
-	var nextHash *string
-	if update.Secret != "" {
-		hash, err := HashDeviceSecret(update.Secret)
-		if err != nil {
-			return contracts.ErrInvalidPayload
-		}
-		nextHash = &hash
-	}
-	if update.Revoke || update.Lifecycle == "retired" {
-		empty := ""
-		nextHash = &empty
+func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, id string, update device.Update) error {
+	change, err := update.Prepare()
+	if err != nil {
+		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `UPDATE devices SET site_id=COALESCE($3,site_id),lifecycle=COALESCE(NULLIF($4,''),lifecycle),
-		reactivated_at=CASE WHEN (lifecycle<>'active' OR secret_hash='')
-			AND COALESCE(NULLIF($4,''),lifecycle)='active' AND COALESCE($5,secret_hash)<>''
-			THEN now() ELSE reactivated_at END,
-		secret_hash=COALESCE($5,secret_hash),updated_at=now()
-		WHERE tenant_id=$1 AND device_id=$2 AND lifecycle<>'retired'`, tenant, device, update.SiteID, update.Lifecycle, nextHash)
-	if err != nil {
+	if err := change.Apply(ctx, tx, tenant, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
 		return err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	withdrawn := update.Revoke || update.Lifecycle == "disabled" || update.Lifecycle == "retired"
-	if nextHash != nil || withdrawn {
-		_, err = tx.ExecContext(ctx, `UPDATE device_state SET connected=false,
-			last_seen_at=CASE WHEN $3 THEN NULL ELSE last_seen_at END,updated_at=now()
-			WHERE tenant_id=$1 AND device_id=$2`, tenant, device, withdrawn)
-		if err != nil {
+	if change.Withdrawn() {
+		if err := ota.WithdrawDevice(ctx, tx, tenant, id); err != nil {
 			return err
 		}
-	}
-	if withdrawn {
-		if err := ota.WithdrawDevice(ctx, tx, tenant, device); err != nil {
-			return err
+		if update.Lifecycle == "retired" {
+			if err := alarm.Close(ctx, tx, tenant, id, 0, "device_retired"); err != nil {
+				return err
+			}
 		}
-	}
-	if update.Lifecycle == "retired" {
-		if err := closeFleetAlarms(ctx, tx, tenant, device, 0, "device_retired"); err != nil {
-			return err
-		}
-	}
-	if withdrawn {
-		if err := revokeCommandDelivery(ctx, tx, tenant, device); err != nil {
+		if err := revokeCommandDelivery(ctx, tx, tenant, id); err != nil {
 			return err
 		}
 	}

@@ -1,0 +1,53 @@
+import { onBeforeUnmount, ref } from "vue";
+import type { Request } from "../../request";
+import { messageOf } from "../../workspace";
+
+// The router keys each workspace by tenant/resource. Once it is gone, stop
+// chained operations (notably upload → registration and lookup → publish).
+export function useWorkspaceActions(api: Request, base: string) {
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  onBeforeUnmount(() => lifetime.abort());
+
+  const request: Request = async <T>(
+    path: string,
+    method?: string,
+    body?: unknown,
+    key?: string,
+  ) => {
+    signal.throwIfAborted();
+    const result = await api<T>(base + path, method, body, key);
+    signal.throwIfAborted();
+    return result;
+  };
+
+  const busy = ref(false);
+  const failure = ref("");
+  const message = ref("");
+  async function run(work: () => Promise<void>) {
+    if (busy.value) {
+      failure.value = "上一项操作尚未完成，请稍后重试";
+      return;
+    }
+    busy.value = true;
+    failure.value = message.value = "";
+    try {
+      await work();
+    } catch (cause) {
+      if (!signal.aborted) failure.value = messageOf(cause);
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  return { request, signal, run, busy, failure, message };
+}
+
+// Keep controls locked until every parallel read has finished, even if one
+// fails. Otherwise a late response could replace data from the next refresh.
+export async function finishReads(...reads: Promise<void>[]) {
+  const results = await Promise.allSettled(reads);
+  for (const result of results) {
+    if (result.status === "rejected") throw result.reason;
+  }
+}

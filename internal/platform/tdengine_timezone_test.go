@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"iot/internal/telemetry"
 )
 
 func TestTDengineTimestampRoundTripIgnoresSessionTimezone(t *testing.T) {
@@ -25,7 +27,7 @@ func TestTDengineTimestampRoundTripIgnoresSessionTimezone(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _, _ = w.db.Exec("DROP DATABASE IF EXISTS " + database); _ = w.Close() })
-			rec := TelemetryRecord{TenantID: "t", DeviceID: "d", MsgID: "timezone", Ts: time.Now().UnixMilli(), Type: "temp", Version: "v1", Payload: []byte(`{}`)}
+			rec := telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "timezone", Ts: time.Now().UnixMilli(), Type: "temp", Version: "v1", Payload: []byte(`{}`)}
 			if err = w.WriteTelemetry(rec); err != nil {
 				t.Fatal(err)
 			}

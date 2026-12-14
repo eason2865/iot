@@ -7,6 +7,7 @@ import CommandTable from "./CommandTable.vue";
 import { usePageRequest } from "../../usePageRequest";
 import type { Request } from "../../request";
 import {
+  commandLabel,
   commandStates,
   stamp,
   type CommandRecord,
@@ -31,7 +32,6 @@ type Diagnosis = {
   modelStatus: string;
 };
 const labels: Record<string, string> = {
-  ...commandStates,
   partial: "追踪证据不完整",
   ok: "已获取",
   no_data: "暂无采样",
@@ -146,7 +146,7 @@ watch(
   <section v-if="command">
     <div class="deviceHead">
       <h2>{{ command.id }}</h2>
-      <span class="pill">{{ labels[command.status] || command.status }}</span>
+      <span class="pill" :data-state="command.status">{{ commandLabel(command) }}</span>
     </div>
     <dl>
       <dt>设备</dt>
@@ -170,6 +170,9 @@ watch(
     <h3>下发载荷</h3>
     <pre>{{ JSON.stringify(command.payload, null, 2) }}</pre>
     <h3>执行结果</h3>
+    <p v-if="command.status === 'timeout' && !command.result" class="muted">
+      未在期限内收到回执，无法确认设备是否收到或执行了命令。请先核实设备状态，再决定是否重发。
+    </p>
     <pre>{{
       command.result ? JSON.stringify(command.result, null, 2) : "暂无设备回执"
     }}</pre>

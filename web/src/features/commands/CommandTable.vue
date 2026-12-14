@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import RecordButton from "../../RecordButton.vue";
-import { commandStates, stamp, type CommandRecord } from "../../workspace";
+import { commandLabel, stamp, type CommandRecord } from "../../workspace";
 defineProps<{ rows: CommandRecord[] }>();
 const emit = defineEmits<{ open: [id: string] }>();
 </script>
@@ -20,7 +20,7 @@ const emit = defineEmits<{ open: [id: string] }>();
         </td>
         <td>
           <span class="pill" :data-state="c.status">{{
-            commandStates[c.status] || c.status
+            commandLabel(c)
           }}</span>
         </td>
         <td>{{ stamp(c.updatedAt) }}</td>

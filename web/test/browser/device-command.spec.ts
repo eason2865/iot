@@ -3,12 +3,15 @@ import { expect, test } from "@playwright/test";
 for (const scenario of ["success", "retry", "leave"] as const) {
   test(`opening the access profile during command submission: ${scenario}`, async ({ page }) => {
     let release!: () => void;
-    const hold = new Promise<void>(resolve => { release = resolve; });
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const keys: string[] = [];
-    await page.route("**/console/api/**", async route => {
+    await page.route("**/console/api/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       const json = (body: unknown) => route.fulfill({ json: body });
-      if (path.endsWith("/session")) return json({ user: "operator", deviceAccess: true, tenants: { t: { write: true } } });
+      if (path.endsWith("/session"))
+        return json({ user: "operator", deviceAccess: true, tenants: { t: { write: true } } });
       if (path.endsWith("/devices/d/commands") && route.request().method() === "POST") {
         expect(route.request().postDataJSON()).toEqual({ payload: {}, ttlSeconds: 45 });
         keys.push(route.request().headers()["idempotency-key"]);
@@ -20,7 +23,13 @@ for (const scenario of ["success", "retry", "leave"] as const) {
       }
       if (path.endsWith("/access")) return json({ protocol: "mqtt", productId: "sensor" });
       if (path.endsWith("/devices/d")) return json({ deviceId: "d", productId: "sensor" });
-      if (path.endsWith("/commands/cmd-1")) return json({ id: "cmd-1", deviceId: "d", status: "created", expiresAt: new Date(Date.now() + 45000).toISOString() });
+      if (path.endsWith("/commands/cmd-1"))
+        return json({
+          id: "cmd-1",
+          deviceId: "d",
+          status: "created",
+          expiresAt: new Date(Date.now() + 45000).toISOString(),
+        });
       return json({ items: [] });
     });
     await page.goto("./#/t/devices/d");
@@ -35,7 +44,9 @@ for (const scenario of ["success", "retry", "leave"] as const) {
       await page.getByRole("navigation").getByRole("button", { name: "设备管理" }).click();
       await expect(page.getByRole("heading", { name: "设备管理" })).toBeVisible();
     }
-    const response = page.waitForResponse(r => r.url().endsWith("/devices/d/commands") && r.request().method() === "POST");
+    const response = page.waitForResponse(
+      (r) => r.url().endsWith("/devices/d/commands") && r.request().method() === "POST",
+    );
     release();
     await response;
     if (scenario === "leave") {
@@ -54,3 +65,78 @@ for (const scenario of ["success", "retry", "leave"] as const) {
     await expect(page.getByText(/剩余 \d+ 秒/)).toBeVisible();
   });
 }
+
+test("command submission preserves JSON literals and keys retries to the wire body", async ({
+  page,
+}) => {
+  const sent: { body: string | null; key: string }[] = [];
+  await page.route("**/console/api/**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path.endsWith("/session"))
+      return route.fulfill({ json: { user: "operator", tenants: { t: { write: true } } } });
+    if (path.endsWith("/devices/d"))
+      return route.fulfill({ json: { deviceId: "d", productId: "sensor" } });
+    if (path.endsWith("/commands") && req.method() === "POST") {
+      expect(req.headers()["content-type"]).toBe("application/json");
+      sent.push({ body: req.postData(), key: req.headers()["idempotency-key"] });
+      return route.fulfill({ status: 400, body: "重复字段" });
+    }
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto("./#/t/devices/d");
+  await page.getByRole("button", { name: "下发命令", exact: true }).click();
+  const editor = page.getByLabel("发给 d 的命令载荷");
+  const submit = page.getByRole("button", { name: "确认下发" });
+  await editor.fill('{}, "ttlSeconds":1');
+  await submit.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(sent).toHaveLength(0);
+  const raw = '{\n "serial":9007199254740993, "k":1, "k":2\n}';
+  for (const body of [raw, raw, raw.replace("993", "992"), raw.replace('"k":1', '"k":3')]) {
+    await editor.fill(body);
+    await submit.click();
+    await expect(page.getByRole("alert")).toHaveText("重复字段");
+    expect(sent.at(-1)?.body).toBe(`{"payload":${body},"ttlSeconds":300}`);
+  }
+  const keys = sent.map((s) => s.key);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[0]).toBe(keys[1]);
+  expect(new Set(keys).size).toBe(3);
+});
+
+test("command rows distinguish delivery failures, device failures and late results", async ({
+  page,
+}) => {
+  const cases = [
+    { status: "failed", label: "下发失败" },
+    { status: "failed", result: { status: "failed" }, label: "设备执行失败" },
+    { status: "expired", label: "下发已过期" },
+    { status: "timeout", label: "回执超时" },
+    { status: "timeout", result: { status: "acked" }, label: "回执超时 · 迟到回执（执行成功）" },
+    { status: "expired", result: { status: "failed" }, label: "下发已过期 · 迟到回执（执行失败）" },
+  ];
+  const items = cases.map(({ label, ...item }, id) => ({
+    ...item,
+    id: "cmd-" + id,
+    deviceId: "d",
+  }));
+  await page.route("**/console/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session"))
+      return route.fulfill({ json: { user: "operator", tenants: { t: {} } } });
+    if (path.endsWith("/cmd-3")) return route.fulfill({ json: items[3] });
+    return route.fulfill({ json: { items } });
+  });
+  await page.goto("./#/t/commands");
+  for (const [id, item] of cases.entries()) {
+    await expect(
+      page
+        .getByRole("row")
+        .filter({ hasText: "cmd-" + id })
+        .locator(".pill"),
+    ).toHaveText(item.label);
+  }
+  await page.getByRole("button", { name: "cmd-3" }).click();
+  await expect(page.getByText(/无法确认设备是否收到或执行/)).toBeVisible();
+});

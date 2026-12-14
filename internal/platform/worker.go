@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"iot/internal/telemetry"
+
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/segmentio/kafka-go"
 	"golang.org/x/sync/errgroup"
@@ -47,7 +49,7 @@ type WorkerConfig struct {
 
 // WorkerStore persists received telemetry, command results and MQTT admission.
 type WorkerStore interface {
-	RestoreTelemetryContext(context.Context, TelemetryRecord) (TelemetryRecord, error)
+	RestoreTelemetryContext(context.Context, telemetry.Record) (telemetry.Record, error)
 	CommandResultStore
 	AdmitCommandDelivery(context.Context, Command, time.Duration) (Command, error)
 	MarkCommandSentContext(context.Context, Command, time.Time) error

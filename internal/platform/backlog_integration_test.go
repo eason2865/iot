@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/alarm"
+	"iot/internal/notification"
+
 	"iot/internal/contracts"
 )
 
@@ -19,7 +22,7 @@ func TestOfflineBatchesReconnectAndBacklog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	check(s.SaveFleetRule(ctx, "t", 0, FleetRule{ProductID: "energy-storage", Metric: "offline", DurationSec: 60}))
+	check(s.SaveFleetRule(ctx, "t", 0, alarm.Rule{ProductID: "energy-storage", Metric: "offline", DurationSec: 60}))
 	_, err := s.db.Exec(`UPDATE fleet_rules SET created_at=now()-interval '1 hour';
  INSERT INTO devices(tenant_id,device_id,product_id,model_version,secret_hash,created_at)
  SELECT 't','probe-'||n,'energy-storage',1,'test',now()-interval '1 hour' FROM generate_series(1,1001) n`)
@@ -51,10 +54,9 @@ func TestOfflineBatchesReconnectAndBacklog(t *testing.T) {
 	}))
 	defer sink.Close()
 	defer cancel()
-	hook, err := NewFleetWebhook("t", sink.URL, "example-32-byte-signing-key-for-test")
+	hook, err := notification.NewWebhook("t", sink.URL, "example-32-byte-signing-key-for-test", sink.Client().Transport)
 	check(err)
-	hook.client = sink.Client()
-	check(s.RegisterFleetWebhook(ctx, hook))
+	check(s.RegisterFleetWebhook(ctx, hook.Tenant()))
 	_, err = s.CreateCommandWithKey(ctx, "t", "d", "", nil)
 	check(err)
 	check(metrics.sample(ctx, s))
@@ -67,7 +69,7 @@ func TestOfflineBatchesReconnectAndBacklog(t *testing.T) {
 	}
 	done := make(chan struct{})
 	go func() { defer close(done); s.RunFleetWebhook(ctx, hook) }()
-	for range webhookConcurrency {
+	for range notification.WebhookConcurrency {
 		select {
 		case <-entered:
 		case <-time.After(3 * time.Second):

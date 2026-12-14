@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	bolt "go.etcd.io/bbolt"
 	"math/rand"
 	"path/filepath"
 	"strings"
@@ -13,6 +12,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	bolt "go.etcd.io/bbolt"
 
 	"iot/internal/contracts"
 	"iot/internal/platform"
@@ -363,4 +364,80 @@ func TestCancelDuringBurstStopsRemainingSends(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConfirmedCommandRedeliveryReusesExecutionAfterExpiry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "acks.db")
+	synctest.Test(t, func(t *testing.T) {
+		topic, _ := contracts.BuildCommandTopic("t", "d")
+		downlink := platform.CommandDownlink{ID: "cmd", TenantID: "t", DeviceID: "d", ExpiresAt: time.Now().Add(time.Minute)}
+		raw, _ := json.Marshal(downlink)
+		for range 2 {
+			db, err := bolt.Open(path, 0600, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := newRecordingBusFactory()
+			b, err := f.NewClient(t.Context(), "t")
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := tenantAgent{tenantID: "t", bus: b, outbox: ackOutbox{db}}
+			if err := a.subscribe(); err != nil {
+				t.Fatal(err)
+			}
+			bus := f.busForTenant("t")
+			bus.dispatch(topic, raw)
+			if len(f.publishCalls) != 1 || !strings.Contains(string(f.publishCalls[0].payload), `"status":"acked"`) {
+				t.Fatalf("result after delivery: %+v", f.publishCalls)
+			}
+			bus.dispatch("tenant/t/device/d/ack-receipt", []byte(`{"commandId":"cmd"}`))
+			if page, err := a.outbox.page("t", ""); err != nil || len(page) != 0 {
+				t.Fatalf("pending=%v err=%v", page, err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(2 * time.Minute)
+		}
+	})
+}
+
+func TestResultRetentionNeverRemovesPendingAcks(t *testing.T) {
+	db, err := bolt.Open(filepath.Join(t.TempDir(), "acks.db"), 0600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	synctest.Test(t, func(t *testing.T) {
+		box := ackOutbox{db}
+		save := func(id, device, status string) ([]byte, error) {
+			return box.save(platform.CommandAckMessage{TenantID: "t", DeviceID: device, CommandID: id, Status: status})
+		}
+		confirm := func(id string) {
+			if _, err := save(id, "d", "acked"); err != nil {
+				t.Fatal(err)
+			}
+			if err := box.confirm("t", "d", id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		confirm("first")
+		if _, err := save("first", "other", "acked"); err == nil {
+			t.Fatal("returned a different device's result")
+		}
+		if _, err := save("pending", "d", "acked"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(confirmedRetention + time.Second)
+		confirm("second")
+		page, err := box.page("t", "")
+		if err != nil || len(page) != 1 || page[0].CommandID != "pending" {
+			t.Fatalf("pending: %v %v", page, err)
+		}
+		raw, err := save("first", "d", "failed")
+		if err != nil || !strings.Contains(string(raw), `"status":"failed"`) {
+			t.Fatalf("expired result retained: %s %v", raw, err)
+		}
+	})
 }

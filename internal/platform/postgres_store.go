@@ -3,9 +3,11 @@ package platform
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
-	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
@@ -105,8 +107,8 @@ func translateSQLError(err error, kind string) error {
 	if err == nil {
 		return nil
 	}
-	msg := err.Error()
-	if strings.Contains(msg, "duplicate key value") {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return fmt.Errorf("%s %w", kind, ErrAlreadyExists)
 	}
 	return err

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"iot/internal/device"
+
 	"iot/internal/contracts"
 )
 
@@ -124,7 +126,7 @@ func (s *PostgresStore) CreateDeviceContext(ctx context.Context, d Device) (Devi
 	if !contracts.IsValidTenantID(d.TenantID) || !contracts.IsValidTopicPart(d.DeviceID) {
 		return Device{}, contracts.ErrInvalidTopicPart
 	}
-	hash, err := HashDeviceSecret(d.Secret)
+	hash, err := device.HashSecret(d.Secret)
 	if err != nil {
 		return Device{}, err
 	}
@@ -190,7 +192,7 @@ func (s *PostgresStore) AuthenticateDeviceContext(ctx context.Context, tenantID,
 		}
 		return false, err
 	}
-	return VerifyDeviceSecret(hash, secret), nil
+	return device.VerifySecret(hash, secret), nil
 }
 
 func (s *PostgresStore) GetDeviceStatusContext(ctx context.Context, tenantID, deviceID string) (DeviceStatus, error) {
@@ -215,12 +217,17 @@ func (s *PostgresStore) GetDeviceStatusContext(ctx context.Context, tenantID, de
 	return status, nil
 }
 
-func requireDevice(ctx context.Context, tx *sql.Tx, tenantID, deviceID string) (string, int, error) {
-	var product string
-	var version int
-	err := tx.QueryRowContext(ctx, `SELECT product_id,model_version FROM devices WHERE tenant_id=$1 AND device_id=$2 AND lifecycle='active' AND secret_hash<>'' FOR SHARE`, tenantID, deviceID).Scan(&product, &version)
+type activeDevice struct {
+	product       string
+	version       int
+	reactivatedAt sql.NullTime
+}
+
+func requireDevice(ctx context.Context, tx *sql.Tx, tenantID, deviceID string) (activeDevice, error) {
+	var d activeDevice
+	err := tx.QueryRowContext(ctx, `SELECT product_id,model_version,reactivated_at FROM devices WHERE tenant_id=$1 AND device_id=$2 AND lifecycle='active' AND secret_hash<>'' FOR SHARE`, tenantID, deviceID).Scan(&d.product, &d.version, &d.reactivatedAt)
 	if err == sql.ErrNoRows {
 		err = fmt.Errorf("active device %w", ErrNotFound)
 	}
-	return product, version, err
+	return d, err
 }

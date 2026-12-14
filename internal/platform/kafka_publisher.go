@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"iot/internal/telemetry"
+
 	"github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -115,7 +117,7 @@ func (p *KafkaPublisher) Close() error {
 	return nil
 }
 
-func (p *KafkaPublisher) PublishTelemetry(ctx context.Context, record TelemetryRecord) error {
+func (p *KafkaPublisher) PublishTelemetry(ctx context.Context, record telemetry.Record) error {
 	if p == nil || p.telemetryWriter == nil {
 		return nil
 	}

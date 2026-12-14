@@ -3,6 +3,8 @@ package platform
 import (
 	"encoding/json"
 	"errors"
+
+	"iot/internal/telemetry"
 )
 
 // Leave room below gRPC's default 4 MiB ceiling for the response and cursor.
@@ -34,6 +36,6 @@ func commandListBytes(c Command) int {
 	result, _ := json.Marshal(c.Result)
 	return len(result) + 512 + len(c.ID) + len(c.TenantID) + len(c.DeviceID) + len(c.Status) + len(c.Payload)
 }
-func telemetryListBytes(t TelemetryRecord) int {
+func telemetryListBytes(t telemetry.Record) int {
 	return 512 + len(t.MsgID) + len(t.TenantID) + len(t.DeviceID) + len(t.Type) + len(t.Version) + len(t.Payload)
 }

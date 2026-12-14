@@ -12,10 +12,10 @@ import {
   TriangleAlert,
 } from "@lucide/vue";
 import ServiceMonitor from "../operations/ServiceMonitor.vue";
-import { commandStates, type Overview, type Monitoring } from "../../workspace";
+import { commandLabel, type CommandRecord, type Overview, type Monitoring } from "../../workspace";
 const props = defineProps<{
   summary: Overview;
-  commands: { id: string; status: string; deviceId: string }[];
+  commands: CommandRecord[];
   commandsError: string;
   monitor?: Monitoring;
   monitorError: string;
@@ -193,7 +193,7 @@ const fmt = (offset: number) =>
           <td>{{ c.deviceId }}</td>
           <td>
             <span class="pill" :data-state="c.status">{{
-              commandStates[c.status] || c.status
+              commandLabel(c)
             }}</span>
           </td>
         </tr>

@@ -8,13 +8,15 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/device"
+
 	"iot/internal/contracts"
 
 	"github.com/segmentio/kafka-go"
 )
 
 func TestSecretAndJSONBInputBounds(t *testing.T) {
-	if _, err := HashDeviceSecret(strings.Repeat("x", 73)); !errors.Is(err, contracts.ErrInvalidDeviceSecret) {
+	if _, err := device.HashSecret(strings.Repeat("x", 73)); !errors.Is(err, contracts.ErrInvalidDeviceSecret) {
 		t.Fatal("accepted overlong bcrypt secret")
 	}
 	for _, raw := range []string{`{"x":"\u0000"}`, `{"\u0000":1}`, `{"x":1e1000000}`, `{"x":"\ud800"}`} {

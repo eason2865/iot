@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"iot/internal/telemetry"
+
 	"iot/internal/contracts"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -28,7 +30,7 @@ type MQTTBridgeConfig struct {
 	// Production injects PostgreSQL as a durable inbox. Kafka failures are then
 	// recoverable by the worker even if the ingestor is replaced during publishing.
 	DeadLetters      *PostgresStore
-	PersistTelemetry func(context.Context, TelemetryRecord) (TelemetryRecord, error)
+	PersistTelemetry func(context.Context, telemetry.Record) (telemetry.Record, error)
 	PreparePublisher func(context.Context) error
 }
 
@@ -43,7 +45,7 @@ type MQTTBridge struct {
 	dlqWriter        *kafka.Writer
 	publisher        MessagePublisher
 	deadLetters      *PostgresStore
-	persistTelemetry func(context.Context, TelemetryRecord) (TelemetryRecord, error)
+	persistTelemetry func(context.Context, telemetry.Record) (telemetry.Record, error)
 	ctx              context.Context
 	cancel           context.CancelFunc
 	mu               sync.Mutex
@@ -191,10 +193,10 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 		b.deadLetter(msg, StageMQTTIdentity, errIdentityMismatch, false)
 		return
 	}
-	rec := TelemetryRecord{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts, Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: time.Now().UTC()}
+	rec := telemetry.Record{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts, Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload, ReceivedAt: time.Now().UTC()}
 	durable := false
 	if b.persistTelemetry != nil {
-		var stored TelemetryRecord
+		var stored telemetry.Record
 		storeErr := b.persistUntilKafkaReady(func(ctx context.Context) error {
 			var err error
 			stored, err = b.persistTelemetry(ctx, rec)

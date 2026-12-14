@@ -4,14 +4,16 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/zeromicro/go-zero/rest"
-	"github.com/zeromicro/go-zero/rest/router"
-	"google.golang.org/grpc"
-	"iot/internal/console"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/zeromicro/go-zero/rest"
+	"github.com/zeromicro/go-zero/rest/router"
+	"google.golang.org/grpc"
+
+	"iot/internal/console"
 )
 
 const consoleTestKey = "console-integration-personal-key-123456789"
@@ -56,9 +58,13 @@ func TestConsoleCommandRetryAndDiagnosis(t *testing.T) {
 		return w
 	}
 	cookie = post("session", fmt.Sprintf(`{"user":"operator","key":%q}`, consoleTestKey), 204).Result().Cookies()[0]
+	post("tenants/t/devices/sensor-17/commands", `{"payload":{"value":1,"value":2}}`, 400)
 	var first string
 	for i := 0; i < 2; i++ {
-		w := post("tenants/t/devices/sensor-17/commands", `{"payload":{"test":1}}`, 201)
+		w := post("tenants/t/devices/sensor-17/commands", `{"payload":{"value":9007199254740993}}`, 201)
+		if !strings.Contains(w.Body.String(), "9007199254740993") {
+			t.Fatalf("command was rounded: %s", w.Body)
+		}
 		var c struct{ ID string }
 		if json.Unmarshal(w.Body.Bytes(), &c) != nil || c.ID == "" {
 			t.Fatal("missing command")
@@ -69,4 +75,22 @@ func TestConsoleCommandRetryAndDiagnosis(t *testing.T) {
 		first = c.ID
 	}
 	post("tenants/t/commands/"+first+"/diagnoses", "{}", 200)
+	for _, suffix := range []string{
+		"/devices", "/devices/sensor-17", "/devices/sensor-17/status",
+		"/devices/sensor-17/telemetry?pageSize=5", "/devices/sensor-17/commands",
+		"/commands?deviceId=sensor-17", "/commands/" + first,
+	} {
+		t.Run(suffix, func(t *testing.T) {
+			bearer := httptest.NewRequest(http.MethodGet, "/api/v1/tenants/t"+suffix, nil)
+			bearer.Header.Set("Authorization", "Bearer tenant-t")
+			session := httptest.NewRequest(http.MethodGet, "/console/api/tenants/t"+suffix, nil)
+			session.AddCookie(cookie)
+			want, got := httptest.NewRecorder(), httptest.NewRecorder()
+			h.ServeHTTP(want, bearer)
+			h.ServeHTTP(got, session)
+			if want.Code != 200 || got.Code != want.Code || got.Body.String() != want.Body.String() {
+				t.Fatalf("bearer=%d %s session=%d %s", want.Code, want.Body, got.Code, got.Body)
+			}
+		})
+	}
 }

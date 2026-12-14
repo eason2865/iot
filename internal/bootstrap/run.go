@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"iot/internal/notification"
+
 	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
@@ -26,7 +28,7 @@ type runtimeResources struct {
 	worker        *platform.Worker
 	bridge        *platform.MQTTBridge
 	metrics       *platform.Metrics
-	fleetWebhook  *platform.FleetWebhook
+	fleetWebhook  *notification.Webhook
 	workerTenants []string
 	closers       []func() error
 }
@@ -189,7 +191,7 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 		}, publisher, res.metrics)
 		res.bridge = bridge
 	case "device-worker":
-		webhook, err := platform.NewFleetWebhook(os.Getenv("FLEET_WEBHOOK_TENANT"), os.Getenv("FLEET_WEBHOOK_URL"), os.Getenv("FLEET_WEBHOOK_SECRET"))
+		webhook, err := notification.NewWebhook(os.Getenv("FLEET_WEBHOOK_TENANT"), os.Getenv("FLEET_WEBHOOK_URL"), os.Getenv("FLEET_WEBHOOK_SECRET"), nil)
 		if err != nil {
 			return nil, err
 		}
@@ -204,7 +206,7 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 				return nil, fmt.Errorf("FLEET_WEBHOOK_TENANT is outside DEVICE_WORKER_TENANT_IDS")
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			err = store.RegisterFleetWebhook(ctx, webhook)
+			err = store.RegisterFleetWebhook(ctx, webhook.Tenant())
 			cancel()
 			if err != nil {
 				return nil, fmt.Errorf("register fleet webhook: %w", err)

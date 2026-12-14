@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"iot/internal/device"
+
 	"iot/internal/contracts"
 	"iot/internal/productmodel"
 )
@@ -76,10 +78,10 @@ func TestShadowReadChecksCurrentDeviceAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.UpdateFleetDevice(ctx, "t", "revoked", FleetDeviceUpdate{Revoke: true}); err != nil {
+	if err := s.UpdateFleetDevice(ctx, "t", "revoked", device.Update{Revoke: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateFleetDevice(ctx, "t", "disabled", FleetDeviceUpdate{Lifecycle: "disabled"}); err != nil {
+	if err := s.UpdateFleetDevice(ctx, "t", "disabled", device.Update{Lifecycle: "disabled"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetDeviceAccess(ctx, "t", "fieldbus", contracts.AccessProfile{ProductID: productmodel.StorageProduct, Protocol: contracts.ProtocolModbusTCP, UnitID: 1, Registers: []contracts.RegisterMapping{{Metric: "soc", Table: "input", Encoding: "uint16", Scale: 1}}}); err != nil {

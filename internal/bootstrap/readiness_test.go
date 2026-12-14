@@ -6,13 +6,15 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"iot/internal/telemetry"
+
 	"iot/internal/platform"
 )
 
 type unusedPublisher struct{}
 
-func (*unusedPublisher) PublishTelemetry(context.Context, platform.TelemetryRecord) error { return nil }
-func (*unusedPublisher) PublishCommand(context.Context, platform.Command) error           { return nil }
+func (*unusedPublisher) PublishTelemetry(context.Context, telemetry.Record) error { return nil }
+func (*unusedPublisher) PublishCommand(context.Context, platform.Command) error   { return nil }
 
 func TestRuntimeNotReadyBeforeMQTTSubscription(t *testing.T) {
 	for _, name := range []string{"telemetry-ingestor", "device-worker"} {

@@ -1,7 +1,6 @@
 package console
 
 import (
-	"encoding/json"
 	"log"
 	"net/http"
 
@@ -48,12 +47,5 @@ func (g *gateway) createDeviceCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cmd, err := g.submitCommand(r, keys[0], req)
-	w.Header().Set("Content-Type", "application/json")
-	if err != nil {
-		w.WriteHeader(managementwire.HTTPStatus(err))
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": status.Convert(err).Message()})
-		return
-	}
-	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(cmd)
+	managementwire.WriteResult(w, http.StatusCreated, cmd, err)
 }

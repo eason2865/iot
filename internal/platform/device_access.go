@@ -122,7 +122,7 @@ func checkOTAAccessChange(ctx context.Context, tx *sql.Tx, tenant, device string
 
 // Serialize capability checks with SetDeviceAccess before creating downlink work.
 func requireDownlink(ctx context.Context, tx *sql.Tx, tenant, device string) error {
-	if _, _, err := requireDevice(ctx, tx, tenant, device); err != nil {
+	if _, err := requireDevice(ctx, tx, tenant, device); err != nil {
 		return err
 	}
 	var readOnly bool

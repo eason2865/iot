@@ -14,6 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/device"
+
+	"iot/internal/alarm"
+	"iot/internal/notification"
+	"iot/internal/telemetry"
+
 	"iot/internal/contracts"
 	"iot/internal/productmodel"
 )
@@ -49,15 +55,15 @@ func TestFleetWorkspaceLifecycle(t *testing.T) {
 	if _, err := store.GetDeviceStatusContext(ctx, "t", "partial"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("rolled back registration left status: %v", err)
 	}
-	must(store.SaveFleetRule(ctx, "t", 0, FleetRule{ProductID: productmodel.StorageProduct, Metric: "batteryTemperatureC", Threshold: 55, Direction: "above", DurationSec: 3}))
-	must(store.SaveFleetRule(ctx, "t", 0, FleetRule{ProductID: productmodel.VPPProduct, Metric: "offline", DurationSec: 1}))
+	must(store.SaveFleetRule(ctx, "t", 0, alarm.Rule{ProductID: productmodel.StorageProduct, Metric: "batteryTemperatureC", Threshold: 55, Direction: "above", DurationSec: 3}))
+	must(store.SaveFleetRule(ctx, "t", 0, alarm.Rule{ProductID: productmodel.VPPProduct, Metric: "offline", DurationSec: 1}))
 	// Use controlled receive timestamps to exercise the timer without sleeping.
 	now := time.Now().UTC()
 	if _, err := store.db.ExecContext(ctx, `UPDATE fleet_rules SET created_at=now()-interval '30 seconds'`); err != nil {
 		t.Fatal(err)
 	}
 	record := func(id, device, payload string, when time.Time) error {
-		_, err := store.RestoreTelemetryContext(ctx, TelemetryRecord{MsgID: id, TenantID: "t", DeviceID: device, Type: "telemetry", Version: "v1", Ts: when.UnixMilli(), ReceivedAt: when, Payload: json.RawMessage(payload)})
+		_, err := store.RestoreTelemetryContext(ctx, telemetry.Record{MsgID: id, TenantID: "t", DeviceID: device, Type: "telemetry", Version: "v1", Ts: when.UnixMilli(), ReceivedAt: when, Payload: json.RawMessage(payload)})
 		return err
 	}
 	if err := record("invalid", "battery", `{"soc":120}`, now); !errors.Is(err, contracts.ErrInvalidEnvelope) {
@@ -71,7 +77,7 @@ func TestFleetWorkspaceLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	newSite := "station-2"
-	must(store.UpdateFleetDevice(ctx, "t", "aggregator", FleetDeviceUpdate{SiteID: &newSite, Lifecycle: "active"}))
+	must(store.UpdateFleetDevice(ctx, "t", "aggregator", device.Update{SiteID: &newSite, Lifecycle: "active"}))
 	must(store.EvaluateFleetOffline(ctx, nil))
 	must(record("online", "aggregator", `{"availableUpKw":18,"availableDownKw":9,"activePowerKw":30}`, time.Now().UTC()))
 	alarms, err := store.FleetAlarms(ctx, "t", 0, 0)
@@ -128,22 +134,21 @@ func TestFleetWorkspaceLifecycle(t *testing.T) {
 		}
 	}))
 	defer sink.Close()
-	hook, err := NewFleetWebhook("t", sink.URL, signingKey)
+	hook, err := notification.NewWebhook("t", sink.URL, signingKey, sink.Client().Transport)
 	must(err)
-	hook.client.Transport = sink.Client().Transport
-	if claimed, err := store.deliverFleetWebhook(ctx, hook); !claimed || err == nil {
+	if claimed, err := hook.Deliver(ctx, store.db); !claimed || err == nil {
 		t.Fatal("webhook error was not reported")
 	}
 	_, err = store.db.ExecContext(ctx, `UPDATE fleet_webhook_outbox SET available_at=now() WHERE attempts=1`)
 	must(err)
-	store.deliverFleetWebhookBatch(ctx, hook)
+	hook.DeliverBatch(ctx, store.db)
 	if requests.Load() != 5 {
 		t.Fatalf("expected four events and a retry, got %d requests", requests.Load())
 	}
 
 	cmd, err := store.CreateCommandWithKey(t.Context(), "t", "battery", "", nil)
 	must(err)
-	must(store.UpdateFleetDevice(ctx, "t", "battery", FleetDeviceUpdate{Revoke: true}))
+	must(store.UpdateFleetDevice(ctx, "t", "battery", device.Update{Revoke: true}))
 	cmd, err = store.GetCommandContext(ctx, cmd.ID)
 	must(err)
 	if ok, err := store.AuthenticateDeviceContext(ctx, "t", "battery", secret); err != nil || cmd.Status != contracts.CommandStatusFailed || ok {
@@ -162,7 +167,7 @@ func TestEnergySitesPartialMeasurementsAndFreshness(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	put := func(device, id, body string, received time.Time) error {
-		_, err := s.RestoreTelemetryContext(ctx, TelemetryRecord{TenantID: "t", DeviceID: device, MsgID: id, Type: "telemetry", Version: "v1", Ts: now.UnixMilli(), ReceivedAt: received, Payload: json.RawMessage(body)})
+		_, err := s.RestoreTelemetryContext(ctx, telemetry.Record{TenantID: "t", DeviceID: device, MsgID: id, Type: "telemetry", Version: "v1", Ts: received.UnixMilli(), ReceivedAt: received, Payload: json.RawMessage(body)})
 		return err
 	}
 	for _, sample := range []struct {
@@ -220,7 +225,7 @@ func TestRetirementClosesOfflineAlarm(t *testing.T) {
 	if err := store.ImportFleetDevices(ctx, "t", []FleetRegistration{{"car", productmodel.VehicleProduct, "depot", "example-local-device-secret"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveFleetRule(ctx, "t", 0, FleetRule{ProductID: productmodel.VehicleProduct, Metric: "offline", DurationSec: 1}); err != nil {
+	if err := store.SaveFleetRule(ctx, "t", 0, alarm.Rule{ProductID: productmodel.VehicleProduct, Metric: "offline", DurationSec: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.Exec(`UPDATE devices SET created_at=now()-interval '1 minute'; UPDATE fleet_rules SET created_at=now()-interval '1 minute'`); err != nil {
@@ -235,7 +240,7 @@ func TestRetirementClosesOfflineAlarm(t *testing.T) {
 	if err := store.EvaluateFleetOffline(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.UpdateFleetDevice(ctx, "t", "car", FleetDeviceUpdate{Lifecycle: "retired"}); err != nil {
+	if err := store.UpdateFleetDevice(ctx, "t", "car", device.Update{Lifecycle: "retired"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.EvaluateFleetOffline(ctx, nil); err != nil {
@@ -263,11 +268,11 @@ func TestRetirementClosesOfflineAlarm(t *testing.T) {
 func TestFleetRuleReplacementPreservesAlarmHistory(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
-	rule := FleetRule{ProductID: productmodel.StorageProduct, ModelVersion: 1, Metric: "soc", Threshold: 60, Direction: "above", DurationSec: 1}
+	rule := alarm.Rule{ProductID: productmodel.StorageProduct, ModelVersion: 1, Metric: "soc", Threshold: 60, Direction: "above", DurationSec: 1}
 	if err := s.SaveFleetRule(ctx, "t", rule.ID, rule); err != nil {
 		t.Fatal(err)
 	}
-	rules, err := s.FleetRules(ctx, "t", RulePageFilter{})
+	rules, err := s.FleetRules(ctx, "t", alarm.RulePageFilter{})
 	if err != nil || len(rules) != 1 {
 		t.Fatalf("rules: %v %v", rules, err)
 	}
@@ -282,7 +287,7 @@ func TestFleetRuleReplacementPreservesAlarmHistory(t *testing.T) {
 	if err := s.SaveFleetRule(ctx, "t", rule.ID, rule); !errors.Is(err, ErrConfigConflict) {
 		t.Fatalf("stale replacement: %v", err)
 	}
-	rules, err = s.FleetRules(ctx, "t", RulePageFilter{})
+	rules, err = s.FleetRules(ctx, "t", alarm.RulePageFilter{})
 	if err != nil || len(rules) != 1 || rules[0].ID == rule.ID || rules[0].Threshold != 80 {
 		t.Fatalf("active: %+v %v", rules, err)
 	}
@@ -303,7 +308,7 @@ func TestOfflineGraceAfterAccessIsRestored(t *testing.T) {
 	if err := store.ImportFleetDevices(ctx, "t", []FleetRegistration{{"disabled", productmodel.VehicleProduct, "depot", secret}, {"revoked", productmodel.VehicleProduct, "depot", secret}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveFleetRule(ctx, "t", 0, FleetRule{ProductID: productmodel.VehicleProduct, Metric: "offline", DurationSec: 60}); err != nil {
+	if err := store.SaveFleetRule(ctx, "t", 0, alarm.Rule{ProductID: productmodel.VehicleProduct, Metric: "offline", DurationSec: 60}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.Exec(`UPDATE devices SET created_at=now()-interval '1 hour'; UPDATE fleet_rules SET created_at=now()-interval '1 hour'`); err != nil {
@@ -311,10 +316,10 @@ func TestOfflineGraceAfterAccessIsRestored(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		id              string
-		disable, enable FleetDeviceUpdate
+		disable, enable device.Update
 	}{
-		{"disabled", FleetDeviceUpdate{Lifecycle: "disabled"}, FleetDeviceUpdate{Lifecycle: "active"}},
-		{"revoked", FleetDeviceUpdate{Revoke: true}, FleetDeviceUpdate{Secret: secret}},
+		{"disabled", device.Update{Lifecycle: "disabled"}, device.Update{Lifecycle: "active"}},
+		{"revoked", device.Update{Revoke: true}, device.Update{Secret: secret}},
 	} {
 		if err := store.UpdateFleetDevice(ctx, "t", tc.id, tc.disable); err != nil {
 			t.Fatal(err)
@@ -344,15 +349,15 @@ func TestFleetImportAndRotationUseDeviceSecretBounds(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
 	short := strings.Repeat("密", 5)
-	device := FleetRegistration{DeviceID: "meter", ProductID: "p", SiteID: "station", Secret: short}
-	if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{device}); !errors.Is(err, contracts.ErrInvalidPayload) {
+	registration := FleetRegistration{DeviceID: "meter", ProductID: "p", SiteID: "station", Secret: short}
+	if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{registration}); !errors.Is(err, contracts.ErrInvalidPayload) {
 		t.Fatalf("15-byte import: %v", err)
 	}
-	device.Secret = short + "a"
-	if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{device}); err != nil {
+	registration.Secret = short + "a"
+	if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{registration}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateFleetDevice(ctx, "t", "meter", FleetDeviceUpdate{Secret: short}); !errors.Is(err, contracts.ErrInvalidPayload) {
+	if err := s.UpdateFleetDevice(ctx, "t", "meter", device.Update{Secret: short}); !errors.Is(err, contracts.ErrInvalidPayload) {
 		t.Fatalf("15-byte rotation: %v", err)
 	}
 	check := func(secret string, want bool) {
@@ -362,11 +367,11 @@ func TestFleetImportAndRotationUseDeviceSecretBounds(t *testing.T) {
 			t.Fatalf("authentication of %d bytes: %t %v", len(secret), got, err)
 		}
 	}
-	check(device.Secret, true)
+	check(registration.Secret, true)
 	check(short, false)
-	if err := s.UpdateFleetDevice(ctx, "t", "meter", FleetDeviceUpdate{Secret: short + "b"}); err != nil {
+	if err := s.UpdateFleetDevice(ctx, "t", "meter", device.Update{Secret: short + "b"}); err != nil {
 		t.Fatal(err)
 	}
 	check(short+"b", true)
-	check(device.Secret, false)
+	check(registration.Secret, false)
 }

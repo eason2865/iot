@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/telemetry"
+
 	"iot/internal/productmodel"
 )
 
@@ -16,7 +18,7 @@ func TestFleetHistoryClocksBoundariesAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := time.Now().UTC().Truncate(time.Second)
-	rec := TelemetryRecord{TenantID: "t", DeviceID: "battery", Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{"soc":40}`), ReceivedAt: base.Add(time.Hour), Ts: base.UnixMilli()}
+	rec := telemetry.Record{TenantID: "t", DeviceID: "battery", Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{"soc":40}`), ReceivedAt: base.Add(time.Hour), Ts: base.UnixMilli()}
 	for _, sample := range []struct {
 		id              string
 		event, received time.Duration

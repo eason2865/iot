@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log"
 
+	"iot/internal/telemetry"
+
 	"github.com/segmentio/kafka-go"
 )
 
@@ -13,7 +15,7 @@ func (w *Worker) consumeTelemetry(ctx context.Context) error {
 }
 
 func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
-	rec, err := DecodeTelemetryRecord(msg.Value)
+	rec, err := telemetry.Decode(msg.Value)
 	if err != nil {
 		log.Printf("telemetry decode error: %v", err)
 		w.metrics.IncDeviceWorker("telemetry", "error")

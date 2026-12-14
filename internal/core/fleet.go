@@ -6,6 +6,12 @@ import (
 	"strings"
 	"time"
 
+	"iot/internal/device"
+
+	"iot/internal/energy"
+
+	"iot/internal/alarm"
+
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -25,13 +31,13 @@ type FleetRepository interface {
 	FleetDevice(context.Context, string, string) (platform.FleetDevice, error)
 	FleetDevices(context.Context, string, string, string, string) ([]platform.FleetDevice, error)
 	ImportFleetDevices(context.Context, string, []platform.FleetRegistration) error
-	UpdateFleetDevice(context.Context, string, string, platform.FleetDeviceUpdate) error
+	UpdateFleetDevice(context.Context, string, string, device.Update) error
 	FleetShadow(context.Context, string, string) (contracts.DeviceShadow, error)
 	SetDesiredShadow(context.Context, string, string, int64, contracts.ShadowSettings) error
 	FleetHistory(context.Context, string, string, string, time.Time, time.Time, bool) ([]platform.FleetPoint, productmodel.Metric, error)
-	EnergySites(context.Context, string, string, string) ([]platform.EnergySite, error)
-	FleetRules(context.Context, string, platform.RulePageFilter) ([]platform.FleetRule, error)
-	SaveFleetRule(context.Context, string, int64, platform.FleetRule) error
+	EnergySites(context.Context, string, string, string) ([]energy.Site, error)
+	FleetRules(context.Context, string, alarm.RulePageFilter) ([]alarm.Rule, error)
+	SaveFleetRule(context.Context, string, int64, alarm.Rule) error
 	FleetAlarms(context.Context, string, int64, int64) ([]platform.FleetAlarm, error)
 	FailedWebhookDeliveries(context.Context, string, int64) ([]platform.FailedWebhookDelivery, error)
 	RetryWebhookDelivery(context.Context, string, int64) error
@@ -161,7 +167,7 @@ func (s *FleetService) UpdateFleetDevice(ctx context.Context, req *corev1.Update
 	if err := contracts.ValidateDeviceIdentity(req.GetTenantId(), req.GetDeviceId()); err != nil {
 		return nil, fleetRPCError(err)
 	}
-	in := platform.FleetDeviceUpdate{SiteID: req.SiteId, Lifecycle: req.GetLifecycle(), Secret: req.GetSecret(), Revoke: req.GetRevoke()}
+	in := device.Update{SiteID: req.SiteId, Lifecycle: req.GetLifecycle(), Secret: req.GetSecret(), Revoke: req.GetRevoke()}
 	return &emptypb.Empty{}, fleetRPCError(s.repo.UpdateFleetDevice(ctx, req.GetTenantId(), req.GetDeviceId(), in))
 }
 
@@ -230,12 +236,12 @@ func (s *FleetService) ListEnergySites(ctx context.Context, req *corev1.ListEner
 	return out, nil
 }
 
-func fleetRuleToPB(rule platform.FleetRule) *corev1.FleetRule {
+func fleetRuleToPB(rule alarm.Rule) *corev1.FleetRule {
 	return &corev1.FleetRule{Id: rule.ID, ProductId: rule.ProductID, ModelVersion: int32(rule.ModelVersion), Metric: rule.Metric, Threshold: rule.Threshold, Direction: rule.Direction, DurationSeconds: int64(rule.DurationSec)}
 }
 
 func (s *FleetService) ListFleetRules(ctx context.Context, req *corev1.ListFleetRulesRequest) (*corev1.ListFleetRulesResponse, error) {
-	filter := platform.RulePageFilter{AfterID: req.GetAfterId(), ProductID: req.GetProductId(), ModelVersion: int(req.GetModelVersion()), Metric: req.GetMetric()}
+	filter := alarm.RulePageFilter{AfterID: req.GetAfterId(), ProductID: req.GetProductId(), ModelVersion: int(req.GetModelVersion()), Metric: req.GetMetric()}
 	if !contracts.IsValidTenantID(req.GetTenantId()) || filter.AfterID < 0 {
 		return nil, fleetRPCError(productmodel.ErrInvalidInput)
 	}
@@ -265,7 +271,7 @@ func (s *FleetService) CreateFleetRule(ctx context.Context, req *corev1.CreateFl
 	if !contracts.IsValidTenantID(req.GetTenantId()) || duration < 1 || duration > 86400 {
 		return nil, fleetRPCError(productmodel.ErrInvalidInput)
 	}
-	in := platform.FleetRule{ProductID: rule.GetProductId(), ModelVersion: int(rule.GetModelVersion()), Metric: rule.GetMetric(), Threshold: rule.GetThreshold(), Direction: rule.GetDirection(), DurationSec: int(duration)}
+	in := alarm.Rule{ProductID: rule.GetProductId(), ModelVersion: int(rule.GetModelVersion()), Metric: rule.GetMetric(), Threshold: rule.GetThreshold(), Direction: rule.GetDirection(), DurationSec: int(duration)}
 	return &emptypb.Empty{}, fleetRPCError(s.repo.SaveFleetRule(ctx, req.GetTenantId(), req.GetReplacesId(), in))
 }
 

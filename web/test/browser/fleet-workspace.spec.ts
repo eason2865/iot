@@ -330,3 +330,59 @@ test("access and measurement history load and recover independently", async ({pa
   await expect(chart).toBeVisible();
   expect(accessReads).toBe(accessBeforeRetry);
 });
+
+test("late panel responses cannot replace a newly selected device", async ({ page }) => {
+  const devices = ["first", "second"].map((deviceId) => ({
+    deviceId,
+    productId: "meter",
+    modelVersion: 1,
+    lifecycle: "active",
+  }));
+  const metric = { key: "temp", label: "温度", unit: "°C", min: 0, max: 100 };
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let waiting = 0;
+  await page.route("**/console/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const json = (value: unknown) => route.fulfill({ json: value });
+    if (path.endsWith("/session"))
+      return json({ user: "operator", fleet: true, tenants: { t: { write: true } } });
+    if (path.endsWith("/devices")) return json({ items: devices, next: "" });
+    if (path.endsWith("/models")) return json({ items: [], hasMore: false });
+    if (path.endsWith("/versions/1"))
+      return json({ id: "meter", version: 1, label: "仪表", metrics: [metric] });
+    if (path.endsWith("/insights/temp")) return json({ profile: { revision: 0 }, recent: [] });
+    if (path.endsWith("/first/access") || path.endsWith("/first/history")) {
+      waiting++;
+      await hold;
+      return route.fulfill({ status: 503, body: "first device unavailable" });
+    }
+    if (path.endsWith("/second/access")) return json({ productId: "meter", protocol: "mqtt" });
+    if (path.endsWith("/second/shadow"))
+      return json({ version: 2, desired: { reportIntervalSeconds: 90 }, reported: {} });
+    if (path.endsWith("/second/history"))
+      return json({ metric, points: [{ at: new Date().toISOString(), value: 17 }] });
+    throw Error("Unexpected route " + path);
+  });
+  await page.goto("./#/t/fleet");
+  try {
+    await page.getByRole("button", { name: "first", exact: true }).click();
+    await expect.poll(() => waiting).toBe(2);
+    await page.getByRole("button", { name: "second", exact: true }).click();
+    await expect(page.getByText("v2 · 90 秒")).toBeVisible();
+    const csv = page.getByRole("link", { name: "导出 CSV" });
+    await expect(csv).toHaveAttribute("href", /devices\/second\/history/);
+    const responses = ["access", "history"].map((resource) =>
+      page.waitForResponse((r) => r.url().includes("/first/" + resource)),
+    );
+    release();
+    await Promise.all(responses);
+    await expect(page.getByLabel("上报周期（秒）")).toHaveValue("90");
+    await expect(csv).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  } finally {
+    release();
+  }
+});

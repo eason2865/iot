@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+
+	"iot/internal/notification"
 )
 
 // The final claim is visible to other workers before the HTTP response arrives.
@@ -50,14 +52,13 @@ func TestFleetWebhookOrdersRecoveryDuringLastAttempt(t *testing.T) {
 		}
 	}))
 	defer sink.Close()
-	hook, err := NewFleetWebhook("t", sink.URL, "example-32-byte-signing-key-for-test")
+	hook, err := notification.NewWebhook("t", sink.URL, "example-32-byte-signing-key-for-test", sink.Client().Transport)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hook.client.Transport = sink.Client().Transport
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.deliverFleetWebhook(ctx, hook)
+		_, err := hook.Deliver(ctx, s.db)
 		done <- err
 	}()
 	select {
@@ -65,7 +66,7 @@ func TestFleetWebhookOrdersRecoveryDuringLastAttempt(t *testing.T) {
 	case err := <-done:
 		t.Fatalf("last attempt never reached receiver: %v", err)
 	}
-	claimed, err := s.deliverFleetWebhook(ctx, hook)
+	claimed, err := hook.Deliver(ctx, s.db)
 	close(release)
 	if firstErr := <-done; firstErr != nil {
 		t.Fatal(firstErr)
@@ -73,7 +74,7 @@ func TestFleetWebhookOrdersRecoveryDuringLastAttempt(t *testing.T) {
 	if claimed || err != nil {
 		t.Fatalf("recovery overtook open event: claimed=%v err=%v", claimed, err)
 	}
-	s.deliverFleetWebhookBatch(ctx, hook)
+	hook.DeliverBatch(ctx, s.db)
 	var sent int
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM fleet_webhook_outbox WHERE sent_at IS NOT NULL").Scan(&sent); err != nil || sent != 2 {
 		t.Fatalf("sent=%d err=%v", sent, err)
@@ -97,10 +98,10 @@ func TestFailedWebhookRedelivery(t *testing.T) {
 	}
 
 	// An unscoped or differently scoped cleaner must preserve a registered destination.
-	if err := s.RegisterFleetWebhook(ctx, &FleetWebhook{tenant: "t"}); err != nil {
+	if err := s.RegisterFleetWebhook(ctx, "t"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RegisterFleetWebhook(ctx, &FleetWebhook{tenant: "other"}); err != nil {
+	if err := s.RegisterFleetWebhook(ctx, "other"); err != nil {
 		t.Fatal(err)
 	}
 	var untouched int64
@@ -150,12 +151,11 @@ func TestFailedWebhookRedelivery(t *testing.T) {
 		}
 	}))
 	defer sink.Close()
-	hook, err := NewFleetWebhook("t", sink.URL, "example-32-byte-signing-key-for-test")
+	hook, err := notification.NewWebhook("t", sink.URL, "example-32-byte-signing-key-for-test", sink.Client().Transport)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hook.client.Transport = sink.Client().Transport
-	if claimed, err := s.deliverFleetWebhook(ctx, hook); !claimed || err == nil {
+	if claimed, err := hook.Deliver(ctx, s.db); !claimed || err == nil {
 		t.Fatal("expected last attempt to fail", err)
 	}
 	mustList := func(tenant string, before int64, expected int) {
@@ -204,7 +204,7 @@ func TestFailedWebhookRedelivery(t *testing.T) {
 	if err = s.cleanupFleetWebhook(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	if claimed, err := s.deliverFleetWebhook(ctx, hook); !claimed || err != nil {
+	if claimed, err := hook.Deliver(ctx, s.db); !claimed || err != nil {
 		t.Fatal("redelivery", err)
 	}
 	if len(requests) != 2 || requests[0] != requests[1] || requests[0].key != strconv.FormatInt(id, 10) {

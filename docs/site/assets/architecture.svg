@@ -33,7 +33,7 @@
   <text x="359" y="434" font-size="15" font-weight="450" fill="#bcd0df">校验遥测并写入收件记录</text>
   <rect x="346" y="493" width="300" height="70" rx="10" fill="#172f43" stroke="#436780"/>
   <text x="359" y="521" font-size="19" font-weight="660" fill="#eff6fc">device-worker</text>
-  <text x="359" y="546" font-size="15" font-weight="450" fill="#bcd0df">消费事件并处理设备回执</text>
+  <text x="359" y="546" font-size="15" font-weight="450" fill="#bcd0df">事件消费、时序补写与设备回执</text>
   <rect x="792" y="142" width="309" height="210" rx="10" fill="#201f22" stroke="#81684e"/>
   <text x="808" y="167" font-size="18" font-weight="650" fill="#eff6fc">PostgreSQL 实例</text>
   <rect x="808" y="178" width="278" height="65" rx="10" fill="#302b29" stroke="#aa8661" stroke-dasharray="5 4"/>

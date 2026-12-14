@@ -6,6 +6,8 @@ import (
 	"errors"
 	"time"
 
+	"iot/internal/telemetry"
+
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -28,11 +30,11 @@ type Repository interface {
 	ListTenantsPageContext(context.Context, platform.PageRequest) ([]platform.Tenant, string, error)
 	ListDevicesPageContext(context.Context, platform.PageRequest) ([]platform.Device, string, error)
 	ListCommandsPageContext(context.Context, platform.PageRequest) ([]platform.Command, string, error)
-	ListTelemetryPageContext(context.Context, platform.PageRequest) ([]platform.TelemetryRecord, string, error)
+	ListTelemetryPageContext(context.Context, platform.PageRequest) ([]telemetry.Record, string, error)
 }
 
 type telemetryPublisher interface {
-	PublishTelemetry(context.Context, platform.TelemetryRecord) error
+	PublishTelemetry(context.Context, telemetry.Record) error
 }
 
 type Service struct {
@@ -357,7 +359,7 @@ func deviceStatusToPB(status platform.DeviceStatus) *corev1.DeviceStatus {
 	}
 }
 
-func telemetryToPB(record platform.TelemetryRecord) *corev1.TelemetryRecord {
+func telemetryToPB(record telemetry.Record) *corev1.TelemetryRecord {
 	return &corev1.TelemetryRecord{
 		MsgId:      record.MsgID,
 		TenantId:   record.TenantID,

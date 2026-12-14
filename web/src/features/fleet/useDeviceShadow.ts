@@ -1,0 +1,61 @@
+import { ref } from "vue";
+import type { Request } from "../../request";
+import { usePageRequest } from "../../usePageRequest";
+import type { AccessProfile } from "../devices/accessProfile";
+import type { Shadow } from "./types";
+
+export function useDeviceShadow(api: Request, request: Request, tenant: string, path: string) {
+  const accessPath = "/tenants/" + encodeURIComponent(tenant) + path + "/access";
+  const shadowPath = path + "/shadow";
+  const access = ref<AccessProfile>();
+  const shadow = ref<Shadow>();
+  const shadowBase = ref<Shadow>();
+  const desiredSeconds = ref(60);
+  const { run, guard, busy: loadingConfig, error: configError } = usePageRequest();
+
+  function useLatestShadow() {
+    shadowBase.value = shadow.value;
+    desiredSeconds.value = shadow.value?.desired.reportIntervalSeconds ?? 60;
+  }
+  function loadDeviceConfig() {
+    return run(async (current) => {
+      const profile = await api<AccessProfile>(accessPath);
+      if (!current()) return;
+      const latest = profile.protocol === "mqtt" ? await request<Shadow>(shadowPath) : undefined;
+      if (!current()) return;
+      access.value = profile;
+      shadow.value = latest;
+      // Draft values and their original revision move together.
+      const originalSeconds = shadowBase.value?.desired.reportIntervalSeconds ?? 60;
+      if (!latest || desiredSeconds.value === originalSeconds) useLatestShadow();
+    });
+  }
+  async function saveAccess(profile: AccessProfile) {
+    const current = guard();
+    await api(accessPath, "PUT", profile);
+    if (current()) await loadDeviceConfig();
+    return "接入配置已保存";
+  }
+  async function saveShadow() {
+    if (!shadowBase.value) throw Error("请先读取设备影子");
+    await request(shadowPath, "PUT", {
+      version: shadowBase.value.version,
+      settings: { reportIntervalSeconds: desiredSeconds.value },
+    });
+    shadow.value = await request<Shadow>(shadowPath);
+    useLatestShadow();
+    return shadow.value.inSync ? "设备已同步" : "期望配置已保存，等待设备回报";
+  }
+  return {
+    access,
+    shadow,
+    shadowBase,
+    desiredSeconds,
+    loadingConfig,
+    configError,
+    loadDeviceConfig,
+    saveAccess,
+    saveShadow,
+    useLatestShadow,
+  };
+}

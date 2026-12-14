@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onUnmounted, ref, watch } from "vue";
-import { commandStates, type CommandRecord } from "../../workspace";
+import { commandLabel, type CommandRecord } from "../../workspace";
 import type { Request } from "../../request";
 
 export type ActionPreview = {
@@ -32,7 +32,7 @@ async function refresh(polls = 0) {
     if (p.kind === "command") {
       const cmd = await props.api<CommandRecord>(`/tenants/${encodeURIComponent(p.tenant)}/commands/${encodeURIComponent(commandId)}`);
       if (!active) return;
-      message.value = `命令 ${cmd.id} · ${commandStates[cmd.status] ?? cmd.status}${cmd.result?.errorCode ? " · " + cmd.result.errorCode : ""}`;
+      message.value = `命令 ${cmd.id} · ${commandLabel(cmd)}${cmd.result?.errorCode ? " · " + cmd.result.errorCode : ""}`;
       if (polls > 0 && !["acked","failed","timeout","expired"].includes(cmd.status))
         timer = setTimeout(() => void refresh(polls - 1), 5000);
       return;

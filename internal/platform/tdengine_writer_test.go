@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"iot/internal/telemetry"
 )
 
 func TestTDengineWriterWriteAfterCloseDoesNotPanic(t *testing.T) {
@@ -24,7 +26,7 @@ func TestTDengineWriterWriteAfterCloseDoesNotPanic(t *testing.T) {
 	if err := writer.Close(); err != nil {
 		t.Fatalf("close writer: %v", err)
 	}
-	if err := writer.WriteTelemetry(TelemetryRecord{}); !errors.Is(err, errTDengineWriterClosed) {
+	if err := writer.WriteTelemetry(telemetry.Record{}); !errors.Is(err, errTDengineWriterClosed) {
 		t.Fatalf("expected closed writer error, got %v", err)
 	}
 }
@@ -48,7 +50,7 @@ func TestCompensationCancellationInterruptsTDengineRequest(t *testing.T) {
 	marked := recordingTelemetryMarker{}
 	done := make(chan bool, 1)
 	go func() {
-		done <- worker.compensateTelemetryRows(ctx, []TelemetryRecord{{TenantID: "t", DeviceID: "d", MsgID: "m", Type: "temp", Version: "v1", Ts: time.Now().UnixMilli()}}, marked)
+		done <- worker.compensateTelemetryRows(ctx, []telemetry.Record{{TenantID: "t", DeviceID: "d", MsgID: "m", Type: "temp", Version: "v1", Ts: time.Now().UnixMilli()}}, marked)
 	}()
 	select {
 	case <-entered:
@@ -100,7 +102,7 @@ func TestTDengineWriteAndInitializationHaveTimeouts(t *testing.T) {
 					}
 					defer db.Close()
 					w := &TDengineWriter{db: db, database: "test", table: "telemetry_v2", writeTimeout: 50 * time.Millisecond}
-					done <- w.WriteTelemetry(TelemetryRecord{TenantID: "t", DeviceID: "d", MsgID: "m", Type: "temp", Version: "v1", Ts: time.Now().UnixMilli()})
+					done <- w.WriteTelemetry(telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "m", Type: "temp", Version: "v1", Ts: time.Now().UnixMilli()})
 				}
 			}()
 			select {
@@ -125,7 +127,7 @@ func TestWriteRecordRejectsOversizedFieldsBeforeExec(t *testing.T) {
 	defer db.Close()
 	w := &TDengineWriter{db: db}
 	for _, field := range []string{"tenant", "device", "message", "type", "version"} {
-		rec := TelemetryRecord{TenantID: "t", DeviceID: "d", MsgID: "m", Type: "temp", Version: "v1"}
+		rec := telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "m", Type: "temp", Version: "v1"}
 		value := strings.Repeat("界", 22) // 66 bytes, although only 22 characters.
 		switch field {
 		case "tenant":
@@ -154,7 +156,7 @@ func TestWriteRecordRejectsControlCharactersBeforeExec(t *testing.T) {
 	defer db.Close()
 	writer := &TDengineWriter{db: db, database: "iot", table: "telemetry_v2"}
 
-	rec := TelemetryRecord{
+	rec := telemetry.Record{
 		TenantID: "t1", DeviceID: "d1", MsgID: "m\n1",
 		Type: "temp", Version: "v1", Ts: 1730000000000, Payload: json.RawMessage(`{"v":1}`),
 	}

@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/alarm"
+	"iot/internal/telemetry"
+
 	"google.golang.org/protobuf/proto"
 
 	"iot/internal/contracts"
@@ -54,7 +57,7 @@ func TestPublishedProductModelDrivesTelemetryAndAlarms(t *testing.T) {
 	if !errors.Is(err, ErrReadOnlyProtocol) {
 		t.Fatalf("Modbus shadow should be read-only, got %v", err)
 	}
-	must(store.SaveFleetRule(ctx, tenant, 0, FleetRule{
+	must(store.SaveFleetRule(ctx, tenant, 0, alarm.Rule{
 		ProductID: product, ModelVersion: 1, Metric: "speedKmh", Threshold: 20, Direction: "above", DurationSec: 2,
 	}))
 	model.Version = 2
@@ -70,7 +73,7 @@ func TestPublishedProductModelDrivesTelemetryAndAlarms(t *testing.T) {
 
 	start := time.Now().UTC()
 	put := func(device, id string, value int, at time.Time, backfill bool) error {
-		_, err := store.RestoreTelemetryContext(ctx, TelemetryRecord{
+		_, err := store.RestoreTelemetryContext(ctx, telemetry.Record{
 			MsgID: id, TenantID: tenant, DeviceID: device, Ts: at.UnixMilli(), ReceivedAt: at,
 			Type: "telemetry", Version: "v1", Payload: []byte(fmt.Sprintf(`{"speedKmh":%d}`, value)), Backfill: backfill,
 		})

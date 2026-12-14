@@ -55,17 +55,8 @@ func ParseEnvelope(raw []byte) (Envelope, error) {
 	return env, nil
 }
 
-// ValidateEnvelope checks the envelope contract at ingest time (MQTT bridge and
-// REST ingestion). It is intentionally not applied again when a message is
-// consumed from Kafka or replayed from the DLQ, so a historic message stays
-// acceptable no matter how old it is by then.
+// ValidateEnvelope checks a new sample at ingress.
 func ValidateEnvelope(env Envelope) error {
-	return validateEnvelopeAt(env, time.Now())
-}
-
-// validateEnvelopeAt is ValidateEnvelope with an explicit clock, so the
-// timestamp bounds can be exercised without depending on wall-clock time.
-func validateEnvelopeAt(env Envelope, now time.Time) error {
 	if err := ValidateTelemetryPayload(env.Payload); err != nil {
 		return err
 	}
@@ -75,7 +66,12 @@ func validateEnvelopeAt(env Envelope, now time.Time) error {
 	if err := ValidateTelemetryFields(env); err != nil {
 		return err
 	}
-	if env.Ts < minEnvelopeTsMillis || env.Ts > now.Add(maxEnvelopeClockSkew).UnixMilli() {
+	return ValidateTelemetryTime(env.Ts, time.Now())
+}
+
+// ValidateTelemetryTime also bounds timestamps to the RFC3339 cursor range.
+func ValidateTelemetryTime(ts int64, received time.Time) error {
+	if received.IsZero() || ts < minEnvelopeTsMillis || ts > received.Add(maxEnvelopeClockSkew).UnixMilli() || time.UnixMilli(ts).UTC().Year() > 9999 {
 		return ErrEnvelopeTimestampOutOfRange
 	}
 	return nil

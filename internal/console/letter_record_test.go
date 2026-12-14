@@ -3,11 +3,13 @@ package console
 import (
 	"encoding/base64"
 	"encoding/json"
-	"github.com/segmentio/kafka-go"
-	"iot/internal/platform"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/segmentio/kafka-go"
+
+	"iot/internal/platform"
 )
 
 func TestDeadLetterVisibilityAndScope(t *testing.T) {
@@ -48,6 +50,10 @@ func TestDeadLetterVisibilityAndScope(t *testing.T) {
 	}
 	item.Key = "meter"
 	item.ValueBase64 = base64.StdEncoding.EncodeToString([]byte(`{"tenantId":"alpha","deviceId":"meter","msgId":"old","ts":1,"type":"sample","version":"1","payload":{},"receivedAt":"2026-01-01T00:00:00Z"}`))
+	if recovered, visible := describe(); !visible || recovered.Replayable {
+		t.Fatal("invalid timestamp must prevent replay")
+	}
+	item.ValueBase64 = base64.StdEncoding.EncodeToString([]byte(`{"tenantId":"alpha","deviceId":"meter","msgId":"old","ts":1767225600000,"type":"sample","version":"1","payload":{},"receivedAt":"2026-01-01T00:00:00Z"}`))
 	if recovered, visible := describe(); !visible || !recovered.Replayable || recovered.key != item.Key {
 		t.Fatal("valid historical Kafka telemetry must be replayable")
 	}

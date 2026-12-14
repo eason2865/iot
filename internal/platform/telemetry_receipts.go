@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	"iot/internal/telemetry"
+
 	"iot/internal/contracts"
 )
 
@@ -40,22 +42,22 @@ func (s *PostgresStore) TelemetryReceipts(ctx context.Context, tenant, device st
 }
 
 // The caller holds the identity lock. An existing acceptance always wins.
-func rejectModelSample(ctx context.Context, tx *sql.Tx, rec TelemetryRecord, reason string) (TelemetryRecord, error) {
+func rejectModelSample(ctx context.Context, tx *sql.Tx, rec telemetry.Record, reason string) (telemetry.Record, error) {
 	stored, lookupErr := readTelemetryReceipt(ctx, tx, rec)
 	if lookupErr == nil {
 		return stored, ErrDuplicateTelemetry
 	}
 	if !errors.Is(lookupErr, sql.ErrNoRows) {
-		return TelemetryRecord{}, lookupErr
+		return telemetry.Record{}, lookupErr
 	}
 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO telemetry_rejections (tenant_id, device_id, msg_id, ts, received_at, payload, reason)
 			VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
 		rec.TenantID, rec.DeviceID, rec.MsgID, rec.Ts, rec.ReceivedAt, []byte(rec.Payload), reason); err != nil {
-		return TelemetryRecord{}, err
+		return telemetry.Record{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return TelemetryRecord{}, err
+		return telemetry.Record{}, err
 	}
-	return TelemetryRecord{}, fmt.Errorf("%w: %s", errTelemetryRejected, reason)
+	return telemetry.Record{}, fmt.Errorf("%w: %s", errTelemetryRejected, reason)
 }

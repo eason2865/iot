@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+
 	"iot/internal/contracts"
 	"iot/internal/platform"
 )
@@ -77,6 +78,12 @@ func TestAckReplayWithDMLOnlyRole(t *testing.T) {
 	defer store.Close()
 	item := platform.DeadLetter{SourceTopic: "tenant/t/device/d/ack", Stage: platform.StageCommandAck}
 	payload := []byte(fmt.Sprintf(`{"status":"acked","commandId":%q,"tenantId":"t","deviceId":"d"}`, command.ID))
+	if err = replayAck(t.Context(), item, payload, store); !platform.IsPermanentAckError(err) {
+		t.Fatalf("replay without delivery should be rejected permanently: %v", err)
+	}
+	if _, err = owner.AdmitCommandDelivery(t.Context(), command, time.Minute); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 2; i++ {
 		if err = replayAck(t.Context(), item, payload, store); err != nil {
 			t.Fatal(err)
@@ -84,6 +91,9 @@ func TestAckReplayWithDMLOnlyRole(t *testing.T) {
 	}
 	failedCommand, err := owner.CreateCommandWithKey(t.Context(), "t", "d", "", nil)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = owner.AdmitCommandDelivery(t.Context(), failedCommand, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	failedPayload := []byte(fmt.Sprintf(`{"status":"failed","commandId":%q,"tenantId":"t","deviceId":"d","errorCode":"BLOCKED","payload":{"reason":"jammed"}}`, failedCommand.ID))

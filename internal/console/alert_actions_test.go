@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
+
 	corev1 "iot/proto/core/v1"
 )
 
@@ -108,4 +109,45 @@ func TestAlertConfirmationBoundary(t *testing.T) {
 	call(g.alertConversation, "{}", "t", id, 409)
 	a := alertAction{ID: "expired", Actor: actor.name, Tenant: "t", Alert: id, Expires: time.Now().Add(-time.Minute).Unix()}
 	call(g.confirmAlertAction, `{"token":"`+g.signAlertAction(a, actor)+`"}`, "t", id, 410)
+}
+
+func TestAlertDraftUsesAgentContract(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   int
+	}{
+		{"answer", 200, `{"answer":"checked","observed":true}`, 200},
+		{"ambiguous", 200, `{"answer":"checked","tool":{"name":"read_command_status"}}`, 502},
+		{"unknown field", 200, `{"answer":"checked","extra":1}`, 502},
+		{"credential rejected", 401, "private reason", 502},
+		{"question rejected", 422, "invalid question", 422},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/api/v1/alerts/"+id+"/messages" || r.Header.Get("Authorization") != "Bearer alert-only" {
+					t.Error("wrong Agent request scope")
+				}
+				w.WriteHeader(tc.status)
+				w.Write([]byte(tc.body))
+			}))
+			defer agent.Close()
+			g := gateway{config: config{AlertToken: "alert-only"}, client: agent.Client(), agent: agent.URL}
+			draft, code, err := g.askAlert(t.Context(), id, strings.NewReader("{}"))
+			if code != tc.want || (err == nil) != (code == 200) {
+				t.Fatalf("status=%d err=%v", code, err)
+			}
+			if code == 200 && (!draft.Observed || draft.Answer != "checked") {
+				t.Fatalf("unexpected draft: %+v", draft)
+			}
+			if tc.status == 401 && strings.Contains(err.Error(), tc.body) {
+				t.Fatal("upstream credential rejection leaked")
+			}
+			if tc.status == 422 && err.Error() != tc.body {
+				t.Fatalf("lost user-facing error: %v", err)
+			}
+		})
+	}
 }

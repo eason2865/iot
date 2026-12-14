@@ -6,8 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"google.golang.org/grpc"
-	pb "iot/proto/core/v1"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +16,9 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/zeromicro/go-zero/rest/router"
+	"google.golang.org/grpc"
+
+	pb "iot/proto/core/v1"
 )
 
 func isolatedConsoleDB(t testing.TB) (*sql.DB, string) {
@@ -58,7 +59,7 @@ func isolatedConsoleDB(t testing.TB) (*sql.DB, string) {
 	return db, u.String()
 }
 
-type testCommandClient struct{ pb.CoreServiceClient }
+type testCommandClient struct{ consoleResources }
 
 func (testCommandClient) CreateCommand(_ context.Context, req *pb.CreateCommandRequest, _ ...grpc.CallOption) (*pb.CreateCommandResponse, error) {
 	return &pb.CreateCommandResponse{Command: &pb.Command{Id: "cmd-1", TenantId: req.TenantId, DeviceId: req.DeviceId, Payload: req.Payload}}, nil
@@ -71,10 +72,7 @@ func TestManagedConsole(t *testing.T) {
 	cfg := config{SessionKey: strings.Repeat("s", 40), Users: map[string]account{"owner": {Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Access: Access{ManageUsers: true, Audit: true, Tenants: map[string]Grant{"t": {}}}}}, Tenants: map[string]credential{"t": {Management: "tenant-credential"}}}
 	makeGateway := func() http.Handler {
 		raw, _ := json.Marshal(cfg)
-		r := router.NewRouter()
-		r.Handle("POST", "/api/v1/tenants/t/devices", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(201) }))
-
-		g, err := Wrap(r, string(raw), "", map[string]string{"tenant-credential": "t"}, db, nil, nil)
+		g, err := Wrap(router.NewRouter(), string(raw), "", map[string]string{"tenant-credential": "t"}, db, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

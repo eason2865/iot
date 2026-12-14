@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/telemetry"
+
 	"iot/internal/platform"
 
 	"github.com/segmentio/kafka-go"
@@ -46,7 +48,7 @@ func TestConcurrentSelectedReplay(t *testing.T) {
 	}
 	defer client.DeleteTopics(context.Background(), &kafka.DeleteTopicsRequest{Topics: topics})
 	at := time.Now().UTC()
-	payload, err := json.Marshal(platform.TelemetryRecord{MsgID: "reading", TenantID: "alpha", DeviceID: "meter", ReceivedAt: at, Ts: at.UnixMilli(), Type: "telemetry", Version: "1", Payload: json.RawMessage(`{"private":"keep-out"}`)})
+	payload, err := json.Marshal(telemetry.Record{MsgID: "reading", TenantID: "alpha", DeviceID: "meter", ReceivedAt: at, Ts: at.UnixMilli(), Type: "telemetry", Version: "1", Payload: json.RawMessage(`{"private":"keep-out"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}

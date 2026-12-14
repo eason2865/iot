@@ -88,11 +88,12 @@ func FromEnv() (*Server, error) {
 }
 
 type command struct {
-	ID      string                  `json:"id"`
-	Tenant  string                  `json:"tenantId"`
-	Status  contracts.CommandStatus `json:"status"`
-	Created time.Time               `json:"createdAt"`
-	Updated time.Time               `json:"updatedAt"`
+	ID            string                  `json:"id"`
+	Tenant        string                  `json:"tenantId"`
+	TimeoutReason string                  `json:"timeoutReason,omitempty"`
+	Status        contracts.CommandStatus `json:"status"`
+	Created       time.Time               `json:"createdAt"`
+	Updated       time.Time               `json:"updatedAt"`
 }
 
 type report struct {
@@ -177,6 +178,14 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.Finding = findings[out.Command.Status]
+	if out.Command.Status == contracts.CommandStatusTimeout {
+		switch out.Command.TimeoutReason {
+		case "delivery_unknown":
+			out.Finding = "投递结果未知。平台已分配投递租约，未记录 MQTT 发布确认。请核对设备实际状态和迟到回执。"
+		case "ack_deadline_elapsed":
+			out.Finding = "平台已记录 MQTT 发布确认，未在回执期限内收到设备结果。请检查设备执行记录和迟到回执。"
+		}
+	}
 	if out.Finding == "" {
 		http.Error(w, "unknown command state", 502)
 		return
@@ -197,7 +206,7 @@ var findings = map[contracts.CommandStatus]string{
 	contracts.CommandStatusSent:      "平台已记录 MQTT 下发，正在等待设备回执。",
 	contracts.CommandStatusAcked:     "平台已持久化设备成功回执。",
 	contracts.CommandStatusFailed:    "命令已失败。可结合回执或派发阶段的追踪区分失败来源。",
-	contracts.CommandStatusExpired:   "已超过下发有效期，平台停止投递。请结合设备回执核实此前的投递结果。",
+	contracts.CommandStatusExpired:   "下发有效期内未取得投递租约，平台已停止派发。",
 	contracts.CommandStatusTimeout:   "命令已超时。请核对 MQTT 下发确认和设备回执记录；仅凭超时状态无法确定设备是否收到命令。",
 }
 

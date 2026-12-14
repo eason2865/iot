@@ -181,8 +181,10 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 		return Command{}, err
 	}
 	if decision.Before != "" {
+		reason := command.TimeoutReason(decision.Status, cmd.DeadlineAt)
+		span.SetAttributes(attribute.String("iot.command.timeout_reason", reason))
 		if _, err = tx.ExecContext(ctx, `INSERT INTO command_events(command_id,event_type,detail)
- VALUES ($1,$2,CASE WHEN $2='expired' THEN jsonb_build_object('reason','dispatch_window_elapsed','deliveryAttempts',$3::int) ELSE '{}'::jsonb END)`, id, decision.Before, attempts); err != nil {
+ VALUES ($1,$2,jsonb_build_object('reason',$3::text))`, id, decision.Before, reason); err != nil {
 			return Command{}, err
 		}
 	}
@@ -205,6 +207,9 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 		return Command{}, err
 	}
 	if s.metrics != nil {
+		if decision.Before == "timeout" {
+			s.metrics.commandTimeouts.WithLabelValues(cmd.TimeoutReason()).Inc()
+		}
 		s.metrics.commandLatency.Observe(max(0, observedAt.Sub(cmd.CreatedAt).Seconds()))
 	}
 	if normalized.Status == contracts.CommandStatusFailed {
@@ -274,21 +279,29 @@ func (s *PostgresStore) RescheduleCommandContext(ctx context.Context, id string,
 func (s *PostgresStore) ExpireCommandsContext(ctx context.Context) (int64, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	return (command.Sweeper{DB: s.db, Observe: traceCommandSweep}).Expire(ctx)
+	return (command.Sweeper{DB: s.db, Observe: s.observeCommandSweep}).Expire(ctx)
 }
 
 func (s *PostgresStore) RecoverStaleCommandsContext(ctx context.Context, staleFor time.Duration, maxAttempts int) (int64, int64, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	return (command.Sweeper{DB: s.db, Observe: traceCommandSweep}).Recover(ctx, staleFor, maxAttempts)
+	return (command.Sweeper{DB: s.db, Observe: s.observeCommandSweep}).Recover(ctx, staleFor, maxAttempts)
 }
 
-func traceCommandSweep(ctx context.Context, event, id, parent string, since, transitionedAt time.Time) {
+func (s *PostgresStore) observeCommandSweep(ctx context.Context, event, reason, id, parent string, since, transitionedAt time.Time) {
 	_, span := startCommandSpan(withCommandParent(ctx, parent), "command."+event, id, trace.SpanKindInternal)
 	switch event {
 	case "expired":
 		span.SetStatus(codes.Error, "dispatch window expired")
 	case "timeout":
+		if s.metrics != nil {
+			s.metrics.commandTimeouts.WithLabelValues(reason).Inc()
+		}
+		span.SetAttributes(attribute.String("iot.command.timeout_reason", reason))
+		if reason == "delivery_unknown" {
+			span.SetStatus(codes.Error, "MQTT delivery unconfirmed")
+			break
+		}
 		commandElapsed(span, "iot.command.ack_wait_ms", since, transitionedAt)
 		span.SetStatus(codes.Error, "ACK deadline exceeded")
 	case "failed":

@@ -52,7 +52,7 @@ func TestFirstResult(t *testing.T) {
 	}{
 		{"created", future, now, now, "acked", command.Decision{Status: "acked", Event: "acked"}},
 		{"published", now, future, now, "failed", command.Decision{Status: "failed", Event: "failed"}},
-		{"published", now, now, now, "acked", command.Decision{Status: "expired", Before: "expired", Event: "late_ack"}},
+		{"published", now, now, now, "acked", command.Decision{Status: "timeout", Before: "timeout", Event: "late_ack"}},
 		{"sent", now, now, future, "acked", command.Decision{Status: "acked", Event: "acked"}},
 		{"sent", future, now, now, "failed", command.Decision{Status: "timeout", Before: "timeout", Event: "late_ack"}},
 		{"timeout", now, now, now, "acked", command.Decision{Status: "timeout", Event: "late_ack"}},

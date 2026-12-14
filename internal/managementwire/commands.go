@@ -30,15 +30,16 @@ func Command(command *corev1.Command) contracts.CommandResponse {
 		return contracts.CommandResponse{}
 	}
 	return contracts.CommandResponse{
-		ID:        command.GetId(),
-		TenantID:  command.GetTenantId(),
-		DeviceID:  command.GetDeviceId(),
-		Status:    contracts.CommandStatus(command.GetStatus()),
-		Payload:   json.RawMessage(command.GetPayload()),
-		CreatedAt: Timestamp(command.GetCreatedAt()),
-		UpdatedAt: Timestamp(command.GetUpdatedAt()),
-		ExpiresAt: Timestamp(command.GetExpiresAt()),
-		Result:    resultFromPB(command.GetResult()),
+		ID:            command.GetId(),
+		TenantID:      command.GetTenantId(),
+		DeviceID:      command.GetDeviceId(),
+		Status:        contracts.CommandStatus(command.GetStatus()),
+		TimeoutReason: command.GetTimeoutReason(),
+		Payload:       json.RawMessage(command.GetPayload()),
+		CreatedAt:     Timestamp(command.GetCreatedAt()),
+		UpdatedAt:     Timestamp(command.GetUpdatedAt()),
+		ExpiresAt:     Timestamp(command.GetExpiresAt()),
+		Result:        resultFromPB(command.GetResult()),
 	}
 }
 

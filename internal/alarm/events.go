@@ -23,27 +23,8 @@ func EvaluateSample(ctx context.Context, tx *sql.Tx, rec telemetry.Record, produ
 		return err
 	}
 	for _, rule := range rules {
-		// The periodic scan may not have reached this device before it reconnected.
-		// Use the previous receipt and the rule/activation boundaries, then close
-		// the alarm in this same transaction. An already open alarm is reused.
 		if rule.Metric == "offline" {
-			// Only offline rules need serialization before the first state row exists.
-			if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text,$2::text)::text,0))`, rec.TenantID, rec.DeviceID); err != nil {
-				return err
-			}
-			var due time.Time
-			err := tx.QueryRowContext(ctx, `SELECT `+offlineDueSQL+`
- FROM devices d LEFT JOIN device_state st USING(tenant_id,device_id)
- JOIN fleet_rules r ON r.id=$3 WHERE d.tenant_id=$1 AND d.device_id=$2`, rec.TenantID, rec.DeviceID, rule.ID).Scan(&due)
-			if err != nil {
-				return err
-			}
-			if !rec.ReceivedAt.Before(due) {
-				if err := transition(ctx, tx, rule.ID, rec.TenantID, rec.DeviceID, due, nil, true); err != nil {
-					return err
-				}
-			}
-			if err := transition(ctx, tx, rule.ID, rec.TenantID, rec.DeviceID, rec.ReceivedAt, nil, false); err != nil {
+			if err := reconcileOffline(ctx, tx, rec, rule); err != nil {
 				return err
 			}
 			continue
@@ -99,12 +80,12 @@ func WithdrawDevice(ctx context.Context, tx *sql.Tx, tenant, device string, reti
 		return err
 	}
 	if retired {
-		return Close(ctx, tx, tenant, device, 0, "device_retired")
+		return closeIncidents(ctx, tx, tenant, device, 0, "device_retired")
 	}
 	return nil
 }
 
-func Close(ctx context.Context, tx *sql.Tx, tenant, device string, rule int64, reason string) error {
+func closeIncidents(ctx context.Context, tx *sql.Tx, tenant, device string, rule int64, reason string) error {
 	_, err := tx.ExecContext(ctx, `WITH closed AS (
 			UPDATE fleet_alarms SET retired_at=statement_timestamp()
 			WHERE tenant_id=$1 AND ($2='' OR device_id=$2) AND ($3::bigint=0 OR rule_id=$3) AND recovered_at IS NULL AND retired_at IS NULL

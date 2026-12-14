@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { useWorkspaceActions } from "./workspaceActions";
 import type { Request } from "../../request";
 import type { Grant } from "../../workspace";
 import type { Metric } from "./types";
@@ -25,9 +26,8 @@ const workspace = ref<InsightWorkspace>(),
   profile = ref<Profile>(),
   result = ref<Run>(),
   review = ref<Review>();
-const busy = ref(false),
-  error = ref(""),
-  target = ref(""),
+const { request, busy, failure: error, run: act } = useWorkspaceActions(props.api, props.base);
+const target = ref(""),
   question = ref(""),
   selected = ref("");
 const suggestion = ref<{ explanation: string; scenario: Scenario }>(),
@@ -43,29 +43,18 @@ function clearRun() {
   review.value = undefined;
   suggestion.value = undefined;
   question.value = "";
-  scenario.value = {};
 }
-async function act(work: () => Promise<void>) {
-  if (busy.value) return;
-  busy.value = true;
-  error.value = "";
-  try {
-    await work();
-  } catch (e) {
-    error.value = (e as Error).message;
-  } finally {
-    busy.value = false;
-  }
-}
+
 async function load() {
-  workspace.value = await props.api<InsightWorkspace>(props.base);
+  workspace.value = await request<InsightWorkspace>("");
+  if (workspace.value.profile.revision !== profile.value?.revision) scenario.value = {};
   profile.value = JSON.parse(
     JSON.stringify(workspace.value.profile),
   ) as Profile;
   if (!target.value) target.value = siteDay(profile.value.utcOffsetMinutes, 1);
 }
 async function save() {
-  await props.api(props.base, "PUT", profile.value);
+  await request("", "PUT", profile.value);
   await load();
   clearRun();
   selected.value = "";
@@ -75,11 +64,11 @@ async function generate() {
   const input = {
     date: target.value,
     revision: profile.value!.revision,
-    scenario: scenario.value,
+    scenario: profile.value!.storage ? { ...scenario.value } : {},
   };
   const body = JSON.stringify(input);
   if (pending?.body !== body) pending = { body, id: crypto.randomUUID() };
-  const run = await props.api<Run>(props.base + "/runs", "POST", {
+  const run = await request<Run>("/runs", "POST", {
     id: pending.id,
     ...input,
   });
@@ -88,26 +77,23 @@ async function generate() {
   clearRun();
   result.value = run;
   selected.value = run.summary.id;
-  scenario.value = { ...run.scenario };
 }
 async function openRun() {
   clearRun();
   if (!selected.value) return;
-  result.value = await props.api<Run>(props.base + "/runs/" + selected.value);
-  scenario.value = { ...result.value.scenario };
-  target.value = result.value.summary.date;
+  result.value = await request<Run>("/runs/" + selected.value);
 }
 async function ask() {
   suggestion.value = undefined;
-  suggestion.value = await props.api(
-    props.base + "/runs/" + selected.value + "/suggestions",
+  suggestion.value = await request(
+    "/runs/" + selected.value + "/suggestions",
     "POST",
     { question: question.value },
   );
 }
 async function evaluate() {
-  review.value = await props.api(
-    props.base + "/runs/" + selected.value + "/review",
+  review.value = await request(
+    "/runs/" + selected.value + "/review",
   );
 }
 const windows = computed(() => {
@@ -375,7 +361,7 @@ const paths = computed(() => {
             <button
               v-if="grant.write"
               :disabled="
-                busy || dirty || result.profile.revision !== profile.revision
+                busy || dirty || !profile.storage || result.profile.revision !== profile.revision
               "
               @click="
                 scenario = { ...result.scenario, ...suggestion.scenario };

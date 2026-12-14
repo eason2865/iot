@@ -121,7 +121,11 @@ func (s *Service) CreateRollout(ctx context.Context, in *pb.CreateRolloutRequest
 	return &emptypb.Empty{}, tx.Commit()
 }
 func activate(ctx context.Context, tx *sql.Tx, tenant, job string, batch int) error {
-	_, err := tx.ExecContext(ctx, `UPDATE ota_targets t SET status='ready',notify_after=now(),deadline=now()+make_interval(mins=>r.timeout_minutes) FROM ota_rollouts r WHERE (t.tenant,t.job)=(r.tenant,r.id) AND t.tenant=$1 AND t.job=$2 AND t.batch=$3 AND t.status='queued'`, tenant, job, batch)
+	_, err := tx.ExecContext(ctx, `UPDATE ota_targets t
+ SET status='ready', notify_after=statement_timestamp(),
+     deadline=statement_timestamp()+make_interval(mins=>r.timeout_minutes)
+ FROM ota_rollouts r WHERE (t.tenant,t.job)=(r.tenant,r.id)
+ AND t.tenant=$1 AND t.job=$2 AND t.batch=$3 AND t.status='queued'`, tenant, job, batch)
 	return err
 }
 

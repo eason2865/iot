@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"iot/internal/alarm"
+	"iot/internal/ota"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
@@ -73,7 +74,8 @@ func (b backlogMetrics) sample(ctx context.Context, s *PostgresStore) (err error
  WHERE o.sent_at IS NULL
  ), queues(name,records,oldest_seconds) AS (
  SELECT 'tdengine',count(*),greatest(0,extract(epoch from now()-min(received_at))) FROM telemetry_records WHERE NOT tdengine_written
- UNION ALL  ` + alarm.OfflineBacklogSQL + `
+ UNION ALL ` + alarm.OfflineBacklogSQL + `
+ UNION ALL ` + ota.NotificationBacklogSQL + `
  UNION ALL SELECT 'command',count(*),greatest(0,extract(epoch from now()-min(created_at))) FROM commands WHERE status IN ('created','published')
  UNION ALL SELECT 'webhook',count(*),greatest(0,extract(epoch from now()-min(created_at))) FROM deliveries WHERE NOT exhausted
  UNION ALL SELECT 'webhook_exhausted',count(*),greatest(0,extract(epoch from now()-min(created_at))) FROM deliveries WHERE exhausted

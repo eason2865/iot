@@ -77,11 +77,9 @@ func RejectSample(ctx context.Context, tx *sql.Tx, rec Record, reason string) (R
 		rec.TenantID, rec.DeviceID, rec.MsgID, rec.Ts, rec.ReceivedAt, []byte(rec.Payload), reason); err != nil {
 		return Record{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return Record{}, err
-	}
-	return Record{}, fmt.Errorf("%w: %s", ErrRejected, reason)
+	return Record{}, nil
 }
+
 func ApplyLiveSample(ctx context.Context, tx *sql.Tx, rec Record, measurements map[string]float64) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO device_state (tenant_id, device_id, connected, last_seen_at, last_msg_id, updated_at)
 		VALUES ($1,$2,true,$3,$4,statement_timestamp())

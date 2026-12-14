@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Profile, Run } from "../../src/features/fleet/insights";
+import { newStorage, type Profile, type Run } from "../../src/features/fleet/insights";
 
 test("a new vehicle terminal can be configured, forecast and reviewed from its bound model", async ({
   page,
@@ -75,6 +75,7 @@ test("a new vehicle terminal can be configured, forecast and reviewed from its b
     if (path.endsWith("/runs")) {
       const input = route.request().postDataJSON();
       expect(input.revision).toBe(1);
+      expect(input.scenario).toEqual({});
       expect(input.date).toBe("2025-05-15");
       const values = Array.from({ length: 24 }, (_, i) => 5 + i);
       run = {
@@ -97,6 +98,12 @@ test("a new vehicle terminal can be configured, forecast and reviewed from its b
       };
       return route.fulfill({ json: run });
     }
+    if (run && path.endsWith("/runs/" + run.summary.id))
+      return route.fulfill({ json: {
+        ...run, model: "old-storage-run", profile: { ...profile, revision: 0, storage: newStorage() },
+        scenario: { shutdownHour: 12, reservePct: 30 },
+        powerKw: Array(24).fill(0), fixedPowerKw: Array(24).fill(0), socPct: Array(24).fill(40),
+      } });
     if (path.endsWith("/review"))
       return route.fulfill({
         json: {
@@ -122,4 +129,11 @@ test("a new vehicle terminal can be configured, forecast and reviewed from its b
   await expect(page.getByText("启用储能计划")).toHaveCount(0);
   await page.getByRole("button", { name: "按目标日实测复盘" }).click();
   await expect(page.getByText(/平均绝对误差 0/)).toBeVisible();
+
+  // Opening a historical storage plan must not change the active forecast draft.
+  await page.getByLabel("最近记录").selectOption("");
+  await page.getByLabel("最近记录").selectOption({ index: 1 });
+  await expect(page.getByText(/old-storage-run/)).toBeVisible();
+  await page.getByRole("button", { name: "生成预测" }).click();
+  await expect(page.getByText(/local-daytype-v1/)).toBeVisible();
 });

@@ -16,7 +16,12 @@ export function useWorkspaceActions(api: Request, base: string) {
     key?: string,
   ) => {
     signal.throwIfAborted();
-    const result = await api<T>(base + path, options, body, key);
+    const init = typeof options === "string" ? { method: options } : options;
+    // Let an already submitted mutation finish. Aborting the browser request
+    // cannot undo a server-side change, and retries may need its response.
+    const read = (init?.method ?? "GET") === "GET";
+    const readSignal = init?.signal ? AbortSignal.any([signal, init.signal]) : signal;
+    const result = await api<T>(base + path, read ? { ...init, signal: readSignal } : options, body, key);
     signal.throwIfAborted();
     return result;
   };

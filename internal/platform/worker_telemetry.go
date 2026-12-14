@@ -29,7 +29,6 @@ func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
 		w.metrics.IncDeviceWorker("telemetry", "filtered")
 		return w.telemetryReader.CommitMessages(ctx, msg)
 	}
-	log.Printf("telemetry consumed: tenant=%s device=%s msg=%s", rec.TenantID, rec.DeviceID, rec.MsgID)
 	storedRec := rec
 	if w.store != nil {
 		stored, err := w.store.RestoreTelemetryContext(ctx, rec)

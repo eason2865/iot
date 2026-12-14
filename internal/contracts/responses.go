@@ -16,13 +16,14 @@ import (
 // not populate them. Keeping one definition here means both REST surfaces
 // (internal/adminapi and the platform.App test harness) expose the same shape.
 type CommandResponse struct {
-	ID        string          `json:"id"`
-	TenantID  string          `json:"tenantId"`
-	DeviceID  string          `json:"deviceId"`
-	Status    CommandStatus   `json:"status"`
-	Payload   json.RawMessage `json:"payload"`
-	CreatedAt time.Time       `json:"createdAt"`
-	ExpiresAt time.Time       `json:"expiresAt"`
-	UpdatedAt time.Time       `json:"updatedAt"`
-	Result    *CommandResult  `json:"result,omitempty"`
+	ID            string          `json:"id"`
+	TenantID      string          `json:"tenantId"`
+	DeviceID      string          `json:"deviceId"`
+	TimeoutReason string          `json:"timeoutReason,omitempty"`
+	Status        CommandStatus   `json:"status"`
+	Payload       json.RawMessage `json:"payload"`
+	CreatedAt     time.Time       `json:"createdAt"`
+	ExpiresAt     time.Time       `json:"expiresAt"`
+	UpdatedAt     time.Time       `json:"updatedAt"`
+	Result        *CommandResult  `json:"result,omitempty"`
 }

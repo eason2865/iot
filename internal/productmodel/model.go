@@ -54,12 +54,26 @@ func (model Model) Measurements(payload json.RawMessage) (map[string]float64, er
 			continue
 		}
 		var value *float64
-		if err := json.Unmarshal(raw, &value); err != nil || value == nil || !metric.Contains(*value) {
+		if err := json.Unmarshal(raw, &value); err != nil || value == nil || !metric.Contains(*value) || (*value == 0 && nonzeroMantissa(raw)) {
 			return nil, fmt.Errorf("%w: %s", ErrInvalidInput, metric.Key)
 		}
 		values[metric.Key] = *value
 	}
 	return values, nil
+}
+
+// Go silently rounds tiny nonzero JSON numbers to zero. PostgreSQL later
+// rejects the same JSONB value when reading it as double precision.
+func nonzeroMantissa(raw []byte) bool {
+	for _, c := range raw {
+		if c == 'e' || c == 'E' {
+			break
+		}
+		if c >= '1' && c <= '9' {
+			return true
+		}
+	}
+	return false
 }
 
 func (metric Metric) Contains(value float64) bool {
@@ -77,7 +91,7 @@ func (model Model) Validate() error {
 	seen := make(map[string]bool, len(model.Metrics))
 	for _, metric := range model.Metrics {
 		if contracts.ValidateStorageField("metric", metric.Key, 64) != nil ||
-			strings.TrimSpace(metric.Key) != metric.Key || metric.Key == "offline" || seen[metric.Key] ||
+			strings.TrimSpace(metric.Key) != metric.Key || metric.Key == "." || metric.Key == ".." || metric.Key == "offline" || seen[metric.Key] ||
 			contracts.ValidateStorageField("label", metric.Label, 96) != nil ||
 			strings.TrimSpace(metric.Label) != metric.Label ||
 			(metric.Unit != "" && contracts.ValidateStorageField("unit", metric.Unit, 24) != nil) ||

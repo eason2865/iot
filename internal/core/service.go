@@ -374,15 +374,16 @@ func telemetryToPB(record telemetry.Record) *corev1.TelemetryRecord {
 
 func commandToPB(command platform.Command) *corev1.Command {
 	return &corev1.Command{
-		Id:        command.ID,
-		TenantId:  command.TenantID,
-		DeviceId:  command.DeviceID,
-		Status:    string(command.Status),
-		Payload:   []byte(command.Payload),
-		CreatedAt: toTimestamp(command.CreatedAt),
-		UpdatedAt: toTimestamp(command.UpdatedAt),
-		ExpiresAt: toTimestamp(command.ExpiresAt),
-		Result:    resultToPB(command.Result),
+		Id:            command.ID,
+		TenantId:      command.TenantID,
+		DeviceId:      command.DeviceID,
+		Status:        string(command.Status),
+		Payload:       []byte(command.Payload),
+		CreatedAt:     toTimestamp(command.CreatedAt),
+		UpdatedAt:     toTimestamp(command.UpdatedAt),
+		ExpiresAt:     toTimestamp(command.ExpiresAt),
+		TimeoutReason: command.TimeoutReason(),
+		Result:        resultToPB(command.Result),
 	}
 }
 

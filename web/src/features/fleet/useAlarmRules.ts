@@ -78,16 +78,21 @@ export function useAlarmRules(props: {
       listedRule.value ??
       (lookup.value && resolved.value?.query === lookup.value ? resolved.value.rule : undefined),
   );
+  const selectedMetric = computed(() =>
+    ruleModel.value?.metrics.find((m) => m.key === rule.value.metric),
+  );
   watch(
-    () => existingRule.value?.id,
+    [
+      () => rule.value.productId,
+      () => rule.value.modelVersion,
+      () => rule.value.metric,
+      () => existingRule.value?.id,
+    ],
     () => {
       const current = existingRule.value;
       rule.value.direction = current?.direction ?? "above";
       rule.value.durationSeconds = current?.durationSeconds ?? 60;
-      rule.value.threshold =
-        current?.threshold ??
-        ruleModel.value?.metrics.find((m) => m.key === rule.value.metric)?.min ??
-        0;
+      rule.value.threshold = current?.threshold ?? selectedMetric.value?.min ?? 0;
     },
   );
   async function saveRule() {
@@ -103,7 +108,6 @@ export function useAlarmRules(props: {
     rule.value.modelVersion = model?.version ?? 0;
     const field = model?.metrics[0];
     rule.value.metric = field?.key ?? "offline";
-    rule.value.threshold = field?.min ?? 0;
   });
 
   return {
@@ -112,6 +116,7 @@ export function useAlarmRules(props: {
     rule,
     ruleModelKey,
     ruleModel,
+    selectedMetric,
     loadRules,
     chooseRuleModel,
     existingRule,

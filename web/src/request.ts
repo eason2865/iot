@@ -1,6 +1,6 @@
 import { LosslessNumber, parse, stringify } from "lossless-json";
 
-export type RequestOptions = string | { method?: string; lossless?: boolean };
+export type RequestOptions = string | { method?: string; lossless?: boolean; signal?: AbortSignal };
 
 export type Request = <T>(
   path: string,
@@ -27,12 +27,13 @@ export function createConsoleRequest<S>(session: { value: S | undefined }): Requ
     body?: unknown,
     key?: string,
   ): Promise<T> {
-    const { method = "GET", lossless } =
+    const { method = "GET", lossless, signal } =
       typeof options === "string" ? { method: options } : options;
     const requestingSession = session.value;
     const payload = body instanceof Blob ? body : JSON.stringify(body);
     const res = await fetch("/console/api" + path, {
       method,
+      signal,
       headers: {
         "Content-Type": payload instanceof Blob ? payload.type : "application/json",
         "X-Console-Request": "1",

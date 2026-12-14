@@ -68,7 +68,7 @@ func (p *podLogs) get(ctx context.Context, path string, q url.Values, limit int6
 // Keep timestamps and platform-generated event names. Dynamic log suffixes can
 // contain device payloads, other tenants' identifiers and connection strings.
 func logEvent(line string) string {
-	for _, marker := range []string{"telemetry decode error", "telemetry store error", "tdengine write error", "command unmarshal error", "command ack store error after retries", "mqtt publish error", "mqtt bridge error", "telemetry fetch error", "command fetch error", "mqtt bridge inbox write error", "mqtt bridge dead-letter error", "command consumed", "telemetry consumed", "command ack rejected", "tdengine completion mark error"} {
+	for _, marker := range []string{"telemetry decode error", "telemetry store error", "tdengine write error", "command unmarshal error", "command ack store error after retries", "mqtt publish error", "mqtt bridge error", "telemetry fetch error", "command fetch error", "mqtt bridge inbox write error", "mqtt bridge dead-letter error", "command ack rejected", "tdengine completion mark error"} {
 		if strings.Contains(line, marker+":") {
 			if reason := diagnosticReason(line); reason != "" {
 				return marker + " · " + reason

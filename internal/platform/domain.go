@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"iot/internal/command"
 	"iot/internal/contracts"
 )
 
@@ -25,6 +26,10 @@ type DeviceStatus struct {
 	DeviceID   string    `json:"deviceId"`
 	Online     bool      `json:"online"`
 	LastSeenAt time.Time `json:"lastSeenAt"`
+}
+
+func (c Command) TimeoutReason() string {
+	return command.TimeoutReason(c.Status, c.DeadlineAt)
 }
 
 type Command struct {

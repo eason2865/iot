@@ -20,16 +20,15 @@ CREATE TABLE IF NOT EXISTS devices (
   model_version integer NOT NULL DEFAULT 0 CHECK (model_version >= 0),
   site_id text NOT NULL DEFAULT '',
   lifecycle text NOT NULL DEFAULT 'active' CHECK (lifecycle IN ('active','disabled','retired')),
+  reactivated_at TIMESTAMPTZ,
+  activation_version BIGINT NOT NULL DEFAULT 0,
+  site_bound_at TIMESTAMPTZ,
   secret_hash TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (tenant_id, device_id),
   CONSTRAINT fk_devices_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
 );
-
-ALTER TABLE devices ADD COLUMN IF NOT EXISTS reactivated_at TIMESTAMPTZ;
-ALTER TABLE devices ADD COLUMN IF NOT EXISTS activation_version BIGINT NOT NULL DEFAULT 0;
-ALTER TABLE devices ADD COLUMN IF NOT EXISTS site_bound_at TIMESTAMPTZ;
 
 CREATE INDEX IF NOT EXISTS idx_devices_site ON devices(tenant_id,site_id,device_id);
 
@@ -63,14 +62,14 @@ CREATE TABLE IF NOT EXISTS telemetry_records (
   type TEXT NOT NULL,
   version TEXT NOT NULL,
   payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  activation_version BIGINT NOT NULL DEFAULT 0,
+  backfill BOOLEAN NOT NULL DEFAULT FALSE,
   compensation_until timestamptz,
   payload_bytes INTEGER GENERATED ALWAYS AS (octet_length(payload::text)) STORED,
   tdengine_written BOOLEAN NOT NULL DEFAULT FALSE,
   received_at TIMESTAMPTZ NOT NULL,
   UNIQUE (msg_id, tenant_id, device_id)
 );
-ALTER TABLE telemetry_records ADD COLUMN IF NOT EXISTS activation_version BIGINT NOT NULL DEFAULT 0;
-ALTER TABLE telemetry_records ADD COLUMN IF NOT EXISTS backfill BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS telemetry_rejections (
   tenant_id TEXT NOT NULL,
@@ -93,17 +92,15 @@ CREATE TABLE IF NOT EXISTS commands (
   result JSONB,
   next_dispatch_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   dispatch_attempts INTEGER NOT NULL DEFAULT 0,
+  trace_parent TEXT NOT NULL DEFAULT '',
+  delivery_attempt INTEGER NOT NULL DEFAULT 0,
+  delivery_lease_until TIMESTAMPTZ,
+  delivery_revoked BOOLEAN NOT NULL DEFAULT FALSE,
   expires_at TIMESTAMPTZ NOT NULL DEFAULT (now() + interval '5 minutes'),
   deadline_at TIMESTAMPTZ CHECK (status <> 'sent' OR deadline_at IS NOT NULL),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
--- The dispatcher and ACK handler resume the creation trace across restarts.
-ALTER TABLE commands ADD COLUMN IF NOT EXISTS trace_parent TEXT NOT NULL DEFAULT '';
-ALTER TABLE commands ADD COLUMN IF NOT EXISTS delivery_attempt INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE commands ADD COLUMN IF NOT EXISTS delivery_lease_until TIMESTAMPTZ;
-ALTER TABLE commands ADD COLUMN IF NOT EXISTS delivery_revoked BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE TABLE IF NOT EXISTS command_ack (
   id BIGSERIAL PRIMARY KEY,

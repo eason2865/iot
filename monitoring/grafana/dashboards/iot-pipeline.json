@@ -874,6 +874,74 @@
           "range": true
         }
       ]
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "命令超时 · 近 5 分钟",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 74,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (reason) (increase(iot_command_timeouts_total[5m]))",
+          "legendFormat": "{{reason}}",
+          "refId": "A",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "OTA 检查命令创建失败 · 近 5 分钟",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 74,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(iot_ota_notification_failures_total[5m]))",
+          "legendFormat": "失败次数",
+          "refId": "A",
+          "range": true
+        }
+      ]
     }
   ],
   "refresh": "10s",
@@ -895,6 +963,6 @@
   "timezone": "browser",
   "title": "IoT Pipeline",
   "uid": "iot-pipeline",
-  "version": 4,
+  "version": 5,
   "weekStart": ""
 }

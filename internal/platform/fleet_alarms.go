@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"iot/internal/alarm"
-
 	"iot/internal/contracts"
 )
 
@@ -40,25 +39,11 @@ func (s *PostgresStore) SaveFleetRule(ctx context.Context, tenant string, replac
 		return err
 	}
 	defer tx.Rollback()
-	if replacesID != 0 {
-		res, err := tx.ExecContext(ctx, `UPDATE fleet_rules SET disabled_at=statement_timestamp() WHERE tenant_id=$1 AND id=$2 AND product_id=$3 AND model_version=$4 AND metric=$5 AND disabled_at IS NULL`, tenant, replacesID, rule.ProductID, model.Version, rule.Metric)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
+	rule.ModelVersion = model.Version
+	if err := alarm.SaveRule(ctx, tx, tenant, replacesID, rule); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
 			return ErrConfigConflict
 		}
-		if err := alarm.Close(ctx, tx, tenant, "", replacesID, "rule_replaced"); err != nil {
-			return err
-		}
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO fleet_rules(tenant_id,product_id,model_version,metric,threshold,direction,duration_seconds) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		tenant, rule.ProductID, model.Version, rule.Metric, rule.Threshold, rule.Direction, rule.DurationSec)
-	if err != nil {
 		return translateSQLError(err, "fleet rule")
 	}
 	return tx.Commit()

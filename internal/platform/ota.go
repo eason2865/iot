@@ -17,6 +17,9 @@ func (s *PostgresStore) OTAService(keys string) (*ota.Service, error) {
 		}
 		key := fmt.Sprintf("ota-%x", sha256.Sum256([]byte(job+"\n"+device)))
 		_, err = s.CreateCommandWithKey(ctx, tenant, device, key, payload)
+		if err != nil && ctx.Err() == nil && s.metrics != nil {
+			s.metrics.otaNotificationFailures.Inc()
+		}
 		return err
 	})
 }

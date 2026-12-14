@@ -225,3 +225,21 @@ func TestTimeoutDiagnosisCollectsTerminalSpan(t *testing.T) {
 		})
 	}
 }
+
+func TestTimeoutDiagnosisUsesDeliveryEvidence(t *testing.T) {
+	for reason, expected := range map[string]string{
+		"delivery_unknown":     "未记录 MQTT 发布确认",
+		"ack_deadline_elapsed": "已记录 MQTT 发布确认",
+	} {
+		t.Run(reason, func(t *testing.T) {
+			s := testAgent(t, func(w http.ResponseWriter, r *http.Request) {
+				io.WriteString(w, strings.Replace(statusJSON, `"status":"timeout"`, `"status":"timeout","timeoutReason":"`+reason+`"`, 1))
+			})
+			w := diagnosis(s, diagnosticPath, "operator-token", "{}")
+			var got report
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 || !strings.Contains(got.Finding, expected) {
+				t.Fatalf("diagnosis: %d %s", w.Code, w.Body)
+			}
+		})
+	}
+}

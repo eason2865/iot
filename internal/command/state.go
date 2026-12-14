@@ -54,6 +54,31 @@ func (t Transition) Rule() Rule {
 	}
 }
 
+func (t Transition) reason() string {
+	switch t {
+	case Expire:
+		return "dispatch_window_elapsed"
+	case AbandonDelivery:
+		return "delivery_unknown"
+	case Timeout:
+		return "ack_deadline_elapsed"
+	default:
+		return ""
+	}
+}
+
+// TimeoutReason distinguishes a missing broker confirmation from a missing
+// device ACK. Only a confirmed publish sets the independent ACK deadline.
+func TimeoutReason(status contracts.CommandStatus, deadline time.Time) string {
+	if status != contracts.CommandStatusTimeout {
+		return ""
+	}
+	if deadline.IsZero() {
+		return AbandonDelivery.reason()
+	}
+	return Timeout.reason()
+}
+
 func (r Rule) Allows(status contracts.CommandStatus) bool {
 	return slices.Contains(r.From, status)
 }
@@ -87,7 +112,7 @@ func (o Observation) FirstResult(result contracts.CommandStatus) (Decision, erro
 	switch {
 	case Expire.Rule().Allows(o.Status):
 		if !o.ObservedAt.Before(o.ExpiresAt) && !o.ObservedAt.Before(o.LeaseUntil) {
-			rule := Expire.Rule()
+			rule := AbandonDelivery.Rule()
 			return Decision{Status: rule.To, Before: rule.Event, Event: "late_ack"}, nil
 		}
 	case Timeout.Rule().Allows(o.Status):

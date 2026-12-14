@@ -14,25 +14,27 @@ import (
 )
 
 type Metrics struct {
-	registry               *prometheus.Registry
-	commandLatency         prometheus.Histogram
-	httpRequestsTotal      *prometheus.CounterVec
-	httpRequestDuration    *prometheus.HistogramVec
-	grpcRequestsTotal      *prometheus.CounterVec
-	grpcRequestDuration    *prometheus.HistogramVec
-	tenantsTotal           *prometheus.CounterVec
-	devicesTotal           *prometheus.CounterVec
-	telemetryIngestedTotal *prometheus.CounterVec
-	commandsTotal          *prometheus.CounterVec
-	kafkaPublishTotal      *prometheus.CounterVec
-	dlqPublishTotal        *prometheus.CounterVec
-	mqttBridgeTotal        *prometheus.CounterVec
-	deviceWorkerTotal      *prometheus.CounterVec
-	tdengineWriteTotal     *prometheus.CounterVec
-	demoEventsTotal        *prometheus.CounterVec
-	demoTopologyTenants    prometheus.Gauge
-	demoTopologyDevices    prometheus.Gauge
-	demoTopologyAgents     prometheus.Gauge
+	registry                *prometheus.Registry
+	commandLatency          prometheus.Histogram
+	otaNotificationFailures prometheus.Counter
+	commandTimeouts         *prometheus.CounterVec
+	httpRequestsTotal       *prometheus.CounterVec
+	httpRequestDuration     *prometheus.HistogramVec
+	grpcRequestsTotal       *prometheus.CounterVec
+	grpcRequestDuration     *prometheus.HistogramVec
+	tenantsTotal            *prometheus.CounterVec
+	devicesTotal            *prometheus.CounterVec
+	telemetryIngestedTotal  *prometheus.CounterVec
+	commandsTotal           *prometheus.CounterVec
+	kafkaPublishTotal       *prometheus.CounterVec
+	dlqPublishTotal         *prometheus.CounterVec
+	mqttBridgeTotal         *prometheus.CounterVec
+	deviceWorkerTotal       *prometheus.CounterVec
+	tdengineWriteTotal      *prometheus.CounterVec
+	demoEventsTotal         *prometheus.CounterVec
+	demoTopologyTenants     prometheus.Gauge
+	demoTopologyDevices     prometheus.Gauge
+	demoTopologyAgents      prometheus.Gauge
 }
 
 func NewMetrics() *Metrics {
@@ -136,7 +138,13 @@ func NewMetrics() *Metrics {
 		Name: "iot_command_result_duration_seconds", Help: "Time from creation to the first persisted device result, including late results.",
 		Buckets: []float64{.05, .1, .25, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600, 21600, 86400},
 	})
-	m.registry.MustRegister(m.commandLatency)
+	m.otaNotificationFailures = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "iot_ota_notification_failures_total", Help: "Failed attempts to create OTA check commands.",
+	})
+	m.commandTimeouts = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "iot_command_timeouts_total", Help: "Command timeout transitions by reason.",
+	}, []string{"reason"})
+	m.registry.MustRegister(m.commandLatency, m.otaNotificationFailures, m.commandTimeouts)
 	m.seedSeries()
 	return m
 }
@@ -272,6 +280,9 @@ func (m *Metrics) SetDemoTopology(tenants, devices, agents int) {
 func (m *Metrics) seedSeries() {
 	if m == nil {
 		return
+	}
+	for _, reason := range []string{"delivery_unknown", "ack_deadline_elapsed"} {
+		m.commandTimeouts.WithLabelValues(reason).Add(0)
 	}
 	results := []string{"ok", "error"}
 	for _, result := range results {

@@ -112,9 +112,10 @@ test("command rows distinguish delivery failures, device failures and late resul
     { status: "failed", label: "下发失败" },
     { status: "failed", result: { status: "failed" }, label: "设备执行失败" },
     { status: "expired", label: "下发已过期" },
-    { status: "timeout", label: "回执超时" },
-    { status: "timeout", result: { status: "acked" }, label: "回执超时 · 迟到回执（执行成功）" },
-    { status: "expired", result: { status: "failed" }, label: "下发已过期 · 迟到回执（执行失败）" },
+    { status: "timeout", timeoutReason: "delivery_unknown", label: "投递结果未知" },
+    { status: "timeout", timeoutReason: "ack_deadline_elapsed", label: "回执超时" },
+    { status: "timeout", timeoutReason: "ack_deadline_elapsed", result: { status: "acked" }, label: "回执超时 · 迟到回执（执行成功）" },
+    { status: "timeout", timeoutReason: "delivery_unknown", result: { status: "failed" }, label: "投递结果未知 · 迟到回执（执行失败）" },
   ];
   const items = cases.map(({ label, ...item }, id) => ({
     ...item,
@@ -138,7 +139,7 @@ test("command rows distinguish delivery failures, device failures and late resul
     ).toHaveText(item.label);
   }
   await page.getByRole("button", { name: "cmd-3" }).click();
-  await expect(page.getByText(/无法确认设备是否收到或执行/)).toBeVisible();
+  await expect(page.getByText(/未记录 MQTT 发布确认/)).toBeVisible();
 });
 
 test("command, ACK and raw telemetry display numeric literals without rounding", async ({ page }) => {

@@ -389,6 +389,7 @@ type Command struct {
 	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	Result        *CommandResult         `protobuf:"bytes,8,opt,name=result,proto3" json:"result,omitempty"`
 	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	TimeoutReason string                 `protobuf:"bytes,10,opt,name=timeout_reason,json=timeoutReason,proto3" json:"timeout_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -484,6 +485,13 @@ func (x *Command) GetExpiresAt() *timestamppb.Timestamp {
 		return x.ExpiresAt
 	}
 	return nil
+}
+
+func (x *Command) GetTimeoutReason() string {
+	if x != nil {
+		return x.TimeoutReason
+	}
+	return ""
 }
 
 type CreateTenantRequest struct {
@@ -2030,7 +2038,7 @@ const file_proto_core_v1_core_proto_rawDesc = "" +
 	"\x06status\x18\x01 \x01(\tR\x06status\x12\x1d\n" +
 	"\n" +
 	"error_code\x18\x02 \x01(\tR\terrorCode\x12\x18\n" +
-	"\apayload\x18\x03 \x01(\fR\apayload\"\xe6\x02\n" +
+	"\apayload\x18\x03 \x01(\fR\apayload\"\x8d\x03\n" +
 	"\aCommand\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +
@@ -2043,7 +2051,9 @@ const file_proto_core_v1_core_proto_rawDesc = "" +
 	"updated_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12.\n" +
 	"\x06result\x18\b \x01(\v2\x16.core.v1.CommandResultR\x06result\x129\n" +
 	"\n" +
-	"expires_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"9\n" +
+	"expires_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12%\n" +
+	"\x0etimeout_reason\x18\n" +
+	" \x01(\tR\rtimeoutReason\"9\n" +
 	"\x13CreateTenantRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\"\x86\x01\n" +

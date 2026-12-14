@@ -3,7 +3,6 @@ package command
 import (
 	"context"
 	"database/sql"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -11,19 +10,24 @@ import (
 // Sweeper runs bounded maintenance independently of the dispatch broker.
 type Sweeper struct {
 	DB      *sql.DB
-	Observe func(ctx context.Context, event, id, parent string, since, transitionedAt time.Time)
+	Observe func(ctx context.Context, event, reason, id, parent string, since, transitionedAt time.Time)
 }
 
 // An active delivery lease may still produce a broker confirmation. Let it
 // finish before expiring the dispatch window. Sent commands use only the ACK deadline.
 func (s Sweeper) Expire(ctx context.Context) (int64, error) {
-	expired, err := s.apply(ctx, Expire, `updated_at=statement_timestamp(),delivery_lease_until=NULL`,
-		`expires_at<=statement_timestamp() AND (delivery_lease_until IS NULL OR delivery_lease_until<=statement_timestamp())`)
+	const elapsed = `expires_at<=statement_timestamp() AND (delivery_lease_until IS NULL OR delivery_lease_until<=statement_timestamp())`
+	const finish = `updated_at=statement_timestamp(),delivery_lease_until=NULL`
+	expired, err := s.apply(ctx, Expire, finish, elapsed+` AND delivery_attempt=0`)
+	if err != nil {
+		return 0, err
+	}
+	unknown, err := s.apply(ctx, AbandonDelivery, finish, elapsed+` AND delivery_attempt>0`)
 	if err != nil {
 		return 0, err
 	}
 	timedOut, err := s.apply(ctx, Timeout, `updated_at=statement_timestamp()`, `deadline_at <= statement_timestamp()`)
-	return expired + timedOut, err
+	return expired + unknown + timedOut, err
 }
 
 // Recover expires abandoned worker leases and retries using
@@ -32,19 +36,19 @@ func (s Sweeper) Expire(ctx context.Context) (int64, error) {
 // time out; a command that never got admission can safely fail immediately.
 func (s Sweeper) Recover(ctx context.Context, staleFor time.Duration, maxAttempts int) (int64, int64, error) {
 	requeued, err := s.apply(ctx, Requeue, `next_dispatch_at=NOW(),updated_at=NOW(),delivery_lease_until=NULL`,
-		`expires_at>statement_timestamp() AND NOT delivery_revoked AND dispatch_attempts < $2 AND delivery_attempt < $2
-		AND (delivery_lease_until <= NOW() OR (status='published' AND delivery_lease_until IS NULL AND updated_at <= statement_timestamp()-$1::interval))`, staleFor.String(), maxAttempts)
+		`expires_at>statement_timestamp() AND NOT delivery_revoked AND dispatch_attempts < $5 AND delivery_attempt < $5
+		AND (delivery_lease_until <= NOW() OR (status='published' AND delivery_lease_until IS NULL AND updated_at <= statement_timestamp()-$4::interval))`, staleFor.String(), maxAttempts)
 	if err != nil {
 		return 0, 0, err
 	}
 	failed, err := s.apply(ctx, FailDispatch, `updated_at=NOW()`,
-		`expires_at>statement_timestamp() AND delivery_attempt=0 AND dispatch_attempts >= $2 AND ((status='created' AND next_dispatch_at <= NOW()) OR (status='published' AND updated_at <= statement_timestamp()-$1::interval))`, staleFor.String(), maxAttempts)
+		`expires_at>statement_timestamp() AND delivery_attempt=0 AND dispatch_attempts >= $5 AND ((status='created' AND next_dispatch_at <= NOW()) OR (status='published' AND updated_at <= statement_timestamp()-$4::interval))`, staleFor.String(), maxAttempts)
 	if err != nil {
 		return requeued, 0, err
 	}
 	timedOut, err := s.apply(ctx, AbandonDelivery, `updated_at=NOW(),delivery_lease_until=NULL`,
-		`expires_at>statement_timestamp() AND delivery_attempt>0 AND (delivery_revoked OR dispatch_attempts >= $2 OR delivery_attempt >= $2)
-		AND (delivery_lease_until IS NULL OR delivery_lease_until <= NOW()) AND updated_at <= statement_timestamp()-$1::interval`, staleFor.String(), maxAttempts)
+		`expires_at>statement_timestamp() AND delivery_attempt>0 AND (delivery_revoked OR dispatch_attempts >= $5 OR delivery_attempt >= $5)
+		AND (delivery_lease_until IS NULL OR delivery_lease_until <= NOW()) AND updated_at <= statement_timestamp()-$4::interval`, staleFor.String(), maxAttempts)
 	return requeued, failed + timedOut, err
 }
 
@@ -52,15 +56,21 @@ func (s Sweeper) Recover(ctx context.Context, staleFor time.Duration, maxAttempt
 // statement, so a slow ACK cannot hold up dispatch of an unrelated command.
 func (s Sweeper) apply(ctx context.Context, transition Transition, assignment, predicate string, args ...any) (int64, error) {
 	rule := transition.Rule()
-	args = append(args, rule.To, rule.Event)
+	reason := transition.reason()
+	args = append([]any{rule.To, rule.Event, reason}, args...)
 	rows, err := s.DB.QueryContext(ctx, `WITH picked AS (
- SELECT id, updated_at FROM commands WHERE `+rule.SourceSQL()+` AND `+predicate+` ORDER BY created_at,id LIMIT 500 FOR UPDATE SKIP LOCKED
+ SELECT id, updated_at FROM commands WHERE `+rule.SourceSQL()+` AND `+predicate+`
+ ORDER BY created_at,id LIMIT 500 FOR UPDATE SKIP LOCKED
  ), changed AS (
- UPDATE commands SET status=$`+strconv.Itoa(len(args)-1)+`,`+assignment+` WHERE id IN (SELECT id FROM picked) RETURNING id,trace_parent,updated_at,status,delivery_attempt
+ UPDATE commands SET status=$1,`+assignment+` WHERE id IN (SELECT id FROM picked)
+ RETURNING id,trace_parent,updated_at,status,delivery_attempt
  ), audited AS (
- INSERT INTO command_events(command_id,event_type,detail) SELECT id,$`+strconv.Itoa(len(args))+`,
- CASE WHEN status='expired' THEN jsonb_build_object('reason','dispatch_window_elapsed','deliveryAttempts',delivery_attempt) ELSE '{}'::jsonb END FROM changed RETURNING command_id
- ) SELECT changed.id,changed.trace_parent,picked.updated_at,changed.updated_at FROM changed JOIN picked USING(id) JOIN audited ON audited.command_id=changed.id`, args...)
+ INSERT INTO command_events(command_id,event_type,detail)
+ SELECT id,$2,CASE WHEN status='expired' THEN jsonb_build_object('reason',$3::text,'deliveryAttempts',delivery_attempt)
+ WHEN $3::text<>'' THEN jsonb_build_object('reason',$3::text) ELSE '{}'::jsonb END
+ FROM changed RETURNING command_id
+ ) SELECT changed.id,changed.trace_parent,picked.updated_at,changed.updated_at
+ FROM changed JOIN picked USING(id) JOIN audited ON audited.command_id=changed.id`, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -73,7 +83,7 @@ func (s Sweeper) apply(ctx context.Context, transition Transition, assignment, p
 			return 0, err
 		}
 		if s.Observe != nil {
-			s.Observe(ctx, rule.Event, id, parent, since, transitionedAt)
+			s.Observe(ctx, rule.Event, reason, id, parent, since, transitionedAt)
 		}
 		count++
 	}

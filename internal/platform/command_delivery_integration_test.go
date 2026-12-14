@@ -3,6 +3,8 @@ package platform
 import (
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -258,7 +260,7 @@ func TestLateResultBeforeExpiryScan(t *testing.T) {
 			}
 			for range 2 {
 				got, err := s.AckCommandResultContext(ctx, cmd.ID, "t", "d", contracts.CommandResult{Status: status})
-				if err != nil || got.Status != CommandStatusTimeout || got.Result == nil || got.Result.Status != status {
+				if err != nil || got.Status != CommandStatusTimeout || got.TimeoutReason() != "ack_deadline_elapsed" || got.Result == nil || got.Result.Status != status {
 					t.Fatalf("late result: %+v err=%v", got, err)
 				}
 			}
@@ -410,5 +412,54 @@ func TestCommandResultRequiresDeliveryAdmission(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestUnconfirmedDeliveryWindowClosesBeforeOrAfterSweep(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	s.AttachMetrics(NewMetrics())
+	for _, sweepFirst := range []bool{true, false} {
+		cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "disabled"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.db.Exec(`UPDATE commands SET created_at=now()-interval '6 minutes',expires_at=now()-interval '1 minute',delivery_lease_until=now()-interval '5 minutes' WHERE id=$1`, cmd.ID); err != nil {
+			t.Fatal(err)
+		}
+		if sweepFirst {
+			if n, err := s.ExpireCommandsContext(ctx); err != nil || n != 1 {
+				t.Fatal(n, err)
+			}
+			got, err := s.GetCommandContext(ctx, cmd.ID)
+			if err != nil || got.TimeoutReason() != "delivery_unknown" || got.Result != nil {
+				t.Fatal(got, err)
+			}
+		}
+		got, err := s.AckCommandResultContext(ctx, cmd.ID, "t", "d", contracts.CommandResult{Status: CommandStatusAcked})
+		if err != nil || got.Status != CommandStatusTimeout || got.Result == nil || got.TimeoutReason() != "delivery_unknown" {
+			t.Fatal(got, err)
+		}
+		if n, err := s.ExpireCommandsContext(ctx); err != nil || n != 0 {
+			t.Fatal(n, err)
+		}
+		var unknown, late int
+		if err = s.db.QueryRow(`SELECT count(*) FILTER(WHERE event_type='timeout' AND detail->>'reason'='delivery_unknown'),
+		count(*) FILTER(WHERE event_type='late_ack') FROM command_events WHERE command_id=$1`, cmd.ID).Scan(&unknown, &late); err != nil || unknown != 1 || late != 1 {
+			t.Fatal(unknown, late, err)
+		}
+		if err = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "active"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := httptest.NewRecorder()
+	s.metrics.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+	if !strings.Contains(w.Body.String(), `iot_command_timeouts_total{reason="delivery_unknown"} 2`) {
+		t.Fatal("expected one unknown outcome per command")
 	}
 }

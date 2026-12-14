@@ -35,6 +35,7 @@ const {
   rule,
   ruleModelKey,
   ruleModel,
+  selectedMetric,
   loadRules,
   chooseRuleModel,
   existingRule,
@@ -182,6 +183,8 @@ defineExpose({ load, refreshDisabled });
         <label v-if="rule.metric !== 'offline'"
           >阈值<input
             v-model.number="rule.threshold"
+            :min="selectedMetric?.min"
+            :max="selectedMetric?.max"
             :disabled="ruleAction.busy || resolvingRule"
             type="number"
             required

@@ -172,7 +172,9 @@ watch(
     <pre>{{ formatPayload(command.payload, 2) }}</pre>
     <h3>执行结果</h3>
     <p v-if="command.status === 'timeout' && !command.result" class="muted">
-      未在期限内收到回执，无法确认设备是否收到或执行了命令。请先核实设备状态，再决定是否重发。
+      <template v-if="command.timeoutReason === 'delivery_unknown'">未记录 MQTT 发布确认，设备可能已收到命令。</template>
+      <template v-else>未在期限内收到设备回执。</template>
+      请先核实设备状态，再决定是否重发。
     </p>
     <pre>{{
       command.result ? formatPayload(command.result, 2) : "暂无设备回执"

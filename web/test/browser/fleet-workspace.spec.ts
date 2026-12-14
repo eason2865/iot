@@ -386,3 +386,29 @@ test("late panel responses cannot replace a newly selected device", async ({ pag
     release();
   }
 });
+
+test("unconfigured metrics have independent alarm defaults and bounds", async ({ page }) => {
+  const model = { id: "sensor", version: 1, label: "传感器", metrics: [
+    { key: "temp", label: "温度", unit: "℃", min: -40, max: 150 },
+    { key: "humidity", label: "湿度", unit: "%", min: 0, max: 100 },
+  ] };
+  await page.route("**/console/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    const json = (json: unknown) => route.fulfill({ json });
+    if (path.endsWith("/session")) return json({ user: "tester", fleet: true, tenants: { t: { write: true } } });
+    if (path.endsWith("/models")) return json({ items: [model], hasMore: false });
+    if (path.endsWith("/versions/1")) return json(model);
+    return json({ items: [], next: "" });
+  });
+  await page.goto("./#/t/fleet");
+  await page.getByRole("button", { name: "设备告警" }).click();
+  await page.getByLabel("阈值").fill("115");
+  await page.getByLabel("方向").selectOption("below");
+  await page.getByLabel("持续秒数").fill("90");
+  await page.getByRole("combobox", { name: "条件" }).selectOption("humidity");
+  await expect(page.getByLabel("阈值")).toHaveValue("0");
+  await expect(page.getByLabel("阈值")).toHaveAttribute("min", "0");
+  await expect(page.getByLabel("阈值")).toHaveAttribute("max", "100");
+  await expect(page.getByLabel("方向")).toHaveValue("above");
+  await expect(page.getByLabel("持续秒数")).toHaveValue("60");
+});

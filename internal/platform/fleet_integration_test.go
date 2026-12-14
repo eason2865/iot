@@ -22,6 +22,7 @@ import (
 
 	"iot/internal/contracts"
 	"iot/internal/productmodel"
+	pb "iot/proto/core/v1"
 )
 
 func TestFleetWorkspaceLifecycle(t *testing.T) {
@@ -280,6 +281,9 @@ func TestFleetRuleReplacementPreservesAlarmHistory(t *testing.T) {
 	if _, err := s.db.Exec(`INSERT INTO fleet_alarms(tenant_id,device_id,rule_id,opened_at) VALUES('t','d',$1,now())`, rule.ID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.db.Exec(`INSERT INTO fleet_alarm_state(rule_id,tenant_id,device_id,since,last_sample) VALUES($1,'t','d',now(),now())`, rule.ID); err != nil {
+		t.Fatal(err)
+	}
 	rule.Threshold = 80
 	if err := s.SaveFleetRule(ctx, "t", rule.ID, rule); err != nil {
 		t.Fatal(err)
@@ -296,6 +300,9 @@ func TestFleetRuleReplacementPreservesAlarmHistory(t *testing.T) {
 		t.Fatalf("history: %+v %v", alarms, err)
 	}
 	var count int
+	if err := s.db.QueryRow(`SELECT count(*) FROM fleet_alarm_state WHERE rule_id=$1`, rule.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("stale timers=%d err=%v", count, err)
+	}
 	if err := s.db.QueryRow(`SELECT count(*) FROM fleet_webhook_outbox WHERE event='rule_replaced'`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("outbox: %d %v", count, err)
 	}
@@ -432,5 +439,82 @@ func TestThresholdDurationRestartsAfterAccessWithdrawal(t *testing.T) {
 			sample("normal", 8000, 2, `{"soc":70}`)
 			check(1, true)
 		})
+	}
+}
+
+func TestDelayedReceiptCorrectsOfflineAlarm(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	if err := s.SaveFleetRule(ctx, "t", 0, alarm.Rule{ProductID: productmodel.StorageProduct, Metric: "offline", DurationSec: 60}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE fleet_rules SET created_at=now()-interval '3 minutes';
+	INSERT INTO devices(tenant_id,device_id,product_id,model_version,secret_hash,created_at)
+	VALUES('t','sensor','energy-storage',1,'test',now()-interval '70 seconds')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EvaluateFleetOffline(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	var now time.Time
+	if err := s.db.QueryRow("SELECT statement_timestamp()").Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id                  string
+		age                 int
+		backfill, corrected bool
+	}{
+		{"stale", 65, false, false}, {"history", 15, true, false}, {"delayed", 15, false, true}, {"older", 18, false, true},
+	} {
+		at := now.Add(-time.Duration(tc.age) * time.Second)
+		_, err := s.RestoreTelemetryContext(ctx, telemetry.Record{MsgID: tc.id, TenantID: "t", DeviceID: "sensor", Type: "telemetry", Version: "v1", ReceivedAt: at, Ts: at.UnixMilli(), Payload: json.RawMessage(`{"soc":50}`), Backfill: tc.backfill})
+		if err != nil {
+			t.Fatal(err)
+		}
+		alarms, err := s.FleetAlarms(ctx, "t", 0, 0)
+		if err != nil || len(alarms) != 1 || (alarms[0].Recovered != nil) != tc.corrected {
+			t.Fatalf("%s alarms=%+v err=%v", tc.id, alarms, err)
+		}
+		if tc.corrected && alarms[0].Recovered.Before(alarms[0].Opened) {
+			t.Fatal("backdated correction")
+		}
+	}
+	var count int
+	if err := s.db.QueryRow(`SELECT count(*) FROM fleet_webhook_outbox WHERE event='recovered' AND body->>'reason'='delayed_telemetry'`).Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+}
+
+func TestModelRejectsUnderflowBeforeHistoryAndForecast(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{{"battery", productmodel.StorageProduct, "site", "example-device-secret"}}); err != nil {
+		t.Fatal(err)
+	}
+	var at time.Time
+	if err := s.db.QueryRow("SELECT statement_timestamp()").Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	write := func(id, body string) error {
+		_, err := s.RestoreTelemetryContext(ctx, telemetry.Record{MsgID: id, TenantID: "t", DeviceID: "battery", Type: "telemetry", Version: "v1", ReceivedAt: at, Ts: at.UnixMilli(), Payload: json.RawMessage(body)})
+		return err
+	}
+	if err := write("underflow", `{"soc":1e-400}`); !errors.Is(err, telemetry.ErrRejected) {
+		t.Fatal(err)
+	}
+	var rejected int
+	if err := s.db.QueryRow("SELECT count(*) FROM telemetry_rejections WHERE msg_id='underflow'").Scan(&rejected); err != nil || rejected != 1 {
+		t.Fatal(rejected, err)
+	}
+	if err := write("normal", `{"soc":35}`); err != nil {
+		t.Fatal(err)
+	}
+	from, to := at.Add(-time.Minute), at.Add(time.Minute)
+	points, _, err := s.FleetHistory(ctx, "t", "battery", "soc", from, to, false)
+	if err != nil || len(points) != 1 || points[0].Count != 1 || points[0].Value != 35 {
+		t.Fatal(points, err)
+	}
+	values, err := s.InsightSeries(ctx, &pb.InsightKey{Tenant: "t", Device: "battery", Metric: "soc"}, from, to, to, 2*time.Minute)
+	if err != nil || len(values) != 1 || values[0] == nil || *values[0] != 35 {
+		t.Fatal(values, err)
 	}
 }

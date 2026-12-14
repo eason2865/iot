@@ -102,7 +102,14 @@ func (s *PostgresStore) persistSample(ctx context.Context, rec telemetry.Record)
 	}
 	measurements, err := model.Measurements(rec.Payload)
 	if err != nil {
-		return telemetry.RejectSample(ctx, tx, rec, err.Error())
+		reason := err.Error()
+		if stored, err := telemetry.RejectSample(ctx, tx, rec, reason); err != nil {
+			return stored, err
+		}
+		if err := tx.Commit(); err != nil {
+			return telemetry.Record{}, err
+		}
+		return telemetry.Record{}, fmt.Errorf("%w: %s", telemetry.ErrRejected, reason)
 	}
 	stored, err := telemetry.InsertReceipt(ctx, tx, rec)
 	if err != nil {

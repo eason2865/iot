@@ -43,6 +43,9 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
   characters. `productId` matches `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`.
   Existing oversized metadata remains readable under the existing page budget;
   it is not rewritten or deleted.
+- Published measurement keys cannot be `.`, `..` or the reserved `offline`.
+  Modeled values must be JSON numbers within the measurement bounds. Nonzero
+  values that underflow to zero in double precision are rejected at ingestion.
 - Telemetry `payload` must be an object. Command `payload` must be an object
   when supplied; omission explicitly means `{}`. `null`, arrays and scalars
   are rejected. The raw command API accepts device-specific JSON. In alert chat, the gateway validates the command and its parameters against the device’s published model version.
@@ -52,10 +55,13 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
   returns the original deadline. A different device, JSONB payload or effective
   TTL returns 409.
 - Dispatch and MQTT delivery admission both require an unexpired command.
-  After expiry the platform stops new attempts and records `expired` with
-  `dispatch_window_elapsed` and the delivery attempt count. An in-flight publish
-  can still finish. A confirmed publish starts a separate ACK timeout.
-  Expiry does not prove that an earlier attempt never reached the device.
+  When the window closes, an in-flight publish can finish under its lease.
+  Commands that never acquired a delivery lease become `expired` with audit reason
+  `dispatch_window_elapsed`. If an attempt remains unconfirmed after the lease
+  and dispatch window end, the command becomes `timeout` with
+  `timeoutReason: "delivery_unknown"`. A confirmed publish starts a separate
+  ACK deadline. Missing that deadline produces `timeoutReason: "ack_deadline_elapsed"`.
+  Check for a late result before sending another command.
 - The MQTT downlink carries the same UTC `expiresAt`. Devices should synchronize
   their clocks, deduplicate by command ID and reject stale new actions with
   `failed` and `COMMAND_EXPIRED`. A duplicate of an executed command must
@@ -112,7 +118,7 @@ REST acknowledgement body:
   A fast result can arrive while the broker confirmation is still in flight.
 - Repeating the same result is idempotent and returns 200 with no additional
   ACK or audit event. A different result after a recorded result returns 409.
-  PostgreSQL sets the ACK deadline when recording `sent` and timestamps the locking read for each result. A result received at or after a sent command’s deadline records a timeout even if the expiry scan has not run. A late result preserves the timeout, expiry or dispatch failure and records the device result and a single `late_ack` event.
+  PostgreSQL sets the ACK deadline when recording `sent` and timestamps the locking read for each result. A result received at or after a sent command’s deadline records a timeout even if the expiry scan has not run. A late result preserves the timeout or dispatch failure and records the device result and a single `late_ack` event.
 - MQTT ACKs retain `commandId`, `tenantId`, `deviceId` matching the source topic,
   and require the same `status`/`errorCode`/`payload` fields. The worker acknowledges malformed ACKs, unknown or unattempted commands and conflicting
   results to the broker and discards them. For accepted ACKs it acknowledges
@@ -233,9 +239,9 @@ Under the same tenant and alert path, GET `logs` returns bounded, sanitized pod 
 | Sender | Request and credentials | Receiver acknowledgement and deduplication |
 | --- | --- | --- |
 | Ops Agent | HTTPS POST to `OPS_REPORT_WEBHOOK_URL` with optional Bearer authentication. JSON contains `eventId`, `alert`, `summary` and `analysis`. The alert includes the rule, service, status, UTC event time and optional stage. | Return 2xx after accepting the report. Use the body’s `eventId` to deduplicate retries. Firing and resolution have distinct IDs. [Report example](production-deployment.md#report-webhook) |
-| Device worker | HTTPS POST to `FLEET_WEBHOOK_URL` for `FLEET_WEBHOOK_TENANT`. JSON contains a numeric `id`, an `event` of `opened`, `recovered` or `retired`, and device alarm `data`. Retirement closes active alarms with `data.reason=device_retired` and the closure timestamp in `data.at`. The alarm directory exposes `retiredAt` for this closure and `recoveredAt` for a measured recovery. Verify `X-IoT-Signature` against the exact request bytes using HMAC-SHA256. | Return 2xx after accepting the event. The `Idempotency-Key` header contains its decimal `id`. [Device alarm setup](console.md#业务告警和-webhook) |
+| Device worker | HTTPS POST to `FLEET_WEBHOOK_URL` for `FLEET_WEBHOOK_TENANT`. JSON contains a numeric `id`, an `event` of `opened`, `recovered`, `rule_replaced` or `retired`, and device alarm `data`. When a delayed live sample invalidates an offline alarm, `recovered` includes `data.reason=delayed_telemetry` and the correction timestamp. Retirement closes active alarms with `data.reason=device_retired` and the closure timestamp in `data.at`. The alarm directory exposes `retiredAt` for this closure and `recoveredAt` for a measured recovery. Verify `X-IoT-Signature` against the exact request bytes using HMAC-SHA256. | Return 2xx after accepting the event. The `Idempotency-Key` header contains its decimal `id`. [Device alarm setup](console.md#业务告警和-webhook) |
 
-The console lists exhausted device alarm deliveries at `GET /console/api/tenants/{tenant}/fleet/webhook-failures`. The response contains up to 50 `items` ordered by descending event ID. Each item has string `id` and `alarmId`, `event` (`opened`, `recovered` or `retired`) and `createdAt`. Pass the nonempty string cursor as `?before={next}` for the next page. Keep IDs as decimal strings in browser clients. A tenant writer can queue another delivery cycle with `POST /console/api/tenants/{tenant}/fleet/webhook-failures/{id}/retries`. A 204 response means queued. A 409 means there is no eligible exhausted event for that tenant and ID. Redelivery uses the original ID and signed body. The receiver can use event IDs to order late retries of earlier alarm transitions.
+The console lists exhausted device alarm deliveries at `GET /console/api/tenants/{tenant}/fleet/webhook-failures`. The response contains up to 50 `items` ordered by descending event ID. Each item has string `id` and `alarmId`, `event` (`opened`, `recovered`, `rule_replaced` or `retired`) and `createdAt`. Pass the nonempty string cursor as `?before={next}` for the next page. Keep IDs as decimal strings in browser clients. A tenant writer can queue another delivery cycle with `POST /console/api/tenants/{tenant}/fleet/webhook-failures/{id}/retries`. A 204 response means queued. A 409 means there is no eligible exhausted event for that tenant and ID. Redelivery uses the original ID and signed body. The receiver can use event IDs to order late retries of earlier alarm transitions.
 
 Measurement forecasts, immutable storage plans, review and optional model APIs are documented in [Measurement insights](measurement-insights.md).
 

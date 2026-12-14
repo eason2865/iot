@@ -67,10 +67,10 @@ CREATE TABLE IF NOT EXISTS fleet_webhook_outbox (
   attempts int NOT NULL DEFAULT 0,
   available_at timestamptz NOT NULL DEFAULT now(),
   created_at timestamptz NOT NULL DEFAULT now(),
+  requeued_at timestamptz,
   sent_at timestamptz,
   UNIQUE (alarm_id,event)
 );
-ALTER TABLE fleet_webhook_outbox ADD COLUMN IF NOT EXISTS requeued_at timestamptz;
 CREATE INDEX IF NOT EXISTS idx_fleet_webhook_pending ON fleet_webhook_outbox(tenant_id,available_at,id) WHERE sent_at IS NULL AND attempts < 8;
 
 CREATE INDEX IF NOT EXISTS idx_fleet_webhook_failed ON fleet_webhook_outbox(tenant_id,id DESC) WHERE sent_at IS NULL AND attempts = 8;

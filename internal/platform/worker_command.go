@@ -50,13 +50,7 @@ func (w *Worker) handleCommand(ctx context.Context, msg kafka.Message) error {
 		w.metrics.IncDeviceWorker("command", "filtered")
 		return w.commandReader.CommitMessages(ctx, msg)
 	}
-	// Publish-side idempotency: Kafka redelivery, DLQ replay, or a
-	// dispatcher requeue can present the same command event again after
-	// the device already received it. The store status is the source of
-	// truth — a command past 'published' must not be re-published, or the
-	// device would execute it twice. 'created'/'published' still publish:
-	// a requeue resets to 'created' on purpose, and a 'published' row
-	// means the first downlink never completed.
+	// Replays and redeliveries must pass the same persisted eligibility check.
 	consumedAt := time.Now()
 	storedCommand, deliver, lookupErr := w.commandForDelivery(ctx, cmd)
 	if lookupErr != nil {
@@ -76,17 +70,8 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 	ctx, span := startCommandSpan(ctx, "command.kafka.consume", cmd.ID, trace.SpanKindConsumer, trace.WithTimestamp(consumedAt))
 	defer func() { endCommandSpan(span, retErr) }()
 	commandElapsed(span, "iot.command.kafka_age_ms", msg.Time, consumedAt)
-	log.Printf("command consumed: tenant=%s device=%s id=%s", cmd.TenantID, cmd.DeviceID, cmd.ID)
 	if w.mqtt == nil {
-		// No MQTT downlink configured: the command can never be delivered,
-		// so treat it like a delivery failure instead of falling through
-		// to the success path (which used to count "ok" and commit the
-		// offset while the command never left the broker). The store has
-		// no single-command mark-failed transition — only the batch
-		// RecoverStaleCommands repair — so the tradeoff is: log the cause,
-		// count an error, and commit. Committing avoids a poison-message
-		// redelivery loop; the command keeps its current status and the
-		// dispatcher's recovery scan remains responsible for requeue/fail.
+		// Commit the Kafka record and leave retries to the dispatcher.
 		span.SetStatus(codes.Error, "mqtt unavailable")
 		log.Printf("command undeliverable: mqtt downlink not configured: tenant=%s device=%s id=%s", cmd.TenantID, cmd.DeviceID, cmd.ID)
 		w.metrics.IncDeviceWorker("command", "error")

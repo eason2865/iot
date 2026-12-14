@@ -180,7 +180,7 @@ watch(
     />
     <InsightPanel
       v-for="m in deviceModel.metrics.filter((field) => field.key === metric)"
-      :key="m.key"
+      :key="path + '/' + m.key"
       :base="root + path + '/insights/' + encodeURIComponent(m.key)"
       :api="api"
       :metric="m"

@@ -77,7 +77,7 @@
 
 - MQTT 认证统一回调 `iot-core` 内部认证端点，设备用户名为 `tenantId:deviceId`，设备密钥在注册或轮换时提供，数据库保存 bcrypt 哈希；EMQX `authorization.no_match=deny`，由认证响应下发精确租户/设备 ACL。生产环境应再通过 NetworkPolicy、服务身份认证和 TLS 保护回调端点。
 - 健康探针 `/healthz`、`/readyz` 和 MQTT Schema 可公开访问。`/api/v1/tenants` 下的管理接口使用运行时 Secret 提供的 Bearer 令牌。人员在 `/console/` 登录，边缘采集器使用设备凭据访问 `/device-api/`。可选配置 `MANAGEMENT_API_TOKENS` 将令牌绑定到指定租户，单个租户令牌泄露时无法访问其他租户数据。
-- 普通命令的 `ttlSeconds` 默认 300 秒。派发和 MQTT 投递均检查 `expiresAt`。超过下发期限后不再发起新尝试，已确认下发的命令按回执期限处理。命令有效期、租约、回执期限和设备在线状态均按 PostgreSQL 时间判断。
+- 普通命令的 `ttlSeconds` 默认 300 秒。派发和 MQTT 投递均检查 `expiresAt`。超过下发期限后不再发起新尝试。看板按原因统计 `iot_command_timeouts_total`，`delivery_unknown` 先查 MQTT 发布确认，`ack_deadline_elapsed` 先查设备回执。命令有效期、租约、回执期限和设备在线状态均按 PostgreSQL 时间判断。
 - MQTT 接入服务在等待设备锁前读取设备启用版本，重试时保留原版本。设备重新启用前的积压样本，以及未能取得数据库快照的恢复样本，只写入历史。若历史曲线有数据但设备仍显示离线，先核对重新启用后是否收到新的实时样本。
 - 命令创建先写 PostgreSQL `created` 状态；`iot-core` 多副本通过 `FOR UPDATE SKIP LOCKED` 领取租约，发布到 Kafka 成功后变为 `published`，Worker 收到 Broker 的 QoS 1 PUBACK 后记录 `sent` 和设备回执截止时间，达到 deadline 未 ACK 变为 `timeout`，ACK 写入 `command_ack` 和 `command_events`。命令 ID 使用 UUIDv7，便于排序和跨副本唯一。首次回执必须已有投递尝试。设备快速返回结果时，回执可能先于 `sent` 落库。
 - Kafka 尚未就绪时，Core 仍可提供设备鉴权和基于 PostgreSQL 的接口。新命令在有效期内等待派发，REST 遥测已收件但发布失败时返回可重试的服务错误。

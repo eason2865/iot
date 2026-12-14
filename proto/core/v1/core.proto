@@ -53,6 +53,7 @@ message Command {
   google.protobuf.Timestamp updated_at = 7;
   CommandResult result = 8;
   google.protobuf.Timestamp expires_at = 9;
+  string timeout_reason = 10;
 }
 
 message CreateTenantRequest {

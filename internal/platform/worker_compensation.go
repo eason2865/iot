@@ -51,7 +51,7 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 		rows, nextID, err := w.compensation.ClaimUnwrittenTelemetry(scanCtx, tdengineCompensateMinAge, afterID, tenants, telemetry.MaxClaimSize)
 		cancelScan()
 		if err != nil {
-			log.Printf("tdengine compensation scan error: %v", err)
+			log.Printf(LogTDengineCompensationScanError+": %v", err)
 			w.metrics.IncDeviceWorker("telemetry_compensate", "scan_error")
 		} else {
 			// Keep one page in flight per worker, bounded by the database lease.

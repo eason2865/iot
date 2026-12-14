@@ -8,6 +8,13 @@ import (
 	"iot/internal/telemetry"
 )
 
+// The console recognizes these fixed event names and strips the dynamic fields.
+const (
+	LogTDengineWriteError            = "tdengine write error"
+	LogTDengineReceiptMarkError      = "tdengine receipt mark error"
+	LogTDengineCompensationScanError = "tdengine compensation scan error"
+)
+
 type telemetryCompletionMarker interface {
 	MarkTelemetryTDengineRejected(context.Context, telemetry.Record, string) error
 	MarkTelemetryTDengineWrittenContext(ctx context.Context, msgID, tenantID, deviceID string) error
@@ -27,7 +34,7 @@ func (w *TDengineWriter) writeAndMark(ctx context.Context, rec telemetry.Record,
 		if errors.Is(result.writeErr, errTDengineNotReady) {
 			return result
 		}
-		log.Printf("tdengine write error: msg=%s err=%v", rec.MsgID, result.writeErr)
+		log.Printf(LogTDengineWriteError+": msg=%s err=%v", rec.MsgID, result.writeErr)
 		result.rejection = tdengineRejection(result.writeErr)
 		if result.rejection == "" {
 			return result
@@ -37,7 +44,7 @@ func (w *TDengineWriter) writeAndMark(ctx context.Context, rec telemetry.Record,
 		result.markErr = marker.MarkTelemetryTDengineWrittenContext(ctx, rec.MsgID, rec.TenantID, rec.DeviceID)
 	}
 	if result.markErr != nil {
-		log.Printf("tdengine receipt mark error: msg=%s rejection=%q err=%v", rec.MsgID, result.rejection, result.markErr)
+		log.Printf(LogTDengineReceiptMarkError+": msg=%s rejection=%q err=%v", rec.MsgID, result.rejection, result.markErr)
 	}
 	return result
 }

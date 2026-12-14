@@ -42,6 +42,19 @@ func TestScopedPodLogs(t *testing.T) {
 	}
 }
 
+func TestTDengineLogEventsHideRecordDetails(t *testing.T) {
+	for _, tc := range []struct{ line, want string }{
+		{`2026/12/14 17:00:00 tdengine receipt mark error: msg=private rejection="" err=context deadline exceeded`, "tdengine receipt mark error · context deadline exceeded"},
+		{`tdengine receipt mark error: msg=private rejection="timestamp_range" err=private`, "tdengine receipt mark error"},
+		{"tdengine write error: msg=private err=connection refused", "tdengine write error · connection refused"},
+		{"tdengine compensation scan error: private", "tdengine compensation scan error"},
+	} {
+		if got := logEvent(tc.line); got != tc.want {
+			t.Errorf("logEvent(%q) = %q, want %q", tc.line, got, tc.want)
+		}
+	}
+}
+
 func TestKafkaSetupLogScopeAndRedaction(t *testing.T) {
 	scope := alertScope{Service: "iot-pipeline", Rule: "iot-kafka-setup"}
 	if strings.Join(scope.services(), ",") != "iot-core,telemetry-ingestor,device-worker" {

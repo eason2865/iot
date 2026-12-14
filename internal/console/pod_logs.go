@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"iot/internal/platform"
 )
 
 const serviceAccountDir = "/var/run/secrets/kubernetes.io/serviceaccount/"
@@ -68,7 +70,14 @@ func (p *podLogs) get(ctx context.Context, path string, q url.Values, limit int6
 // Keep timestamps and platform-generated event names. Dynamic log suffixes can
 // contain device payloads, other tenants' identifiers and connection strings.
 func logEvent(line string) string {
-	for _, marker := range []string{"telemetry decode error", "telemetry store error", "tdengine write error", "command decode error", "Kafka setup stopped until configuration is corrected and service restarted", "Kafka setup waiting", "command ack store error after retries", "mqtt publish error", "mqtt bridge error", "telemetry fetch error", "command fetch error", "mqtt bridge inbox write error", "mqtt bridge dead-letter error", "command ack rejected", "tdengine completion mark error"} {
+	for _, marker := range []string{
+		"telemetry decode error", "telemetry store error",
+		platform.LogTDengineWriteError, platform.LogTDengineReceiptMarkError, platform.LogTDengineCompensationScanError,
+		"command decode error", "command ack store error after retries", "command ack rejected",
+		"Kafka setup stopped until configuration is corrected and service restarted", "Kafka setup waiting",
+		"mqtt publish error", "mqtt bridge error", "mqtt bridge inbox write error", "mqtt bridge dead-letter error",
+		"telemetry fetch error", "command fetch error",
+	} {
 		if strings.Contains(line, marker+":") {
 			if reason := diagnosticReason(line); reason != "" {
 				return marker + " · " + reason

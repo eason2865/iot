@@ -211,3 +211,90 @@ func TestOTAExpiryRevokesUnsentNotification(t *testing.T) {
 		}
 	}
 }
+
+func TestOTAPauseDuringNotificationAdmission(t *testing.T) {
+	t.Run("command locked before pause", func(t *testing.T) {
+		checkPauseDuringAdmission(t, false)
+	})
+	t.Run("pause awaiting commit", func(t *testing.T) {
+		checkPauseDuringAdmission(t, true)
+	})
+}
+
+func checkPauseDuringAdmission(t *testing.T, pauseInProgress bool) {
+	t.Helper()
+	s, n := notificationFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := s.notifyOTA(ctx, n); err != nil {
+		t.Fatal(err)
+	}
+	event := publishNotice(t, s)
+	service, err := s.OTAService("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	var pid int
+	if pauseInProgress {
+		err = lock.QueryRowContext(ctx, "UPDATE ota_rollouts SET status='paused',revision=revision+1 WHERE tenant=$1 AND id=$2 RETURNING pg_backend_pid()", n.Tenant, n.Job).Scan(&pid)
+	} else {
+		err = lock.QueryRowContext(ctx, "SELECT pg_backend_pid() FROM commands WHERE id=$1 FOR UPDATE", event.ID).Scan(&pid)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.AdmitCommandDelivery(ctx, event, commandDeliveryLease)
+		done <- err
+	}()
+	// Wait until PostgreSQL confirms the worker has reached the held row.
+	for {
+		var blocked bool
+		if err := s.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)))", pid).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("worker returned before lock release: %v", err)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	key := &pb.RolloutKey{Tenant: n.Tenant, Id: n.Job}
+	if pauseInProgress {
+		// An unrelated command for the same device must not wait for OTA.
+		if _, err := s.CreateCommandWithKey(ctx, n.Tenant, n.Device, "", event.Payload); err != nil {
+			t.Fatal(err)
+		}
+		ordinary := publishNotice(t, s)
+		if _, err := s.AdmitCommandDelivery(ctx, ordinary, commandDeliveryLease); err != nil {
+			t.Fatal(err)
+		}
+	} else if _, err = service.ControlRollout(ctx, &pb.RolloutControl{Key: key, Action: "pause", Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !IsNotFound(err) {
+		t.Fatalf("paused rollout allowed notification: %v", err)
+	}
+	var untouched bool
+	if err := s.db.QueryRowContext(ctx, "SELECT delivery_attempt=0 AND delivery_lease_until IS NULL AND notification_pending FROM commands WHERE id=$1", event.ID).Scan(&untouched); err != nil || !untouched {
+		t.Fatalf("pause consumed the pending notice: %v", err)
+	}
+	if _, err = service.ControlRollout(ctx, &pb.RolloutControl{Key: key, Action: "resume", Revision: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if cmd, err := s.AdmitCommandDelivery(ctx, event, commandDeliveryLease); err != nil || cmd.deliveryAttempt != 1 {
+		t.Fatalf("first admission after resume: attempt=%d err=%v", cmd.deliveryAttempt, err)
+	}
+}

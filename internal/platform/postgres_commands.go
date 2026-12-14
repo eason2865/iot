@@ -404,6 +404,20 @@ func scanCommands(rows commandRows) ([]Command, error) {
 func (s *PostgresStore) AdmitCommandDelivery(ctx context.Context, event Command, lease time.Duration) (Command, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
+	for {
+		cmd, err := s.tryAdmitCommandDelivery(ctx, event, lease)
+		if !errors.Is(err, errNotificationBusy) {
+			return cmd, err
+		}
+		// The transaction has released its device and rollout locks. Wait
+		// in autocommit, then recheck all eligibility in a fresh transaction.
+		if _, err := s.db.ExecContext(ctx, `SELECT id FROM commands WHERE id=$1 FOR UPDATE`, event.ID); err != nil {
+			return Command{}, err
+		}
+	}
+}
+
+func (s *PostgresStore) tryAdmitCommandDelivery(ctx context.Context, event Command, lease time.Duration) (Command, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Command{}, err
@@ -413,6 +427,9 @@ func (s *PostgresStore) AdmitCommandDelivery(ctx context.Context, event Command,
 		return Command{}, ErrNotFound
 	}
 	if err != nil {
+		return Command{}, err
+	}
+	if err := lockNotificationCommand(ctx, tx, event); err != nil {
 		return Command{}, err
 	}
 	started := time.Now()

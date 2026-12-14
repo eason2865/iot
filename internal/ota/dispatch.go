@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
+
+	"iot/internal/command"
 )
 
 const (
@@ -54,19 +56,58 @@ type Notification struct {
 	Lease               time.Time
 }
 
-// Lock checks the rollout before the target, after the caller locks the
-// device. Evaluate both time limits after waiting for the row locks.
-func (n Notification) Lock(ctx context.Context, tx *sql.Tx) error {
+var ErrNotificationBound = errors.New("OTA target already has a notification")
+
+// Bind links a newly inserted command in the same transaction. Lock the
+// rollout before the target and check both clocks after acquiring the locks.
+func (n Notification) Bind(ctx context.Context, tx *sql.Tx, id string) error {
 	var batch int
 	if err := tx.QueryRowContext(ctx, `SELECT batch FROM ota_rollouts WHERE tenant=$1 AND id=$2 AND status='running' FOR SHARE`, n.Tenant, n.Job).Scan(&batch); err != nil {
 		return err
 	}
-	var current bool
-	return tx.QueryRowContext(ctx, `WITH target AS MATERIALIZED (
- SELECT deadline,notify_after FROM ota_targets
- WHERE tenant=$1 AND job=$2 AND device=$3 AND batch=$4 AND status='ready' AND notify_after=$5 FOR UPDATE
- ) SELECT true FROM target WHERE deadline>clock_timestamp() AND notify_after>clock_timestamp()`,
-		n.Tenant, n.Job, n.Device, batch, n.Lease).Scan(&current)
+	var bound, valid bool
+	err := tx.QueryRowContext(ctx, `WITH target AS MATERIALIZED (
+ SELECT deadline,notify_after,notification_command_id FROM ota_targets
+ WHERE tenant=$1 AND job=$2 AND device=$3 AND batch=$4 AND status='ready' FOR UPDATE
+ ) SELECT notification_command_id IS NOT NULL,
+ COALESCE(deadline>clock_timestamp() AND notify_after=$5 AND notify_after>clock_timestamp(),false) FROM target`,
+		n.Tenant, n.Job, n.Device, batch, n.Lease).Scan(&bound, &valid)
+	if err != nil {
+		return err
+	}
+	if bound {
+		return ErrNotificationBound
+	}
+	if !valid {
+		return sql.ErrNoRows
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE ota_targets SET notification_command_id=$4,notify_after=NULL WHERE tenant=$1 AND job=$2 AND device=$3`, n.Tenant, n.Job, n.Device, id)
+	return err
+}
+
+// Collect only the wake-ups linked to the targets changed by this statement.
+func closeTargets(ctx context.Context, tx *sql.Tx, tenant, job, reason, update string) (bool, error) {
+	rows, err := tx.QueryContext(ctx, update+" RETURNING notification_command_id", tenant, job)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	var ids []string
+	changed := false
+	for rows.Next() {
+		var id sql.NullString
+		if err := rows.Scan(&id); err != nil {
+			return false, err
+		}
+		changed = true
+		if id.Valid {
+			ids = append(ids, id.String)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	return changed, command.RevokeIDs(ctx, tx, tenant, ids, reason)
 }
 
 func (s *Service) notifyBatch(ctx context.Context) (bool, error) {
@@ -129,11 +170,8 @@ func (s *Service) expire(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE ota_targets SET status='expired',detail='批次超时，未确认升级成功',notify_after=NULL WHERE tenant=$1 AND job=$2 AND status IN ('ready','downloading','installing') AND deadline<=now()`, t, j)
-	if err != nil {
-		return false, err
-	}
-	if n, err := result.RowsAffected(); err != nil || n == 0 {
+	changed, err := closeTargets(ctx, tx, t, j, "ota_expired", `UPDATE ota_targets SET status='expired',detail='批次超时，未确认升级成功',notify_after=NULL WHERE tenant=$1 AND job=$2 AND status IN ('ready','downloading','installing') AND deadline<=now()`)
+	if err != nil || !changed {
 		return false, err
 	}
 	if err = advance(ctx, tx, t, j); err != nil {

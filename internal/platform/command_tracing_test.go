@@ -45,10 +45,6 @@ func TestCommandTraceAcrossDispatchDeliveryAckAndTimeout(t *testing.T) {
 	publisher := &KafkaPublisher{commandWriter: writer}
 	publisher.ready.Store(true)
 	dispatcher := NewCommandDispatcher(store, publisher, time.Minute)
-	dispatcher.pollEvery = 50 * time.Millisecond
-	done := make(chan struct{})
-	go func() { defer close(done); dispatcher.Run(ctx, nil) }()
-	defer func() { cancel(); <-done }()
 	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 2 << 20})
 	defer reader.Close()
 	worker := &Worker{store: store, commandReader: reader, mqtt: commandTraceMQTT{}, acks: newWorkerAckState(), ackTimeout: time.Minute}
@@ -66,6 +62,9 @@ func TestCommandTraceAcrossDispatchDeliveryAckAndTimeout(t *testing.T) {
 		if err != nil || retry.ID != cmd.ID {
 			t.Fatalf("idempotency: %v %s", err, retry.ID)
 		}
+		// Drive the real dispatcher once. A background sweep could otherwise
+		// consume the forced timeout before this test inspects its span.
+		dispatcher.dispatchPending(ctx)
 		msg, err := reader.FetchMessage(ctx)
 		if err != nil {
 			t.Fatal(err)

@@ -233,7 +233,7 @@ func (s *Service) ControlRollout(ctx context.Context, in *pb.RolloutControl) (*e
 		return nil, conflict("当前状态不支持此操作")
 	}
 	if state == "cancelled" {
-		_, err = tx.ExecContext(ctx, `UPDATE ota_targets SET status='cancelled',notify_after=NULL WHERE tenant=$1 AND job=$2 AND status IN ('queued','ready')`, t, j)
+		_, err = closeTargets(ctx, tx, t, j, "ota_cancelled", `UPDATE ota_targets SET status='cancelled',notify_after=NULL WHERE tenant=$1 AND job=$2 AND status IN ('queued','ready')`)
 		if err != nil {
 			return nil, err
 		}

@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
+	"iot/internal/command"
 	"iot/internal/contracts"
 	"iot/internal/deviceauth"
 	pb "iot/proto/core/v1"
@@ -61,8 +62,9 @@ func (s *Service) PollOTA(ctx context.Context, in *pb.OTAPoll) (*pb.OTAAssignmen
 		return nil, err
 	}
 	var phase string
+	var notification sql.NullString
 	var deadline time.Time
-	err = tx.QueryRowContext(ctx, `WITH target AS MATERIALIZED (SELECT status,deadline FROM ota_targets WHERE tenant=$1 AND job=$2 AND device=$3 FOR UPDATE) SELECT status,deadline FROM target WHERE deadline>clock_timestamp()`, t, j, d).Scan(&phase, &deadline)
+	err = tx.QueryRowContext(ctx, `WITH target AS MATERIALIZED (SELECT status,deadline,notification_command_id FROM ota_targets WHERE tenant=$1 AND job=$2 AND device=$3 FOR UPDATE) SELECT status,deadline,notification_command_id FROM target WHERE deadline>clock_timestamp()`, t, j, d).Scan(&phase, &deadline, &notification)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &pb.OTAAssignment{}, tx.Commit()
 	}
@@ -71,6 +73,11 @@ func (s *Service) PollOTA(ctx context.Context, in *pb.OTAPoll) (*pb.OTAAssignmen
 	}
 	if phase != "downloading" && phase != "installing" && (phase != "ready" || state != "running") {
 		return &pb.OTAAssignment{}, tx.Commit()
+	}
+	if phase == "ready" && notification.Valid {
+		if err := command.RevokeIDs(ctx, tx, t, []string{notification.String}, "ota_target_polled"); err != nil {
+			return nil, err
+		}
 	}
 	f := new(pb.Firmware)
 	if err = json.Unmarshal(raw, f); err != nil {

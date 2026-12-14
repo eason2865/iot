@@ -11,7 +11,6 @@ import (
 
 	"iot/internal/contracts"
 	"iot/internal/device"
-	"iot/internal/ota"
 )
 
 func TestRevocationSeparatesAdmittedAndPendingDownlinks(t *testing.T) {
@@ -516,42 +515,124 @@ func TestUnclaimedPublicationRetriesWithinDefaultTTL(t *testing.T) {
 	}
 }
 
-func TestOTANotificationRechecksLeaseAndReleaseAtCommandCreation(t *testing.T) {
+func publishNotice(t *testing.T, s *PostgresStore) Command {
+	t.Helper()
+	rows, err := s.ClaimCommandsForDispatchContext(t.Context(), 1, time.Minute)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("claim: %v %v", rows, err)
+	}
+	event := rows[0]
+	if err := s.MarkCommandPublishedContext(t.Context(), event.ID, event.DispatchAttempts); err != nil {
+		t.Fatal(err)
+	}
+	return event
+}
+
+func TestDelayedKafkaNotificationSurvivesRedispatch(t *testing.T) {
 	s, ctx := isolatedPostgresStore(t), t.Context()
-	n := ota.Notification{Tenant: "t", Job: "job", Device: "d"}
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
+	if _, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	first := publishNotice(t, s)
+	// At 30s the dispatcher repeats the notification. Kafka delivers the
+	// original at 35s, before the second one can reach a worker.
+	if _, err := s.db.Exec(`UPDATE commands SET updated_at=now()-interval '30 seconds'`); err != nil {
+		t.Fatal(err)
+	}
+	if n, _, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	next := publishNotice(t, s)
+	if _, err := s.db.Exec(`UPDATE commands SET created_at=now()-interval '35 seconds',expires_at=now()+interval '265 seconds',updated_at=now()-interval '5 seconds'`); err != nil {
+		t.Fatal(err)
+	}
+	w := Worker{store: s}
+	admitted, ok, err := w.commandForDelivery(ctx, first)
+	if err != nil || !ok || admitted.deliveryAttempt != 1 {
+		t.Fatalf("first delayed notice rejected: admitted=%v err=%v", ok, err)
+	}
+	if _, ok, err := w.commandForDelivery(ctx, next); ok || err != nil {
+		t.Fatal("duplicate admitted", ok, err)
+	}
+	if err := s.MarkCommandSentContext(ctx, admitted, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := w.commandForDelivery(ctx, next); ok || err != nil {
+		t.Fatal("sent command redelivered", ok, err)
+	}
+	result, err := s.AckCommandResultContext(ctx, first.ID, "t", "d", contracts.CommandResult{Status: CommandStatusAcked})
+	if err != nil || result.Status != CommandStatusAcked {
+		t.Fatal(result, err)
+	}
+}
+
+func TestNotificationBudgetAndDeliveryFence(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	if _, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	var notices []Command
+	for i := 0; i < maxDispatchAttempts; i++ {
+		notices = append(notices, publishNotice(t, s))
+		if _, err := s.db.Exec("UPDATE commands SET updated_at=now()-interval '31 seconds'"); err != nil {
 			t.Fatal(err)
 		}
-	}
-	_, err := s.db.Exec(`INSERT INTO ota_firmware VALUES ('t','fw','meter','hw','v1','v2','{}');
- INSERT INTO ota_rollouts(tenant,id,firmware,request_hash,status,failure_limit,timeout_minutes) VALUES ('t','job','fw','hash','running',1,10);
- INSERT INTO ota_targets(tenant,job,device,batch,status,deadline,notify_after) VALUES ('t','job','d',1,'ready',now()+interval '10 minutes',now()+interval '1 minute')`)
-	must(err)
-	must(s.db.QueryRow("SELECT notify_after FROM ota_targets").Scan(&n.Lease))
-	for _, change := range []string{
-		"UPDATE ota_rollouts SET status='cancelled'",
-		"UPDATE ota_rollouts SET status='running'; UPDATE ota_targets SET status='downloading'",
-		"UPDATE ota_targets SET status='ready',deadline=now()",
-		"UPDATE ota_targets SET deadline=now()+interval '10 minutes',notify_after=notify_after+interval '1 second'",
-	} {
-		_, err = s.db.Exec(change)
-		must(err)
-		if err = s.notifyOTA(ctx, n); err == nil {
-			t.Fatal("obsolete wake-up created", change)
+		if _, ended, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts); err != nil || ended != 0 {
+			t.Fatal(ended, err)
 		}
 	}
-	var count int
-	must(s.db.QueryRow("SELECT count(*) FROM commands").Scan(&count))
-	if count != 0 {
-		t.Fatal(count)
+	future := notices[0]
+	future.DispatchAttempts = maxDispatchAttempts + 1
+	if _, err := s.AdmitCommandDelivery(ctx, future, commandDeliveryLease); !IsNotFound(err) {
+		t.Fatal("unknown dispatch admitted", err)
 	}
-	must(s.db.QueryRow("SELECT notify_after FROM ota_targets").Scan(&n.Lease))
-	must(s.notifyOTA(ctx, n))
-	must(s.notifyOTA(ctx, n))
-	must(s.db.QueryRow("SELECT count(*) FROM commands").Scan(&count))
-	if count != 1 {
-		t.Fatal(count)
+	// Even when all reminders have been sent, exactly one can win.
+	var winners int
+	results := make(chan error, len(notices))
+	for _, event := range notices {
+		go func() { _, err := s.AdmitCommandDelivery(ctx, event, commandDeliveryLease); results <- err }()
+	}
+	for range notices {
+		if err := <-results; err == nil {
+			winners++
+		} else if !IsNotFound(err) {
+			t.Error(err)
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("%d admissions", winners)
+	}
+	if _, err := s.db.Exec("UPDATE commands SET delivery_lease_until=now()-interval '1 second'"); err != nil {
+		t.Fatal(err)
+	}
+	if n, ended, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts); err != nil || n != 1 || ended != 0 {
+		t.Fatal(n, ended, err)
+	}
+	retry := publishNotice(t, s)
+	for _, old := range notices {
+		if _, err := s.AdmitCommandDelivery(ctx, old, commandDeliveryLease); !IsNotFound(err) {
+			t.Fatal("consumed reminder admitted", old.DispatchAttempts, err)
+		}
+	}
+	if cmd, err := s.AdmitCommandDelivery(ctx, retry, commandDeliveryLease); err != nil || cmd.deliveryAttempt != 2 {
+		t.Fatal(cmd, err)
+	}
+}
+
+func TestFailedReminderCannotInvalidatePublishedNotice(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	if _, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	first := publishNotice(t, s)
+	// Later producer attempts failed. The first publication is still queued.
+	if _, err := s.db.Exec(`UPDATE commands SET status='created',dispatch_attempts=$1,next_dispatch_at=now()-interval '1 minute'`, maxDispatchAttempts); err != nil {
+		t.Fatal(err)
+	}
+	if n, ended, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts); err != nil || n != 0 || ended != 0 {
+		t.Fatal(n, ended, err)
+	}
+	if _, err := s.AdmitCommandDelivery(ctx, first, commandDeliveryLease); err != nil {
+		t.Fatal(err)
 	}
 }

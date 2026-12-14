@@ -94,6 +94,9 @@ CREATE TABLE IF NOT EXISTS commands (
   next_dispatch_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   dispatch_attempts INTEGER NOT NULL DEFAULT 0,
   trace_parent TEXT NOT NULL DEFAULT '',
+  -- All Kafka notices up to this sequence belong to the last MQTT lease.
+  delivery_dispatch INTEGER NOT NULL DEFAULT 0,
+  notification_pending BOOLEAN NOT NULL DEFAULT FALSE,
   delivery_attempt INTEGER NOT NULL DEFAULT 0,
   delivery_lease_until TIMESTAMPTZ,
   delivery_revoked BOOLEAN NOT NULL DEFAULT FALSE,

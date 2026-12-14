@@ -6,11 +6,10 @@ import (
 	"errors"
 	"time"
 
-	"iot/internal/device"
-
 	"iot/internal/alarm"
-
+	"iot/internal/command"
 	"iot/internal/contracts"
+	"iot/internal/device"
 	"iot/internal/ota"
 )
 
@@ -131,7 +130,7 @@ func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, id string
 		if err := alarm.WithdrawDevice(ctx, tx, tenant, id, update.Lifecycle == "retired"); err != nil {
 			return err
 		}
-		if err := revokeCommandDelivery(ctx, tx, tenant, id); err != nil {
+		if err := command.RevokeDevice(ctx, tx, tenant, id); err != nil {
 			return err
 		}
 	}

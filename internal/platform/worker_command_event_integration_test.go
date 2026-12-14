@@ -34,7 +34,7 @@ func (c *rejectedPublishClient) Publish(string, byte, bool, interface{}) mqtt.To
 }
 
 func TestInvalidEventRejectedAndMQTTFailureKeepsAdmission(t *testing.T) {
-	for _, attempt := range []int{-1, 2} {
+	for _, attempt := range []int{-1, 1, 2} {
 		t.Run(fmt.Sprint(attempt), func(t *testing.T) {
 			s := isolatedPostgresStore(t)
 			brokers, topic := regressionKafkaTopic(t)

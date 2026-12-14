@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// maxDispatchAttempts bounds redelivery of a command; once exhausted the
-// command is marked failed instead of looping forever.
+// Bound notifications per MQTT attempt and the total number of MQTT
+// admissions independently. Waiting in Kafka never counts as a delivery.
 const maxDispatchAttempts = 10
 
 // Defensive bounds also protect maintenance callers from a manually corrupted

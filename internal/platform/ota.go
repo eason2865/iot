@@ -2,9 +2,8 @@ package platform
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
+	"errors"
 
 	"iot/internal/ota"
 )
@@ -19,8 +18,10 @@ func (s *PostgresStore) notifyOTA(ctx context.Context, n ota.Notification) error
 	if err != nil {
 		return err
 	}
-	key := fmt.Sprintf("ota-%x", sha256.Sum256([]byte(job+"\n"+device)))
-	_, err = s.createCommand(ctx, tenant, device, key, payload, nil, n.Lock)
+	_, err = s.createCommand(ctx, tenant, device, "", payload, nil, n.Bind)
+	if errors.Is(err, ota.ErrNotificationBound) {
+		return nil
+	}
 	if err != nil && ctx.Err() == nil && s.metrics != nil {
 		s.metrics.otaNotificationFailures.Inc()
 	}

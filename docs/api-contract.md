@@ -58,7 +58,13 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
   When the window closes, an in-flight publish can finish under its lease.
   If no worker claims a publication, the dispatcher can retry with the same ID
   once the publication has waited 30 seconds by default and the dispatch window is still open.
-  Commands that never acquired a delivery lease become `expired` with audit reason
+  Any outstanding Kafka notification for the current delivery can claim the
+  lease, even if a newer reminder has already been published. One claim
+  consumes all those notifications. Only a new dispatch after lease recovery
+  can start another attempt. Reaching the reminder limit leaves previously
+  published notifications eligible until the dispatch window closes.
+  A pending command that reaches its deadline without a delivery lease becomes
+  `expired` with audit reason
   `dispatch_window_elapsed`. If an attempt remains unconfirmed after the lease
   and dispatch window end, the command becomes `timeout` with
   `timeoutReason: "delivery_unknown"`. For revoked or exhausted attempts,

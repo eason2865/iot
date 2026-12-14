@@ -32,7 +32,7 @@ func (s *PostgresStore) CreateCommandWithTTL(ctx context.Context, tenantID, devi
 	return s.createCommand(ctx, tenantID, deviceID, key, payload, ttlSeconds, nil)
 }
 
-func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, key string, payload json.RawMessage, ttlSeconds *int32, lockSource func(context.Context, *sql.Tx) error) (created Command, retErr error) {
+func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, key string, payload json.RawMessage, ttlSeconds *int32, bind func(context.Context, *sql.Tx, string) error) (created Command, retErr error) {
 	ttl := int32(300)
 	if ttlSeconds != nil {
 		ttl = *ttlSeconds
@@ -88,11 +88,6 @@ func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, k
 		}
 		return Command{}, err
 	}
-	if lockSource != nil {
-		if err := lockSource(ctx, tx); err != nil {
-			return Command{}, err
-		}
-	}
 	id, err := uuid.NewV7()
 	if err != nil {
 		return Command{}, err
@@ -108,6 +103,11 @@ func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, k
 		return Command{}, err
 	} else if _, err = tx.ExecContext(ctx, `INSERT INTO command_events (command_id,event_type) VALUES ($1,'created')`, cmd.ID); err != nil {
 		return Command{}, err
+	}
+	if bind != nil {
+		if err := bind(ctx, tx, cmd.ID); err != nil {
+			return Command{}, err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return Command{}, err
@@ -235,7 +235,7 @@ func (s *PostgresStore) ClaimCommandsForDispatchContext(ctx context.Context, lim
 	}
 	started := time.Now()
 	rows, err := s.db.QueryContext(ctx, `WITH claimed AS (
-  SELECT id FROM commands WHERE status = 'created' AND next_dispatch_at <= NOW() AND expires_at > clock_timestamp() AND dispatch_attempts < $3
+  SELECT id FROM commands WHERE status = 'created' AND next_dispatch_at <= NOW() AND expires_at > clock_timestamp() AND dispatch_attempts-delivery_dispatch < $3
   AND delivery_attempt < $3 AND delivery_lease_until IS NULL AND NOT delivery_revoked
   ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT $1
 ) UPDATE commands c SET dispatch_attempts = c.dispatch_attempts + 1, next_dispatch_at = NOW() + $2::interval, updated_at = NOW()
@@ -260,8 +260,8 @@ RETURNING `+commandColumns, limit, lease.String(), maxDispatchAttempts)
 func (s *PostgresStore) MarkCommandPublishedContext(ctx context.Context, id string, attempt int) error {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	return s.transitionCommand(ctx, command.Publish, `updated_at=NOW()`,
-		`id=$1 AND dispatch_attempts=$2 AND next_dispatch_at>NOW() AND expires_at>clock_timestamp()`, id, attempt)
+	return s.transitionCommand(ctx, command.Publish, `notification_pending=true,updated_at=NOW()`,
+		`id=$1 AND dispatch_attempts=$2 AND delivery_lease_until IS NULL AND NOT delivery_revoked AND next_dispatch_at>NOW() AND expires_at>clock_timestamp()`, id, attempt)
 }
 
 // MarkCommandSentContext transitions a command to sent once the MQTT downlink
@@ -281,7 +281,7 @@ func (s *PostgresStore) RescheduleCommandContext(ctx context.Context, id string,
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	_, err := s.db.ExecContext(ctx, `UPDATE commands SET next_dispatch_at = NOW() + $3::interval, updated_at = NOW()
- WHERE id = $1 AND status = 'created' AND dispatch_attempts = $2 AND next_dispatch_at > NOW() AND expires_at > clock_timestamp()`, id, attempt, retryAfter.String())
+ WHERE id = $1 AND status = 'created' AND dispatch_attempts = $2 AND delivery_lease_until IS NULL AND NOT delivery_revoked AND next_dispatch_at > NOW() AND expires_at > clock_timestamp()`, id, attempt, retryAfter.String())
 	return err
 }
 
@@ -398,7 +398,9 @@ func scanCommands(rows commandRows) ([]Command, error) {
 
 // AdmitCommandDelivery reserves one attempt before a worker publishes to MQTT.
 // It shares the device lock with lifecycle/protocol changes; the winner decides
-// whether an unstarted downlink can be submitted. No device lock spans I/O.
+// whether an unstarted downlink can be submitted. Any notice issued since
+// the previous admission can win. Consume the entire range atomically so a
+// delayed reminder cannot start a second delivery after lease recovery.
 func (s *PostgresStore) AdmitCommandDelivery(ctx context.Context, event Command, lease time.Duration) (Command, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
@@ -415,9 +417,15 @@ func (s *PostgresStore) AdmitCommandDelivery(ctx context.Context, event Command,
 	}
 	started := time.Now()
 	row := tx.QueryRowContext(ctx, `WITH locked AS MATERIALIZED (SELECT id,expires_at FROM commands WHERE id=$1 AND tenant_id=$2 AND device_id=$3 FOR UPDATE)
- UPDATE commands c SET delivery_attempt=delivery_attempt+1,delivery_lease_until=clock_timestamp()+$5::interval,updated_at=clock_timestamp()
- WHERE id=(SELECT id FROM locked WHERE expires_at > clock_timestamp()) AND dispatch_attempts=$4 AND `+command.Deliver.Rule().SourceSQL()+`
+ UPDATE commands c SET delivery_dispatch=dispatch_attempts,notification_pending=false,
+ delivery_attempt=delivery_attempt+1,delivery_lease_until=clock_timestamp()+$5::interval,updated_at=clock_timestamp()
+ WHERE id=(SELECT id FROM locked WHERE expires_at > clock_timestamp()) AND
+ (($4>delivery_dispatch AND $4<=dispatch_attempts) OR ($4=0 AND dispatch_attempts=0 AND delivery_attempt=0))
+ AND `+command.Deliver.Rule().SourceSQL()+`
  AND delivery_lease_until IS NULL AND NOT delivery_revoked AND delivery_attempt < $6
+ AND NOT EXISTS (SELECT 1 FROM ota_targets t JOIN ota_rollouts r ON (r.tenant,r.id)=(t.tenant,t.job)
+   WHERE t.notification_command_id=c.id AND (t.status<>'ready' OR t.deadline IS NULL OR t.deadline<=clock_timestamp()
+     OR r.status<>'running' OR t.batch<>r.batch))
  RETURNING `+commandColumns+`,delivery_attempt,delivery_lease_until`,
 		event.ID, event.TenantID, event.DeviceID, event.DispatchAttempts, lease.String(), maxDispatchAttempts)
 	var attempt int
@@ -463,20 +471,4 @@ func scanCommandRow(rows interface{ Scan(...any) error }, extra ...any) (Command
 		cmd.DeadlineAt = deadline.Time
 	}
 	return cmd, nil
-}
-
-func revokeCommandDelivery(ctx context.Context, tx *sql.Tx, tenant, device string) error {
-	// An admitted publish might already have reached the broker. Keep its
-	// ACK path open, but never submit another delivery after revocation.
-	rule := command.FailDispatch.Rule()
-	if _, err := tx.ExecContext(ctx, `UPDATE commands SET delivery_revoked=true WHERE tenant_id=$1 AND device_id=$2
-			AND `+rule.SourceSQL()+` AND delivery_attempt>0`, tenant, device); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `WITH canceled AS (
-			UPDATE commands SET status=$3,updated_at=now() WHERE tenant_id=$1 AND device_id=$2
-			AND `+rule.SourceSQL()+` AND expires_at>statement_timestamp() AND delivery_attempt=0 RETURNING id)
-			INSERT INTO command_events(command_id,event_type,detail)
-			SELECT id,$4,'{"reason":"device_access_disabled"}'::jsonb FROM canceled`, tenant, device, rule.To, rule.Event)
-	return err
 }

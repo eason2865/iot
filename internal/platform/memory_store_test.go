@@ -177,7 +177,9 @@ func (s *memoryStore) AdmitCommandDelivery(ctx context.Context, event Command, l
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cmd, ok := s.commands[event.ID]
-	if !ok || cmd.TenantID != event.TenantID || cmd.DeviceID != event.DeviceID || cmd.DispatchAttempts != event.DispatchAttempts || cmd.deliveryAttempt != 0 ||
+	knownNotice := event.DispatchAttempts == cmd.DispatchAttempts ||
+		(event.DispatchAttempts > 0 && event.DispatchAttempts < cmd.DispatchAttempts)
+	if !ok || cmd.TenantID != event.TenantID || cmd.DeviceID != event.DeviceID || !knownNotice || cmd.deliveryAttempt != 0 ||
 		!command.Deliver.Rule().Allows(cmd.Status) {
 		return Command{}, ErrNotFound
 	}

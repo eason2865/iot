@@ -32,7 +32,8 @@ func (s Sweeper) Expire(ctx context.Context) (int64, error) {
 
 // Both the locking ACK read and recovery use this predicate. Parameters
 // $4 and $5 are the unconfirmed ACK grace period and the attempt limit.
-const AbandonedSQL = `delivery_attempt>0 AND (delivery_revoked OR dispatch_attempts >= $5 OR delivery_attempt >= $5)
+const AbandonedSQL = `delivery_attempt>0 AND (delivery_revoked OR delivery_attempt >= $5
+        OR (status='created' AND NOT notification_pending AND dispatch_attempts-delivery_dispatch >= $5))
 		AND (delivery_lease_until IS NULL OR delivery_lease_until <= statement_timestamp()) AND updated_at <= statement_timestamp()-$4::interval`
 
 // Recover expires abandoned worker leases and retries using
@@ -44,13 +45,16 @@ func (s Sweeper) Recover(ctx context.Context, staleFor time.Duration, maxAttempt
 	// redispatch within the default five-minute dispatch window.
 	pickupWait := min(staleFor, 30*time.Second)
 	requeued, err := s.apply(ctx, Requeue, `next_dispatch_at=NOW(),updated_at=NOW(),delivery_lease_until=NULL`,
-		`expires_at>statement_timestamp() AND NOT delivery_revoked AND dispatch_attempts < $5 AND delivery_attempt < $5
+		`expires_at>statement_timestamp() AND NOT delivery_revoked AND dispatch_attempts-delivery_dispatch < $5 AND delivery_attempt < $5
 		AND (delivery_lease_until <= NOW() OR (status='published' AND delivery_lease_until IS NULL AND updated_at <= statement_timestamp()-$4::interval))`, pickupWait.String(), maxAttempts)
 	if err != nil {
 		return 0, 0, err
 	}
+	// A confirmed notification can still arrive after the last reminder.
+	// Only fail an exhausted producer when no such notice is outstanding.
 	failed, err := s.apply(ctx, FailDispatch, `updated_at=NOW()`,
-		`expires_at>statement_timestamp() AND delivery_attempt=0 AND dispatch_attempts >= $5 AND ((status='created' AND next_dispatch_at <= NOW()) OR (status='published' AND updated_at <= statement_timestamp()-$4::interval))`, pickupWait.String(), maxAttempts)
+		`expires_at>statement_timestamp() AND delivery_attempt=0 AND status='created' AND NOT notification_pending
+        AND dispatch_attempts >= $4 AND next_dispatch_at <= NOW()`, maxAttempts)
 	if err != nil {
 		return requeued, 0, err
 	}

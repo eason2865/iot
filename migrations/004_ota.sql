@@ -20,9 +20,12 @@ CREATE TABLE IF NOT EXISTS ota_targets (
  tenant text NOT NULL, job text NOT NULL, device text NOT NULL, batch integer NOT NULL,
  status text NOT NULL CHECK(status IN ('queued','ready','downloading','installing','succeeded','failed','cancelled','expired')),
  detail text NOT NULL DEFAULT '', deadline timestamptz, notify_after timestamptz,
+ notification_command_id text REFERENCES commands(id),
  PRIMARY KEY(tenant,job,device), FOREIGN KEY(tenant,job) REFERENCES ota_rollouts ON DELETE CASCADE,
  FOREIGN KEY(tenant,device) REFERENCES devices ON DELETE CASCADE
 );
+CREATE UNIQUE INDEX IF NOT EXISTS ota_notification_command ON ota_targets(notification_command_id)
+ WHERE notification_command_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS ota_one_assignment ON ota_targets(tenant,device)
  WHERE status IN ('queued','ready','downloading','installing');
 CREATE INDEX IF NOT EXISTS ota_notify ON ota_targets(notify_after) WHERE status='ready';

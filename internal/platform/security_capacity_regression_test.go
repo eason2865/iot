@@ -58,9 +58,12 @@ func TestPaginationHasByteBudgetAndNoSkippedCommands(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		size := 0
+		body, err := json.Marshal(map[string]any{"items": rows, "nextCursor": next})
+		if err != nil {
+			t.Fatal(err)
+		}
+		size := len(body) + 1
 		for _, c := range rows {
-			size += len(c.Payload) + 256
 			if seen[c.ID] {
 				t.Fatal("duplicate page item")
 			}
@@ -79,6 +82,41 @@ func TestPaginationHasByteBudgetAndNoSkippedCommands(t *testing.T) {
 	}
 	if len(seen) != 6 {
 		t.Fatalf("pagination lost records: %d", len(seen))
+	}
+}
+
+func TestEscapedTelemetryPaginationFitsWireBudget(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	for _, id := range []string{"a", "b", "c", "d"} {
+		_, err := s.RecordTelemetryContext(ctx, contracts.Envelope{MsgID: id, TenantID: "t", DeviceID: "d", Ts: time.Now().UnixMilli(), Type: "sensor", Version: "v1", Payload: []byte(`{"label":"电表` + strings.Repeat("&", 130000) + `"}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := PageRequest{TenantID: "t", DeviceID: "d"}
+	seen := ""
+	for {
+		rows, next, err := s.ListTelemetryPageContext(ctx, page)
+		if err != nil || len(rows) == 0 {
+			t.Fatal(next, err)
+		}
+		raw, err := json.Marshal(map[string]any{"items": rows, "nextCursor": next})
+		if err != nil || len(raw)+1 > MaxListResponseBytes {
+			t.Fatal(len(raw), err)
+		}
+		for _, row := range rows {
+			seen += row.MsgID
+		}
+		if next == "" {
+			break
+		}
+		if len(seen) >= 4 || next == page.Cursor {
+			t.Fatal("cursor failed to advance")
+		}
+		page.Cursor = next
+	}
+	if seen != "dcba" {
+		t.Fatal(seen)
 	}
 }
 

@@ -76,7 +76,7 @@ func TestAckReplayWithDMLOnlyRole(t *testing.T) {
 		t.Fatalf("POSTGRES_AUTO_MIGRATE=false still attempted DDL: %v", err)
 	}
 	defer store.Close()
-	item := platform.DeadLetter{SourceTopic: "tenant/t/device/d/ack", Stage: platform.StageCommandAck}
+	item := platform.DeadLetter{SourceTopic: "tenant/t/device/d/ack", Stage: contracts.StageCommandAck}
 	payload := []byte(fmt.Sprintf(`{"status":"acked","commandId":%q,"tenantId":"t","deviceId":"d"}`, command.ID))
 	if err = replayAck(t.Context(), item, payload, store); !platform.IsPermanentAckError(err) {
 		t.Fatalf("replay without delivery should be rejected permanently: %v", err)

@@ -89,3 +89,14 @@ func TestReadRejectsMismatchedOrInvalidResponse(t *testing.T) {
 		})
 	}
 }
+
+func TestScaleRegisterMatchesDecimalLimits(t *testing.T) {
+	for _, tc := range []struct {
+		raw         int64
+		scale, want float64
+	}{{3, 0.1, 0.3}, {-3, 0.1, -0.3}, {3, -0.1, -0.3}, {4, 0.1, 0.4}, {100, 1e-7, 1e-5}} {
+		if got := scaleRegister(tc.raw, tc.scale); got != tc.want {
+			t.Errorf("%+v got %.17g", tc, got)
+		}
+	}
+}

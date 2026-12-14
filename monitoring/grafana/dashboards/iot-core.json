@@ -368,7 +368,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(iot_grpc_requests_total{job=\"iot-core\",method=~\".*/IngestTelemetry|.*/RecordTelemetry\",code=\"OK\"}[5m])) or vector(0)",
+          "expr": "sum(rate(iot_grpc_requests_total{job=\"iot-core\",method=~\".*/IngestTelemetry\",code=\"OK\"}[5m])) or vector(0)",
           "refId": "D",
           "legendFormat": "telemetry"
         }

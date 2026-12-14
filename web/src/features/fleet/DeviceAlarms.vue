@@ -6,7 +6,7 @@ import type { Request } from "../../request";
 import type { Grant } from "../../workspace";
 import type { Alarm, Model, ModelSummary, Rule } from "./types";
 import { useAlarmList } from "./alarmList";
-import { modelKey } from "./modelCatalog";
+import { modelKey, modelLabelFor } from "./modelCatalog";
 
 const props = defineProps<{
   request: Request;
@@ -122,7 +122,6 @@ async function analyze() {
 }
 const date = (value?: string) =>
   value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
-const modelLabel = (id: string) => props.models.find((model) => model.id === id)?.label ?? id;
 const metricLabel = (r: Rule) =>
   r.metric === "offline"
     ? "设备离线"
@@ -139,7 +138,7 @@ function load(refresh = false) {
     const current = props.models.find((m) => modelKey(m) === ruleModelKey.value) ?? props.models[0];
     await chooseRuleModel(current ? modelKey(current) : "");
   });
-  void alarmAction.run(() => preserveSelection ? refreshLoadedAlarms() : loadAlarms());
+  void alarmAction.run(() => openedAlarm.value ? refreshLoadedAlarms() : loadAlarms());
   void delivery.run(() => loadFailures());
 }
 defineExpose({ load, refreshDisabled });
@@ -214,7 +213,7 @@ defineExpose({ load, refreshDisabled });
         </thead>
         <tbody>
           <tr v-for="r in rules" :key="r.id">
-            <td>{{ modelLabel(r.productId) }} · v{{ r.modelVersion }}</td>
+            <td>{{ modelLabelFor(models, r.productId, r.modelVersion) }} · v{{ r.modelVersion }}</td>
             <td>
               {{ metricLabel(r)
               }}<span v-if="r.metric !== 'offline'">

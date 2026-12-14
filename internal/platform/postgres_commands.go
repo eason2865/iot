@@ -28,7 +28,11 @@ func (s *PostgresStore) CreateCommandWithKey(ctx context.Context, tenantID, devi
 }
 
 // CreateCommandWithTTL fixes the dispatch window at creation, including on retries.
-func (s *PostgresStore) CreateCommandWithTTL(ctx context.Context, tenantID, deviceID, key string, payload json.RawMessage, ttlSeconds *int32) (created Command, retErr error) {
+func (s *PostgresStore) CreateCommandWithTTL(ctx context.Context, tenantID, deviceID, key string, payload json.RawMessage, ttlSeconds *int32) (Command, error) {
+	return s.createCommand(ctx, tenantID, deviceID, key, payload, ttlSeconds, nil)
+}
+
+func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, key string, payload json.RawMessage, ttlSeconds *int32, lockSource func(context.Context, *sql.Tx) error) (created Command, retErr error) {
 	ttl := int32(300)
 	if ttlSeconds != nil {
 		ttl = *ttlSeconds
@@ -83,6 +87,11 @@ func (s *PostgresStore) CreateCommandWithTTL(ctx context.Context, tenantID, devi
 			}
 		}
 		return Command{}, err
+	}
+	if lockSource != nil {
+		if err := lockSource(ctx, tx); err != nil {
+			return Command{}, err
+		}
 	}
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -143,10 +152,10 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 	var observedAt time.Time
 	var lease sql.NullTime
 	var attempts int
-	var sameResult bool
+	var sameResult, abandoned bool
 	cmd, err := scanCommandRow(tx.QueryRowContext(ctx, `SELECT `+commandColumns+`,
- statement_timestamp(),delivery_lease_until,delivery_attempt,COALESCE(result=$2::jsonb,false)
- FROM commands c WHERE id=$1 FOR UPDATE`, id, encoded), &observedAt, &lease, &attempts, &sameResult)
+ statement_timestamp(),delivery_lease_until,delivery_attempt,COALESCE(result=$2::jsonb,false),`+command.AbandonedSQL+`
+ FROM commands c WHERE id=$1 AND tenant_id=$3 FOR UPDATE`, id, encoded, tenantID, s.ackTimeout.String(), maxDispatchAttempts), &observedAt, &lease, &attempts, &sameResult, &abandoned)
 	if err == sql.ErrNoRows {
 		return Command{}, fmt.Errorf("command %w", ErrNotFound)
 	}
@@ -174,7 +183,7 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 		return cmd, tx.Commit()
 	}
 	decision, err := (command.Observation{
-		Status: cmd.Status, Attempts: attempts, ObservedAt: observedAt,
+		Status: cmd.Status, Attempts: attempts, ObservedAt: observedAt, Abandoned: abandoned,
 		ExpiresAt: cmd.ExpiresAt, LeaseUntil: lease.Time, DeadlineAt: cmd.DeadlineAt,
 	}).FirstResult(normalized.Status)
 	if err != nil {

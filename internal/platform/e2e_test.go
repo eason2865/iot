@@ -14,8 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"iot/internal/telemetry"
-
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/segmentio/kafka-go"
 	_ "github.com/taosdata/driver-go/v3/taosRestful"
@@ -23,6 +21,7 @@ import (
 	"iot/internal/contracts"
 	"iot/internal/platform"
 	"iot/internal/productmodel"
+	"iot/internal/telemetry"
 )
 
 func TestE2ESchemeTelemetryCommandAck(t *testing.T) {
@@ -107,9 +106,9 @@ const coldDLQCount = 80
 
 func coldDLQSample(i int) (string, string) {
 	if i%2 == 0 {
-		return fmt.Sprintf("incomplete-%d", i), platform.StageMQTTDecode
+		return fmt.Sprintf("incomplete-%d", i), contracts.StageMQTTDecode
 	}
-	return fmt.Sprintf(`{"msgId":"m-%d","tenantId":"cold-dlq","deviceId":"other","ts":1735689600000,"type":"telemetry","version":"v1","payload":{}}`, i), platform.StageMQTTIdentity
+	return fmt.Sprintf(`{"msgId":"m-%d","tenantId":"cold-dlq","deviceId":"other","ts":1735689600000,"type":"telemetry","version":"v1","payload":{}}`, i), contracts.StageMQTTIdentity
 }
 
 func TestColdStartDeadLettersLeaveInboxAvailable(t *testing.T) {

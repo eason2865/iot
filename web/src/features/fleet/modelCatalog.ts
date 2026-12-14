@@ -1,6 +1,10 @@
 import { ref } from "vue";
 import type { Model, ModelSummary } from "./types";
 
+export function modelLabelFor(models: ModelSummary[], id: string, version?: number) {
+  return models.find(m => m.id === id && (version === undefined || m.version === version))?.label ?? id;
+}
+
 export const modelKey = (m: ModelSummary) => m.id + "@" + m.version;
 export const modelVersionPath = (id: string, version: number) => "/models/" + encodeURIComponent(id) + "/versions/" + version;
 

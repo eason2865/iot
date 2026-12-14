@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/segmentio/kafka-go"
+
+	"iot/internal/contracts"
 )
 
 // TestPublishDeadLetterCountsEveryOutcome pins the dead-letter visibility
@@ -19,7 +21,7 @@ func TestPublishDeadLetterCountsEveryOutcome(t *testing.T) {
 	metrics := NewMetrics()
 
 	// No writer configured: the message is explicitly NOT dead-lettered.
-	if err := publishDeadLetter(context.Background(), nil, kafka.Message{Topic: "iot.telemetry", Value: []byte("x")}, StageTelemetryTDengine, errors.New("tdengine down"), metrics); err == nil {
+	if err := publishDeadLetter(context.Background(), nil, kafka.Message{Topic: "iot.telemetry", Value: []byte("x")}, contracts.StageTelemetryTDengine, errors.New("tdengine down"), metrics); err == nil {
 		t.Fatal("publishDeadLetter() without a writer returned nil")
 	}
 
@@ -33,7 +35,7 @@ func TestPublishDeadLetterCountsEveryOutcome(t *testing.T) {
 		t.Fatalf("metrics missing seeded series %q", want)
 	}
 	// Every stage is seeded, so a new stage cannot be missed when alerting.
-	for _, stage := range DeadLetterStages() {
+	for _, stage := range contracts.DeadLetterStages() {
 		if !strings.Contains(body, `stage="`+stage+`"`) {
 			t.Fatalf("stage %q is not present in the DLQ metric", stage)
 		}

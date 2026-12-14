@@ -9,17 +9,18 @@ import (
 
 	"github.com/segmentio/kafka-go"
 
+	"iot/internal/contracts"
 	"iot/internal/platform"
 )
 
 func TestDeadLetterVisibilityAndScope(t *testing.T) {
 	b := letterBroker{topic: "dlq", telemetry: "telemetry", commands: "commands"}
 	at := time.Now().UTC()
-	item := platform.DeadLetter{SourceTopic: b.telemetry, Key: "sensitive-key", Stage: platform.StageTelemetryDecode, OccurredAt: at.Format(time.RFC3339Nano), Error: "unexpected end of JSON input: private-source", ValueBase64: base64.StdEncoding.EncodeToString([]byte("private-data"))}
+	item := platform.DeadLetter{SourceTopic: b.telemetry, Key: "sensitive-key", Stage: contracts.StageTelemetryDecode, OccurredAt: at.Format(time.RFC3339Nano), Error: "unexpected end of JSON input: private-source", ValueBase64: base64.StdEncoding.EncodeToString([]byte("private-data"))}
 	scope := alertScope{Service: "device-worker", Stage: item.Stage, At: at}
 	describe := func() (recoveryRecord, bool) {
 		raw, _ := json.Marshal(item)
-		return b.describe("cluster", kafka.Message{Value: raw}, scope, "alpha")
+		return b.describe("cluster", kafka.Message{Value: raw, Time: at}, scope, "alpha")
 	}
 	rec, ok := describe()
 	if !ok || rec.Replayable || rec.Device != "" {
@@ -33,13 +34,19 @@ func TestDeadLetterVisibilityAndScope(t *testing.T) {
 	if _, ok = describe(); ok {
 		t.Fatal("outside alert window")
 	}
+	scope.At = at.Add(7 * time.Minute)
+	raw, _ := json.Marshal(item)
+	late, ok := b.describe("cluster", kafka.Message{Value: raw, Time: scope.At}, scope, "alpha")
+	if !ok || !late.At.Equal(at) || !late.WrittenAt.Equal(scope.At) {
+		t.Fatalf("delayed DLQ record: %+v", late)
+	}
 	scope.At = at
 	scope.Service = "telemetry-ingestor"
 	if _, ok = describe(); ok {
 		t.Fatal("wrong service")
 	}
 	scope.Service = "device-worker"
-	scope.Stage = platform.StageCommandMQTT
+	scope.Stage = contracts.StageCommandMQTT
 	if _, ok = describe(); ok {
 		t.Fatal("wrong stage")
 	}
@@ -61,7 +68,7 @@ func TestDeadLetterVisibilityAndScope(t *testing.T) {
 	if recovered, visible := describe(); !visible || recovered.Replayable {
 		t.Fatal("mismatched source key must not authorize replay")
 	}
-	item.Stage = platform.StageCommandAck
+	item.Stage = contracts.StageCommandAck
 	scope.Stage = item.Stage
 	item.SourceTopic = "tenant/alpha/device/meter/ack"
 	item.ValueBase64 = base64.StdEncoding.EncodeToString([]byte(`{"tenantId":"other","deviceId":"meter","commandId":"c","status":"acked"}`))

@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"iot/internal/contracts"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
+
+	"iot/internal/contracts"
 )
 
 // Every test owns a schema; the application database and running workers are untouched.
@@ -37,7 +37,7 @@ func isolatedPostgresStore(t testing.TB) *PostgresStore {
 	t.Cleanup(func() { _, _ = admin.Exec("DROP SCHEMA " + schema + " CASCADE"); _ = admin.Close() })
 	cfg.RuntimeParams["search_path"] = schema
 	db := stdlib.OpenDB(*cfg)
-	s := &PostgresStore{db: db, ttl: 5 * time.Minute}
+	s := &PostgresStore{db: db, ttl: 5 * time.Minute, ackTimeout: 5 * time.Minute}
 	t.Cleanup(func() { _ = db.Close() })
 	if err = s.MigrateSchema(t.Context()); err != nil {
 		t.Fatal(err)

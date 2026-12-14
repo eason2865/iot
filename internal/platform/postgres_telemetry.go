@@ -59,11 +59,12 @@ func (s *PostgresStore) PersistTelemetryContext(ctx context.Context, rec telemet
 		err := s.db.QueryRowContext(ctx, `SELECT statement_timestamp(),activation_version FROM devices
  WHERE tenant_id=$1 AND device_id=$2 AND lifecycle='active' AND secret_hash<>''`, rec.TenantID, rec.DeviceID).Scan(&rec.ReceivedAt, &rec.ActivationVersion)
 		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				// An explicit denial must never acquire a replayable receive stamp.
+				return telemetry.Record{}, ErrNotFound
+			}
 			// Without a database snapshot Kafka can preserve history, but cannot prove liveness.
 			rec.ReceivedAt, rec.Backfill = time.Now().UTC(), true
-			if errors.Is(err, sql.ErrNoRows) {
-				err = ErrNotFound
-			}
 			return rec, err
 		}
 	}
@@ -111,12 +112,14 @@ func (s *PostgresStore) persistSample(ctx context.Context, rec telemetry.Record)
 		}
 		return telemetry.Record{}, fmt.Errorf("%w: %s", telemetry.ErrRejected, reason)
 	}
+	// Persist the admission decision so incident queries see only live inputs.
+	rec.Backfill = !rec.AppliesToLiveState(d.activationVersion)
 	stored, err := telemetry.InsertReceipt(ctx, tx, rec)
 	if err != nil {
 		return stored, err
 	}
 	// Replaying data from a previous activation must not resurrect live state.
-	if stored.AppliesToLiveState(d.activationVersion) {
+	if !stored.Backfill {
 		if measurements != nil {
 			if err := alarm.EvaluateSample(ctx, tx, stored, d.product, d.version, measurements); err != nil {
 				return telemetry.Record{}, err
@@ -136,6 +139,12 @@ func (s *PostgresStore) MarkTelemetryTDengineWrittenContext(ctx context.Context,
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	return telemetry.MarkWritten(ctx, s.db, msgID, tenantID, deviceID)
+}
+
+func (s *PostgresStore) MarkTelemetryTDengineRejected(ctx context.Context, rec telemetry.Record, reason string) error {
+	ctx, cancel := postgresOperationContext(ctx)
+	defer cancel()
+	return telemetry.MarkRejected(ctx, s.db, rec, reason)
 }
 
 func (s *PostgresStore) ClaimUnwrittenTelemetry(ctx context.Context, minAge time.Duration, afterID int64, tenantIDs []string, limit int) ([]telemetry.Record, int64, error) {

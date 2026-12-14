@@ -56,10 +56,14 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
   TTL returns 409.
 - Dispatch and MQTT delivery admission both require an unexpired command.
   When the window closes, an in-flight publish can finish under its lease.
+  If no worker claims a publication, the dispatcher can retry with the same ID
+  once the publication has waited 30 seconds by default and the dispatch window is still open.
   Commands that never acquired a delivery lease become `expired` with audit reason
   `dispatch_window_elapsed`. If an attempt remains unconfirmed after the lease
   and dispatch window end, the command becomes `timeout` with
-  `timeoutReason: "delivery_unknown"`. A confirmed publish starts a separate
+  `timeoutReason: "delivery_unknown"`. For revoked or exhausted attempts,
+  the same timeout applies once both the lease and the configured ACK grace
+  period have elapsed, even before dispatch expiry. A confirmed publish starts a separate
   ACK deadline. Missing that deadline produces `timeoutReason: "ack_deadline_elapsed"`.
   Check for a late result before sending another command.
 - The MQTT downlink carries the same UTC `expiresAt`. Devices should synchronize
@@ -154,7 +158,7 @@ After publishing, POST to `/device-api/v1/tenants/{tenant}/devices/{device}/tele
 
 Both device endpoints return HTTP 401 for invalid or revoked credentials. HTTP 503 indicates a temporary service failure. Retry the request with the same credentials.
 
-MQTT telemetry may carry `backfill: true` for buffered samples. The inbox preserves the event timestamp, applies normal message-ID deduplication and records receipt time. Historical delivery bypasses live status, latest-value and alarm transitions. The same rule applies to samples from a previous device activation. The platform captures the activation version and receipt time from PostgreSQL. Devices do not supply the version. If MQTT ingress cannot obtain that snapshot, Kafka recovery treats the sample as historical. Kafka recovery checks millisecond timestamps against the original server receive time, from 2000-01-01 UTC through five minutes after receipt. [Edge operation](modbus-edge.md)
+MQTT telemetry may carry `backfill: true` for buffered samples. The inbox preserves the event timestamp, applies normal message-ID deduplication and records receipt time. Historical delivery bypasses live status, latest-value and alarm transitions. The same rule applies to samples from a previous device activation. The platform captures the activation version and receipt time from PostgreSQL. Devices do not supply the version. If the database is unavailable during the initial check, Kafka recovery treats the sample as historical. An explicit denial for an unknown, disabled, retired or revoked device prevents forwarding the new sample to Kafka. Kafka recovery checks millisecond timestamps against the original server receive time, from 2000-01-01 UTC through five minutes after receipt. [Edge operation](modbus-edge.md)
 
 ## Product models and fleet operations
 
@@ -182,7 +186,9 @@ fields are checked whenever supplied. Additional payload fields remain available
 
 Under `/console/api/tenants/{tenant}/fleet`, the `/devices/{device}/history`
 resource accepts `metric`, `from`, and `to` with optional `format=csv` or
-`clock=received`. GET `/rules` returns up to 50 active rules in `items`, ordered by ID. Pass the returned `next` value as `after` for the next page. To look up the current rule for one condition, supply `productId`, `modelVersion` and `metric` together. POST `/rules` accepts `productId`, `modelVersion`,
+`clock=received`. By default the history and CSV export use device time and include backfill. The receipt-time view used for alert evidence includes only samples admitted to live processing.
+
+GET `/rules` returns up to 50 active rules in `items`, ordered by ID. Pass the returned `next` value as `after` for the next page. To look up the current rule for one condition, supply `productId`, `modelVersion` and `metric` together. POST `/rules` accepts `productId`, `modelVersion`,
 `metric`, `threshold`, `direction`, and `durationSeconds`. An omitted model
 version selects the latest. Rules evaluate only devices bound to that version. Disabling a device or revoking its credentials resets threshold timers. The first out-of-range sample after reactivation starts a new interval. Existing alarms stay open until recovery, retirement or rule replacement. To correct a rule, POST its replacement with the current `replacesId`. Replacement closes active alarms and emits a `rule_replaced` notification. Historical alarms retain the original rule.
 [Console workflow](console.md#产品物模型)
@@ -232,7 +238,7 @@ The console accepts `POST /console/api/tenants/{tenant}/alerts/{id}/messages` wi
 
 After user confirmation, `POST /console/api/tenants/{tenant}/alerts/{id}/confirmations` takes `{"token":"<preview token>"}`. A shadow update returns the operation ID and desired shadow version. A device command returns its `id` and `status`; GET the tenant command resource for subsequent device results. A stale version returns 409, an expired preview returns 410, and missing permissions or a mismatched signature or scope returns 403. Read the device shadow to check its reported version and synchronization status.
 
-Under the same tenant and alert path, GET `logs` returns bounded, sanitized pod log events and GET `dead-letters` returns a stage summary and expandable record metadata. The gateway retrieves the stored alert window from the Agent. POST a returned `ref` object to `replay-previews`, then POST the signed token to `confirmations`. Kafka offsets are decimal strings. A completed replay returns `completed: true` after Kafka or Core acknowledges it. With `completed: false` the reservation exists and the result needs reconciliation. No subsequent confirmation sends that row again.
+Under the same tenant and alert path, GET `logs` returns bounded, sanitized pod log events and GET `dead-letters` returns a stage summary and expandable record metadata. The gateway retrieves the stored alert window from the Agent and filters by Kafka record timestamp (`writtenAt`). The original failure time (`at`) can precede the window. POST a returned `ref` object to `replay-previews`, then POST the signed token to `confirmations`. Kafka offsets are decimal strings. A completed replay returns `completed: true` after Kafka or Core acknowledges it. With `completed: false` the reservation exists and the result needs reconciliation. No subsequent confirmation sends that row again.
 
 ## Outbound webhooks
 

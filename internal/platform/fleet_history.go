@@ -50,7 +50,7 @@ func (s *PostgresStore) FleetHistory(ctx context.Context, tenant, device, metric
 	rows, err := s.db.QueryContext(ctx, `SELECT date_bin($6::bigint * interval '1 millisecond', `+stamp+`, $7::timestamptz),
 		AVG((payload->>$3)::numeric), COUNT(*) FROM telemetry_records
 		WHERE tenant_id=$1 AND device_id=$2 AND `+clock+` >= $4 AND `+clock+` < $5
-		AND jsonb_typeof(payload->$3::text)='number' GROUP BY 1 ORDER BY 1`, tenant, device, metric, lower, upper, width.Milliseconds(), start)
+		AND (NOT $8::boolean OR NOT backfill) AND jsonb_typeof(payload->$3::text)='number' GROUP BY 1 ORDER BY 1`, tenant, device, metric, lower, upper, width.Milliseconds(), start, received)
 	if err != nil {
 		return nil, field, err
 	}

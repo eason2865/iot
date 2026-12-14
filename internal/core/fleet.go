@@ -66,10 +66,6 @@ func fleetRPCError(err error) error {
 	return status.Error(codes.Internal, "fleet storage operation failed")
 }
 
-func fleetMetricToPB(m productmodel.Metric) *corev1.FleetMetric {
-	return &corev1.FleetMetric{Key: m.Key, Label: m.Label, Unit: m.Unit, Min: m.Min, Max: m.Max}
-}
-
 func (s *FleetService) GetFleetModel(ctx context.Context, req *corev1.FleetModelRequest) (*corev1.FleetModel, error) {
 	if !contracts.IsValidTenantID(req.GetTenantId()) || contracts.ValidateProductID(req.GetProductId()) != nil || req.GetVersion() < 1 {
 		return nil, fleetRPCError(productmodel.ErrInvalidInput)
@@ -208,7 +204,7 @@ func (s *FleetService) GetFleetHistory(ctx context.Context, req *corev1.GetFleet
 	if err != nil {
 		return nil, fleetRPCError(err)
 	}
-	out := &corev1.GetFleetHistoryResponse{Metric: fleetMetricToPB(metric)}
+	out := &corev1.GetFleetHistoryResponse{Metric: fleetwire.EncodeMetric(metric)}
 	for _, p := range items {
 		out.Points = append(out.Points, &corev1.FleetPoint{At: timestamppb.New(p.At), Value: p.Value, Samples: int64(p.Count)})
 	}

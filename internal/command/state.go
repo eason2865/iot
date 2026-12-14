@@ -90,6 +90,7 @@ var ErrAcknowledgementConflict = errors.New("command acknowledgement conflict")
 type Observation struct {
 	Status                                        contracts.CommandStatus
 	Attempts                                      int
+	Abandoned                                     bool
 	ObservedAt, ExpiresAt, LeaseUntil, DeadlineAt time.Time
 }
 
@@ -111,7 +112,7 @@ func (o Observation) FirstResult(result contracts.CommandStatus) (Decision, erro
 	}
 	switch {
 	case Expire.Rule().Allows(o.Status):
-		if !o.ObservedAt.Before(o.ExpiresAt) && !o.ObservedAt.Before(o.LeaseUntil) {
+		if o.Abandoned || !o.ObservedAt.Before(o.ExpiresAt) && !o.ObservedAt.Before(o.LeaseUntil) {
 			rule := AbandonDelivery.Rule()
 			return Decision{Status: rule.To, Before: rule.Event, Event: "late_ack"}, nil
 		}

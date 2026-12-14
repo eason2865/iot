@@ -39,11 +39,11 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	defer writer.Close()
 	const recoverable = `{"id":"replay","tenantId":"t","deviceId":"meter"}`
 	for _, record := range []struct{ stage, value string }{
-		{platform.StageMQTTDecode, "{}"},
-		{platform.StageMQTTIdentity, "{}"},
-		{platform.StageCommandDecode, "not JSON"},
-		{platform.StageCommandDecode, `{"dispatchAttempts":-1}`},
-		{platform.StageCommandMQTT, recoverable},
+		{contracts.StageMQTTDecode, "{}"},
+		{contracts.StageMQTTIdentity, "{}"},
+		{contracts.StageCommandDecode, "not JSON"},
+		{contracts.StageCommandDecode, `{"dispatchAttempts":-1}`},
+		{contracts.StageCommandMQTT, recoverable},
 	} {
 		body, err := json.Marshal(platform.DeadLetter{SourceTopic: target, Stage: record.stage, ValueBase64: base64.StdEncoding.EncodeToString([]byte(record.value))})
 		if err != nil {
@@ -102,7 +102,7 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	missing, err := json.Marshal(platform.DeadLetter{SourceTopic: "tenant/" + tenant + "/device/d/ack", Stage: platform.StageCommandAck, ValueBase64: base64.StdEncoding.EncodeToString(rawMissing)})
+	missing, err := json.Marshal(platform.DeadLetter{SourceTopic: "tenant/" + tenant + "/device/d/ack", Stage: contracts.StageCommandAck, ValueBase64: base64.StdEncoding.EncodeToString(rawMissing)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, err := json.Marshal(platform.DeadLetter{SourceTopic: "tenant/" + tenant + "/device/d/ack", Stage: platform.StageCommandAck, ValueBase64: base64.StdEncoding.EncodeToString(raw)})
+		body, err := json.Marshal(platform.DeadLetter{SourceTopic: "tenant/" + tenant + "/device/d/ack", Stage: contracts.StageCommandAck, ValueBase64: base64.StdEncoding.EncodeToString(raw)})
 		if err != nil {
 			t.Fatal(err)
 		}

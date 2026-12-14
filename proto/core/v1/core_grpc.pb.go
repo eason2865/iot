@@ -28,7 +28,6 @@ const (
 	CoreService_GetDeviceStatus_FullMethodName   = "/core.v1.CoreService/GetDeviceStatus"
 	CoreService_ListTelemetry_FullMethodName     = "/core.v1.CoreService/ListTelemetry"
 	CoreService_IngestTelemetry_FullMethodName   = "/core.v1.CoreService/IngestTelemetry"
-	CoreService_RecordTelemetry_FullMethodName   = "/core.v1.CoreService/RecordTelemetry"
 	CoreService_CreateCommand_FullMethodName     = "/core.v1.CoreService/CreateCommand"
 	CoreService_ListCommands_FullMethodName      = "/core.v1.CoreService/ListCommands"
 	CoreService_GetCommand_FullMethodName        = "/core.v1.CoreService/GetCommand"
@@ -48,7 +47,6 @@ type CoreServiceClient interface {
 	GetDeviceStatus(ctx context.Context, in *GetDeviceStatusRequest, opts ...grpc.CallOption) (*GetDeviceStatusResponse, error)
 	ListTelemetry(ctx context.Context, in *ListTelemetryRequest, opts ...grpc.CallOption) (*ListTelemetryResponse, error)
 	IngestTelemetry(ctx context.Context, in *IngestTelemetryRequest, opts ...grpc.CallOption) (*IngestTelemetryResponse, error)
-	RecordTelemetry(ctx context.Context, in *RecordTelemetryRequest, opts ...grpc.CallOption) (*RecordTelemetryResponse, error)
 	CreateCommand(ctx context.Context, in *CreateCommandRequest, opts ...grpc.CallOption) (*CreateCommandResponse, error)
 	ListCommands(ctx context.Context, in *ListCommandsRequest, opts ...grpc.CallOption) (*ListCommandsResponse, error)
 	GetCommand(ctx context.Context, in *GetCommandRequest, opts ...grpc.CallOption) (*GetCommandResponse, error)
@@ -153,16 +151,6 @@ func (c *coreServiceClient) IngestTelemetry(ctx context.Context, in *IngestTelem
 	return out, nil
 }
 
-func (c *coreServiceClient) RecordTelemetry(ctx context.Context, in *RecordTelemetryRequest, opts ...grpc.CallOption) (*RecordTelemetryResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(RecordTelemetryResponse)
-	err := c.cc.Invoke(ctx, CoreService_RecordTelemetry_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *coreServiceClient) CreateCommand(ctx context.Context, in *CreateCommandRequest, opts ...grpc.CallOption) (*CreateCommandResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CreateCommandResponse)
@@ -216,7 +204,6 @@ type CoreServiceServer interface {
 	GetDeviceStatus(context.Context, *GetDeviceStatusRequest) (*GetDeviceStatusResponse, error)
 	ListTelemetry(context.Context, *ListTelemetryRequest) (*ListTelemetryResponse, error)
 	IngestTelemetry(context.Context, *IngestTelemetryRequest) (*IngestTelemetryResponse, error)
-	RecordTelemetry(context.Context, *RecordTelemetryRequest) (*RecordTelemetryResponse, error)
 	CreateCommand(context.Context, *CreateCommandRequest) (*CreateCommandResponse, error)
 	ListCommands(context.Context, *ListCommandsRequest) (*ListCommandsResponse, error)
 	GetCommand(context.Context, *GetCommandRequest) (*GetCommandResponse, error)
@@ -257,9 +244,6 @@ func (UnimplementedCoreServiceServer) ListTelemetry(context.Context, *ListTeleme
 }
 func (UnimplementedCoreServiceServer) IngestTelemetry(context.Context, *IngestTelemetryRequest) (*IngestTelemetryResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method IngestTelemetry not implemented")
-}
-func (UnimplementedCoreServiceServer) RecordTelemetry(context.Context, *RecordTelemetryRequest) (*RecordTelemetryResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method RecordTelemetry not implemented")
 }
 func (UnimplementedCoreServiceServer) CreateCommand(context.Context, *CreateCommandRequest) (*CreateCommandResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateCommand not implemented")
@@ -456,24 +440,6 @@ func _CoreService_IngestTelemetry_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
-func _CoreService_RecordTelemetry_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(RecordTelemetryRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(CoreServiceServer).RecordTelemetry(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: CoreService_RecordTelemetry_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(CoreServiceServer).RecordTelemetry(ctx, req.(*RecordTelemetryRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _CoreService_CreateCommand_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CreateCommandRequest)
 	if err := dec(in); err != nil {
@@ -588,10 +554,6 @@ var CoreService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "IngestTelemetry",
 			Handler:    _CoreService_IngestTelemetry_Handler,
-		},
-		{
-			MethodName: "RecordTelemetry",
-			Handler:    _CoreService_RecordTelemetry_Handler,
 		},
 		{
 			MethodName: "CreateCommand",

@@ -14,8 +14,7 @@ const (
 )
 
 // ScanCursor periodically checks for expired leases behind the forward scan.
-// A head probe never discards forward progress, even if the same permanently
-// rejected records become eligible again on every probe.
+// A head probe never discards forward progress when older leases expire.
 type ScanCursor struct {
 	after    int64
 	pages    int
@@ -51,8 +50,15 @@ func (c *ScanCursor) Finish(now time.Time, probe bool, next int64, empty bool) b
 // MarkWritten records that the telemetry row was persisted to
 // TDengine, so a later DLQ replay does not write it twice.
 func MarkWritten(ctx context.Context, db *sql.DB, msgID, tenantID, deviceID string) error {
-	_, err := db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_written = TRUE, compensation_until=NULL WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
+	_, err := db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_written = TRUE, tdengine_rejection=NULL, compensation_until=NULL WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
 		msgID, tenantID, deviceID)
+	return err
+}
+
+// A concurrent successful write always wins over an earlier rejection.
+func MarkRejected(ctx context.Context, db *sql.DB, rec Record, reason string) error {
+	_, err := db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_rejection=$4,compensation_until=NULL
+ WHERE msg_id=$1 AND tenant_id=$2 AND device_id=$3 AND NOT tdengine_written`, rec.MsgID, rec.TenantID, rec.DeviceID, reason)
 	return err
 }
 
@@ -65,7 +71,7 @@ func ClaimUnwritten(ctx context.Context, db *sql.DB, minAge time.Duration, after
 		return nil, afterID, nil
 	}
 	query := `WITH candidates AS (
- SELECT id,payload_bytes AS bytes FROM telemetry_records WHERE NOT tdengine_written AND received_at <= statement_timestamp()-$1::interval AND id > $2
+ SELECT id,payload_bytes AS bytes FROM telemetry_records WHERE NOT tdengine_written AND tdengine_rejection IS NULL AND received_at <= statement_timestamp()-$1::interval AND id > $2
  AND (compensation_until IS NULL OR compensation_until<=statement_timestamp())
  AND (coalesce(cardinality($4::text[]),0)=0 OR tenant_id=ANY($4))
  ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED

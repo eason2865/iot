@@ -42,7 +42,7 @@ func run() error {
 	brokers := flag.String("brokers", "localhost:9092", "comma-separated Kafka brokers")
 	dlqTopic := flag.String("topic", "iot.dlq", "dead-letter topic")
 	limit := flag.Int("limit", 100, "maximum records to replay")
-	stage := flag.String("stage", "", "only replay records from this stage; empty replays all stages. Known stages: "+strings.Join(platform.DeadLetterStages(), ", "))
+	stage := flag.String("stage", "", "only replay records from this stage; empty replays all stages. Known stages: "+strings.Join(contracts.DeadLetterStages(), ", "))
 	group := flag.String("group", "", "consumer group to resume from; defaults to one group per stage")
 	dryRun := flag.Bool("dry-run", false, "inspect matching records without republishing or committing anything")
 	idleTimeout := flag.Duration("idle-timeout", 5*time.Second, "stop successfully when no record arrives within this window")
@@ -206,14 +206,14 @@ type replayPlan struct {
 // Planning depends only on the immutable DLQ record. Execution failures retain the offset.
 func planReplay(item platform.DeadLetter) (replayPlan, error) {
 	var plan replayPlan
-	if !slices.Contains(platform.DeadLetterStages(), item.Stage) {
+	if !slices.Contains(contracts.DeadLetterStages(), item.Stage) {
 		return plan, fmt.Errorf("unknown DLQ stage %q", item.Stage)
 	}
 	value, err := base64.StdEncoding.DecodeString(item.ValueBase64)
 	if err != nil {
 		return plan, err
 	}
-	if item.Stage == platform.StageCommandAck {
+	if item.Stage == contracts.StageCommandAck {
 		ack, result, err := platform.DecodeCommandAck(item.SourceTopic, value)
 		if err != nil {
 			return plan, err

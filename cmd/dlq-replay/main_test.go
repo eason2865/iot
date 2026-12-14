@@ -11,9 +11,8 @@ import (
 	"time"
 
 	"iot/internal/contracts"
-	"iot/internal/telemetry"
-
 	"iot/internal/platform"
+	"iot/internal/telemetry"
 )
 
 // TestReplayGroupIDIsPerStage pins the property that makes targeted replays safe.
@@ -26,7 +25,7 @@ func TestReplayGroupIDIsPerStage(t *testing.T) {
 	}
 
 	seen := map[string]string{}
-	for _, stage := range platform.DeadLetterStages() {
+	for _, stage := range contracts.DeadLetterStages() {
 		group := replayGroupID(stage)
 		if group == "iot-dlq-replay-all" {
 			t.Fatalf("stage %q must not share the all-stages group", stage)
@@ -42,7 +41,7 @@ func TestReplayGroupIDIsPerStage(t *testing.T) {
 }
 
 func TestMQTTDeadLetterReplayTargetsKafkaTelemetry(t *testing.T) {
-	item := platform.DeadLetter{OccurredAt: time.Now().UTC().Format(time.RFC3339Nano), Stage: platform.StageMQTTKafka, SourceTopic: "tenant/t/device/d/telemetry"}
+	item := platform.DeadLetter{OccurredAt: time.Now().UTC().Format(time.RFC3339Nano), Stage: contracts.StageMQTTKafka, SourceTopic: "tenant/t/device/d/telemetry"}
 	value := []byte(`{"msgId":"m","tenantId":"t","deviceId":"d","ts":1700000000000,"type":"telemetry","version":"v1","payload":{"x":1}}`)
 	msg, err := platform.ReplayKafkaMessage(item, value, "iot.telemetry")
 	topic, payload := msg.Topic, msg.Value
@@ -61,9 +60,9 @@ func TestMQTTDeadLetterReplayTargetsKafkaTelemetry(t *testing.T) {
 
 func TestTelemetryReplayPreservesOriginalReceiveTime(t *testing.T) {
 	received := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Microsecond)
-	for _, stage := range []string{platform.StageMQTTKafka, platform.StageTelemetryDecode, platform.StageTelemetryPostgres, platform.StageTelemetryTDengine} {
+	for _, stage := range []string{contracts.StageMQTTKafka, contracts.StageTelemetryDecode, contracts.StageTelemetryPostgres, contracts.StageTelemetryTDengine} {
 		t.Run(stage, func(t *testing.T) {
-			mqtt := stage == platform.StageMQTTKafka
+			mqtt := stage == contracts.StageMQTTKafka
 			item := platform.DeadLetter{Stage: stage, SourceTopic: "tenant/t/device/d/telemetry"}
 			record := map[string]any{"msgId": "m", "tenantId": "t", "deviceId": "d", "ts": received.Add(-time.Hour).UnixMilli(), "type": "telemetry", "version": "v1", "payload": map[string]any{}}
 			if !mqtt {
@@ -115,7 +114,7 @@ func (s *replayAckRecorder) AckCommandResultContext(_ context.Context, id, tenan
 }
 func TestAckReplayAppliesStateWithoutCommandPublish(t *testing.T) {
 	store := &replayAckRecorder{}
-	item := platform.DeadLetter{Stage: platform.StageCommandAck, SourceTopic: "tenant/t/device/d/ack"}
+	item := platform.DeadLetter{Stage: contracts.StageCommandAck, SourceTopic: "tenant/t/device/d/ack"}
 	value := []byte(`{"status":"acked","commandId":"cmd","tenantId":"t","deviceId":"d"}`)
 	if err := replayAck(context.Background(), item, value, store); err != nil {
 		t.Fatal(err)
@@ -160,7 +159,7 @@ func TestE2EAckReplayPostgres(t *testing.T) {
 	if err := store.MarkCommandSentContext(t.Context(), cmd, 5*time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	item := platform.DeadLetter{Stage: platform.StageCommandAck, SourceTopic: "tenant/" + tenant + "/device/d/ack"}
+	item := platform.DeadLetter{Stage: contracts.StageCommandAck, SourceTopic: "tenant/" + tenant + "/device/d/ack"}
 	value, _ := json.Marshal(platform.CommandAckMessage{Status: "failed", ErrorCode: "MOTOR_BLOCKED", Payload: json.RawMessage(`{"retry":false}`), CommandID: cmd.ID, TenantID: tenant, DeviceID: "d"})
 	for i := 0; i < 2; i++ {
 		if err := replayAck(context.Background(), item, value, store); err != nil {
@@ -178,7 +177,7 @@ func TestE2EAckReplayPostgres(t *testing.T) {
 }
 
 func TestPlanRejectsPermanentRecordsBeforeExecution(t *testing.T) {
-	for _, stage := range []string{platform.StageMQTTDecode, platform.StageMQTTIdentity, "unrecognized", platform.StageCommandAck} {
+	for _, stage := range []string{contracts.StageMQTTDecode, contracts.StageMQTTIdentity, "unrecognized", contracts.StageCommandAck} {
 		if _, err := planReplay(platform.DeadLetter{Stage: stage, SourceTopic: "example", ValueBase64: "e30="}); err == nil {
 			t.Errorf("invalid %s record scheduled for execution", stage)
 		}
@@ -196,7 +195,7 @@ func TestCommandDecodeReplayUsesWorkerDecoder(t *testing.T) {
 		{"decodable command", `{"id":"cmd-1","tenantId":"tenant","deviceId":"meter","dispatchAttempts":1}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			item := platform.DeadLetter{Stage: platform.StageCommandDecode, SourceTopic: "iot.command", ValueBase64: base64.StdEncoding.EncodeToString([]byte(tc.payload))}
+			item := platform.DeadLetter{Stage: contracts.StageCommandDecode, SourceTopic: "iot.command", ValueBase64: base64.StdEncoding.EncodeToString([]byte(tc.payload))}
 			plan, err := planReplay(item)
 			if (err == nil) != tc.replay {
 				t.Fatalf("plan=%+v err=%v", plan, err)

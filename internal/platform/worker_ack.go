@@ -171,7 +171,7 @@ func (w *Worker) handleAckMessage(client mqtt.Client, msg mqtt.Message) {
 			}
 		}
 		dlqCtx, cancel := context.WithTimeout(w.acks.ctx, 5*time.Second)
-		dlqErr := publishDeadLetter(dlqCtx, w.dlqWriter, kafka.Message{Topic: msg.Topic(), Key: []byte(ack.CommandID), Value: msg.Payload()}, StageCommandAck, err, w.metrics)
+		dlqErr := publishDeadLetter(dlqCtx, w.dlqWriter, kafka.Message{Topic: msg.Topic(), Key: []byte(ack.CommandID), Value: msg.Payload()}, contracts.StageCommandAck, err, w.metrics)
 		cancel()
 		if dlqErr != nil {
 			failure := fmt.Errorf("command ACK not persisted: store: %v; DLQ: %w", err, dlqErr)

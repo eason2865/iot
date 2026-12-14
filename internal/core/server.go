@@ -130,7 +130,7 @@ func Run() error {
 	dispatchDone := make(chan struct{})
 	go func() {
 		defer close(dispatchDone)
-		dispatcher := platform.NewCommandDispatcher(store, publisher, runtimeconfig.Duration("COMMAND_ACK_TIMEOUT", 5*time.Minute))
+		dispatcher := platform.NewCommandDispatcher(store, publisher, runtimeconfig.CommandAckTimeout())
 		dispatcher.Run(ctx, publisher.Prepare)
 	}()
 	defer func() { stop(); <-dispatchDone }()

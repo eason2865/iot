@@ -12,6 +12,8 @@ import (
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/segmentio/kafka-go"
+
+	"iot/internal/contracts"
 )
 
 type rejectedPublishToken struct{ mqtt.Token }
@@ -93,9 +95,9 @@ func TestInvalidEventRejectedAndMQTTFailureKeepsAdmission(t *testing.T) {
 				if err = json.Unmarshal(r.message.Value, &letter); err != nil {
 					t.Fatal(err)
 				}
-				wantStage := StageCommandMQTT
+				wantStage := contracts.StageCommandMQTT
 				if attempt < 0 {
-					wantStage = StageCommandDecode
+					wantStage = contracts.StageCommandDecode
 				}
 				if letter.Stage != wantStage || letter.ValueBase64 != base64.StdEncoding.EncodeToString(raw) {
 					t.Fatalf("incorrect DLQ: %+v", letter)

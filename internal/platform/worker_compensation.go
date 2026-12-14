@@ -78,11 +78,12 @@ type telemetryCompensationStore interface {
 var _ telemetryCompensationStore = (*PostgresStore)(nil)
 
 type telemetryCompletionMarker interface {
+	MarkTelemetryTDengineRejected(context.Context, telemetry.Record, string) error
 	MarkTelemetryTDengineWrittenContext(ctx context.Context, msgID, tenantID, deviceID string) error
 }
 
 // False preserves the scan cursor for transient sink failures. Permanent input
-// violations remain pending in PostgreSQL but cannot block healthy later rows.
+// violations are excluded from automatic retries until explicitly requeued.
 func (w *Worker) compensateTelemetryRows(ctx context.Context, rows []telemetry.Record, marker telemetryCompletionMarker) bool {
 	for _, rec := range rows {
 		if ctx.Err() != nil {
@@ -93,7 +94,11 @@ func (w *Worker) compensateTelemetryRows(ctx context.Context, rows []telemetry.R
 		}
 		if err := w.tdengine.WriteTelemetryContext(ctx, rec); err != nil {
 			log.Printf("tdengine compensation write error: msg=%s err=%v", rec.MsgID, err)
-			if isPermanentTDengineWriteError(err) {
+			if reason := tdengineRejection(err); reason != "" {
+				if markErr := marker.MarkTelemetryTDengineRejected(ctx, rec, reason); markErr != nil {
+					log.Printf("tdengine rejection mark error: msg=%s err=%v", rec.MsgID, markErr)
+					w.metrics.IncDeviceWorker("telemetry_compensate", "mark_error")
+				}
 				w.metrics.IncDeviceWorker("telemetry_compensate", "permanent_error")
 				continue
 			}

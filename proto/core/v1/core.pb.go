@@ -1310,94 +1310,6 @@ func (x *IngestTelemetryResponse) GetRecord() *TelemetryRecord {
 	return nil
 }
 
-type RecordTelemetryRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Telemetry     *TelemetryRecord       `protobuf:"bytes,1,opt,name=telemetry,proto3" json:"telemetry,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RecordTelemetryRequest) Reset() {
-	*x = RecordTelemetryRequest{}
-	mi := &file_proto_core_v1_core_proto_msgTypes[20]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RecordTelemetryRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RecordTelemetryRequest) ProtoMessage() {}
-
-func (x *RecordTelemetryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_core_proto_msgTypes[20]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RecordTelemetryRequest.ProtoReflect.Descriptor instead.
-func (*RecordTelemetryRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{20}
-}
-
-func (x *RecordTelemetryRequest) GetTelemetry() *TelemetryRecord {
-	if x != nil {
-		return x.Telemetry
-	}
-	return nil
-}
-
-type RecordTelemetryResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Record        *TelemetryRecord       `protobuf:"bytes,1,opt,name=record,proto3" json:"record,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RecordTelemetryResponse) Reset() {
-	*x = RecordTelemetryResponse{}
-	mi := &file_proto_core_v1_core_proto_msgTypes[21]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RecordTelemetryResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RecordTelemetryResponse) ProtoMessage() {}
-
-func (x *RecordTelemetryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_core_proto_msgTypes[21]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RecordTelemetryResponse.ProtoReflect.Descriptor instead.
-func (*RecordTelemetryResponse) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{21}
-}
-
-func (x *RecordTelemetryResponse) GetRecord() *TelemetryRecord {
-	if x != nil {
-		return x.Record
-	}
-	return nil
-}
-
 type CreateCommandRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
@@ -1412,7 +1324,7 @@ type CreateCommandRequest struct {
 
 func (x *CreateCommandRequest) Reset() {
 	*x = CreateCommandRequest{}
-	mi := &file_proto_core_v1_core_proto_msgTypes[22]
+	mi := &file_proto_core_v1_core_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1424,7 +1336,7 @@ func (x *CreateCommandRequest) String() string {
 func (*CreateCommandRequest) ProtoMessage() {}
 
 func (x *CreateCommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_core_proto_msgTypes[22]
+	mi := &file_proto_core_v1_core_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1437,7 +1349,7 @@ func (x *CreateCommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateCommandRequest.ProtoReflect.Descriptor instead.
 func (*CreateCommandRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{22}
+	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *CreateCommandRequest) GetTenantId() string {
@@ -1484,7 +1396,7 @@ type CreateCommandResponse struct {
 
 func (x *CreateCommandResponse) Reset() {
 	*x = CreateCommandResponse{}
-	mi := &file_proto_core_v1_core_proto_msgTypes[23]
+	mi := &file_proto_core_v1_core_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1496,7 +1408,7 @@ func (x *CreateCommandResponse) String() string {
 func (*CreateCommandResponse) ProtoMessage() {}
 
 func (x *CreateCommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_core_proto_msgTypes[23]
+	mi := &file_proto_core_v1_core_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1509,7 +1421,7 @@ func (x *CreateCommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateCommandResponse.ProtoReflect.Descriptor instead.
 func (*CreateCommandResponse) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{23}
+	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *CreateCommandResponse) GetCommand() *Command {
@@ -1535,7 +1447,7 @@ type ListCommandsRequest struct {
 
 func (x *ListCommandsRequest) Reset() {
 	*x = ListCommandsRequest{}
-	mi := &file_proto_core_v1_core_proto_msgTypes[24]
+	mi := &file_proto_core_v1_core_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1547,7 +1459,7 @@ func (x *ListCommandsRequest) String() string {
 func (*ListCommandsRequest) ProtoMessage() {}
 
 func (x *ListCommandsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_core_proto_msgTypes[24]
+	mi := &file_proto_core_v1_core_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1560,7 +1472,7 @@ func (x *ListCommandsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCommandsRequest.ProtoReflect.Descriptor instead.
 func (*ListCommandsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{24}
+	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ListCommandsRequest) GetPageSize() int32 {
@@ -1629,7 +1541,7 @@ type ListCommandsResponse struct {
 
 func (x *ListCommandsResponse) Reset() {
 	*x = ListCommandsResponse{}
-	mi := &file_proto_core_v1_core_proto_msgTypes[25]
+	mi := &file_proto_core_v1_core_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1641,7 +1553,7 @@ func (x *ListCommandsResponse) String() string {
 func (*ListCommandsResponse) ProtoMessage() {}
 
 func (x *ListCommandsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_core_proto_msgTypes[25]
+	mi := &file_proto_core_v1_core_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1654,7 +1566,7 @@ func (x *ListCommandsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCommandsResponse.ProtoReflect.Descriptor instead.
 func (*ListCommandsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{25}
+	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ListCommandsResponse) GetCommands() []*Command {
@@ -1684,7 +1596,7 @@ type GetCommandRequest struct {
 
 func (x *GetCommandRequest) Reset() {
 	*x = GetCommandRequest{}
-	mi := &file_proto_core_v1_core_proto_msgTypes[26]
+	mi := &file_proto_core_v1_core_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1696,7 +1608,7 @@ func (x *GetCommandRequest) String() string {
 func (*GetCommandRequest) ProtoMessage() {}
 
 func (x *GetCommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_core_proto_msgTypes[26]
+	mi := &file_proto_core_v1_core_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1709,7 +1621,7 @@ func (x *GetCommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCommandRequest.ProtoReflect.Descriptor instead.
 func (*GetCommandRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{26}
+	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *GetCommandRequest) GetId() string {
@@ -1735,7 +1647,7 @@ type GetCommandResponse struct {
 
 func (x *GetCommandResponse) Reset() {
 	*x = GetCommandResponse{}
-	mi := &file_proto_core_v1_core_proto_msgTypes[27]
+	mi := &file_proto_core_v1_core_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1747,7 +1659,7 @@ func (x *GetCommandResponse) String() string {
 func (*GetCommandResponse) ProtoMessage() {}
 
 func (x *GetCommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_core_proto_msgTypes[27]
+	mi := &file_proto_core_v1_core_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1760,7 +1672,7 @@ func (x *GetCommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCommandResponse.ProtoReflect.Descriptor instead.
 func (*GetCommandResponse) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{27}
+	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *GetCommandResponse) GetCommand() *Command {
@@ -1782,7 +1694,7 @@ type AckCommandRequest struct {
 
 func (x *AckCommandRequest) Reset() {
 	*x = AckCommandRequest{}
-	mi := &file_proto_core_v1_core_proto_msgTypes[28]
+	mi := &file_proto_core_v1_core_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1794,7 +1706,7 @@ func (x *AckCommandRequest) String() string {
 func (*AckCommandRequest) ProtoMessage() {}
 
 func (x *AckCommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_core_proto_msgTypes[28]
+	mi := &file_proto_core_v1_core_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1807,7 +1719,7 @@ func (x *AckCommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AckCommandRequest.ProtoReflect.Descriptor instead.
 func (*AckCommandRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{28}
+	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *AckCommandRequest) GetId() string {
@@ -1847,7 +1759,7 @@ type AckCommandResponse struct {
 
 func (x *AckCommandResponse) Reset() {
 	*x = AckCommandResponse{}
-	mi := &file_proto_core_v1_core_proto_msgTypes[29]
+	mi := &file_proto_core_v1_core_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1859,7 +1771,7 @@ func (x *AckCommandResponse) String() string {
 func (*AckCommandResponse) ProtoMessage() {}
 
 func (x *AckCommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_core_proto_msgTypes[29]
+	mi := &file_proto_core_v1_core_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1872,7 +1784,7 @@ func (x *AckCommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AckCommandResponse.ProtoReflect.Descriptor instead.
 func (*AckCommandResponse) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{29}
+	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *AckCommandResponse) GetCommand() *Command {
@@ -1891,7 +1803,7 @@ type TenantOverviewRequest struct {
 
 func (x *TenantOverviewRequest) Reset() {
 	*x = TenantOverviewRequest{}
-	mi := &file_proto_core_v1_core_proto_msgTypes[30]
+	mi := &file_proto_core_v1_core_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1903,7 +1815,7 @@ func (x *TenantOverviewRequest) String() string {
 func (*TenantOverviewRequest) ProtoMessage() {}
 
 func (x *TenantOverviewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_core_proto_msgTypes[30]
+	mi := &file_proto_core_v1_core_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1916,7 +1828,7 @@ func (x *TenantOverviewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantOverviewRequest.ProtoReflect.Descriptor instead.
 func (*TenantOverviewRequest) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{30}
+	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *TenantOverviewRequest) GetTenantId() string {
@@ -1939,7 +1851,7 @@ type TenantOverview struct {
 
 func (x *TenantOverview) Reset() {
 	*x = TenantOverview{}
-	mi := &file_proto_core_v1_core_proto_msgTypes[31]
+	mi := &file_proto_core_v1_core_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1951,7 +1863,7 @@ func (x *TenantOverview) String() string {
 func (*TenantOverview) ProtoMessage() {}
 
 func (x *TenantOverview) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_core_v1_core_proto_msgTypes[31]
+	mi := &file_proto_core_v1_core_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1964,7 +1876,7 @@ func (x *TenantOverview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantOverview.ProtoReflect.Descriptor instead.
 func (*TenantOverview) Descriptor() ([]byte, []int) {
-	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{31}
+	return file_proto_core_v1_core_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *TenantOverview) GetDeviceCount() int64 {
@@ -2111,10 +2023,6 @@ const file_proto_core_v1_core_proto_rawDesc = "" +
 	"\aversion\x18\x06 \x01(\tR\aversion\x12\x18\n" +
 	"\apayload\x18\a \x01(\fR\apayload\"K\n" +
 	"\x17IngestTelemetryResponse\x120\n" +
-	"\x06record\x18\x01 \x01(\v2\x18.core.v1.TelemetryRecordR\x06record\"P\n" +
-	"\x16RecordTelemetryRequest\x126\n" +
-	"\ttelemetry\x18\x01 \x01(\v2\x18.core.v1.TelemetryRecordR\ttelemetry\"K\n" +
-	"\x17RecordTelemetryResponse\x120\n" +
 	"\x06record\x18\x01 \x01(\v2\x18.core.v1.TelemetryRecordR\x06record\"\xc9\x01\n" +
 	"\x14CreateCommandRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
@@ -2159,7 +2067,7 @@ const file_proto_core_v1_core_proto_rawDesc = "" +
 	"\rcommand_count\x18\x02 \x01(\x03R\fcommandCount\x123\n" +
 	"\x15unsuccessful_commands\x18\x03 \x01(\x03R\x14unsuccessfulCommands\x12)\n" +
 	"\x10hourly_telemetry\x18\x04 \x03(\x03R\x0fhourlyTelemetry\x12=\n" +
-	"\fwindow_start\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\vwindowStart2\xae\b\n" +
+	"\fwindow_start\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\vwindowStart2\xd8\a\n" +
 	"\vCoreService\x12L\n" +
 	"\x11GetTenantOverview\x12\x1e.core.v1.TenantOverviewRequest\x1a\x17.core.v1.TenantOverview\x12=\n" +
 	"\fCreateTenant\x12\x1c.core.v1.CreateTenantRequest\x1a\x0f.core.v1.Tenant\x12H\n" +
@@ -2169,8 +2077,7 @@ const file_proto_core_v1_core_proto_rawDesc = "" +
 	"\tGetDevice\x12\x19.core.v1.GetDeviceRequest\x1a\x1a.core.v1.GetDeviceResponse\x12T\n" +
 	"\x0fGetDeviceStatus\x12\x1f.core.v1.GetDeviceStatusRequest\x1a .core.v1.GetDeviceStatusResponse\x12N\n" +
 	"\rListTelemetry\x12\x1d.core.v1.ListTelemetryRequest\x1a\x1e.core.v1.ListTelemetryResponse\x12T\n" +
-	"\x0fIngestTelemetry\x12\x1f.core.v1.IngestTelemetryRequest\x1a .core.v1.IngestTelemetryResponse\x12T\n" +
-	"\x0fRecordTelemetry\x12\x1f.core.v1.RecordTelemetryRequest\x1a .core.v1.RecordTelemetryResponse\x12N\n" +
+	"\x0fIngestTelemetry\x12\x1f.core.v1.IngestTelemetryRequest\x1a .core.v1.IngestTelemetryResponse\x12N\n" +
 	"\rCreateCommand\x12\x1d.core.v1.CreateCommandRequest\x1a\x1e.core.v1.CreateCommandResponse\x12K\n" +
 	"\fListCommands\x12\x1c.core.v1.ListCommandsRequest\x1a\x1d.core.v1.ListCommandsResponse\x12E\n" +
 	"\n" +
@@ -2190,7 +2097,7 @@ func file_proto_core_v1_core_proto_rawDescGZIP() []byte {
 	return file_proto_core_v1_core_proto_rawDescData
 }
 
-var file_proto_core_v1_core_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
+var file_proto_core_v1_core_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_proto_core_v1_core_proto_goTypes = []any{
 	(*Tenant)(nil),                  // 0: core.v1.Tenant
 	(*Device)(nil),                  // 1: core.v1.Device
@@ -2212,79 +2119,73 @@ var file_proto_core_v1_core_proto_goTypes = []any{
 	(*ListTelemetryResponse)(nil),   // 17: core.v1.ListTelemetryResponse
 	(*IngestTelemetryRequest)(nil),  // 18: core.v1.IngestTelemetryRequest
 	(*IngestTelemetryResponse)(nil), // 19: core.v1.IngestTelemetryResponse
-	(*RecordTelemetryRequest)(nil),  // 20: core.v1.RecordTelemetryRequest
-	(*RecordTelemetryResponse)(nil), // 21: core.v1.RecordTelemetryResponse
-	(*CreateCommandRequest)(nil),    // 22: core.v1.CreateCommandRequest
-	(*CreateCommandResponse)(nil),   // 23: core.v1.CreateCommandResponse
-	(*ListCommandsRequest)(nil),     // 24: core.v1.ListCommandsRequest
-	(*ListCommandsResponse)(nil),    // 25: core.v1.ListCommandsResponse
-	(*GetCommandRequest)(nil),       // 26: core.v1.GetCommandRequest
-	(*GetCommandResponse)(nil),      // 27: core.v1.GetCommandResponse
-	(*AckCommandRequest)(nil),       // 28: core.v1.AckCommandRequest
-	(*AckCommandResponse)(nil),      // 29: core.v1.AckCommandResponse
-	(*TenantOverviewRequest)(nil),   // 30: core.v1.TenantOverviewRequest
-	(*TenantOverview)(nil),          // 31: core.v1.TenantOverview
-	(*timestamppb.Timestamp)(nil),   // 32: google.protobuf.Timestamp
+	(*CreateCommandRequest)(nil),    // 20: core.v1.CreateCommandRequest
+	(*CreateCommandResponse)(nil),   // 21: core.v1.CreateCommandResponse
+	(*ListCommandsRequest)(nil),     // 22: core.v1.ListCommandsRequest
+	(*ListCommandsResponse)(nil),    // 23: core.v1.ListCommandsResponse
+	(*GetCommandRequest)(nil),       // 24: core.v1.GetCommandRequest
+	(*GetCommandResponse)(nil),      // 25: core.v1.GetCommandResponse
+	(*AckCommandRequest)(nil),       // 26: core.v1.AckCommandRequest
+	(*AckCommandResponse)(nil),      // 27: core.v1.AckCommandResponse
+	(*TenantOverviewRequest)(nil),   // 28: core.v1.TenantOverviewRequest
+	(*TenantOverview)(nil),          // 29: core.v1.TenantOverview
+	(*timestamppb.Timestamp)(nil),   // 30: google.protobuf.Timestamp
 }
 var file_proto_core_v1_core_proto_depIdxs = []int32{
-	32, // 0: core.v1.Device.created_at:type_name -> google.protobuf.Timestamp
-	32, // 1: core.v1.DeviceStatus.last_seen_at:type_name -> google.protobuf.Timestamp
-	32, // 2: core.v1.TelemetryRecord.received_at:type_name -> google.protobuf.Timestamp
-	32, // 3: core.v1.Command.created_at:type_name -> google.protobuf.Timestamp
-	32, // 4: core.v1.Command.updated_at:type_name -> google.protobuf.Timestamp
+	30, // 0: core.v1.Device.created_at:type_name -> google.protobuf.Timestamp
+	30, // 1: core.v1.DeviceStatus.last_seen_at:type_name -> google.protobuf.Timestamp
+	30, // 2: core.v1.TelemetryRecord.received_at:type_name -> google.protobuf.Timestamp
+	30, // 3: core.v1.Command.created_at:type_name -> google.protobuf.Timestamp
+	30, // 4: core.v1.Command.updated_at:type_name -> google.protobuf.Timestamp
 	4,  // 5: core.v1.Command.result:type_name -> core.v1.CommandResult
-	32, // 6: core.v1.Command.expires_at:type_name -> google.protobuf.Timestamp
+	30, // 6: core.v1.Command.expires_at:type_name -> google.protobuf.Timestamp
 	1,  // 7: core.v1.GetDeviceResponse.device:type_name -> core.v1.Device
 	2,  // 8: core.v1.GetDeviceStatusResponse.status:type_name -> core.v1.DeviceStatus
 	0,  // 9: core.v1.ListTenantsResponse.tenants:type_name -> core.v1.Tenant
 	1,  // 10: core.v1.ListDevicesResponse.devices:type_name -> core.v1.Device
-	32, // 11: core.v1.ListTelemetryRequest.start_time:type_name -> google.protobuf.Timestamp
-	32, // 12: core.v1.ListTelemetryRequest.end_time:type_name -> google.protobuf.Timestamp
+	30, // 11: core.v1.ListTelemetryRequest.start_time:type_name -> google.protobuf.Timestamp
+	30, // 12: core.v1.ListTelemetryRequest.end_time:type_name -> google.protobuf.Timestamp
 	3,  // 13: core.v1.ListTelemetryResponse.records:type_name -> core.v1.TelemetryRecord
 	3,  // 14: core.v1.IngestTelemetryResponse.record:type_name -> core.v1.TelemetryRecord
-	3,  // 15: core.v1.RecordTelemetryRequest.telemetry:type_name -> core.v1.TelemetryRecord
-	3,  // 16: core.v1.RecordTelemetryResponse.record:type_name -> core.v1.TelemetryRecord
-	5,  // 17: core.v1.CreateCommandResponse.command:type_name -> core.v1.Command
-	32, // 18: core.v1.ListCommandsRequest.start_time:type_name -> google.protobuf.Timestamp
-	32, // 19: core.v1.ListCommandsRequest.end_time:type_name -> google.protobuf.Timestamp
-	5,  // 20: core.v1.ListCommandsResponse.commands:type_name -> core.v1.Command
-	5,  // 21: core.v1.GetCommandResponse.command:type_name -> core.v1.Command
-	4,  // 22: core.v1.AckCommandRequest.result:type_name -> core.v1.CommandResult
-	5,  // 23: core.v1.AckCommandResponse.command:type_name -> core.v1.Command
-	32, // 24: core.v1.TenantOverview.window_start:type_name -> google.protobuf.Timestamp
-	30, // 25: core.v1.CoreService.GetTenantOverview:input_type -> core.v1.TenantOverviewRequest
-	6,  // 26: core.v1.CoreService.CreateTenant:input_type -> core.v1.CreateTenantRequest
-	12, // 27: core.v1.CoreService.ListTenants:input_type -> core.v1.ListTenantsRequest
-	7,  // 28: core.v1.CoreService.CreateDevice:input_type -> core.v1.CreateDeviceRequest
-	14, // 29: core.v1.CoreService.ListDevices:input_type -> core.v1.ListDevicesRequest
-	8,  // 30: core.v1.CoreService.GetDevice:input_type -> core.v1.GetDeviceRequest
-	10, // 31: core.v1.CoreService.GetDeviceStatus:input_type -> core.v1.GetDeviceStatusRequest
-	16, // 32: core.v1.CoreService.ListTelemetry:input_type -> core.v1.ListTelemetryRequest
-	18, // 33: core.v1.CoreService.IngestTelemetry:input_type -> core.v1.IngestTelemetryRequest
-	20, // 34: core.v1.CoreService.RecordTelemetry:input_type -> core.v1.RecordTelemetryRequest
-	22, // 35: core.v1.CoreService.CreateCommand:input_type -> core.v1.CreateCommandRequest
-	24, // 36: core.v1.CoreService.ListCommands:input_type -> core.v1.ListCommandsRequest
-	26, // 37: core.v1.CoreService.GetCommand:input_type -> core.v1.GetCommandRequest
-	28, // 38: core.v1.CoreService.AckCommand:input_type -> core.v1.AckCommandRequest
-	31, // 39: core.v1.CoreService.GetTenantOverview:output_type -> core.v1.TenantOverview
-	0,  // 40: core.v1.CoreService.CreateTenant:output_type -> core.v1.Tenant
-	13, // 41: core.v1.CoreService.ListTenants:output_type -> core.v1.ListTenantsResponse
-	1,  // 42: core.v1.CoreService.CreateDevice:output_type -> core.v1.Device
-	15, // 43: core.v1.CoreService.ListDevices:output_type -> core.v1.ListDevicesResponse
-	9,  // 44: core.v1.CoreService.GetDevice:output_type -> core.v1.GetDeviceResponse
-	11, // 45: core.v1.CoreService.GetDeviceStatus:output_type -> core.v1.GetDeviceStatusResponse
-	17, // 46: core.v1.CoreService.ListTelemetry:output_type -> core.v1.ListTelemetryResponse
-	19, // 47: core.v1.CoreService.IngestTelemetry:output_type -> core.v1.IngestTelemetryResponse
-	21, // 48: core.v1.CoreService.RecordTelemetry:output_type -> core.v1.RecordTelemetryResponse
-	23, // 49: core.v1.CoreService.CreateCommand:output_type -> core.v1.CreateCommandResponse
-	25, // 50: core.v1.CoreService.ListCommands:output_type -> core.v1.ListCommandsResponse
-	27, // 51: core.v1.CoreService.GetCommand:output_type -> core.v1.GetCommandResponse
-	29, // 52: core.v1.CoreService.AckCommand:output_type -> core.v1.AckCommandResponse
-	39, // [39:53] is the sub-list for method output_type
-	25, // [25:39] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	5,  // 15: core.v1.CreateCommandResponse.command:type_name -> core.v1.Command
+	30, // 16: core.v1.ListCommandsRequest.start_time:type_name -> google.protobuf.Timestamp
+	30, // 17: core.v1.ListCommandsRequest.end_time:type_name -> google.protobuf.Timestamp
+	5,  // 18: core.v1.ListCommandsResponse.commands:type_name -> core.v1.Command
+	5,  // 19: core.v1.GetCommandResponse.command:type_name -> core.v1.Command
+	4,  // 20: core.v1.AckCommandRequest.result:type_name -> core.v1.CommandResult
+	5,  // 21: core.v1.AckCommandResponse.command:type_name -> core.v1.Command
+	30, // 22: core.v1.TenantOverview.window_start:type_name -> google.protobuf.Timestamp
+	28, // 23: core.v1.CoreService.GetTenantOverview:input_type -> core.v1.TenantOverviewRequest
+	6,  // 24: core.v1.CoreService.CreateTenant:input_type -> core.v1.CreateTenantRequest
+	12, // 25: core.v1.CoreService.ListTenants:input_type -> core.v1.ListTenantsRequest
+	7,  // 26: core.v1.CoreService.CreateDevice:input_type -> core.v1.CreateDeviceRequest
+	14, // 27: core.v1.CoreService.ListDevices:input_type -> core.v1.ListDevicesRequest
+	8,  // 28: core.v1.CoreService.GetDevice:input_type -> core.v1.GetDeviceRequest
+	10, // 29: core.v1.CoreService.GetDeviceStatus:input_type -> core.v1.GetDeviceStatusRequest
+	16, // 30: core.v1.CoreService.ListTelemetry:input_type -> core.v1.ListTelemetryRequest
+	18, // 31: core.v1.CoreService.IngestTelemetry:input_type -> core.v1.IngestTelemetryRequest
+	20, // 32: core.v1.CoreService.CreateCommand:input_type -> core.v1.CreateCommandRequest
+	22, // 33: core.v1.CoreService.ListCommands:input_type -> core.v1.ListCommandsRequest
+	24, // 34: core.v1.CoreService.GetCommand:input_type -> core.v1.GetCommandRequest
+	26, // 35: core.v1.CoreService.AckCommand:input_type -> core.v1.AckCommandRequest
+	29, // 36: core.v1.CoreService.GetTenantOverview:output_type -> core.v1.TenantOverview
+	0,  // 37: core.v1.CoreService.CreateTenant:output_type -> core.v1.Tenant
+	13, // 38: core.v1.CoreService.ListTenants:output_type -> core.v1.ListTenantsResponse
+	1,  // 39: core.v1.CoreService.CreateDevice:output_type -> core.v1.Device
+	15, // 40: core.v1.CoreService.ListDevices:output_type -> core.v1.ListDevicesResponse
+	9,  // 41: core.v1.CoreService.GetDevice:output_type -> core.v1.GetDeviceResponse
+	11, // 42: core.v1.CoreService.GetDeviceStatus:output_type -> core.v1.GetDeviceStatusResponse
+	17, // 43: core.v1.CoreService.ListTelemetry:output_type -> core.v1.ListTelemetryResponse
+	19, // 44: core.v1.CoreService.IngestTelemetry:output_type -> core.v1.IngestTelemetryResponse
+	21, // 45: core.v1.CoreService.CreateCommand:output_type -> core.v1.CreateCommandResponse
+	23, // 46: core.v1.CoreService.ListCommands:output_type -> core.v1.ListCommandsResponse
+	25, // 47: core.v1.CoreService.GetCommand:output_type -> core.v1.GetCommandResponse
+	27, // 48: core.v1.CoreService.AckCommand:output_type -> core.v1.AckCommandResponse
+	36, // [36:49] is the sub-list for method output_type
+	23, // [23:36] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_proto_core_v1_core_proto_init() }
@@ -2292,14 +2193,14 @@ func file_proto_core_v1_core_proto_init() {
 	if File_proto_core_v1_core_proto != nil {
 		return
 	}
-	file_proto_core_v1_core_proto_msgTypes[22].OneofWrappers = []any{}
+	file_proto_core_v1_core_proto_msgTypes[20].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_core_v1_core_proto_rawDesc), len(file_proto_core_v1_core_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   32,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -5,11 +5,10 @@ import (
 	"fmt"
 	"time"
 
-	"iot/internal/telemetry"
-
 	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
+	"iot/internal/telemetry"
 )
 
 // ReplayKafkaMessage uses the same device key as a live business event.
@@ -19,7 +18,7 @@ func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (k
 	msg.Value = value
 	var device string
 	switch item.Stage {
-	case StageMQTTKafka:
+	case contracts.StageMQTTKafka:
 		env, err := contracts.DecodeEnvelope(value)
 		if err != nil {
 			return msg, err
@@ -41,7 +40,7 @@ func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (k
 			return msg, err
 		}
 		device = id
-	case StageCommandDecode, StageCommandTopic, StageCommandEncode, StageCommandMQTT:
+	case contracts.StageCommandDecode, contracts.StageCommandTopic, contracts.StageCommandEncode, contracts.StageCommandMQTT:
 		cmd, err := decodeCommandEvent(value)
 		if err != nil {
 			return msg, err
@@ -53,7 +52,7 @@ func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (k
 			return msg, err
 		}
 		device = cmd.DeviceID
-	case StageTelemetryDecode, StageTelemetryPostgres, StageTelemetryTDengine:
+	case contracts.StageTelemetryDecode, contracts.StageTelemetryPostgres, contracts.StageTelemetryTDengine:
 		rec, err := telemetry.Decode(value)
 		if err != nil {
 			return msg, err

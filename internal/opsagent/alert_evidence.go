@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"iot/internal/contracts"
 )
 
 type ruleSpec struct{ title, service, metric, filters, measure, unit string }
@@ -35,7 +37,7 @@ var ruleByTitle = func() map[string]string {
 	return m
 }()
 var pipelineJobs = []string{"device-worker", "telemetry-ingestor"}
-var pipelineStages = []string{"mqtt.decode", "mqtt.identity", "mqtt.kafka", "telemetry.decode", "telemetry.postgres", "telemetry.tdengine", "command.decode", "command.topic", "command.encode", "command.mqtt", "command.ack"}
+var pipelineStages = contracts.DeadLetterStages()
 
 func makeEvent(rule string, a grafanaAlert) alertEvent {
 	e := alertEvent{Rule: rule, Service: alertRules[rule].service, Status: a.Status, At: a.StartsAt.UTC()}

@@ -9,7 +9,7 @@ import (
 func Encode(m productmodel.Model) *pb.FleetModel {
 	out := &pb.FleetModel{Id: m.ID, Label: m.Label, Version: int32(m.Version), SupportsOta: m.SupportsOTA}
 	for _, v := range m.Metrics {
-		out.Metrics = append(out.Metrics, &pb.FleetMetric{Key: v.Key, Label: v.Label, Unit: v.Unit, Min: v.Min, Max: v.Max})
+		out.Metrics = append(out.Metrics, EncodeMetric(v))
 	}
 	for _, v := range m.Commands {
 		c := &pb.FleetCommandDefinition{Name: v.Name}
@@ -23,7 +23,7 @@ func Encode(m productmodel.Model) *pb.FleetModel {
 func Decode(m *pb.FleetModel) productmodel.Model {
 	out := productmodel.Model{ID: m.GetId(), Label: m.GetLabel(), Version: int(m.GetVersion()), SupportsOTA: m.GetSupportsOta()}
 	for _, v := range m.GetMetrics() {
-		out.Metrics = append(out.Metrics, productmodel.Metric{Key: v.GetKey(), Label: v.GetLabel(), Unit: v.GetUnit(), Min: v.GetMin(), Max: v.GetMax()})
+		out.Metrics = append(out.Metrics, DecodeMetric(v))
 	}
 	for _, v := range m.GetCommands() {
 		c := productmodel.CommandDefinition{Name: v.GetName()}
@@ -33,4 +33,12 @@ func Decode(m *pb.FleetModel) productmodel.Model {
 		out.Commands = append(out.Commands, c)
 	}
 	return out
+}
+
+func EncodeMetric(v productmodel.Metric) *pb.FleetMetric {
+	return &pb.FleetMetric{Key: v.Key, Label: v.Label, Unit: v.Unit, Min: v.Min, Max: v.Max}
+}
+
+func DecodeMetric(v *pb.FleetMetric) productmodel.Metric {
+	return productmodel.Metric{Key: v.GetKey(), Label: v.GetLabel(), Unit: v.GetUnit(), Min: v.GetMin(), Max: v.GetMax()}
 }

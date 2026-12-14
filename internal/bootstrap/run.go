@@ -13,11 +13,10 @@ import (
 	"syscall"
 	"time"
 
-	"iot/internal/notification"
-
 	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
+	"iot/internal/notification"
 	"iot/internal/observability"
 	"iot/internal/platform"
 	"iot/internal/runtimeconfig"
@@ -238,7 +237,7 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 			MQTTUsername:     os.Getenv("EMQX_USERNAME"),
 			MQTTPassword:     os.Getenv("EMQX_PASSWORD"),
 			TenantIDs:        res.workerTenants,
-			AckTimeout:       runtimeconfig.Duration("COMMAND_ACK_TIMEOUT", 5*time.Minute),
+			AckTimeout:       runtimeconfig.CommandAckTimeout(),
 			// The DLQ writer already uses RequireAll, so the topics must tolerate
 			// it: min.insync.replicas has to match what the producers require.
 			TopicConfig:    topicConfigFromEnv(),

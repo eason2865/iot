@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"iot/internal/runtimeconfig"
@@ -26,9 +25,10 @@ type rowQuerier interface {
 }
 
 type PostgresStore struct {
-	db      *sql.DB
-	ttl     time.Duration
-	metrics *Metrics
+	db         *sql.DB
+	ttl        time.Duration
+	ackTimeout time.Duration
+	metrics    *Metrics
 }
 
 // PingContext exposes the underlying connection health check so the /readyz
@@ -55,7 +55,7 @@ func OpenPostgresStore(dsn string, ttl time.Duration, autoMigrate bool) (*Postgr
 		_ = db.Close()
 		return nil, err
 	}
-	store := &PostgresStore{db: db, ttl: ttl}
+	store := &PostgresStore{db: db, ttl: ttl, ackTimeout: runtimeconfig.CommandAckTimeout()}
 	if autoMigrate {
 		if err := store.MigrateSchema(ctx); err != nil {
 			_ = db.Close()

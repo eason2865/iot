@@ -48,9 +48,25 @@ func poll(ctx context.Context, name string, work func(context.Context) (bool, er
 	}
 }
 
-type notification struct {
-	tenant, job, device string
-	lease               time.Time
+// Notification identifies one leased wake-up for the current target.
+type Notification struct {
+	Tenant, Job, Device string
+	Lease               time.Time
+}
+
+// Lock checks the rollout before the target, after the caller locks the
+// device. Evaluate both time limits after waiting for the row locks.
+func (n Notification) Lock(ctx context.Context, tx *sql.Tx) error {
+	var batch int
+	if err := tx.QueryRowContext(ctx, `SELECT batch FROM ota_rollouts WHERE tenant=$1 AND id=$2 AND status='running' FOR SHARE`, n.Tenant, n.Job).Scan(&batch); err != nil {
+		return err
+	}
+	var current bool
+	return tx.QueryRowContext(ctx, `WITH target AS MATERIALIZED (
+ SELECT deadline,notify_after FROM ota_targets
+ WHERE tenant=$1 AND job=$2 AND device=$3 AND batch=$4 AND status='ready' AND notify_after=$5 FOR UPDATE
+ ) SELECT true FROM target WHERE deadline>clock_timestamp() AND notify_after>clock_timestamp()`,
+		n.Tenant, n.Job, n.Device, batch, n.Lease).Scan(&current)
 }
 
 func (s *Service) notifyBatch(ctx context.Context) (bool, error) {
@@ -65,10 +81,10 @@ func (s *Service) notifyBatch(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	defer rows.Close()
-	var batch []notification
+	var batch []Notification
 	for rows.Next() {
-		var n notification
-		if err := rows.Scan(&n.tenant, &n.job, &n.device, &n.lease); err != nil {
+		var n Notification
+		if err := rows.Scan(&n.Tenant, &n.Job, &n.Device, &n.Lease); err != nil {
 			return false, err
 		}
 		batch = append(batch, n)
@@ -84,15 +100,15 @@ func (s *Service) notifyBatch(ctx context.Context) (bool, error) {
 				return err
 			}
 			var retry any
-			if err := s.notify(ctx, n.tenant, n.device, n.job); err != nil {
+			if err := s.notify(ctx, n); err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
-				log.Printf("OTA notification failed tenant=%q job=%q device=%q: %v", n.tenant, n.job, n.device, err)
+				log.Printf("OTA notification failed tenant=%q job=%q device=%q: %v", n.Tenant, n.Job, n.Device, err)
 				retry = "10 seconds"
 			}
 			_, err := s.db.ExecContext(ctx, `UPDATE ota_targets SET notify_after=now()+$5::interval
- WHERE tenant=$1 AND job=$2 AND device=$3 AND status='ready' AND notify_after=$4`, n.tenant, n.job, n.device, n.lease, retry)
+ WHERE tenant=$1 AND job=$2 AND device=$3 AND status='ready' AND notify_after=$4`, n.Tenant, n.Job, n.Device, n.Lease, retry)
 			return err
 		})
 	}

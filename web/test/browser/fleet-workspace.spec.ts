@@ -2,7 +2,8 @@ import { expect, test } from "@playwright/test";
 
 test("confirming and refreshing an older alarm keeps the loaded page and its notes", async ({ page }) => {
   const rule = {id: 1, productId: "meter", modelVersion: 1, metric: "offline", durationSeconds: 5};
-  const alarm = (id: number) => ({id, deviceId: "meter-" + id, rule, openedAt: "2026-12-01T00:00:00Z"});
+  let external = {};
+  const alarm = (id: number) => ({...(id === 51 ? external : {}), id, deviceId: "meter-" + id, rule, openedAt: "2026-12-01T00:00:00Z"});
   const older = {...alarm(1), retiredAt: "2026-12-01T00:30:00Z", confirmedBy: "", confirmedAt: "", note: ""};
   await page.route("**/console/api/**", async route => {
     const url = new URL(route.request().url());
@@ -11,7 +12,8 @@ test("confirming and refreshing an older alarm keeps the loaded page and its not
       return route.fulfill({json:{user:"operator", fleet:true, tenants:{field:{write:true}}}});
     switch (path) {
       case "devices": case "webhook-failures": return route.fulfill({json:{items:[], next:""}});
-      case "models": return route.fulfill({json:{items:[],hasMore:false}});
+      case "models": return route.fulfill({json:{items:[2,1].map(version=>({id:"meter",label:"电表型号"+version,version,metricLabels:{}})),hasMore:false}});
+      case "models/meter/versions/2": return route.fulfill({json:{id:"meter",version:2,metrics:[]}});
       case "rules": return route.fulfill({json:{items:[rule],next:""}});
       case "alarms": return route.fulfill({json:url.searchParams.get("before")==="2"
         ? {items:[older],next:0} : {items:Array.from({length:50}, (_,i)=>alarm(51-i)),next:2}});
@@ -25,6 +27,7 @@ test("confirming and refreshing an older alarm keeps the loaded page and its not
   });
   await page.goto("./#/field/fleet");
   await page.getByRole("button",{name:"设备告警"}).click();
+  await expect(page.getByRole("cell",{name:"电表型号1 · v1",exact:true})).toBeVisible();
   await page.getByRole("button",{name:"加载更多",exact:true}).click();
   const row = page.getByRole("row").filter({has:page.getByRole("button",{name:"设备离线 · #1",exact:true})});
   await expect(row).toContainText("已关闭");
@@ -32,12 +35,19 @@ test("confirming and refreshing an older alarm keeps the loaded page and its not
   await page.getByLabel("处理记录").fill("已联系现场");
   await page.getByRole("button",{name:"确认告警"}).click();
   await expect(row).toContainText("已确认");
-  const refresh = page.waitForResponse(r => r.url().endsWith("/alarms/1"));
+  const refresh = page.waitForResponse(r => r.url().endsWith("/alarms?before=2"));
   await page.getByRole("button",{name:"刷新",exact:true}).click();
   await refresh;
   await expect(row).toContainText("已确认");
   await expect(page.getByText("shift-lead",{exact:false})).toBeVisible();
   await expect(page.getByText("已联系现场",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"设备离线 · #51",exact:true}).click();
+  await expect(page.getByRole("button",{name:"确认告警"})).toBeVisible();
+  external = {confirmedBy:"other",confirmedAt:"2026-12-01T01:30:00Z",note:"已复核现场"};
+  await page.getByRole("button",{name:"产品物模型"}).click();
+  await page.getByRole("button",{name:"设备告警"}).click();
+  await expect(page.getByText("已复核现场",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"确认告警"})).toHaveCount(0);
   await expect(page.getByRole("button",{name:"设备离线 · #51",exact:true})).toBeVisible();
 });
 
@@ -81,7 +91,10 @@ test("both device pages use the bound model when configuring Modbus", async ({ p
       return json({ productId: model.id, protocol: "mqtt" });
     }
     if (path.endsWith("/devices")) return json({ items: [device("raw"), device("bound")], next: "" });
-    if (path.endsWith("/models")) return json({ items: [], hasMore: false });
+    if (path.endsWith("/models")) return json({ items: [
+      { ...model, version: 2, label: "新网关", metricLabels: { temp: "温度" } },
+      { ...model, metricLabels: { temp: "温度" } },
+    ], hasMore: false });
     if (path.endsWith("/versions/1")) return json(model);
     if (path.endsWith("/shadow")) return json({ desired: {}, reported: {}, version: 1 });
     if (path.endsWith("/telemetry")) return json({ items: [], nextCursor: "" });
@@ -95,6 +108,7 @@ test("both device pages use the bound model when configuring Modbus", async ({ p
     for (const id of ["raw", "bound"]) {
       await page.goto("./#/field/" + view + "/" + id);
       if (view === "devices") await page.getByText("接入配置", { exact: true }).click();
+      if (view === "fleet") await expect(page.getByRole("cell", { name: "网关 · v1", exact: true })).toBeVisible();
       const form = page.locator("form.access-profile");
       await form.getByLabel("现场协议").selectOption("modbus-tcp");
       if (id === "raw") {
@@ -116,6 +130,8 @@ test("model pages are fetched on demand and publication finds an off-page produc
   const first = {id:"alpha", label:"A", version:1, metricLabels:{temp:"温度"}};
   const second = {...first, id:"zeta", label:"Z", version:7};
   const pages: string[] = [];
+  const lookup = Promise.withResolvers<void>();
+  let submittedKey = "";
   let published: number | undefined;
   await page.route("**/console/api/**", async route => {
     const url = new URL(route.request().url());
@@ -124,10 +140,12 @@ test("model pages are fetched on demand and publication finds an off-page produc
     if (url.pathname.endsWith("/devices")) return route.fulfill({json:{items:[],next:""}});
     if (url.pathname.endsWith("/models")) {
       if (route.request().method() === "POST") {
+        submittedKey = route.request().postDataJSON().metrics[0].key;
         published = route.request().postDataJSON().version;
         return route.fulfill({status:204});
       }
       pages.push(url.search);
+      if (url.searchParams.has("product")) await lookup.promise;
       return route.fulfill({json:url.search ? {items:[second],hasMore:false} : {items:[first],hasMore:true}});
     }
     if (url.pathname.endsWith("/alpha/versions/1"))
@@ -148,7 +166,11 @@ test("model pages are fetched on demand and publication finds an off-page produc
   await page.getByRole("button",{name:"载入定义"}).click();
   await page.getByLabel("产品 ID",{exact:true}).fill("zeta");
   await page.getByRole("button",{name:"发布下一版本"}).click();
+  await expect.poll(() => pages.at(-1)).toBe("?product=zeta");
+  await page.getByLabel("键名", {exact:true}).fill("changed");
+  lookup.resolve();
   await expect(page.getByRole("status")).toContainText("物模型已发布");
+  expect(submittedKey).toBe("temp");
   expect(published).toBe(8);
   await expect.poll(() => pages.slice(2)).toEqual(["", "?product=zeta", ""]);
 });

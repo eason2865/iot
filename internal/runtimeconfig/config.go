@@ -41,6 +41,13 @@ func Int(key string, fallback int) int {
 	return fallback
 }
 
+func CommandAckTimeout() time.Duration {
+	if timeout := Duration("COMMAND_ACK_TIMEOUT", 0); timeout > 0 {
+		return timeout
+	}
+	return 5 * time.Minute
+}
+
 func Duration(key string, fallback time.Duration) time.Duration {
 	if v := os.Getenv(key); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {

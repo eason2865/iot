@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS telemetry_records (
   compensation_until timestamptz,
   payload_bytes INTEGER GENERATED ALWAYS AS (octet_length(payload::text)) STORED,
   tdengine_written BOOLEAN NOT NULL DEFAULT FALSE,
+  tdengine_rejection TEXT CHECK (tdengine_rejection IS NULL OR (tdengine_rejection IN ('invalid_field','timestamp_range') AND NOT tdengine_written)),
   received_at TIMESTAMPTZ NOT NULL,
   UNIQUE (msg_id, tenant_id, device_id)
 );
@@ -126,7 +127,8 @@ CREATE INDEX IF NOT EXISTS idx_commands_expiry ON commands(expires_at) WHERE sta
 CREATE INDEX IF NOT EXISTS idx_commands_dispatch ON commands(status, next_dispatch_at);
 CREATE INDEX IF NOT EXISTS idx_telemetry_tenant_device ON telemetry_records(tenant_id, device_id, received_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_telemetry_unwritten ON telemetry_records(id) WHERE tdengine_written=FALSE;
+CREATE INDEX IF NOT EXISTS idx_telemetry_unwritten ON telemetry_records(id) WHERE NOT tdengine_written AND tdengine_rejection IS NULL;
+CREATE INDEX IF NOT EXISTS idx_telemetry_rejected ON telemetry_records(received_at) WHERE tdengine_rejection IS NOT NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_commands_idempotency
   ON commands(tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL;

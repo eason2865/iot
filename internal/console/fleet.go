@@ -212,7 +212,7 @@ func (g *gateway) fleetHistory(w http.ResponseWriter, r *http.Request) {
 		tenantRPCError(w, err)
 		return
 	}
-	metric := fleetMetric(response.GetMetric())
+	metric := fleetwire.DecodeMetric(response.GetMetric())
 	points := mapItems(response.GetPoints(), fleetPoint)
 	if format == "csv" {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")

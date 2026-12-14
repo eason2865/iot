@@ -74,16 +74,9 @@ func TestCommandIdempotencyThroughRESTAndGRPC(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 	server := &Server{rpc: corev1.NewCoreServiceClient(conn)}
 	for _, payload := range []string{"", "null", "[]", "42", `"text"`, `{"values":[` + strings.TrimSuffix(strings.Repeat("1e131071,", 40), ",") + `]}`} {
-		for _, recordRPC := range []bool{false, true} {
-			var err error
-			if recordRPC {
-				_, err = server.rpc.RecordTelemetry(t.Context(), &corev1.RecordTelemetryRequest{Telemetry: &corev1.TelemetryRecord{MsgId: "invalid-payload", TenantId: "t", DeviceId: "d", Ts: time.Now().UnixMilli(), Type: "temp", Version: "v1", Payload: []byte(payload)}})
-			} else {
-				_, err = server.rpc.IngestTelemetry(t.Context(), &corev1.IngestTelemetryRequest{MsgId: "invalid-payload", TenantId: "t", DeviceId: "d", Ts: time.Now().UnixMilli(), Type: "temp", Version: "v1", Payload: []byte(payload)})
-			}
-			if managementwire.HTTPStatus(err) != 400 {
-				t.Errorf("payload %q record=%v status=%d error=%v", payload, recordRPC, managementwire.HTTPStatus(err), err)
-			}
+		_, err := server.rpc.IngestTelemetry(t.Context(), &corev1.IngestTelemetryRequest{MsgId: "invalid-payload", TenantId: "t", DeviceId: "d", Ts: time.Now().UnixMilli(), Type: "temp", Version: "v1", Payload: []byte(payload)})
+		if managementwire.HTTPStatus(err) != 400 {
+			t.Errorf("payload %q status=%d error=%v", payload, managementwire.HTTPStatus(err), err)
 		}
 	}
 	for _, table := range []string{"tenants", "devices", "commands", "telemetry_records"} {

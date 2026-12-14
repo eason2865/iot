@@ -9,7 +9,7 @@ import { useWorkspaceActions } from "./workspaceActions";
 import { useDeviceList } from "./useDeviceList";
 import { useDeviceSelection } from "./useDeviceSelection";
 import DeviceAlarms from "./DeviceAlarms.vue";
-import { useModelCatalog } from "./modelCatalog";
+import { modelLabelFor, useModelCatalog } from "./modelCatalog";
 import ProductModels from "./ProductModels.vue";
 import EnergySites from "./EnergySites.vue";
 import { messageOf, type Grant } from "../../workspace";
@@ -63,7 +63,7 @@ const confirm = (text: string) => globalThis.confirm(text);
 const labels: Record<string, string> = { active: "启用", disabled: "停用", retired: "退役" };
 const date = (value?: string) =>
   value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
-const modelLabel = (id: string) => models.value.find((model) => model.id === id)?.label ?? id;
+const modelLabel = (id: string, version?: number) => modelLabelFor(models.value, id, version);
 const alarmsBusy = computed(() => alarmPanel.value?.refreshDisabled);
 defineExpose({
   refreshDisabled: computed(() => busy.value || otaPanel.value?.refreshDisabled ||
@@ -248,7 +248,7 @@ async function openAlarmHistory(alarm: Alarm) {
               </button>
             </td>
             <td>
-              {{ modelLabel(d.productId)
+              {{ modelLabel(d.productId, d.modelVersion)
               }}<span v-if="d.modelVersion"> · v{{ d.modelVersion }}</span>
             </td>
             <td>{{ d.siteId || "—" }}</td>

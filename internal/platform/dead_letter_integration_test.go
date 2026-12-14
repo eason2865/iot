@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/segmentio/kafka-go"
+
+	"iot/internal/contracts"
 )
 
 func regressionKafkaTopic(t *testing.T) ([]string, string) {
@@ -89,7 +91,7 @@ func TestBridgeQuarantinesTelemetryWithMismatchedDevice(t *testing.T) {
 	if err := json.Unmarshal(record.Value, &letter); err != nil {
 		t.Fatal(err)
 	}
-	if letter.Stage != StageMQTTIdentity || letter.SourceTopic != msg.Topic() {
+	if letter.Stage != contracts.StageMQTTIdentity || letter.SourceTopic != msg.Topic() {
 		t.Fatalf("unexpected dead letter: stage=%q topic=%q", letter.Stage, letter.SourceTopic)
 	}
 }
@@ -132,7 +134,7 @@ func TestDeadLetterPreservesLargeOriginal(t *testing.T) {
 			}
 			defer writer.Close()
 			original := kafka.Message{Topic: "tenant/t/device/d/telemetry", Key: []byte("d"), Value: raw, Partition: 2, Offset: 17}
-			if err := publishDeadLetter(ctx, writer, original, StageMQTTDecode, errors.New("invalid JSON"), nil); err != nil {
+			if err := publishDeadLetter(ctx, writer, original, contracts.StageMQTTDecode, errors.New("invalid JSON"), nil); err != nil {
 				t.Fatalf("DLQ lost a Kafka-sized original after wrapping: %v", err)
 			}
 			reader := kafka.NewReader(kafka.ReaderConfig{Brokers: brokers, Topic: topic, Partition: 0, MinBytes: 1, MaxBytes: 10e6, MaxWait: 100 * time.Millisecond})
@@ -149,7 +151,7 @@ func TestDeadLetterPreservesLargeOriginal(t *testing.T) {
 				t.Fatal(err)
 			}
 			restored, err := base64.StdEncoding.DecodeString(item.ValueBase64)
-			if err != nil || !bytes.Equal(restored, raw) || item.Stage != StageMQTTDecode || item.SourceOffset != 17 || item.SourcePartition != 2 || item.SourceTopic != original.Topic || item.Key != "d" {
+			if err != nil || !bytes.Equal(restored, raw) || item.Stage != contracts.StageMQTTDecode || item.SourceOffset != 17 || item.SourcePartition != 2 || item.SourceTopic != original.Topic || item.Key != "d" {
 				t.Fatalf("DLQ did not preserve complete original and metadata: decode=%v bytes=%d", err, len(restored))
 			}
 			if bridge != nil {

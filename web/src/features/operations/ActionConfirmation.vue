@@ -23,15 +23,19 @@ let commandId = "";
 let version: number | undefined;
 let timer: ReturnType<typeof setTimeout>;
 let active = true;
-onUnmounted(() => { active = false; clearTimeout(timer); });
+let pendingRead: AbortController | undefined;
+onUnmounted(() => { active = false; pendingRead?.abort(); clearTimeout(timer); });
 
 async function refresh(polls = 0) {
   clearTimeout(timer);
+  pendingRead?.abort();
+  pendingRead = new AbortController();
+  const { signal } = pendingRead;
   const p = props.preview;
   try {
     if (p.kind === "command") {
-      const cmd = await props.api<CommandRecord>(`/tenants/${encodeURIComponent(p.tenant)}/commands/${encodeURIComponent(commandId)}`);
-      if (!active) return;
+      const cmd = await props.api<CommandRecord>(`/tenants/${encodeURIComponent(p.tenant)}/commands/${encodeURIComponent(commandId)}`, { signal });
+      if (signal.aborted) return;
       message.value = `命令 ${cmd.id} · ${commandLabel(cmd)}${cmd.result?.errorCode ? " · " + cmd.result.errorCode : ""}`;
       if (polls > 0 && !["acked","failed","timeout","expired"].includes(cmd.status))
         timer = setTimeout(() => void refresh(polls - 1), 5000);
@@ -39,8 +43,8 @@ async function refresh(polls = 0) {
     }
     const shadow = await props.api<{
       version: number; inSync: boolean; desired: { reportIntervalSeconds?: number };
-    }>(`/tenants/${encodeURIComponent(p.tenant)}/fleet/devices/${encodeURIComponent(p.device)}/shadow`);
-    if (!active) return;
+    }>(`/tenants/${encodeURIComponent(p.tenant)}/fleet/devices/${encodeURIComponent(p.device)}/shadow`, { signal });
+    if (signal.aborted) return;
     if (shadow.version !== version || shadow.desired.reportIntervalSeconds !== p.seconds) {
       message.value = "期望配置已变更，请重新查询设备。";
     } else if (shadow.inSync) {
@@ -50,7 +54,7 @@ async function refresh(polls = 0) {
       if (polls > 0) timer = setTimeout(() => void refresh(polls - 1), 5000);
     }
   } catch (e) {
-    if (active) message.value = e instanceof Error ? e.message : "无法读取同步状态";
+    if (!signal.aborted) message.value = e instanceof Error ? e.message : "无法读取同步状态";
   }
 }
 async function confirm() {

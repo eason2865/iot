@@ -11,12 +11,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"iot/internal/telemetry"
-
-	"iot/internal/contracts"
-
 	taoserrors "github.com/taosdata/driver-go/v3/errors"
 	_ "github.com/taosdata/driver-go/v3/taosRestful"
+
+	"iot/internal/contracts"
+	"iot/internal/telemetry"
 )
 
 // TDengineWriter writes one telemetry record per statement. It deliberately does
@@ -210,15 +209,17 @@ func escapeTD(s string) string {
 var errTDFieldRejected = errors.New("tdengine field rejected")
 
 // Range rejection is permanent for this write under the current retention
-// configuration. Keep the PostgreSQL row pending for operator repair and later
-// sweeps, but do not let it pin the cursor ahead of healthy records. Match the
+// configuration. Quarantine it until an operator fixes the cause. Match the
 // driver's structured code, never error text that can also describe an outage.
-func isPermanentTDengineWriteError(err error) bool {
+func tdengineRejection(err error) string {
 	if errors.Is(err, errTDFieldRejected) {
-		return true
+		return "invalid_field"
 	}
 	var rejected *taoserrors.TaosError
-	return errors.As(err, &rejected) && rejected.Code&0xffff == 0x060b
+	if errors.As(err, &rejected) && rejected.Code&0xffff == 0x060b {
+		return "timestamp_range"
+	}
+	return ""
 }
 
 func (w *TDengineWriter) writeRecord(ctx context.Context, rec telemetry.Record) error {

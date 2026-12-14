@@ -14,14 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"iot/internal/device"
-
 	"iot/internal/alarm"
-	"iot/internal/notification"
-	"iot/internal/telemetry"
-
 	"iot/internal/contracts"
+	"iot/internal/device"
+	"iot/internal/notification"
 	"iot/internal/productmodel"
+	"iot/internal/telemetry"
 	pb "iot/proto/core/v1"
 )
 
@@ -516,5 +514,48 @@ func TestModelRejectsUnderflowBeforeHistoryAndForecast(t *testing.T) {
 	values, err := s.InsightSeries(ctx, &pb.InsightKey{Tenant: "t", Device: "battery", Metric: "soc"}, from, to, to, 2*time.Minute)
 	if err != nil || len(values) != 1 || values[0] == nil || *values[0] != 35 {
 		t.Fatal(values, err)
+	}
+}
+
+func TestDelayedNormalSplitsBreachAndBackfillOnlyAffectsHistory(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.ImportFleetDevices(ctx, "t", []FleetRegistration{{"battery", productmodel.StorageProduct, "site", "example-local-device-secret"}}))
+	must(s.SaveFleetRule(ctx, "t", 0, alarm.Rule{ProductID: productmodel.StorageProduct, Metric: "soc", Threshold: 75, Direction: "above", DurationSec: 3}))
+	var start time.Time
+	must(s.db.QueryRow("SELECT clock_timestamp()").Scan(&start))
+	sample := func(id string, sec int, payload string, backfill bool) {
+		at := start.Add(time.Duration(sec) * time.Second)
+		_, err := s.RestoreTelemetryContext(ctx, telemetry.Record{TenantID: "t", DeviceID: "battery", MsgID: id, Type: "telemetry", Version: "v1", Ts: at.UnixMilli(), ReceivedAt: at, Payload: []byte(payload), Backfill: backfill})
+		must(err)
+	}
+	const high = `{"soc":90}`
+	sample("a", 0, high, false)
+	sample("b", 2, high, false)
+	sample("c", 1, `{"soc":60}`, false)
+	sample("d", 3, high, false)
+	alarms, err := s.FleetAlarms(ctx, "t", 0, 0)
+	must(err)
+	if len(alarms) != 0 {
+		t.Fatal("false alarm", alarms)
+	}
+	sample("history", 4, `{"soc":10}`, true)
+	sample("e", 5, high, false)
+	alarms, err = s.FleetAlarms(ctx, "t", 0, 0)
+	must(err)
+	if len(alarms) != 1 {
+		t.Fatal("breach did not restart", alarms)
+	}
+	for _, live := range []bool{true, false} {
+		points, _, err := s.FleetHistory(ctx, "t", "battery", "soc", start.Add(3500*time.Millisecond), start.Add(6*time.Second), live)
+		must(err)
+		if len(points) != 1 || live && (points[0].Value != 90 || points[0].Count != 1) || !live && (points[0].Value != 50 || points[0].Count != 2) {
+			t.Fatal(live, points)
+		}
 	}
 }

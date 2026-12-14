@@ -9,12 +9,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"iot/internal/telemetry"
-
-	"iot/internal/contracts"
-
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/segmentio/kafka-go"
+
+	"iot/internal/contracts"
+	"iot/internal/telemetry"
 )
 
 type MQTTBridgeConfig struct {
@@ -185,12 +184,12 @@ func (b *MQTTBridge) reservePublisher() bool {
 func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 	env, err := contracts.DecodeEnvelope(msg.Payload())
 	if err != nil {
-		b.deadLetter(msg, StageMQTTDecode, err, false)
+		b.deadLetter(msg, contracts.StageMQTTDecode, err, false)
 		return
 	}
 	tenant, device, _, ok := contracts.ParseDeviceTopic(msg.Topic())
 	if !ok || tenant != env.TenantID || device != env.DeviceID {
-		b.deadLetter(msg, StageMQTTIdentity, errIdentityMismatch, false)
+		b.deadLetter(msg, contracts.StageMQTTIdentity, errIdentityMismatch, false)
 		return
 	}
 	rec := telemetry.Record{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID, Ts: env.Ts, Backfill: env.Backfill, Type: env.Type, Version: env.Version, Payload: env.Payload}
@@ -205,7 +204,7 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 			}
 			return err
 		})
-		if errors.Is(storeErr, errTelemetryRejected) {
+		if errors.Is(storeErr, errTelemetryRejected) || (IsNotFound(storeErr) && rec.ReceivedAt.IsZero()) {
 			msg.Ack()
 			if b.metrics != nil {
 				b.metrics.IncMQTTBridge("rejected")
@@ -213,7 +212,7 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 			return
 		}
 		if errors.Is(storeErr, contracts.ErrInvalidEnvelope) {
-			b.deadLetter(msg, StageMQTTDecode, storeErr, false)
+			b.deadLetter(msg, contracts.StageMQTTDecode, storeErr, false)
 			return
 		}
 		if storeErr == nil || IsTelemetryDuplicate(storeErr) {
@@ -229,7 +228,7 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 	}
 	if !durable {
 		if err := contracts.ValidateTelemetryTime(rec.Ts, rec.ReceivedAt); err != nil {
-			b.deadLetter(msg, StageMQTTDecode, err, false)
+			b.deadLetter(msg, contracts.StageMQTTDecode, err, false)
 			return
 		}
 	}
@@ -243,7 +242,7 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 		return
 	}
 	if err := b.publisher.PublishTelemetry(b.ctx, rec); err != nil {
-		b.deadLetter(msg, StageMQTTKafka, err, durable)
+		b.deadLetter(msg, contracts.StageMQTTKafka, err, durable)
 		return
 	}
 	if !durable {

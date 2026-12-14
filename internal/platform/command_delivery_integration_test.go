@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"iot/internal/device"
-
 	"iot/internal/contracts"
+	"iot/internal/device"
+	"iot/internal/ota"
 )
 
 func TestRevocationSeparatesAdmittedAndPendingDownlinks(t *testing.T) {
@@ -461,5 +461,97 @@ func TestUnconfirmedDeliveryWindowClosesBeforeOrAfterSweep(t *testing.T) {
 	s.metrics.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
 	if !strings.Contains(w.Body.String(), `iot_command_timeouts_total{reason="delivery_unknown"} 2`) {
 		t.Fatal("expected one unknown outcome per command")
+	}
+}
+
+func TestAbandonedDeliveryResultIndependentOfSweep(t *testing.T) {
+	for _, sweepFirst := range []bool{true, false} {
+		s, ctx := isolatedPostgresStore(t), t.Context()
+		ttl := int32(3600)
+		cmd, err := s.CreateCommandWithTTL(ctx, "t", "d", "", nil, &ttl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "disabled"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.db.Exec(`UPDATE commands SET delivery_lease_until=now()-interval '5 minutes',updated_at=now()-interval '6 minutes' WHERE id=$1`, cmd.ID); err != nil {
+			t.Fatal(err)
+		}
+		sweep := func() {
+			if _, _, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if sweepFirst {
+			sweep()
+		}
+		got, err := s.AckCommandResultContext(ctx, cmd.ID, "t", "d", contracts.CommandResult{Status: CommandStatusAcked})
+		if err != nil || got.Status != CommandStatusTimeout {
+			t.Fatalf("sweep first=%v result=%+v err=%v", sweepFirst, got, err)
+		}
+		sweep()
+		var late, unknown int
+		if err = s.db.QueryRow(`SELECT count(*) FILTER(WHERE event_type='late_ack'),count(*) FILTER(WHERE event_type='timeout' AND detail->>'reason'='delivery_unknown') FROM command_events WHERE command_id=$1`, cmd.ID).Scan(&late, &unknown); err != nil || late != 1 || unknown != 1 {
+			t.Fatalf("late=%d timeout=%d err=%v", late, unknown, err)
+		}
+	}
+}
+
+func TestUnclaimedPublicationRetriesWithinDefaultTTL(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`UPDATE commands SET status='published',dispatch_attempts=1,updated_at=now()-interval '31 seconds' WHERE id=$1`, cmd.ID); err != nil {
+		t.Fatal(err)
+	}
+	n, ended, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts)
+	if err != nil || n != 1 || ended != 0 {
+		t.Fatal(n, ended, err)
+	}
+}
+
+func TestOTANotificationRechecksLeaseAndReleaseAtCommandCreation(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	n := ota.Notification{Tenant: "t", Job: "job", Device: "d"}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := s.db.Exec(`INSERT INTO ota_firmware VALUES ('t','fw','meter','hw','v1','v2','{}');
+ INSERT INTO ota_rollouts(tenant,id,firmware,request_hash,status,failure_limit,timeout_minutes) VALUES ('t','job','fw','hash','running',1,10);
+ INSERT INTO ota_targets(tenant,job,device,batch,status,deadline,notify_after) VALUES ('t','job','d',1,'ready',now()+interval '10 minutes',now()+interval '1 minute')`)
+	must(err)
+	must(s.db.QueryRow("SELECT notify_after FROM ota_targets").Scan(&n.Lease))
+	for _, change := range []string{
+		"UPDATE ota_rollouts SET status='cancelled'",
+		"UPDATE ota_rollouts SET status='running'; UPDATE ota_targets SET status='downloading'",
+		"UPDATE ota_targets SET status='ready',deadline=now()",
+		"UPDATE ota_targets SET deadline=now()+interval '10 minutes',notify_after=notify_after+interval '1 second'",
+	} {
+		_, err = s.db.Exec(change)
+		must(err)
+		if err = s.notifyOTA(ctx, n); err == nil {
+			t.Fatal("obsolete wake-up created", change)
+		}
+	}
+	var count int
+	must(s.db.QueryRow("SELECT count(*) FROM commands").Scan(&count))
+	if count != 0 {
+		t.Fatal(count)
+	}
+	must(s.db.QueryRow("SELECT notify_after FROM ota_targets").Scan(&n.Lease))
+	must(s.notifyOTA(ctx, n))
+	must(s.notifyOTA(ctx, n))
+	must(s.db.QueryRow("SELECT count(*) FROM commands").Scan(&count))
+	if count != 1 {
+		t.Fatal(count)
 	}
 }

@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
+	"strconv"
 	"time"
 
 	"iot/internal/contracts"
@@ -46,13 +48,20 @@ func Read(ctx context.Context, endpoint string, profile contracts.AccessProfile)
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", mapping.Metric, err)
 		}
-		value := float64(raw)
+		value := int64(raw)
 		if mapping.Encoding == "int16" {
-			value = float64(int16(raw))
+			value = int64(int16(raw))
 		}
-		values[mapping.Metric] = value * mapping.Scale
+		values[mapping.Metric] = scaleRegister(value, mapping.Scale)
 	}
 	return values, nil
+}
+
+// Multiply the configured decimal scale exactly and round only the result.
+func scaleRegister(value int64, scale float64) float64 {
+	factor, _ := new(big.Rat).SetString(strconv.FormatFloat(scale, 'g', -1, 64))
+	result, _ := factor.Mul(factor, big.NewRat(value, 1)).Float64()
+	return result
 }
 
 func readRegister(conn net.Conn, transaction uint16, unit, function byte, address uint16) (uint16, error) {

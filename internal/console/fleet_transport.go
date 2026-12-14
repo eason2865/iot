@@ -11,7 +11,6 @@ import (
 
 	"iot/internal/contracts"
 	"iot/internal/platform"
-	"iot/internal/productmodel"
 	corev1 "iot/proto/core/v1"
 )
 
@@ -21,10 +20,6 @@ func fleetTime(at *timestamppb.Timestamp) *time.Time {
 	}
 	value := at.AsTime()
 	return &value
-}
-
-func fleetMetric(m *corev1.FleetMetric) productmodel.Metric {
-	return productmodel.Metric{Key: m.GetKey(), Label: m.GetLabel(), Unit: m.GetUnit(), Min: m.GetMin(), Max: m.GetMax()}
 }
 
 func fleetDevice(d *corev1.FleetDevice) platform.FleetDevice {

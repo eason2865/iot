@@ -8,12 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"iot/internal/device"
-	"iot/internal/telemetry"
+	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
-
-	"github.com/segmentio/kafka-go"
+	"iot/internal/device"
+	"iot/internal/telemetry"
 )
 
 func TestKafkaTelemetryRequiresOriginalReceiveTime(t *testing.T) {
@@ -58,7 +57,7 @@ func TestKafkaTelemetryRequiresOriginalReceiveTime(t *testing.T) {
 	if err := json.Unmarshal(msg.Value, &item); err != nil {
 		t.Fatal(err)
 	}
-	if item.Stage != StageTelemetryDecode || item.SourceTopic != topic || item.ValueBase64 != base64.StdEncoding.EncodeToString(missing) {
+	if item.Stage != contracts.StageTelemetryDecode || item.SourceTopic != topic || item.ValueBase64 != base64.StdEncoding.EncodeToString(missing) {
 		t.Fatalf("record missing receivedAt was not retained in the decode DLQ: %+v", item)
 	}
 	var stored []telemetry.Record
@@ -288,5 +287,38 @@ func TestInboxWithoutSnapshotRecoversAsHistory(t *testing.T) {
 	status, err := s.GetDeviceStatusContext(ctx, "t", "d")
 	if err != nil || status.Online || !status.LastSeenAt.IsZero() {
 		t.Fatalf("offline sample affected liveness: %+v %v", status, err)
+	}
+}
+
+func TestDisabledIngressNeverEntersRecovery(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	for _, withdraw := range []device.Update{{Lifecycle: "disabled"}, {Revoke: true}} {
+		if err := s.UpdateFleetDevice(ctx, "t", "d", withdraw); err != nil {
+			t.Fatal(err)
+		}
+		denied, err := s.PersistTelemetryContext(ctx, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "denied", Type: "telemetry", Version: "v1", Ts: time.Now().UnixMilli(), Payload: []byte("{}")})
+		if !IsNotFound(err) || !denied.ReceivedAt.IsZero() {
+			t.Fatalf("recoverable denial: %+v %v", denied, err)
+		}
+		pub := &blockingBridgePublisher{entered: make(chan struct{}), release: make(chan struct{})}
+		close(pub.release)
+		bridge := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://127.0.0.1:1", PersistTelemetry: s.PersistTelemetryContext}, pub, nil)
+		msg := telemetryBridgeMessage(t)
+		bridge.processMessage(msg, true)
+		bridge.stop()
+		if msg.acked.Load() != 1 {
+			t.Fatal("explicit denial was retried")
+		}
+		select {
+		case <-pub.entered:
+			t.Fatal("denied sample published")
+		default:
+		}
+		if err := s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "active", Secret: "another-test-secret"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.RestoreTelemetryContext(ctx, denied); err == nil {
+			t.Fatal("restored a denied sample")
+		}
 	}
 }

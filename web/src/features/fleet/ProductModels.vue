@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, toRaw } from "vue";
 import type { Metric, Model, ModelCommand, ModelSummary } from "./types";
 
 defineProps<{ models: ModelSummary[]; more: boolean; detail?: Model; editable: boolean; busy: boolean }>();
@@ -31,8 +31,8 @@ function publish() {
     id: productId.value.trim(),
     label: label.value.trim(),
     supportsOta: supportsOta.value,
-    metrics: measurements.value,
-    commands: commands.value,
+    metrics: structuredClone(toRaw(measurements.value)),
+    commands: structuredClone(toRaw(commands.value)),
   });
 }
 </script>

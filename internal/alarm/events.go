@@ -42,6 +42,19 @@ func EvaluateSample(ctx context.Context, tx *sql.Tx, rec telemetry.Record, produ
 			last_sample=EXCLUDED.last_sample WHERE fleet_alarm_state.last_sample<EXCLUDED.last_sample RETURNING since`,
 			rule.ID, rec.TenantID, rec.DeviceID, rec.ReceivedAt, breach, rule.DurationSec).Scan(&since)
 		if errors.Is(err, sql.ErrNoRows) {
+			// A delayed normal reading can split the pending breach interval.
+			// Keep the watermark and restart at the first subsequent live reading.
+			if !breach && rule.DurationSec > 0 {
+				_, err = tx.ExecContext(ctx, `UPDATE fleet_alarm_state s SET since=(
+					SELECT min(received_at) FROM telemetry_records
+					WHERE tenant_id=$1 AND device_id=$2 AND activation_version=$5 AND NOT backfill
+					AND received_at>$4 AND received_at<=s.last_sample AND jsonb_typeof(payload->$6::text)='number')
+					WHERE tenant_id=$1 AND device_id=$2 AND rule_id=$3 AND since<=$4 AND last_sample>$4`,
+					rec.TenantID, rec.DeviceID, rule.ID, rec.ReceivedAt, rec.ActivationVersion, rule.Metric)
+				if err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		if err != nil {

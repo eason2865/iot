@@ -41,7 +41,7 @@ func (w *Worker) handleCommand(ctx context.Context, msg kafka.Message) error {
 	if err != nil {
 		log.Printf("command decode error: %v", err)
 		w.metrics.IncDeviceWorker("command", "error")
-		return commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, StageCommandDecode, err, w.metrics)
+		return commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, contracts.StageCommandDecode, err, w.metrics)
 	}
 	if !w.tenantAllowed(cmd.TenantID) {
 		// See the telemetry path: an allowlisted worker still receives other
@@ -83,7 +83,7 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 		span.SetStatus(codes.Error, "invalid command topic")
 		log.Printf("command topic error: tenant=%s device=%s id=%s err=%v", cmd.TenantID, cmd.DeviceID, cmd.ID, err)
 		w.metrics.IncDeviceWorker("command", "error")
-		return commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, StageCommandTopic, err, w.metrics)
+		return commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, contracts.StageCommandTopic, err, w.metrics)
 	}
 	payload, err := json.Marshal(CommandDownlink{
 		ID:        cmd.ID,
@@ -99,7 +99,7 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 		span.SetStatus(codes.Error, "encoding failed")
 		log.Printf("command marshal error: %v", err)
 		w.metrics.IncDeviceWorker("command", "error")
-		return commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, StageCommandEncode, err, w.metrics)
+		return commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, contracts.StageCommandEncode, err, w.metrics)
 	}
 	if time.Until(cmd.deliveryUntil) <= 2*mqttPublishTimeout {
 		return errors.New("insufficient MQTT command delivery lease remaining")
@@ -120,7 +120,7 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 		}
 		// The broker may have accepted the packet even when its PUBACK never
 		// arrived. Recovery waits for this admission lease to expire.
-		if dlqErr := commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, StageCommandMQTT, err, w.metrics); dlqErr != nil {
+		if dlqErr := commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, contracts.StageCommandMQTT, err, w.metrics); dlqErr != nil {
 			return dlqErr
 		}
 		if errors.Is(err, errCommandPublishUnconfirmed) {

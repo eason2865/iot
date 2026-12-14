@@ -17,7 +17,7 @@ export type AlertRecord = {
   pendingChannels: string[];
 };
 const deliveryLabel = { console: "仅控制台", pending: "等待投递", delivered: "全部已送达", exhausted: "重试已耗尽" };
-type Letter = { ref: { cluster: string; topic: string; partition: number; offset: string; digest: string }; stage: string; at: string; source: string; device?: string; sourcePartition: number; sourceOffset: string; replayable: boolean; impact: string; reason?: string };
+type Letter = { ref: { cluster: string; topic: string; partition: number; offset: string; digest: string }; stage: string; at: string; writtenAt: string; source: string; device?: string; sourcePartition: number; sourceOffset: string; replayable: boolean; impact: string; reason?: string };
 type ToolResponse = { answer: string; observed?: boolean; preview?: ActionPreview; records?: Letter[] };
 type Message = { role: "user" | "assistant"; content: string; observed?: boolean; preview?: ActionPreview; outcome?: string; records?: Letter[] };
 const props = defineProps<{
@@ -205,7 +205,8 @@ function onEnter(event: KeyboardEvent) {
             <p>{{ turn.content }}</p>
             <details v-for="row in turn.records" :key="row.ref.digest + ':' + row.ref.partition + ':' + row.ref.offset" class="letter">
               <summary>{{ row.stage }} · 分区 {{ row.ref.partition }} / 偏移 {{ row.ref.offset }}</summary>
-              <div>{{ new Date(row.at).toLocaleString() }} · {{ row.device || '租户未识别' }}</div>
+              <div>写入死信 {{ new Date(row.writtenAt).toLocaleString() }}</div>
+              <div>原始错误 {{ new Date(row.at).toLocaleString() }} · {{ row.device || '租户未识别' }}</div>
               <div>来源 {{ row.source }}<span v-if="!row.source.includes('/')"> · {{ row.sourcePartition }} / {{ row.sourceOffset }}</span></div>
               <div v-if="row.reason">{{ row.reason }}</div><p>{{ row.impact }}</p>
               <button v-if="row.replayable" :disabled="!!pending" type="button" @click="ask('预览重放 · 分区 ' + row.ref.partition + ' / 偏移 ' + row.ref.offset, 'replay-previews', row)">预览单条重放</button>

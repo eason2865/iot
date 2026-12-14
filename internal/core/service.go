@@ -200,21 +200,6 @@ func (s *Service) IngestTelemetry(ctx context.Context, req *corev1.IngestTelemet
 	return &corev1.IngestTelemetryResponse{Record: telemetryToPB(record)}, nil
 }
 
-func (s *Service) RecordTelemetry(ctx context.Context, req *corev1.RecordTelemetryRequest) (*corev1.RecordTelemetryResponse, error) {
-	envelope := envelopeFromRecordPB(req.GetTelemetry())
-	if err := contracts.ValidateEnvelopeFields(envelope); err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "invalid telemetry envelope: %v", err)
-	}
-	record, err := s.repo.RecordTelemetryContext(ctx, envelope)
-	if err != nil {
-		if platform.IsTelemetryDuplicate(err) {
-			return &corev1.RecordTelemetryResponse{Record: telemetryToPB(record)}, nil
-		}
-		return nil, mapRepoError(err)
-	}
-	return &corev1.RecordTelemetryResponse{Record: telemetryToPB(record)}, nil
-}
-
 func (s *Service) CreateCommand(ctx context.Context, req *corev1.CreateCommandRequest) (*corev1.CreateCommandResponse, error) {
 	if req.GetTenantId() == "" || req.GetDeviceId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "tenantId and deviceId are required")
@@ -326,18 +311,6 @@ func envelopeFromPB(req *corev1.IngestTelemetryRequest) contracts.Envelope {
 		Type:     req.GetType(),
 		Version:  req.GetVersion(),
 		Payload:  json.RawMessage(req.GetPayload()),
-	}
-}
-
-func envelopeFromRecordPB(rec *corev1.TelemetryRecord) contracts.Envelope {
-	return contracts.Envelope{
-		MsgID:    rec.GetMsgId(),
-		TenantID: rec.GetTenantId(),
-		DeviceID: rec.GetDeviceId(),
-		Ts:       rec.GetTs(),
-		Type:     rec.GetType(),
-		Version:  rec.GetVersion(),
-		Payload:  json.RawMessage(rec.GetPayload()),
 	}
 }
 

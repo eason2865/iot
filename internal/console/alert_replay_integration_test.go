@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"iot/internal/telemetry"
-
-	"iot/internal/platform"
-
 	"github.com/segmentio/kafka-go"
+
+	"iot/internal/contracts"
+	"iot/internal/platform"
+	"iot/internal/telemetry"
 )
 
 // Exercise timestamp seek and exact-offset confirmation against a real broker.
@@ -52,13 +52,13 @@ func TestConcurrentSelectedReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(platform.DeadLetter{Stage: platform.StageTelemetryTDengine, OccurredAt: at.Format(time.RFC3339Nano), ValueBase64: base64.StdEncoding.EncodeToString(payload), Key: "meter", SourceTopic: b.telemetry})
+	raw, _ := json.Marshal(platform.DeadLetter{Stage: contracts.StageTelemetryTDengine, OccurredAt: at.Add(-7 * time.Minute).Format(time.RFC3339Nano), ValueBase64: base64.StdEncoding.EncodeToString(payload), Key: "meter", SourceTopic: b.telemetry})
 	writer := kafka.Writer{Addr: client.Addr, Topic: b.topic, RequiredAcks: kafka.RequireAll, BatchSize: 1}
 	if err := writer.WriteMessages(ctx, kafka.Message{Time: at, Value: raw}); err != nil {
 		t.Fatal(err)
 	}
 	writer.Close()
-	scope := alertScope{Service: "device-worker", Stage: platform.StageTelemetryTDengine, At: at.Add(time.Second)}
+	scope := alertScope{Service: "device-worker", Stage: contracts.StageTelemetryTDengine, At: at.Add(time.Second)}
 	rows, partial, err := b.list(ctx, scope, "alpha")
 	if err != nil || partial || len(rows) != 1 || !rows[0].Replayable {
 		t.Fatalf("list: rows=%v partial=%v err=%v", rows, partial, err)

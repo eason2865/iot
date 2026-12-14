@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
+
 	"iot/internal/contracts"
 	"iot/internal/productmodel"
 	pb "iot/proto/core/v1"
@@ -31,10 +32,10 @@ type Service struct {
 	keys          map[string]map[string]string
 	builtinModels []byte
 	authenticate  func(context.Context, string, string, string) (bool, error)
-	notify        func(context.Context, string, string, string) error
+	notify        func(context.Context, Notification) error
 }
 
-func New(db *sql.DB, keys string, authenticate func(context.Context, string, string, string) (bool, error), notify func(context.Context, string, string, string) error) (*Service, error) {
+func New(db *sql.DB, keys string, authenticate func(context.Context, string, string, string) (bool, error), notify func(context.Context, Notification) error) (*Service, error) {
 	versions := make(map[string]int)
 	for _, model := range productmodel.Templates() {
 		if model.SupportsOTA {

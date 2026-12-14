@@ -51,7 +51,7 @@ func TestActivateAndDrainNotifications(t *testing.T) {
 	var calls, running, peak atomic.Int32
 	gate := make(chan struct{})
 	var failed atomic.Bool
-	s := Service{db: db, notify: func(ctx context.Context, tenant, device, job string) error {
+	s := Service{db: db, notify: func(ctx context.Context, nty Notification) error {
 		n := running.Add(1)
 		defer running.Add(-1)
 		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
@@ -64,7 +64,7 @@ func TestActivateAndDrainNotifications(t *testing.T) {
 			return ctx.Err()
 		case <-gate:
 		}
-		if device == "1" && !failed.Swap(true) {
+		if nty.Device == "1" && !failed.Swap(true) {
 			return errors.New("transient failure")
 		}
 		return nil

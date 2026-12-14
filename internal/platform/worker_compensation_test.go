@@ -11,15 +11,20 @@ import (
 	"sync"
 	"testing"
 
-	"iot/internal/telemetry"
-
 	dto "github.com/prometheus/client_model/go"
+
+	"iot/internal/telemetry"
 )
 
 type recordingTelemetryMarker map[string]bool
 
 func (m recordingTelemetryMarker) MarkTelemetryTDengineWrittenContext(_ context.Context, msgID, _, _ string) error {
 	m[msgID] = true
+	return nil
+}
+
+func (m recordingTelemetryMarker) MarkTelemetryTDengineRejected(_ context.Context, rec telemetry.Record, _ string) error {
+	m[rec.MsgID] = false
 	return nil
 }
 
@@ -55,7 +60,7 @@ func TestCompensationSkipsPermanentFieldsButRetriesOutages(t *testing.T) {
 			if advance == outage {
 				t.Fatalf("advance=%v outage=%v", advance, outage)
 			}
-			if marked[poison.MsgID] || marked[good.MsgID] == outage {
+			if rejected, ok := marked[poison.MsgID]; !ok || rejected || marked[good.MsgID] == outage {
 				t.Fatalf("incorrect completion markers: %v", marked)
 			}
 			expected := map[string]float64{"permanent_error": 1, "transient_error": 0, "ok": 1}

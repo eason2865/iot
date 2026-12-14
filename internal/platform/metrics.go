@@ -11,6 +11,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/status"
+
+	"iot/internal/contracts"
 )
 
 type Metrics struct {
@@ -302,7 +304,7 @@ func (m *Metrics) seedSeries() {
 			m.kafkaPublishTotal.WithLabelValues(kind, result).Add(0)
 		}
 	}
-	for _, stage := range DeadLetterStages() {
+	for _, stage := range contracts.DeadLetterStages() {
 		for _, result := range results {
 			m.dlqPublishTotal.WithLabelValues(stage, result).Add(0)
 		}
@@ -335,7 +337,6 @@ func (m *Metrics) seedSeries() {
 		"/core.v1.CoreService/GetDeviceStatus",
 		"/core.v1.CoreService/ListTelemetry",
 		"/core.v1.CoreService/IngestTelemetry",
-		"/core.v1.CoreService/RecordTelemetry",
 		"/core.v1.CoreService/CreateCommand",
 		"/core.v1.CoreService/ListCommands",
 		"/core.v1.CoreService/GetCommand",

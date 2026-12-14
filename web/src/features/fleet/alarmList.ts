@@ -34,7 +34,10 @@ export function useAlarmList(request: <T>(path: string) => Promise<T>) {
     }
     alarms.value = items;
     nextAlarm.value = next;
-    await refreshOpenedAlarm();
+    if (!openedAlarm.value) return;
+    const selected = items.find(item => item.id === openedAlarm.value?.id);
+    if (selected) openedAlarm.value = selected;
+    else await refreshOpenedAlarm();
   }
 
   return { alarms, nextAlarm, openedAlarm, loadAlarms, refreshOpenedAlarm, refreshLoadedAlarms };

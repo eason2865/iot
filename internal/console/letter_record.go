@@ -5,14 +5,15 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"iot/internal/contracts"
-	"iot/internal/platform"
-	pb "iot/proto/core/v1"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/segmentio/kafka-go"
+
+	"iot/internal/contracts"
+	"iot/internal/platform"
+	pb "iot/proto/core/v1"
 )
 
 type letterRef struct {
@@ -27,6 +28,7 @@ type letterView struct {
 	Ref             letterRef `json:"ref"`
 	Stage           string    `json:"stage"`
 	At              time.Time `json:"at"`
+	WrittenAt       time.Time `json:"writtenAt"`
 	Source          string    `json:"source,omitempty"`
 	SourcePartition int       `json:"sourcePartition"`
 	SourceOffset    int64     `json:"sourceOffset,string"`
@@ -44,7 +46,7 @@ type recoveryRecord struct {
 
 func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope, tenant string) (recoveryRecord, bool) {
 	var item platform.DeadLetter
-	if json.Unmarshal(msg.Value, &item) != nil || !slices.Contains(platform.DeadLetterStages(), item.Stage) || s.Stage != "" && s.Stage != item.Stage {
+	if json.Unmarshal(msg.Value, &item) != nil || !slices.Contains(contracts.DeadLetterStages(), item.Stage) || s.Stage != "" && s.Stage != item.Stage {
 		return recoveryRecord{}, false
 	}
 	service := "device-worker"
@@ -55,11 +57,17 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 		return recoveryRecord{}, false
 	}
 	at, err := time.Parse(time.RFC3339Nano, item.OccurredAt)
-	if err != nil || at.Before(s.start()) || at.After(s.At) {
+	// Kafka offset lookup and the alert on successful DLQ writes both
+	// use the record timestamp. Keep the original failure time for diagnosis.
+	if err != nil || msg.Time.Before(s.start()) || msg.Time.After(s.At) {
 		return recoveryRecord{}, false
 	}
 	hash := sha256.Sum256(msg.Value)
-	rec := recoveryRecord{letterView: letterView{Ref: letterRef{Cluster: cluster, Topic: b.topic, Partition: msg.Partition, Offset: msg.Offset, Digest: hex.EncodeToString(hash[:])}, Stage: item.Stage, Reason: diagnosticReason(item.Error), At: at, Impact: "需在来源处修正消息。", SourcePartition: item.SourcePartition, SourceOffset: item.SourceOffset}}
+	rec := recoveryRecord{letterView: letterView{
+		Ref:   letterRef{Cluster: cluster, Topic: b.topic, Partition: msg.Partition, Offset: msg.Offset, Digest: hex.EncodeToString(hash[:])},
+		Stage: item.Stage, Reason: diagnosticReason(item.Error), At: at, WrittenAt: msg.Time,
+		Impact: "需在来源处修正消息。", SourcePartition: item.SourcePartition, SourceOffset: item.SourceOffset,
+	}}
 	value, err := base64.StdEncoding.DecodeString(item.ValueBase64)
 	if err != nil {
 		return recoveryRecord{}, false
@@ -74,16 +82,16 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 		rec.Device = device
 		rec.Source = item.SourceTopic
 		switch item.Stage {
-		case platform.StageMQTTKafka:
+		case contracts.StageMQTTKafka:
 			if message, err := platform.ReplayKafkaMessage(item, value, b.telemetry); err == nil {
 				rec.topic, rec.key, rec.value = message.Topic, string(message.Key), message.Value
 			}
-		case platform.StageCommandAck:
+		case contracts.StageCommandAck:
 			ack, result, err := platform.DecodeCommandAck(item.SourceTopic, value)
 			if err == nil {
 				rec.ack = &pb.AckCommandRequest{Id: ack.CommandID, TenantId: owner, DeviceId: device, Result: &pb.CommandResult{Status: string(result.Status), ErrorCode: result.ErrorCode, Payload: result.Payload}}
 			}
-		case platform.StageMQTTDecode, platform.StageMQTTIdentity:
+		case contracts.StageMQTTDecode, contracts.StageMQTTIdentity:
 			if suffix != contracts.TopicSuffixTelemetry {
 				return recoveryRecord{}, false
 			}
@@ -106,7 +114,7 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 		}
 		rec.Device = env.DeviceID
 		telemetry := item.SourceTopic == b.telemetry && strings.HasPrefix(item.Stage, "telemetry.")
-		command := item.SourceTopic == b.commands && strings.HasPrefix(item.Stage, "command.") && item.Stage != platform.StageCommandAck
+		command := item.SourceTopic == b.commands && strings.HasPrefix(item.Stage, "command.") && item.Stage != contracts.StageCommandAck
 		if item.Key == env.DeviceID && (telemetry || command) {
 			if message, err := platform.ReplayKafkaMessage(item, value, b.telemetry); err == nil {
 				rec.topic, rec.key, rec.value = message.Topic, string(message.Key), message.Value

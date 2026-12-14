@@ -6,11 +6,11 @@ import (
 	"log"
 	"time"
 
-	"iot/internal/alarm"
-	"iot/internal/ota"
-
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
+
+	"iot/internal/alarm"
+	"iot/internal/ota"
 )
 
 func (m *Metrics) RegisterPool(db *sql.DB, name string) {
@@ -73,7 +73,8 @@ func (b backlogMetrics) sample(ctx context.Context, s *PostgresStore) (err error
  FROM fleet_webhook_outbox o JOIN fleet_webhook_destinations d USING(tenant_id)
  WHERE o.sent_at IS NULL
  ), queues(name,records,oldest_seconds) AS (
- SELECT 'tdengine',count(*),greatest(0,extract(epoch from now()-min(received_at))) FROM telemetry_records WHERE NOT tdengine_written
+ SELECT 'tdengine',count(*),greatest(0,extract(epoch from now()-min(received_at))) FROM telemetry_records WHERE NOT tdengine_written AND tdengine_rejection IS NULL
+ UNION ALL SELECT 'tdengine_rejected',count(*),greatest(0,extract(epoch from now()-min(received_at))) FROM telemetry_records WHERE tdengine_rejection IS NOT NULL
  UNION ALL ` + alarm.OfflineBacklogSQL + `
  UNION ALL ` + ota.NotificationBacklogSQL + `
  UNION ALL SELECT 'command',count(*),greatest(0,extract(epoch from now()-min(created_at))) FROM commands WHERE status IN ('created','published')

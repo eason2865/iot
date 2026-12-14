@@ -8,9 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"iot/internal/telemetry"
-
 	"iot/internal/contracts"
+	"iot/internal/telemetry"
 )
 
 func TestTimestampRangeRejectionDoesNotBlockCompensation(t *testing.T) {
@@ -64,6 +63,21 @@ func TestTimestampRangeRejectionDoesNotBlockCompensation(t *testing.T) {
 	}
 	if !worker.compensateTelemetryRows(t.Context(), rows, s) {
 		t.Fatal("healthy later batch failed")
+	}
+	rows, _, err = s.ClaimUnwrittenTelemetry(t.Context(), 0, 0, nil, 2)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("quarantine re-claimed: %v %v", rows, err)
+	}
+	res, err := s.db.Exec(`UPDATE telemetry_records SET tdengine_rejection=NULL WHERE msg_id='out-of-retention' AND tdengine_rejection='timestamp_range' AND compensation_until IS NULL`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		t.Fatal("missing quarantine reason")
+	}
+	rows, _, err = s.ClaimUnwrittenTelemetry(t.Context(), 0, 0, nil, 2)
+	if err != nil || len(rows) != 1 || rows[0].MsgID != "out-of-retention" {
+		t.Fatalf("repair failed: %v %v", rows, err)
 	}
 	var poison, healthy bool
 	if err = s.db.QueryRow(`SELECT BOOL_OR(tdengine_written) FILTER(WHERE msg_id='out-of-retention'), BOOL_OR(tdengine_written) FILTER(WHERE msg_id='healthy') FROM telemetry_records`).Scan(&poison, &healthy); err != nil || poison || !healthy {

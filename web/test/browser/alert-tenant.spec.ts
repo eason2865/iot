@@ -56,3 +56,34 @@ test("a tenant change discards visible and in-flight alert previews", async ({ p
   await expect(page.getByText("已受理", { exact: true })).toBeVisible();
   expect(confirmations).toEqual(["/console/api/tenants/b/alerts/unit/confirmations preview-b"]);
 });
+
+test("manual status refresh supersedes a slow command poll", async ({page}) => {
+  const delayed = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.route("**/console/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    const json = (json: unknown) => route.fulfill({json});
+    if (path.endsWith("/session")) return json({user:"operator",platformAlerts:true,tenants:{a:{write:true}}});
+    if (path.endsWith("/alerts")) return json({items:[{id:"unit",service:"device-worker",title:"设备消息异常",status:"firing",at:"2026-01-01T00:00:00Z",report:"发现错误"}]});
+    if (path.endsWith("/messages")) return json({answer:"请确认",preview:{kind:"command",device:"meter",tenant:"a",token:"token",operationId:"op",expires:Math.floor(Date.now()/1000)+300}});
+    if (path.endsWith("/confirmations")) return json({id:"cmd"});
+    if (path.endsWith("/commands/cmd")) {
+      const first = ++reads === 1;
+      if (first) await delayed.promise;
+      return json({id:"cmd",status:first?"sent":"acked"});
+    }
+    throw Error("Unexpected request "+path);
+  });
+  await page.goto("./#/a/alerts");
+  await page.getByRole("button",{name:"设备消息异常"}).click();
+  const input = page.getByRole("textbox",{name:"就这条告警追问"});
+  await input.fill("查询设备");
+  await input.press("Enter");
+  await page.getByRole("button",{name:"确认执行"}).click();
+  await expect.poll(()=>reads).toBe(1);
+  const aborted = page.waitForEvent("requestfailed", r=>r.url().endsWith("/commands/cmd"));
+  await page.getByRole("button",{name:"刷新执行状态"}).click();
+  await aborted;
+  delayed.resolve();
+  await expect(page.getByRole("dialog")).toContainText("已回执");
+});

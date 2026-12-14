@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
+	"iot/internal/contracts"
 	"iot/internal/platform"
 	"iot/internal/productmodel"
 	pb "iot/proto/core/v1"
@@ -145,5 +146,72 @@ func TestVehicleAssistant(t *testing.T) {
 	answer := new(pb.VehicleAnswer)
 	if err := protojson.Unmarshal(call("t", "ev", "questions", in, 200), answer); err != nil || !strings.Contains(answer.Answer, "当日观测里程 12 km") || !strings.Contains(answer.Answer, "预计剩余约 35%") || strings.Contains(answer.Answer, "99%") || answer.Evidence.GetObservedKm() != 12 {
 		t.Fatal(answer, err)
+	}
+}
+
+func TestVehicleReportUsesBoundModelForDayAndEstimate(t *testing.T) {
+	_, dsn := isolatedConsoleDB(t)
+	ctx := t.Context()
+	store, err := platform.OpenPostgresStore(dsn, time.Minute, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.CreateTenantContext(ctx, platform.Tenant{ID: "t", Name: "Depot"}); err != nil {
+		t.Fatal(err)
+	}
+	client := pb.NewInsightServiceClient(testCoreConnection(t, store))
+	now := time.Now().UTC()
+	start := now.AddDate(0, 0, -2).Truncate(24 * time.Hour)
+	read := func(id string) *pb.VehicleReportResult {
+		t.Helper()
+		out, err := client.VehicleReport(ctx, &pb.VehicleReportRequest{Tenant: "t", Device: id, Date: start.Format(time.DateOnly), PlannedKm: new(float64(100))})
+		if err != nil {
+			t.Fatal(id, err)
+		}
+		return out
+	}
+	model := productmodel.Model{ID: "custom-vehicle", Label: "车辆", Version: 1, Metrics: []productmodel.Metric{
+		{Key: "speedKmh", Label: "车速", Unit: "km/h", Max: 200},
+		{Key: "odometerKm", Label: "里程", Unit: "km", Max: 1000000},
+	}}
+	register := func(id string) {
+		t.Helper()
+		if err := store.PublishProductModel(ctx, "t", model); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{
+			{DeviceID: id, ProductID: model.ID, SiteID: "depot", Secret: "custom-vehicle-secret"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register("basic")
+	model.Version++
+	model.Metrics = append(model.Metrics, productmodel.Metric{Key: "tractionBatterySocPct", Label: "电量", Unit: "%", Max: 100})
+	register("electric")
+	record := func(device, id string, at time.Time, payload string) {
+		t.Helper()
+		_, err := store.RecordTelemetryContext(ctx, contracts.Envelope{
+			TenantID: "t", DeviceID: device, MsgID: id, Ts: at.UnixMilli(),
+			Type: "telemetry", Version: "v1", Payload: json.RawMessage(payload),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("basic", "daily", start, `{"speedKmh":30,"odometerKm":120,"fuelLevelPct":1e-400}`)
+	record("basic", "extra", start.Add(time.Minute), `{"speedKmh":30,"tractionBatterySocPct":1e400}`)
+	basic := read("basic")
+	if len(basic.Metrics) != 2 || basic.Metrics["speedKmh"].GetSamples() != 2 || basic.Metrics["speedKmh"].GetLast() != 30 || basic.Metrics["odometerKm"].GetLast() != 120 || basic.Estimate.GetReason() == "" {
+		t.Fatal(basic)
+	}
+	// This unmodeled fuel reading is outside the report day but inside the seven-day estimate.
+	record("electric", "daily", start, `{"tractionBatterySocPct":70}`)
+	record("electric", "first", now.Add(-5*time.Minute), `{"odometerKm":100,"tractionBatterySocPct":65,"fuelLevelPct":1e-400}`)
+	record("electric", "last", now.Add(-time.Minute), `{"odometerKm":120,"tractionBatterySocPct":60}`)
+	electric := read("electric")
+	if electric.Metrics["tractionBatterySocPct"].GetLast() != 70 || electric.Estimate.GetFinishPct() != 35 {
+		t.Fatal(electric)
 	}
 }

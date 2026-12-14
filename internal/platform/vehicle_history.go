@@ -14,15 +14,17 @@ type VehicleSample struct {
 	Speed, Odometer, SOC, Fuel *float64
 }
 
-func (s *PostgresStore) ReadVehicleSamples(ctx context.Context, tenant, device string, from, to time.Time, visit func(VehicleSample)) error {
+func (s *PostgresStore) ReadVehicleSamples(ctx context.Context, tenant, device string, from, to time.Time, fields []string, visit func(VehicleSample)) error {
+	// Extra JSONB numbers may exceed float8. Guard each conversion even when
+	// the same payload also contains a requested measurement.
 	rows, err := s.db.QueryContext(ctx, `SELECT ts,
- CASE WHEN jsonb_typeof(payload->'speedKmh')='number' THEN (payload->>'speedKmh')::float8 END,
- CASE WHEN jsonb_typeof(payload->'odometerKm')='number' THEN (payload->>'odometerKm')::float8 END,
- CASE WHEN jsonb_typeof(payload->'tractionBatterySocPct')='number' THEN (payload->>'tractionBatterySocPct')::float8 END,
- CASE WHEN jsonb_typeof(payload->'fuelLevelPct')='number' THEN (payload->>'fuelLevelPct')::float8 END
+ CASE WHEN 'speedKmh'=ANY($5::text[]) AND jsonb_typeof(payload->'speedKmh')='number' THEN (payload->>'speedKmh')::float8 END,
+ CASE WHEN 'odometerKm'=ANY($5::text[]) AND jsonb_typeof(payload->'odometerKm')='number' THEN (payload->>'odometerKm')::float8 END,
+ CASE WHEN 'tractionBatterySocPct'=ANY($5::text[]) AND jsonb_typeof(payload->'tractionBatterySocPct')='number' THEN (payload->>'tractionBatterySocPct')::float8 END,
+ CASE WHEN 'fuelLevelPct'=ANY($5::text[]) AND jsonb_typeof(payload->'fuelLevelPct')='number' THEN (payload->>'fuelLevelPct')::float8 END
  FROM telemetry_records WHERE tenant_id=$1 AND device_id=$2 AND ts >= $3 AND ts < $4
- AND payload ?| ARRAY['speedKmh','odometerKm','tractionBatterySocPct','fuelLevelPct']
- ORDER BY ts,received_at,id`, tenant, device, from.UnixMilli(), to.UnixMilli())
+ AND payload ?| $5::text[]
+ ORDER BY ts,received_at,id`, tenant, device, from.UnixMilli(), to.UnixMilli(), fields)
 	if err != nil {
 		return err
 	}

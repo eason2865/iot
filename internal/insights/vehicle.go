@@ -170,8 +170,15 @@ func (s *Service) VehicleReport(ctx context.Context, in *pb.VehicleReportRequest
 	if !ok || speed.Unit != "km/h" || !hasOdo || odo.Unit != "km" {
 		return nil, bad("车辆物模型需要车速 km/h 和里程 km 测点")
 	}
-	soc, hasSOC := model.FindMetric("tractionBatterySocPct")
-	fuel, hasFuel := model.FindMetric("fuelLevelPct")
+	soc, _ := model.FindMetric("tractionBatterySocPct")
+	fuel, _ := model.FindMetric("fuelLevelPct")
+	fields := []string{speed.Key, odo.Key}
+	if soc.Unit == "%" {
+		fields = append(fields, soc.Key)
+	}
+	if fuel.Unit == "%" {
+		fields = append(fields, fuel.Key)
+	}
 	clean := func(sample platform.VehicleSample) platform.VehicleSample {
 		if sample.Speed != nil && !speed.Contains(*sample.Speed) {
 			sample.Speed = nil
@@ -179,17 +186,17 @@ func (s *Service) VehicleReport(ctx context.Context, in *pb.VehicleReportRequest
 		if sample.Odometer != nil && (!odo.Contains(*sample.Odometer) || *sample.Odometer < 0) {
 			sample.Odometer = nil
 		}
-		if sample.SOC != nil && (!hasSOC || soc.Unit != "%" || !soc.Contains(*sample.SOC) || !valid(*sample.SOC, 0, 100)) {
+		if sample.SOC != nil && (!soc.Contains(*sample.SOC) || !valid(*sample.SOC, 0, 100)) {
 			sample.SOC = nil
 		}
-		if sample.Fuel != nil && (!hasFuel || fuel.Unit != "%" || !fuel.Contains(*sample.Fuel) || !valid(*sample.Fuel, 0, 100)) {
+		if sample.Fuel != nil && (!fuel.Contains(*sample.Fuel) || !valid(*sample.Fuel, 0, 100)) {
 			sample.Fuel = nil
 		}
 		return sample
 	}
 	r := &pb.VehicleReportResult{Date: in.Date, ReservePct: reserve, Metrics: make(map[string]*pb.VehicleMetricSummary), ChatEnabled: s.providers.chat.URL != ""}
 	day := vehicleDay{result: r}
-	if err = s.repo.ReadVehicleSamples(ctx, in.Tenant, in.Device, from, to, func(sample platform.VehicleSample) { day.observe(clean(sample)) }); err != nil {
+	if err = s.repo.ReadVehicleSamples(ctx, in.Tenant, in.Device, from, to, fields, func(sample platform.VehicleSample) { day.observe(clean(sample)) }); err != nil {
 		return nil, dbErr(err)
 	}
 	r.Alarms, r.MoreAlarms, err = s.repo.VehicleAlarmWindow(ctx, in.Tenant, in.Device, from, to)
@@ -198,8 +205,11 @@ func (s *Service) VehicleReport(ctx context.Context, in *pb.VehicleReportRequest
 	}
 	if in.PlannedKm != nil {
 		var h consumptionHistory
-		if err = s.repo.ReadVehicleSamples(ctx, in.Tenant, in.Device, now.AddDate(0, 0, -7), now, func(sample platform.VehicleSample) { h.observe(clean(sample)) }); err != nil {
-			return nil, dbErr(err)
+		if soc.Unit == "%" {
+			tripFields := []string{odo.Key, soc.Key}
+			if err = s.repo.ReadVehicleSamples(ctx, in.Tenant, in.Device, now.AddDate(0, 0, -7), now, tripFields, func(sample platform.VehicleSample) { h.observe(clean(sample)) }); err != nil {
+				return nil, dbErr(err)
+			}
 		}
 		r.Estimate = h.estimate(*in.PlannedKm, reserve, now)
 	}

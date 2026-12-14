@@ -181,12 +181,21 @@ func TestReplayUsesReceiptAfterRetirement(t *testing.T) {
 
 func TestRestoredPayloadMatchesCompensation(t *testing.T) {
 	s := isolatedPostgresStore(t)
-	rec := telemetry.Record{MsgID: "normalized", TenantID: "t", DeviceID: "d", Type: "telemetry", Version: "v1", Ts: time.Now().UnixMilli(), ReceivedAt: time.Now().UTC(), Payload: json.RawMessage(`{"z":1,"a":2.00}`)}
-	first, err := s.RestoreTelemetryContext(t.Context(), rec)
+	ctx := t.Context()
+	// A zero-age claim still excludes receipts ahead of the database clock.
+	var receivedAt time.Time
+	if err := s.db.QueryRowContext(ctx, "SELECT statement_timestamp()").Scan(&receivedAt); err != nil {
+		t.Fatal(err)
+	}
+	rec := telemetry.Record{
+		MsgID: "normalized", TenantID: "t", DeviceID: "d", Type: "telemetry", Version: "v1",
+		Ts: receivedAt.UnixMilli(), ReceivedAt: receivedAt, Payload: json.RawMessage(`{"z":1,"a":2.00}`),
+	}
+	first, err := s.RestoreTelemetryContext(ctx, rec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, _, err := s.ClaimUnwrittenTelemetry(t.Context(), 0, 0, []string{"t"}, 1)
+	rows, _, err := s.ClaimUnwrittenTelemetry(ctx, 0, 0, []string{"t"}, 1)
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("claims=%d err=%v", len(rows), err)
 	}

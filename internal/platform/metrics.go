@@ -16,6 +16,8 @@ import (
 )
 
 type Metrics struct {
+	kafkaSetup              prometheus.Gauge
+	firstResults            *prometheus.CounterVec
 	registry                *prometheus.Registry
 	commandLatency          prometheus.Histogram
 	otaNotificationFailures prometheus.Counter
@@ -146,7 +148,14 @@ func NewMetrics() *Metrics {
 	m.commandTimeouts = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "iot_command_timeouts_total", Help: "Command timeout transitions by reason.",
 	}, []string{"reason"})
-	m.registry.MustRegister(m.commandLatency, m.otaNotificationFailures, m.commandTimeouts)
+	m.kafkaSetup = prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_kafka_setup_issue", Help: "Kafka initialization: 0 ready, 1 waiting, 2 configuration conflict requiring restart."})
+	m.firstResults = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "iot_command_first_results_total", Help: "First persisted device result by execution outcome and timeliness."}, []string{"status", "timing"})
+	for _, status := range []string{"acked", "failed"} {
+		for _, timing := range []string{"on_time", "late"} {
+			m.firstResults.WithLabelValues(status, timing).Add(0)
+		}
+	}
+	m.registry.MustRegister(m.kafkaSetup, m.firstResults, m.commandLatency, m.otaNotificationFailures, m.commandTimeouts)
 	m.seedSeries()
 	return m
 }

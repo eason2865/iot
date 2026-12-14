@@ -237,7 +237,12 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 		t.Fatalf("confirmation missing in detail: %s", got.Body)
 	}
 	request("POST", alarmPath+"/analysis", `{"question":"why"}`, 200)
-	request("PATCH", base+"/devices/battery", `{"revoke":true}`, 204)
+	request("PATCH", base+"/devices/battery", `{"revoke":true}`, 400)
+	request("PATCH", base+"/devices/battery", `{"revision":1,"revoke":true}`, 204)
+	request("PATCH", base+"/devices/battery", `{"revision":1,"siteId":"stale"}`, 409)
+	if current := request("GET", base+"/devices/battery", "", 200); !strings.Contains(current.Body.String(), `"revision":2`) {
+		t.Fatal("missing updated revision")
+	}
 	checkDeviceAccess(h, "t", secret, 401)
 	// Check the management contract across real gRPC pages and a lookup beyond page one.
 	if _, err := db.Exec(`INSERT INTO ` + schema + `.fleet_rules(tenant_id,product_id,model_version,metric,threshold,direction,duration_seconds)

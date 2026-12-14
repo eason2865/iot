@@ -243,6 +243,9 @@ func (s *Service) ControlRollout(ctx context.Context, in *pb.RolloutControl) (*e
 		return nil, err
 	}
 	if state == "running" {
+		if err = resumeNotifications(ctx, tx, t, j); err != nil {
+			return nil, err
+		}
 		if err = advance(ctx, tx, t, j); err != nil {
 			return nil, err
 		}

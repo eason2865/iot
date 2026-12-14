@@ -176,11 +176,15 @@ test("model pages are fetched on demand and publication finds an off-page produc
 });
 
 test("refresh updates the selected device and keeps an edited site", async ({ page }) => {
-  const device = { deviceId: "meter", productId: "meter", lifecycle: "active", siteId: "north", modelVersion: 0 };
+  const device = { deviceId: "meter", productId: "meter", lifecycle: "active", siteId: "north", modelVersion: 0, revision: 1 };
   await page.route("**/console/api/**", route => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/session")) return route.fulfill({json:{user:"operator",fleet:true,tenants:{field:{registerDevices:true,write:true}}}});
     if (path.endsWith("/devices")) return route.fulfill({json:{items:[device],next:""}});
+    if (path.endsWith("/devices/meter") && route.request().method() === "PATCH") {
+      expect(route.request().postDataJSON()).toEqual({siteId:"draft-site",revision:1});
+      return route.fulfill({status:409, body:"台账已更新"});
+    }
     if (path.endsWith("/devices/meter")) return route.fulfill({json: device});
     if (path.endsWith("/access")) return route.fulfill({json:{productId:"meter",protocol:"mqtt",revision:0}});
     if (path.endsWith("/shadow")) return route.fulfill({json:{version:0,desired:{},reported:{}}});
@@ -189,12 +193,17 @@ test("refresh updates the selected device and keeps an edited site", async ({ pa
   await page.goto("./#/field/fleet/meter");
   await expect(page.getByRole("button",{name:"停用",exact:true})).toBeVisible();
   await page.getByLabel("所属站点").fill("draft-site");
-  Object.assign(device,{lifecycle:"disabled",siteId:"south"});
+  Object.assign(device,{lifecycle:"disabled",siteId:"south",revision:2});
   await page.getByRole("button",{name:"刷新",exact:true}).click();
   await expect(page.getByRole("row").filter({hasText:"meter"})).toContainText("south");
   await expect(page.getByRole("button",{name:"启用",exact:true})).toBeVisible();
   await expect(page.getByRole("button",{name:"保存期望配置"})).toHaveCount(0);
   await expect(page.getByLabel("所属站点")).toHaveValue("draft-site");
+  await page.getByRole("button",{name:"保存站点"}).click();
+  await expect(page.getByRole("alert")).toContainText("台账已更新");
+  await expect(page.getByLabel("所属站点")).toHaveValue("draft-site");
+  await page.getByRole("button",{name:"放弃草稿，使用最新台账"}).click();
+  await expect(page.getByLabel("所属站点")).toHaveValue("south");
 });
 
 test("replacing an alarm rule submits the displayed active revision", async ({page})=>{
@@ -433,4 +442,28 @@ test("unconfigured metrics have independent alarm defaults and bounds", async ({
   await expect(page.getByLabel("阈值")).toHaveAttribute("max", "100");
   await expect(page.getByLabel("方向")).toHaveValue("above");
   await expect(page.getByLabel("持续秒数")).toHaveValue("60");
+});
+
+test("device selection follows history and survives a reload", async ({page}) => {
+  const items = ["A", "B %"].map(deviceId => ({ deviceId, productId:"meter", modelVersion:0, lifecycle:"active" }));
+  await page.route("**/console/api/**", async route => {
+    const path = decodeURIComponent(new URL(route.request().url()).pathname);
+    if (path.endsWith("/session")) return route.fulfill({json:{ user:"operator",fleet:true,tenants:{t:{write:true}} }});
+    const device = items.find(d => path.endsWith("/devices/"+d.deviceId));
+    return route.fulfill({json: device ?? { items:path.endsWith("/devices") ? items : [], next:"" }});
+  });
+  await page.goto("./#/t/fleet/A");
+  const heading = (name:string) => page.getByRole("heading",{name,exact:true});
+  await expect(heading("A")).toBeVisible();
+  await page.getByRole("button",{name:"B %",exact:true}).click();
+  await expect(page).toHaveURL(/#\/t\/fleet\/B%20%25$/);
+  await page.reload();
+  await expect(heading("B %")).toBeVisible();
+  await page.goBack();
+  await expect(heading("A")).toBeVisible();
+  await page.goForward();
+  await expect(heading("B %")).toBeVisible();
+  await page.getByRole("button",{name:"产品物模型"}).click();
+  await page.reload();
+  await expect(page.getByRole("button",{name:"产品物模型"})).toHaveAttribute("aria-pressed","true");
 });

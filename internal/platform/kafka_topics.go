@@ -98,22 +98,52 @@ func buildTopicConfigs(topics []string, cfg KafkaTopicConfig) []kafka.TopicConfi
 	return configs
 }
 
+var errKafkaConfiguration = errors.New("Kafka topic configuration conflict")
+
+// A configuration conflict requires an operator change and a restart.
+// Leave independent work (receipts, sweeps, compensation) running without
+// starting an unsafe producer/consumer or retrying a permanent mismatch.
+func (m *Metrics) PrepareKafka(ctx context.Context, prepare func(context.Context) error) error {
+	if m != nil {
+		m.kafkaSetup.Set(1)
+	}
+	err := prepare(ctx)
+	if err == nil {
+		if m != nil {
+			m.kafkaSetup.Set(0)
+		}
+		return nil
+	}
+	if errors.Is(err, errKafkaConfiguration) {
+		if m != nil {
+			m.kafkaSetup.Set(2)
+		}
+		log.Printf("Kafka setup stopped until configuration is corrected and service restarted: %v", err)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return err
+}
+
 func ensureKafkaTopicsUntil(ctx context.Context, brokers []string, cfg KafkaTopicConfig, topics ...string) error {
 	if cfg.normalized().MinInsyncReplicas > cfg.normalized().ReplicationFactor {
-		return fmt.Errorf("min.insync.replicas exceeds replication factor")
+		return fmt.Errorf("%w: min.insync.replicas exceeds replication factor", errKafkaConfiguration)
 	}
 	var last error
-	for {
+	for delay := 500 * time.Millisecond; ; delay = min(5*time.Second, 2*delay) {
 		attemptCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		last = ensureKafkaTopics(attemptCtx, brokers, cfg, topics...)
 		cancel()
-		if last == nil {
-			return nil
+		if last == nil || errors.Is(last, errKafkaConfiguration) {
+			return last
+		}
+		if errors.Is(last, kafka.InvalidReplicationFactor) || errors.Is(last, kafka.InvalidPartitionNumber) || errors.Is(last, kafka.InvalidConfiguration) || errors.Is(last, kafka.InvalidTopic) {
+			return fmt.Errorf("%w: %w", errKafkaConfiguration, last)
 		}
 		if ctx.Err() != nil {
 			return fmt.Errorf("Kafka topic initialization failed (%v): %w", last, ctx.Err())
 		}
-		timer := time.NewTimer(500 * time.Millisecond)
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -135,7 +165,7 @@ func ensureKafkaTopics(ctx context.Context, brokers []string, cfg KafkaTopicConf
 		return nil
 	}
 	if cfg.normalized().MinInsyncReplicas > cfg.normalized().ReplicationFactor {
-		return fmt.Errorf("min.insync.replicas exceeds replication factor")
+		return fmt.Errorf("%w: min.insync.replicas exceeds replication factor", errKafkaConfiguration)
 	}
 	configs := buildTopicConfigs(topics, cfg)
 	if len(configs) == 0 {
@@ -209,14 +239,14 @@ func reconcileKafkaTopicsWithClient(ctx context.Context, client *kafka.Client, d
 			return fmt.Errorf("kafka topic %s: metadata: %w", tc.Topic, live.Error)
 		}
 		if len(live.Partitions) != tc.NumPartitions {
-			return fmt.Errorf("kafka topic %s: partition count is %d, desired %d; operational change required", tc.Topic, len(live.Partitions), tc.NumPartitions)
+			return fmt.Errorf("%w: kafka topic %s: partition count is %d, desired %d; operational change required", errKafkaConfiguration, tc.Topic, len(live.Partitions), tc.NumPartitions)
 		}
 		for _, partition := range live.Partitions {
 			if partition.Error != nil {
 				return fmt.Errorf("kafka topic %s partition metadata: %w", tc.Topic, partition.Error)
 			}
 			if len(partition.Replicas) != tc.ReplicationFactor {
-				return fmt.Errorf("kafka topic %s: replication factor is %d, desired %d; operational change required", tc.Topic, len(partition.Replicas), tc.ReplicationFactor)
+				return fmt.Errorf("%w: kafka topic %s: replication factor is %d, desired %d; operational change required", errKafkaConfiguration, tc.Topic, len(partition.Replicas), tc.ReplicationFactor)
 			}
 		}
 

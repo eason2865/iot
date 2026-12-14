@@ -35,7 +35,7 @@ func TestRevocationSeparatesAdmittedAndPendingDownlinks(t *testing.T) {
 			t.Fatalf("second worker admitted the same attempt: %v", err)
 		}
 	}
-	if err := s.UpdateFleetDevice(ctx, "t", "d", device.Update{Revoke: true}); err != nil {
+	if err := updateCurrentDevice(ctx, s, "t", "d", device.Update{Revoke: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.AdmitCommandDelivery(ctx, pending, commandDeliveryLease); !IsNotFound(err) {
@@ -65,7 +65,7 @@ func TestConcurrentDisableAndDeliveryAdmissionAgree(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
 	for i := 0; i < 12; i++ {
-		if err := s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "active"}); err != nil {
+		if err := updateCurrentDevice(ctx, s, "t", "d", device.Update{Lifecycle: "active"}); err != nil {
 			t.Fatal(err)
 		}
 		cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
@@ -82,7 +82,7 @@ func TestConcurrentDisableAndDeliveryAdmissionAgree(t *testing.T) {
 		})
 		calls.Go(func() {
 			<-ready
-			disableErr = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "disabled"})
+			disableErr = updateCurrentDevice(ctx, s, "t", "d", device.Update{Lifecycle: "disabled"})
 		})
 		close(ready)
 		calls.Wait()
@@ -164,7 +164,7 @@ func TestRevokedAbandonedDeliveryCannotRetryAfterReactivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, lifecycle := range []string{"disabled", "active"} {
-		if err = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: lifecycle}); err != nil {
+		if err = updateCurrentDevice(ctx, s, "t", "d", device.Update{Lifecycle: lifecycle}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -196,7 +196,7 @@ func TestIdempotentCreateSurvivesDeviceDisable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "disabled"}); err != nil {
+	if err = updateCurrentDevice(ctx, s, "t", "d", device.Update{Lifecycle: "disabled"}); err != nil {
 		t.Fatal(err)
 	}
 	retry, err := s.CreateCommandWithKey(ctx, "t", "d", "same-key", json.RawMessage(`{"value":1.00}`))
@@ -425,7 +425,7 @@ func TestUnconfirmedDeliveryWindowClosesBeforeOrAfterSweep(t *testing.T) {
 		if _, err = s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease); err != nil {
 			t.Fatal(err)
 		}
-		if err = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "disabled"}); err != nil {
+		if err = updateCurrentDevice(ctx, s, "t", "d", device.Update{Lifecycle: "disabled"}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = s.db.Exec(`UPDATE commands SET created_at=now()-interval '6 minutes',expires_at=now()-interval '1 minute',delivery_lease_until=now()-interval '5 minutes' WHERE id=$1`, cmd.ID); err != nil {
@@ -452,7 +452,7 @@ func TestUnconfirmedDeliveryWindowClosesBeforeOrAfterSweep(t *testing.T) {
 		count(*) FILTER(WHERE event_type='late_ack') FROM command_events WHERE command_id=$1`, cmd.ID).Scan(&unknown, &late); err != nil || unknown != 1 || late != 1 {
 			t.Fatal(unknown, late, err)
 		}
-		if err = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "active"}); err != nil {
+		if err = updateCurrentDevice(ctx, s, "t", "d", device.Update{Lifecycle: "active"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -474,7 +474,7 @@ func TestAbandonedDeliveryResultIndependentOfSweep(t *testing.T) {
 		if _, err = s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease); err != nil {
 			t.Fatal(err)
 		}
-		if err = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "disabled"}); err != nil {
+		if err = updateCurrentDevice(ctx, s, "t", "d", device.Update{Lifecycle: "disabled"}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err = s.db.Exec(`UPDATE commands SET delivery_lease_until=now()-interval '5 minutes',updated_at=now()-interval '6 minutes' WHERE id=$1`, cmd.ID); err != nil {

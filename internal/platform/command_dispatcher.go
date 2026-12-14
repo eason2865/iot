@@ -2,15 +2,19 @@ package platform
 
 import (
 	"context"
+	"log"
+	"sync"
+	"time"
+
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
-	"log"
-	"time"
+
+	"iot/internal/command"
 )
 
-// Bound notifications per MQTT attempt and the total number of MQTT
-// admissions independently. Waiting in Kafka never counts as a delivery.
-const maxDispatchAttempts = 10
+const dispatchConcurrency = 4
+
+const maxDispatchAttempts = command.MaxDispatchAttempts
 
 // Defensive bounds also protect maintenance callers from a manually corrupted
 // database counter; untrusted Kafka counters are rejected before lookup.
@@ -27,19 +31,20 @@ type CommandDispatchStore interface {
 }
 
 type CommandDispatcher struct {
-	store     CommandDispatchStore
-	publisher MessagePublisher
-	timeout   time.Duration
-	pollEvery time.Duration
-	lease     time.Duration
-	batchSize int
+	store       CommandDispatchStore
+	publisher   MessagePublisher
+	timeout     time.Duration
+	pollEvery   time.Duration
+	lease       time.Duration
+	batchSize   int
+	concurrency int
 }
 
 func NewCommandDispatcher(store CommandDispatchStore, publisher MessagePublisher, timeout time.Duration) *CommandDispatcher {
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
 	}
-	return &CommandDispatcher{store: store, publisher: publisher, timeout: timeout, pollEvery: time.Second, lease: 30 * time.Second, batchSize: 100}
+	return &CommandDispatcher{store: store, publisher: publisher, timeout: timeout, pollEvery: time.Second, lease: 30 * time.Second, batchSize: 100, concurrency: dispatchConcurrency}
 }
 
 func (d *CommandDispatcher) Run(ctx context.Context, preparePublisher func(context.Context) error) {
@@ -73,16 +78,7 @@ func (d *CommandDispatcher) Run(ctx context.Context, preparePublisher func(conte
 			return
 		}
 	}
-	ticker := time.NewTicker(d.pollEvery)
-	defer ticker.Stop()
-	for {
-		d.dispatchPending(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
+	d.dispatch(ctx, true)
 }
 
 func (d *CommandDispatcher) dispatchOnce(ctx context.Context) {
@@ -106,19 +102,44 @@ func (d *CommandDispatcher) scanCommands(ctx context.Context) {
 }
 
 func (d *CommandDispatcher) dispatchPending(ctx context.Context) {
-	// Claim immediately before publishing, so queued commands do not spend
-	// their lease waiting for earlier Kafka calls in the batch.
-	for i := 0; i < d.batchSize && ctx.Err() == nil; i++ {
-		commands, err := d.store.ClaimCommandsForDispatchContext(ctx, 1, d.lease)
-		if err != nil {
-			log.Printf("command dispatch claim error: %v", err)
-			return
-		}
-		if len(commands) == 0 {
-			return
-		}
-		d.dispatchClaimed(ctx, commands[0])
+	d.dispatch(ctx, false)
+}
+
+// Each lane owns at most one Kafka publish. Do not wait for a slow peer
+// between polls. SQL serializes claims for each device across replicas.
+func (d *CommandDispatcher) dispatch(ctx context.Context, continuous bool) {
+	var lanes sync.WaitGroup
+	width := min(d.concurrency, d.batchSize)
+	for lane := range width {
+		lanes.Go(func() {
+			ticker := time.NewTicker(d.pollEvery)
+			defer ticker.Stop()
+			for ctx.Err() == nil {
+				for i := lane; i < d.batchSize && ctx.Err() == nil; i += width {
+					commands, err := d.store.ClaimCommandsForDispatchContext(ctx, 1, d.lease)
+					if err != nil {
+						if ctx.Err() == nil {
+							log.Printf("command dispatch claim error: %v", err)
+						}
+						break
+					}
+					if len(commands) == 0 {
+						break
+					}
+					d.dispatchClaimed(ctx, commands[0])
+				}
+				if !continuous {
+					return
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		})
 	}
+	lanes.Wait()
 }
 
 func (d *CommandDispatcher) dispatchClaimed(ctx context.Context, command Command) {

@@ -11,27 +11,37 @@ import (
 
 const maxPublishedModels = 100
 
-// A device binds to the published version at registration. Version zero
-// represents an unmodeled device. A negative version requests the latest model.
+func latestProductModel(ctx context.Context, db rowQuerier, tenant, product string) (productmodel.Model, error) {
+	if template, ok := productmodel.Template(product); ok {
+		return template, nil
+	}
+	model, err := readProductModel(db.QueryRowContext(ctx, `SELECT definition FROM product_models
+		WHERE tenant_id=$1 AND product_id=$2 ORDER BY version DESC LIMIT 1`, tenant, product))
+	if errors.Is(err, sql.ErrNoRows) {
+		return productmodel.Model{}, nil
+	}
+	return model, err
+}
+
+// Version zero is the persisted binding for a device without a model.
 func lookupProductModel(ctx context.Context, db rowQuerier, tenant, product string, version int) (productmodel.Model, error) {
 	if version == 0 {
 		return productmodel.Model{}, nil
 	}
-	if template, ok := productmodel.Template(product); ok && (version < 0 || version == template.Version) {
+	if template, ok := productmodel.Template(product); ok && version == template.Version {
 		return template, nil
 	}
+	return readProductModel(db.QueryRowContext(ctx, `SELECT definition FROM product_models
+		WHERE tenant_id=$1 AND product_id=$2 AND version=$3`, tenant, product, version))
+}
+
+func readProductModel(row *sql.Row) (productmodel.Model, error) {
 	var body []byte
-	err := db.QueryRowContext(ctx, `SELECT definition FROM product_models
-		WHERE tenant_id=$1 AND product_id=$2 AND ($3<0 OR version=$3)
-		ORDER BY version DESC LIMIT 1`, tenant, product, version).Scan(&body)
-	if errors.Is(err, sql.ErrNoRows) && version < 0 {
-		return productmodel.Model{}, nil
-	}
-	if err != nil {
+	if err := row.Scan(&body); err != nil {
 		return productmodel.Model{}, err
 	}
 	var model productmodel.Model
-	err = json.Unmarshal(body, &model)
+	err := json.Unmarshal(body, &model)
 	return model, err
 }
 

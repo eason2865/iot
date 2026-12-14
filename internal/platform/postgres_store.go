@@ -41,6 +41,10 @@ func (s *PostgresStore) PingContext(ctx context.Context) error {
 
 // OpenPostgresStore can skip DDL when deployments migrate with a separate role.
 func OpenPostgresStore(dsn string, ttl time.Duration, autoMigrate bool) (*PostgresStore, error) {
+	ackTimeout, err := runtimeconfig.Duration("COMMAND_ACK_TIMEOUT", 5*time.Minute)
+	if err != nil {
+		return nil, err
+	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, err
@@ -55,7 +59,7 @@ func OpenPostgresStore(dsn string, ttl time.Duration, autoMigrate bool) (*Postgr
 		_ = db.Close()
 		return nil, err
 	}
-	store := &PostgresStore{db: db, ttl: ttl, ackTimeout: runtimeconfig.CommandAckTimeout()}
+	store := &PostgresStore{db: db, ttl: ttl, ackTimeout: ackTimeout}
 	if autoMigrate {
 		if err := store.MigrateSchema(ctx); err != nil {
 			_ = db.Close()
@@ -64,6 +68,8 @@ func OpenPostgresStore(dsn string, ttl time.Duration, autoMigrate bool) (*Postgr
 	}
 	return store, nil
 }
+
+func (s *PostgresStore) CommandAckTimeout() time.Duration { return s.ackTimeout }
 
 func (s *PostgresStore) Close() error {
 	if s == nil || s.db == nil {

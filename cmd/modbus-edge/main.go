@@ -121,7 +121,7 @@ func configure() (*collector, error) {
 	if err != nil {
 		return nil, fmt.Errorf("EDGE_API_URL: %w", err)
 	}
-	deviceURL := api.JoinPath("device-api", "v1", "tenants", c.tenant, "devices", c.device)
+	deviceURL := api.JoinPath("device-api", "v1", "tenants", url.PathEscape(c.tenant), "devices", url.PathEscape(c.device))
 	c.profileURL = deviceURL.JoinPath("access").String()
 	c.receiptURL = deviceURL.JoinPath("telemetry", "receipts").String()
 	c.http = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

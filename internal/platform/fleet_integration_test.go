@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -76,7 +77,7 @@ func TestFleetWorkspaceLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	newSite := "station-2"
-	must(store.UpdateFleetDevice(ctx, "t", "aggregator", device.Update{SiteID: &newSite, Lifecycle: "active"}))
+	must(updateCurrentDevice(ctx, store, "t", "aggregator", device.Update{SiteID: &newSite, Lifecycle: "active"}))
 	must(store.EvaluateFleetOffline(ctx, nil))
 	must(record("online", "aggregator", `{"availableUpKw":18,"availableDownKw":9,"activePowerKw":30}`, time.Now().UTC()))
 	alarms, err := store.FleetAlarms(ctx, "t", 0, 0)
@@ -147,7 +148,7 @@ func TestFleetWorkspaceLifecycle(t *testing.T) {
 
 	cmd, err := store.CreateCommandWithKey(t.Context(), "t", "battery", "", nil)
 	must(err)
-	must(store.UpdateFleetDevice(ctx, "t", "battery", device.Update{Revoke: true}))
+	must(updateCurrentDevice(ctx, store, "t", "battery", device.Update{Revoke: true}))
 	cmd, err = store.GetCommandContext(ctx, cmd.ID)
 	must(err)
 	if ok, err := store.AuthenticateDeviceContext(ctx, "t", "battery", secret); err != nil || cmd.Status != contracts.CommandStatusFailed || ok {
@@ -239,7 +240,7 @@ func TestRetirementClosesOfflineAlarm(t *testing.T) {
 	if err := store.EvaluateFleetOffline(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.UpdateFleetDevice(ctx, "t", "car", device.Update{Lifecycle: "retired"}); err != nil {
+	if err := updateCurrentDevice(ctx, store, "t", "car", device.Update{Lifecycle: "retired"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.EvaluateFleetOffline(ctx, nil); err != nil {
@@ -326,10 +327,10 @@ func TestOfflineGraceAfterAccessIsRestored(t *testing.T) {
 		{"disabled", device.Update{Lifecycle: "disabled"}, device.Update{Lifecycle: "active"}},
 		{"revoked", device.Update{Revoke: true}, device.Update{Secret: secret}},
 	} {
-		if err := store.UpdateFleetDevice(ctx, "t", tc.id, tc.disable); err != nil {
+		if err := updateCurrentDevice(ctx, store, "t", tc.id, tc.disable); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.UpdateFleetDevice(ctx, "t", tc.id, tc.enable); err != nil {
+		if err := updateCurrentDevice(ctx, store, "t", tc.id, tc.enable); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -362,7 +363,7 @@ func TestFleetImportAndRotationUseDeviceSecretBounds(t *testing.T) {
 	if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{registration}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateFleetDevice(ctx, "t", "meter", device.Update{Secret: short}); !errors.Is(err, contracts.ErrInvalidPayload) {
+	if err := updateCurrentDevice(ctx, s, "t", "meter", device.Update{Secret: short}); !errors.Is(err, contracts.ErrInvalidPayload) {
 		t.Fatalf("15-byte rotation: %v", err)
 	}
 	check := func(secret string, want bool) {
@@ -374,7 +375,7 @@ func TestFleetImportAndRotationUseDeviceSecretBounds(t *testing.T) {
 	}
 	check(registration.Secret, true)
 	check(short, false)
-	if err := s.UpdateFleetDevice(ctx, "t", "meter", device.Update{Secret: short + "b"}); err != nil {
+	if err := updateCurrentDevice(ctx, s, "t", "meter", device.Update{Secret: short + "b"}); err != nil {
 		t.Fatal(err)
 	}
 	check(short+"b", true)
@@ -420,8 +421,8 @@ func TestThresholdDurationRestartsAfterAccessWithdrawal(t *testing.T) {
 			sample("first", 0, 0, high)
 			sample("pending", 1650, 0, high)
 			check(0, false)
-			must(s.UpdateFleetDevice(ctx, "t", "battery", tc.withdraw))
-			must(s.UpdateFleetDevice(ctx, "t", "battery", tc.restore))
+			must(updateCurrentDevice(ctx, s, "t", "battery", tc.withdraw))
+			must(updateCurrentDevice(ctx, s, "t", "battery", tc.restore))
 			sample("resumed", 3150, 1, high)
 			check(0, false)
 			sample("almost", 6149, 1, high)
@@ -429,9 +430,9 @@ func TestThresholdDurationRestartsAfterAccessWithdrawal(t *testing.T) {
 			sample("due", 6150, 1, high)
 			check(1, false)
 			// An open alarm survives another withdrawal until a normal sample recovers it.
-			must(s.UpdateFleetDevice(ctx, "t", "battery", tc.withdraw))
+			must(updateCurrentDevice(ctx, s, "t", "battery", tc.withdraw))
 			check(1, false)
-			must(s.UpdateFleetDevice(ctx, "t", "battery", tc.restore))
+			must(updateCurrentDevice(ctx, s, "t", "battery", tc.restore))
 			sample("still-high", 7000, 2, high)
 			check(1, false)
 			sample("normal", 8000, 2, `{"soc":70}`)
@@ -517,6 +518,32 @@ func TestModelRejectsUnderflowBeforeHistoryAndForecast(t *testing.T) {
 	}
 }
 
+func TestDelayedBreachBridgesGap(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	if err := s.SaveFleetRule(ctx, "t", 0, alarm.Rule{ProductID: productmodel.StorageProduct, Metric: "soc", Threshold: 75, Direction: "above", DurationSec: 10}); err != nil {
+		t.Fatal(err)
+	}
+	for device, order := range map[string][]int{"ordered": {0, 6, 11, 12}, "late": {0, 11, 6, 12}, "reverse": {12, 11, 6, 0}} {
+		if err := s.ImportFleetDevices(ctx, "t", []FleetRegistration{{device, productmodel.StorageProduct, "site", "example-local-device-secret"}}); err != nil {
+			t.Fatal(err)
+		}
+		var start time.Time
+		if err := s.db.QueryRow("SELECT clock_timestamp()").Scan(&start); err != nil {
+			t.Fatal(err)
+		}
+		for _, sec := range order {
+			at := start.Add(time.Duration(sec) * time.Second)
+			if _, err := s.RestoreTelemetryContext(ctx, telemetry.Record{TenantID: "t", DeviceID: device, MsgID: at.Format("150405"), Type: "telemetry", Version: "v1", Ts: at.UnixMilli(), ReceivedAt: at, Payload: []byte(`{"soc":90}`)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var count int
+		if err := s.db.QueryRow("SELECT count(*) FROM fleet_alarms WHERE device_id=$1 AND recovered_at IS NULL", device).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("%s alarms=%d err=%v", device, count, err)
+		}
+	}
+}
+
 func TestDelayedNormalSplitsBreachAndBackfillOnlyAffectsHistory(t *testing.T) {
 	s, ctx := isolatedPostgresStore(t), t.Context()
 	must := func(err error) {
@@ -557,5 +584,36 @@ func TestDelayedNormalSplitsBreachAndBackfillOnlyAffectsHistory(t *testing.T) {
 		if len(points) != 1 || live && (points[0].Value != 90 || points[0].Count != 1) || !live && (points[0].Value != 50 || points[0].Count != 2) {
 			t.Fatal(live, points)
 		}
+	}
+}
+
+func updateCurrentDevice(ctx context.Context, s *PostgresStore, tenant, id string, update device.Update) error {
+	d, err := s.FleetDevice(ctx, tenant, id)
+	if err != nil {
+		return err
+	}
+	update.Revision = d.Revision
+	return s.UpdateFleetDevice(ctx, tenant, id, update)
+}
+
+func TestDeviceRevisionProtectsLifecycleAndSite(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	before, err := s.FleetDevice(ctx, "t", "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := "north"
+	if err = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Revision: before.Revision, SiteID: &site}); err != nil {
+		t.Fatal(err)
+	}
+	for _, stale := range []device.Update{{Lifecycle: "retired"}, {Revoke: true}, {Secret: "another-test-secret"}, {SiteID: &site}} {
+		stale.Revision = before.Revision
+		if err = s.UpdateFleetDevice(ctx, "t", "d", stale); !errors.Is(err, ErrConfigConflict) {
+			t.Fatal(err)
+		}
+	}
+	now, err := s.FleetDevice(ctx, "t", "d")
+	if err != nil || now.Revision != before.Revision+1 || now.Revoked || now.SiteID != site || now.Lifecycle != "active" {
+		t.Fatal(now, err)
 	}
 }

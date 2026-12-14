@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS devices (
   access_revision bigint NOT NULL DEFAULT 0,
   model_version integer NOT NULL DEFAULT 0 CHECK (model_version >= 0),
   site_id text NOT NULL DEFAULT '',
+  registry_revision BIGINT NOT NULL DEFAULT 1 CHECK (registry_revision > 0),
   lifecycle text NOT NULL DEFAULT 'active' CHECK (lifecycle IN ('active','disabled','retired')),
   reactivated_at TIMESTAMPTZ,
   activation_version BIGINT NOT NULL DEFAULT 0,
@@ -87,7 +88,7 @@ CREATE TABLE IF NOT EXISTS commands (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
   device_id TEXT NOT NULL,
-  status TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('created','published','sent','acked','failed','timeout','expired')),
   payload JSONB NOT NULL DEFAULT '{}'::jsonb,
   idempotency_key TEXT,
   result JSONB,
@@ -108,7 +109,7 @@ CREATE TABLE IF NOT EXISTS commands (
 
 CREATE TABLE IF NOT EXISTS command_ack (
   id BIGSERIAL PRIMARY KEY,
-  command_id TEXT NOT NULL REFERENCES commands(id) ON DELETE CASCADE,
+  command_id TEXT NOT NULL UNIQUE REFERENCES commands(id) ON DELETE CASCADE,
   tenant_id TEXT NOT NULL,
   device_id TEXT NOT NULL,
   ack_status TEXT NOT NULL,
@@ -127,6 +128,7 @@ CREATE TABLE IF NOT EXISTS command_events (
 CREATE INDEX IF NOT EXISTS idx_devices_tenant ON devices(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_commands_tenant_device ON commands(tenant_id, device_id);
 CREATE INDEX IF NOT EXISTS idx_commands_expiry ON commands(expires_at) WHERE status IN ('created','published');
+CREATE INDEX IF NOT EXISTS idx_commands_device_queue ON commands(tenant_id,device_id,created_at,id) WHERE status='created';
 CREATE INDEX IF NOT EXISTS idx_commands_dispatch ON commands(status, next_dispatch_at);
 CREATE INDEX IF NOT EXISTS idx_telemetry_tenant_device ON telemetry_records(tenant_id, device_id, received_at DESC);
 

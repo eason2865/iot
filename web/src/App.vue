@@ -46,6 +46,8 @@ const session = ref<Session>(),
   error = ref(""),
   busy = ref(false);
 const locationKey = ref(location.hash);
+const fleetVisit = ref(0);
+const fleetTab = computed(() => new URLSearchParams(locationKey.value.split("?")[1]).get("tab"));
 const refreshKey = ref(0),
   menuOpen = ref(false);
 const activePage = ref<{ refreshDisabled: boolean }>();
@@ -53,6 +55,7 @@ const path = computed(() => {
   try {
     return locationKey.value
       .slice(1)
+      .split("?")[0]!
       .split("/")
       .filter(Boolean)
       .map(decodeURIComponent);
@@ -143,7 +146,17 @@ function go(t: string, s: string, item = "") {
   location.hash =
     "/" + [t, s, ...(item ? [item] : [])].map(encodeURIComponent).join("/");
 }
+// In-place selection preserves filters and alarm focus. History navigation
+// starts a new workspace and cancels its predecessor.
+function fleetNavigate(device: string, tab: string) {
+  const hash = "#/" + [tenant.value, "fleet", ...(device ? [device] : [])]
+    .map(encodeURIComponent).join("/") + (tab === "devices" ? "" : "?tab=" + tab);
+  if (hash === location.hash) return;
+  history.pushState(null, "", hash);
+  locationKey.value = hash;
+}
 function hashChange() {
+  fleetVisit.value++;
   locationKey.value = location.hash;
 }
 const api = createConsoleRequest(session);
@@ -399,7 +412,9 @@ const permissionError = computed(() => {
         <FleetWorkspace
           ref="activePage"
           v-else-if="section === 'fleet'"
-          :key="pageKey"
+          :key="JSON.stringify([session.user, tenant, fleetVisit])"
+          :initial-tab="fleetTab"
+          @navigate="fleetNavigate"
           :tenant="tenant"
           :device-id="id"
           :upload-origin="session.otaUploadOrigin"

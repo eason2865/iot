@@ -29,7 +29,7 @@ const props = defineProps<{
   refreshKey: number;
 }>();
 const emit = defineEmits<{ navigate: [section: string, id: string] }>();
-type Sample = { msgId: string; type: string; ts: number; payload: unknown };
+type Sample = { backfill?: boolean; msgId: string; type: string; ts: number; payload: unknown };
 type Health = { online: boolean; lastSeenAt: string };
 const devices = ref<Device[]>([]),
   device = ref<Device>(),
@@ -290,6 +290,7 @@ watch(
       <thead>
         <tr>
           <th>上报时间</th>
+          <th>接入方式</th>
           <th>类型</th>
           <th>载荷</th>
         </tr>
@@ -297,6 +298,7 @@ watch(
       <tbody>
         <tr v-for="s in telemetry" :key="s.msgId">
           <td>{{ stamp(s.ts) }}</td>
+          <td>{{ s.backfill ? "历史补传" : "实时上报" }}</td>
           <td>{{ s.type }}</td>
           <td>
             <code>{{ formatPayload(s.payload) }}</code>

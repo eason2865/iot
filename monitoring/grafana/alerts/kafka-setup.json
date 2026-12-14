@@ -1,0 +1,84 @@
+{
+  "uid": "iot-kafka-setup",
+  "orgID": 1,
+  "folderUID": "efobmswzeefi8d",
+  "ruleGroup": "IoT backlog",
+  "title": "Kafka 主题初始化异常",
+  "condition": "C",
+  "data": [
+    {
+      "refId": "A",
+      "relativeTimeRange": {
+        "from": 600,
+        "to": 0
+      },
+      "datasourceUid": "prometheus",
+      "model": {
+        "refId": "A",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "editorMode": "code",
+        "expr": "max(iot_kafka_setup_issue{job=~\"iot-core|device-worker|telemetry-ingestor\"})",
+        "instant": true,
+        "range": false,
+        "intervalMs": 1000,
+        "maxDataPoints": 43200
+      }
+    },
+    {
+      "refId": "C",
+      "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+      },
+      "datasourceUid": "__expr__",
+      "model": {
+        "refId": "C",
+        "datasource": {
+          "type": "__expr__",
+          "uid": "__expr__"
+        },
+        "type": "threshold",
+        "expression": "A",
+        "conditions": [
+          {
+            "type": "query",
+            "query": {
+              "params": [
+                "C"
+              ]
+            },
+            "reducer": {
+              "type": "last",
+              "params": []
+            },
+            "evaluator": {
+              "type": "gt",
+              "params": [
+                0
+              ]
+            },
+            "operator": {
+              "type": "and"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "noDataState": "NoData",
+  "execErrState": "Error",
+  "for": "1m",
+  "annotations": {
+    "summary": "Kafka 主题初始化异常",
+    "description": "1 表示正在等待 Kafka，2 表示配置冲突。检查各实例启动日志，确认主题分区数、副本数与配置一致，修正冲突后重启对应服务。"
+  },
+  "labels": {
+    "rule_uid": "iot-kafka-setup",
+    "service": "iot-pipeline",
+    "severity": "warning"
+  },
+  "isPaused": false
+}

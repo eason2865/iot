@@ -14,6 +14,7 @@ import (
 )
 
 type FleetDevice struct {
+	Revision     int64      `json:"revision"`
 	DeviceID     string     `json:"deviceId"`
 	ProductID    string     `json:"productId"`
 	SiteID       string     `json:"siteId"`
@@ -71,7 +72,7 @@ func (s *PostgresStore) ImportFleetDevices(ctx context.Context, tenant string, d
 	return tx.Commit()
 }
 
-const fleetDeviceSelect = `SELECT d.device_id,d.product_id,d.site_id,d.model_version,d.lifecycle,d.secret_hash='',st.last_seen_at
+const fleetDeviceSelect = `SELECT d.device_id,d.product_id,d.site_id,d.model_version,d.lifecycle,d.secret_hash='',st.last_seen_at,d.registry_revision
     FROM devices d LEFT JOIN device_state st USING (tenant_id,device_id)`
 
 func (s *PostgresStore) FleetDevice(ctx context.Context, tenant, device string) (FleetDevice, error) {
@@ -84,7 +85,7 @@ func (s *PostgresStore) FleetDevice(ctx context.Context, tenant, device string) 
 
 func scanFleetDevice(row interface{ Scan(...any) error }) (FleetDevice, error) {
 	var d FleetDevice
-	err := row.Scan(&d.DeviceID, &d.ProductID, &d.SiteID, &d.ModelVersion, &d.Lifecycle, &d.Revoked, &d.LastSeen)
+	err := row.Scan(&d.DeviceID, &d.ProductID, &d.SiteID, &d.ModelVersion, &d.Lifecycle, &d.Revoked, &d.LastSeen, &d.Revision)
 	return d, err
 }
 
@@ -118,6 +119,9 @@ func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, id string
 	}
 	defer tx.Rollback()
 	if err := change.Apply(ctx, tx, tenant, id); err != nil {
+		if errors.Is(err, device.ErrRevisionConflict) {
+			return ErrConfigConflict
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}

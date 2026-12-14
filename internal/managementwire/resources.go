@@ -223,5 +223,6 @@ func Telemetry(record *corev1.TelemetryRecord) telemetry.Record {
 		Version:    record.GetVersion(),
 		Payload:    json.RawMessage(record.GetPayload()),
 		ReceivedAt: Timestamp(record.GetReceivedAt()),
+		Backfill:   record.GetBackfill(),
 	}
 }

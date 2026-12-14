@@ -164,7 +164,7 @@ func (g *gateway) updateFleetDevice(w http.ResponseWriter, r *http.Request) {
 	if decodeTenantRequest(w, r, &input) {
 		_, err := g.fleet.UpdateFleetDevice(r.Context(), &corev1.UpdateFleetDeviceRequest{
 			TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device"), SiteId: input.SiteID,
-			Lifecycle: input.Lifecycle, Secret: input.Secret, Revoke: input.Revoke,
+			Revision: input.Revision, Lifecycle: input.Lifecycle, Secret: input.Secret, Revoke: input.Revoke,
 		})
 		tenantResult(w, nil, err)
 	}

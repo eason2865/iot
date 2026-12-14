@@ -149,7 +149,7 @@ func TestReplayUsesReceiptAfterRetirement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "retired"}); err != nil {
+	if err = updateCurrentDevice(ctx, s, "t", "d", device.Update{Lifecycle: "retired"}); err != nil {
 		t.Fatal(err)
 	}
 	rec.Payload = []byte(`{"v":2}`)
@@ -253,7 +253,7 @@ func TestInboxRetryCannotAdoptNewActivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, state := range []string{"disabled", "active"} {
-		if err = s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: state}); err != nil {
+		if err = updateCurrentDevice(ctx, s, "t", "d", device.Update{Lifecycle: state}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -297,7 +297,7 @@ func TestInboxWithoutSnapshotRecoversAsHistory(t *testing.T) {
 func TestDisabledIngressNeverEntersRecovery(t *testing.T) {
 	s, ctx := isolatedPostgresStore(t), t.Context()
 	for _, withdraw := range []device.Update{{Lifecycle: "disabled"}, {Revoke: true}} {
-		if err := s.UpdateFleetDevice(ctx, "t", "d", withdraw); err != nil {
+		if err := updateCurrentDevice(ctx, s, "t", "d", withdraw); err != nil {
 			t.Fatal(err)
 		}
 		result := s.AdmitTelemetryContext(ctx, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "denied", Type: "telemetry", Version: "v1", Ts: time.Now().UnixMilli(), Payload: []byte("{}")})
@@ -319,7 +319,7 @@ func TestDisabledIngressNeverEntersRecovery(t *testing.T) {
 			t.Fatal("denied sample published")
 		default:
 		}
-		if err := s.UpdateFleetDevice(ctx, "t", "d", device.Update{Lifecycle: "active", Secret: "another-test-secret"}); err != nil {
+		if err := updateCurrentDevice(ctx, s, "t", "d", device.Update{Lifecycle: "active", Secret: "another-test-secret"}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.RestoreTelemetryContext(ctx, denied); err == nil {

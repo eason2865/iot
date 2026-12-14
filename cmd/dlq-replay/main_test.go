@@ -41,7 +41,7 @@ func TestReplayGroupIDIsPerStage(t *testing.T) {
 }
 
 func TestMQTTDeadLetterReplayTargetsKafkaTelemetry(t *testing.T) {
-	item := platform.DeadLetter{OccurredAt: time.Now().UTC().Format(time.RFC3339Nano), Stage: contracts.StageMQTTKafka, SourceTopic: "tenant/t/device/d/telemetry"}
+	item := platform.DeadLetter{ReceivedAt: time.Now().UTC().Format(time.RFC3339Nano), Stage: contracts.StageMQTTKafka, SourceTopic: "tenant/t/device/d/telemetry"}
 	value := []byte(`{"msgId":"m","tenantId":"t","deviceId":"d","ts":1700000000000,"type":"telemetry","version":"v1","payload":{"x":1}}`)
 	msg, err := platform.ReplayKafkaMessage(item, value, "iot.telemetry")
 	topic, payload := msg.Topic, msg.Value
@@ -65,9 +65,7 @@ func TestTelemetryReplayPreservesOriginalReceiveTime(t *testing.T) {
 			mqtt := stage == contracts.StageMQTTKafka
 			item := platform.DeadLetter{Stage: stage, SourceTopic: "tenant/t/device/d/telemetry"}
 			record := map[string]any{"msgId": "m", "tenantId": "t", "deviceId": "d", "ts": received.Add(-time.Hour).UnixMilli(), "type": "telemetry", "version": "v1", "payload": map[string]any{}}
-			if !mqtt {
-				item.OccurredAt = received.Add(time.Hour).Format(time.RFC3339Nano)
-			}
+			item.OccurredAt = received.Add(time.Hour).Format(time.RFC3339Nano)
 			value, err := json.Marshal(record)
 			if err != nil {
 				t.Fatal(err)
@@ -76,7 +74,7 @@ func TestTelemetryReplayPreservesOriginalReceiveTime(t *testing.T) {
 				t.Fatal("missing server timestamp accepted")
 			}
 			if mqtt {
-				item.OccurredAt = received.Format(time.RFC3339Nano)
+				item.ReceivedAt = received.Format(time.RFC3339Nano)
 			} else {
 				record["receivedAt"] = received
 			}

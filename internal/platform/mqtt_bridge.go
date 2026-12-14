@@ -225,7 +225,7 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 		return
 	}
 	if err := b.publisher.PublishTelemetry(b.ctx, result.Record); err != nil {
-		b.deadLetter(msg, contracts.StageMQTTKafka, err, durable)
+		b.recordFailure(msg, contracts.StageMQTTKafka, err, durable, result.Record.ReceivedAt)
 		return
 	}
 	if !durable {
@@ -302,12 +302,16 @@ func (b *MQTTBridge) awaitKafka(durable bool) bool {
 }
 
 func (b *MQTTBridge) deadLetter(msg mqtt.Message, stage string, cause error, durable bool) {
+	b.recordFailure(msg, stage, cause, durable, time.Time{})
+}
+
+func (b *MQTTBridge) recordFailure(msg mqtt.Message, stage string, cause error, durable bool, received time.Time) {
+	record := kafka.Message{Topic: msg.Topic(), Value: msg.Payload(), Time: received}
 	if b.metrics != nil {
 		b.metrics.IncMQTTBridge("error")
 	}
 	log.Printf("mqtt bridge error: topic=%s stage=%s err=%v", msg.Topic(), stage, cause)
 	if !durable && b.deadLetters != nil {
-		record := kafka.Message{Topic: msg.Topic(), Value: msg.Payload()}
 		body, err := encodeDeadLetter(record, stage, cause)
 		if err == nil {
 			err = b.persistUntilKafkaReady(func(ctx context.Context) error {
@@ -326,7 +330,7 @@ func (b *MQTTBridge) deadLetter(msg mqtt.Message, stage string, cause error, dur
 	if !b.awaitKafka(durable) {
 		return
 	}
-	if err := publishDeadLetter(b.ctx, b.dlqWriter, kafka.Message{Topic: msg.Topic(), Value: msg.Payload()}, stage, cause, b.metrics); err != nil {
+	if err := publishDeadLetter(b.ctx, b.dlqWriter, record, stage, cause, b.metrics); err != nil {
 		// PostgreSQL inbox rows are retried by the worker's compensation scan.
 		// Otherwise fail the ingestor and leave this MQTT delivery unacknowledged.
 		if !durable {
@@ -393,7 +397,7 @@ func (b *MQTTBridge) Run(ctx context.Context) error {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			if err := b.prepareKafka(prepareCtx); err != nil && prepareCtx.Err() == nil {
+			if err := b.metrics.PrepareKafka(prepareCtx, b.prepareKafka); err != nil && prepareCtx.Err() == nil {
 				b.fail(err)
 			}
 		}()

@@ -25,7 +25,7 @@ func fleetTime(at *timestamppb.Timestamp) *time.Time {
 func fleetDevice(d *corev1.FleetDevice) platform.FleetDevice {
 	return platform.FleetDevice{
 		DeviceID: d.GetDeviceId(), ProductID: d.GetProductId(), SiteID: d.GetSiteId(), ModelVersion: int(d.GetModelVersion()),
-		Lifecycle: d.GetLifecycle(), Revoked: d.GetRevoked(), LastSeen: fleetTime(d.GetLastSeenAt()),
+		Revision: d.GetRevision(), Lifecycle: d.GetLifecycle(), Revoked: d.GetRevoked(), LastSeen: fleetTime(d.GetLastSeenAt()),
 	}
 }
 

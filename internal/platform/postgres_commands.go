@@ -16,6 +16,7 @@ import (
 
 	"iot/internal/command"
 	"iot/internal/contracts"
+	"iot/internal/ota"
 )
 
 // Keep this projection in scanCommandRow order. Operation-specific columns follow it.
@@ -219,6 +220,11 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 		if decision.Before == "timeout" {
 			s.metrics.commandTimeouts.WithLabelValues(cmd.TimeoutReason()).Inc()
 		}
+		timing := "on_time"
+		if decision.Event == "late_ack" {
+			timing = "late"
+		}
+		s.metrics.firstResults.WithLabelValues(string(normalized.Status), timing).Inc()
 		s.metrics.commandLatency.Observe(max(0, observedAt.Sub(cmd.CreatedAt).Seconds()))
 	}
 	if normalized.Status == contracts.CommandStatusFailed {
@@ -227,6 +233,12 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 	return cmd, nil
 }
 
+// A prior claim remains "created" while its publish is in flight. Only
+// block on commands still eligible for dispatch, including retry backoff.
+const dispatchCandidateSQL = `c.status='created' AND c.expires_at>statement_timestamp()
+  AND c.dispatch_attempts-c.delivery_dispatch<$3 AND c.delivery_attempt<$3
+  AND c.delivery_lease_until IS NULL AND NOT c.delivery_revoked AND ` + ota.DispatchAllowedSQL
+
 func (s *PostgresStore) ClaimCommandsForDispatchContext(ctx context.Context, limit int, lease time.Duration) ([]Command, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
@@ -234,10 +246,16 @@ func (s *PostgresStore) ClaimCommandsForDispatchContext(ctx context.Context, lim
 		return nil, nil
 	}
 	started := time.Now()
-	rows, err := s.db.QueryContext(ctx, `WITH claimed AS (
-  SELECT id FROM commands WHERE status = 'created' AND next_dispatch_at <= NOW() AND expires_at > clock_timestamp() AND dispatch_attempts-delivery_dispatch < $3
-  AND delivery_attempt < $3 AND delivery_lease_until IS NULL AND NOT delivery_revoked
-  ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT $1
+	rows, err := s.db.QueryContext(ctx, `WITH dispatchable AS NOT MATERIALIZED (
+  SELECT tenant_id,device_id,created_at,id FROM commands c WHERE `+dispatchCandidateSQL+`
+), claimed AS (
+  SELECT id FROM commands c WHERE `+dispatchCandidateSQL+` AND next_dispatch_at <= NOW()
+    AND NOT EXISTS (
+      SELECT 1 FROM dispatchable prior
+      WHERE (prior.tenant_id,prior.device_id)=(c.tenant_id,c.device_id)
+        AND (prior.created_at,prior.id)<(c.created_at,c.id)
+    )
+  ORDER BY created_at, id FOR UPDATE OF c SKIP LOCKED LIMIT $1
 ) UPDATE commands c SET dispatch_attempts = c.dispatch_attempts + 1, next_dispatch_at = NOW() + $2::interval, updated_at = NOW()
 FROM claimed WHERE c.id = claimed.id
 RETURNING `+commandColumns, limit, lease.String(), maxDispatchAttempts)

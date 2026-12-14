@@ -130,8 +130,8 @@ func Run() error {
 	dispatchDone := make(chan struct{})
 	go func() {
 		defer close(dispatchDone)
-		dispatcher := platform.NewCommandDispatcher(store, publisher, runtimeconfig.CommandAckTimeout())
-		dispatcher.Run(ctx, publisher.Prepare)
+		dispatcher := platform.NewCommandDispatcher(store, publisher, store.CommandAckTimeout())
+		dispatcher.Run(ctx, func(ctx context.Context) error { return metrics.PrepareKafka(ctx, publisher.Prepare) })
 	}()
 	defer func() { stop(); <-dispatchDone }()
 	server.Start()

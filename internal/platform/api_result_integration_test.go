@@ -3,6 +3,8 @@ package platform
 import (
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"iot/internal/contracts"
@@ -17,6 +19,7 @@ func TestMQTTFailedResultIsDurableAndIdempotent(t *testing.T) {
 	if _, err := s.AdmitCommandDelivery(t.Context(), cmd, commandDeliveryLease); err != nil {
 		t.Fatal(err)
 	}
+	s.AttachMetrics(NewMetrics())
 	worker := NewWorker(WorkerConfig{}, s, nil, nil)
 	defer worker.acks.cancel()
 	raw := []byte(`{"commandId":"` + cmd.ID + `","tenantId":"t","deviceId":"d","status":"failed","errorCode":"DEVICE_ERROR","payload":{"reason":"blocked"}}`)
@@ -26,6 +29,11 @@ func TestMQTTFailedResultIsDurableAndIdempotent(t *testing.T) {
 		if msg.acks.Load() != 1 {
 			t.Fatal("durable result not acknowledged")
 		}
+	}
+	recorder := httptest.NewRecorder()
+	s.metrics.Handler().ServeHTTP(recorder, httptest.NewRequest("GET", "/metrics", nil))
+	if !strings.Contains(recorder.Body.String(), `iot_command_first_results_total{status="failed",timing="on_time"} 1`) {
+		t.Fatal("first result counter did not deduplicate device errors")
 	}
 	stored, err := s.GetCommandContext(t.Context(), cmd.ID)
 	if err != nil || stored.Status != contracts.CommandStatusFailed || stored.Result == nil || stored.Result.ErrorCode != "DEVICE_ERROR" {

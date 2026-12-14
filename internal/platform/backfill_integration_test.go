@@ -86,7 +86,7 @@ func TestDelayedTelemetryRespectsReactivationAndSiteTransfer(t *testing.T) {
 	}
 	change := func(u device.Update) {
 		t.Helper()
-		if err := s.UpdateFleetDevice(ctx, "t", "meter", u); err != nil {
+		if err := updateCurrentDevice(ctx, s, "t", "meter", u); err != nil {
 			t.Fatal(err)
 		}
 	}

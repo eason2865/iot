@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+// MaxDispatchAttempts bounds Kafka notices per MQTT admission and the
+// total number of MQTT admissions independently.
+const MaxDispatchAttempts = 10
+
 // Sweeper runs bounded maintenance independently of the dispatch broker.
 type Sweeper struct {
 	DB      *sql.DB

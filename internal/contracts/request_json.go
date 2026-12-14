@@ -22,7 +22,7 @@ func DecodeRequestJSON(r io.Reader, dst any) error {
 	if !utf8.Valid(raw) {
 		return fmt.Errorf("request body must contain valid UTF-8")
 	}
-	if err = validateUniqueJSON(raw, true); err != nil {
+	if err = validateUniqueJSON(raw, true, false); err != nil {
 		return err
 	}
 	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || trimmed[0] != '{' {
@@ -36,9 +36,22 @@ func DecodeRequestJSON(r io.Reader, dst any) error {
 	return dec.Decode(dst)
 }
 
-func ValidateUniqueJSON(raw []byte) error { return validateUniqueJSON(raw, false) }
+func ValidateUniqueJSON(raw []byte) error { return validateUniqueJSON(raw, false, false) }
 
-func validateUniqueJSON(raw []byte, foldRoot bool) error {
+// DecodeTelemetryJSON applies the same duplicate-key and UTF-8 checks to
+// MQTT envelopes and Kafka records without imposing the REST body limit.
+// Optional fields may be omitted, but explicit null is not a typed value.
+func DecodeTelemetryJSON(raw []byte, dst any) error {
+	if !utf8.Valid(raw) {
+		return fmt.Errorf("invalid telemetry UTF-8")
+	}
+	if err := validateUniqueJSON(raw, true, true); err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, dst)
+}
+
+func validateUniqueJSON(raw []byte, foldRoot, telemetry bool) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var value func(int) error
@@ -49,6 +62,9 @@ func validateUniqueJSON(raw []byte, foldRoot bool) error {
 		token, err := dec.Token()
 		if err != nil {
 			return err
+		}
+		if telemetry && depth == 1 && token == nil {
+			return fmt.Errorf("null telemetry field")
 		}
 		delim, ok := token.(json.Delim)
 		if !ok {
@@ -64,6 +80,9 @@ func validateUniqueJSON(raw []byte, foldRoot bool) error {
 				name := key.(string)
 				if depth == 0 && foldRoot {
 					name = foldJSONField(name)
+					if telemetry && name == "BACKFILL" && key != "backfill" {
+						return fmt.Errorf("invalid backfill field")
+					}
 				}
 				if seen[name] {
 					return fmt.Errorf("duplicate JSON field")

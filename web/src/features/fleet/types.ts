@@ -20,6 +20,7 @@ export type Model = {
 export type ModelSummary = Pick<Model, "id" | "label" | "version" | "supportsOta"> & {metricLabels: Record<string,string>};
 
 export type Device = {
+  revision: number;
   deviceId: string;
   productId: string;
   siteId: string;

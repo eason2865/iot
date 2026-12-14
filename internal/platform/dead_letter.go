@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/segmentio/kafka-go"
+
+	"iot/internal/contracts"
 )
 
 // Base64 adds one third to a roughly 1 MiB business record, before JSON
@@ -33,10 +35,18 @@ type DeadLetter struct {
 	Stage           string `json:"stage"`
 	Error           string `json:"error"`
 	OccurredAt      string `json:"occurredAt"`
+	ReceivedAt      string `json:"receivedAt,omitempty"`
 }
 
 func encodeDeadLetter(msg kafka.Message, stage string, cause error) ([]byte, error) {
-	return json.Marshal(DeadLetter{SourceTopic: msg.Topic, SourcePartition: msg.Partition, SourceOffset: msg.Offset, Key: string(msg.Key), ValueBase64: base64.StdEncoding.EncodeToString(msg.Value), Stage: stage, Error: cause.Error(), OccurredAt: time.Now().UTC().Format(time.RFC3339Nano)})
+	item := DeadLetter{SourceTopic: msg.Topic, SourcePartition: msg.Partition, SourceOffset: msg.Offset, Key: string(msg.Key), ValueBase64: base64.StdEncoding.EncodeToString(msg.Value), Stage: stage, Error: cause.Error(), OccurredAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if stage == contracts.StageMQTTKafka {
+		if msg.Time.IsZero() {
+			return nil, fmt.Errorf("missing MQTT receipt time")
+		}
+		item.ReceivedAt = msg.Time.UTC().Format(time.RFC3339Nano)
+	}
+	return json.Marshal(item)
 }
 
 // publishDeadLetter records the message in the dead-letter topic. Every outcome

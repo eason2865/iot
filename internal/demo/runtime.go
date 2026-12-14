@@ -31,6 +31,10 @@ func Run() error {
 	observability.StartTracing("demo")
 	defer observability.StopTracing()
 
+	tick, err := runtimeconfig.Duration("DEMO_TICK_INTERVAL", 250*time.Millisecond)
+	if err != nil {
+		return err
+	}
 	metrics := platform.NewMetrics()
 	outbox, err := bolt.Open(runtimeconfig.EnvOrDefault("DEMO_ACK_DB", "demo-acks.db"), 0600, &bolt.Options{Timeout: time.Second})
 	if err != nil {
@@ -42,7 +46,7 @@ func Run() error {
 		DevicesPerTenant:  runtimeconfig.Int("DEMO_DEVICES_PER_TENANT", 10),
 		TenantPrefix:      runtimeconfig.EnvOrDefault("DEMO_TENANT_PREFIX", "demo"),
 		ProductID:         runtimeconfig.EnvOrDefault("DEMO_PRODUCT_ID", "product-demo"),
-		TickInterval:      runtimeconfig.Duration("DEMO_TICK_INTERVAL", 250*time.Millisecond),
+		TickInterval:      tick,
 		TelemetryBurstMin: runtimeconfig.Int("DEMO_TELEMETRY_BURST_MIN", 1),
 		TelemetryBurstMax: runtimeconfig.Int("DEMO_TELEMETRY_BURST_MAX", 5),
 		CommandBurstMin:   runtimeconfig.Int("DEMO_COMMAND_BURST_MIN", 1),

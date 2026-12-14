@@ -262,7 +262,7 @@
     {
       "id": 7,
       "type": "stat",
-      "title": "ACK 成功率",
+      "title": "ACK 消息处理成功率",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -300,10 +300,11 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(iot_device_worker_total{kind=\"ack\",result=\"ok\"}[5m])) / clamp_min(sum(rate(iot_commands_total{kind=\"created\",result=\"ok\"}[5m])), 1)",
+          "expr": "sum(rate(iot_device_worker_total{kind=\"ack\",result=\"ok\"}[5m])) / ((sum(rate(iot_device_worker_total{kind=\"ack\",result=~\"ok|error\"}[5m]))) > 0)",
           "refId": "A"
         }
-      ]
+      ],
+      "description": "近 5 分钟 Worker 处理成功的回执消息占比。重复回执及设备报告失败均可处理成功。无消息时留空。"
     },
     {
       "id": 8,
@@ -636,6 +637,58 @@
           "legendFormat": "tdengine error"
         }
       ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "命令回执与执行结果 · 近 5 分钟",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 24,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "description": "按时首次回执和超时以窗口内两者之和为分母。设备执行成功率按首次入库的设备结果计算，包含迟到回执，去除重复。未投递就过期的命令不计入。",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(iot_command_first_results_total{timing=\"on_time\"}[5m])) / ((sum(rate(iot_command_first_results_total{timing=\"on_time\"}[5m])) + sum(rate(iot_command_timeouts_total[5m]))) > 0)",
+          "refId": "A",
+          "legendFormat": "按时首次回执率"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(iot_command_timeouts_total[5m])) / ((sum(rate(iot_command_first_results_total{timing=\"on_time\"}[5m])) + sum(rate(iot_command_timeouts_total[5m]))) > 0)",
+          "refId": "B",
+          "legendFormat": "命令超时率"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(rate(iot_command_first_results_total{status=\"acked\"}[5m])) / ((sum(rate(iot_command_first_results_total[5m]))) > 0)",
+          "refId": "C",
+          "legendFormat": "设备报告执行成功率"
+        }
+      ]
     }
   ],
   "refresh": "10s",
@@ -657,6 +710,6 @@
   "timezone": "browser",
   "title": "IoT Overview",
   "uid": "iot-overview",
-  "version": 2,
+  "version": 3,
   "weekStart": ""
 }

@@ -34,7 +34,7 @@ func (record Record) AppliesToLiveState(activationVersion int64) bool {
 // Decode reads a Kafka record with its original server receive time.
 func Decode(value []byte) (Record, error) {
 	var record Record
-	if err := json.Unmarshal(value, &record); err != nil {
+	if err := contracts.DecodeTelemetryJSON(value, &record); err != nil {
 		return Record{}, err
 	}
 	if err := record.ValidateRecoveryFields(); err != nil {

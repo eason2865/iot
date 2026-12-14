@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/segmentio/kafka-go"
+
 	"iot/internal/contracts"
 	"iot/internal/ota"
 	pb "iot/proto/core/v1"
@@ -298,5 +300,112 @@ func checkPauseDuringAdmission(t *testing.T, pauseInProgress bool) {
 	}
 	if cmd, err := s.AdmitCommandDelivery(ctx, event, commandDeliveryLease); err != nil || cmd.deliveryAttempt != 1 {
 		t.Fatalf("first admission after resume: attempt=%d err=%v", cmd.deliveryAttempt, err)
+	}
+}
+
+func TestOTAPausedNoticeResumesAfterOffsetCommit(t *testing.T) {
+	for _, expired := range []bool{false, true} {
+		s, n := notificationFixture(t)
+		ctx := t.Context()
+		must := func(err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		service, err := s.OTAService("")
+		must(err)
+		must(s.notifyOTA(ctx, n))
+		event := publishNotice(t, s)
+		key := &pb.RolloutKey{Tenant: n.Tenant, Id: n.Job}
+		_, err = service.ControlRollout(ctx, &pb.RolloutControl{Key: key, Action: "pause", Revision: 1})
+		must(err)
+		if _, err = s.AdmitCommandDelivery(ctx, event, commandDeliveryLease); !IsNotFound(err) {
+			t.Fatal(err)
+		}
+		for i := 0; i <= maxDispatchAttempts; i++ {
+			_, err = s.db.Exec("UPDATE commands SET updated_at=now()-interval '1 minute'")
+			must(err)
+			_, _, err = s.RecoverStaleCommandsContext(ctx, time.Minute, maxDispatchAttempts)
+			must(err)
+			claimed, err := s.ClaimCommandsForDispatchContext(ctx, 1, time.Minute)
+			must(err)
+			if len(claimed) > 0 {
+				t.Fatal("paused notice consumed attempt", claimed)
+			}
+		}
+		if expired {
+			_, err = s.db.Exec("UPDATE commands SET expires_at=now()-interval '1 second'")
+			must(err)
+			_, err = s.ExpireCommandsContext(ctx)
+			must(err)
+		}
+		_, err = service.ControlRollout(ctx, &pb.RolloutControl{Key: key, Action: "resume", Revision: 2})
+		must(err)
+		if expired {
+			must(s.db.QueryRow("UPDATE ota_targets SET notify_after=now()+interval '1 minute' WHERE notification_command_id IS NULL AND notify_after<=now() RETURNING notify_after").Scan(&n.Lease))
+			must(s.notifyOTA(ctx, n))
+		}
+		fresh := publishNotice(t, s)
+		if (fresh.ID == event.ID) == expired || (!expired && fresh.DispatchAttempts != 2) {
+			t.Fatal(fresh)
+		}
+		_, err = s.AdmitCommandDelivery(ctx, fresh, commandDeliveryLease)
+		must(err)
+		if _, err = s.AdmitCommandDelivery(ctx, event, commandDeliveryLease); !IsNotFound(err) {
+			t.Fatal("old notice admitted twice", err)
+		}
+	}
+}
+
+func TestOTAResumePublishesNewKafkaOffset(t *testing.T) {
+	s, n := notificationFixture(t)
+	brokers, topic := regressionKafkaTopic(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	service, err := s.OTAService("")
+	must(err)
+	publisher := &KafkaPublisher{commandWriter: NewBusinessKafkaWriter(brokers, topic)}
+	publisher.ready.Store(true)
+	defer publisher.Close()
+	dispatcher := NewCommandDispatcher(s, publisher, time.Minute)
+	cfg := kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 2 << 20}
+	reader := kafka.NewReader(cfg)
+	defer reader.Close()
+	worker := &Worker{store: s, commandReader: reader, mqtt: commandTraceMQTT{}, ackTimeout: time.Minute, metrics: NewMetrics()}
+	consume := func() int64 {
+		t.Helper()
+		msg, err := reader.FetchMessage(ctx)
+		must(err)
+		must(worker.handleCommand(ctx, msg))
+		lag, err := consumerLag(ctx, &kafka.Client{Addr: kafka.TCP(brokers...)}, cfg)
+		must(err)
+		if lag != 0 {
+			t.Fatal("uncommitted notices", lag)
+		}
+		return msg.Offset
+	}
+	key := &pb.RolloutKey{Tenant: n.Tenant, Id: n.Job}
+	must(s.notifyOTA(ctx, n))
+	dispatcher.dispatchPending(ctx)
+	_, err = service.ControlRollout(ctx, &pb.RolloutControl{Key: key, Action: "pause", Revision: 1})
+	must(err)
+	first := consume()
+	_, err = service.ControlRollout(ctx, &pb.RolloutControl{Key: key, Action: "resume", Revision: 2})
+	must(err)
+	dispatcher.dispatchPending(ctx)
+	if consume() <= first {
+		t.Fatal("no fresh offset")
+	}
+	var ok bool
+	must(s.db.QueryRowContext(ctx, `SELECT status='sent' AND dispatch_attempts=2 AND delivery_attempt=1 FROM commands`).Scan(&ok))
+	if !ok {
+		t.Fatal("expected exactly one delivery after resume")
 	}
 }

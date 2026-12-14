@@ -27,9 +27,9 @@ func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (k
 		if !ok || suffix != contracts.TopicSuffixTelemetry || tenant != env.TenantID || id != env.DeviceID {
 			return msg, fmt.Errorf("telemetry identity does not match source topic")
 		}
-		received, err := time.Parse(time.RFC3339Nano, item.OccurredAt)
+		received, err := time.Parse(time.RFC3339Nano, item.ReceivedAt)
 		if err != nil || received.IsZero() {
-			return msg, fmt.Errorf("mqtt.kafka replay requires valid occurredAt")
+			return msg, fmt.Errorf("mqtt.kafka replay requires valid receivedAt")
 		}
 		if err := contracts.ValidateTelemetryTime(env.Ts, received); err != nil {
 			return msg, err

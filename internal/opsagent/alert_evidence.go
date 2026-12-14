@@ -27,6 +27,7 @@ var alertRules = map[string]ruleSpec{
 	"iot-tdengine-backlog":           {"时序写入积压", "iot-core", "iot_backlog_oldest_seconds", "queue=\"tdengine\"", "最早待写遥测", "秒"},
 	"iot-webhook-backlog":            {"业务通知投递积压", "iot-core", "iot_backlog_oldest_seconds", "queue=\"webhook\"", "最早待投递通知", "秒"},
 	"iot-webhook-exhausted":          {"业务通知重试耗尽", "iot-core", "iot_backlog_records", "queue=\"webhook_exhausted\"", "未送达通知", "条"},
+	"iot-kafka-setup":                {"Kafka 主题初始化异常", "iot-pipeline", "iot_kafka_setup_issue", "", "初始化状态（0 正常，1 等待，2 配置冲突）", ""},
 	"iot-kafka-lag":                  {"Kafka 消费积压", "device-worker", "iot_kafka_consumer_lag", "", "最大消费组积压", "条"},
 }
 var ruleByTitle = func() map[string]string {
@@ -56,7 +57,10 @@ func makeEvent(rule string, a grafanaAlert) alertEvent {
 }
 
 func (e alertEvent) selectors() (prom, trace string) {
-	if e.Service == "iot-pipeline" {
+	if e.Rule == "iot-kafka-setup" {
+		prom = `job=~"iot-core|device-worker|telemetry-ingestor"`
+		trace = `resource.service.name =~ "iot-core|device-worker|telemetry-ingestor"`
+	} else if e.Service == "iot-pipeline" {
 		prom = `job=~"device-worker|telemetry-ingestor"`
 		trace = `resource.service.name =~ "device-worker|telemetry-ingestor"`
 	} else {

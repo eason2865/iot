@@ -133,7 +133,7 @@ func fleetDeviceToPB(d platform.FleetDevice) *corev1.FleetDevice {
 	}
 	return &corev1.FleetDevice{
 		DeviceId: d.DeviceID, ProductId: d.ProductID, SiteId: d.SiteID, ModelVersion: int32(d.ModelVersion),
-		Lifecycle: d.Lifecycle, Revoked: d.Revoked, LastSeenAt: lastSeen,
+		Revision: d.Revision, Lifecycle: d.Lifecycle, Revoked: d.Revoked, LastSeenAt: lastSeen,
 	}
 }
 
@@ -163,7 +163,7 @@ func (s *FleetService) UpdateFleetDevice(ctx context.Context, req *corev1.Update
 	if err := contracts.ValidateDeviceIdentity(req.GetTenantId(), req.GetDeviceId()); err != nil {
 		return nil, fleetRPCError(err)
 	}
-	in := device.Update{SiteID: req.SiteId, Lifecycle: req.GetLifecycle(), Secret: req.GetSecret(), Revoke: req.GetRevoke()}
+	in := device.Update{Revision: req.GetRevision(), SiteID: req.SiteId, Lifecycle: req.GetLifecycle(), Secret: req.GetSecret(), Revoke: req.GetRevoke()}
 	return &emptypb.Empty{}, fleetRPCError(s.repo.UpdateFleetDevice(ctx, req.GetTenantId(), req.GetDeviceId(), in))
 }
 

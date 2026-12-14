@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/managementwire"
 	"iot/internal/telemetry"
 
 	"google.golang.org/grpc/codes"
@@ -258,6 +259,16 @@ func TestLookupsPreserveRequestCancellation(t *testing.T) {
 	for _, err := range []error{deviceErr, stateErr, commandErr} {
 		if status.Code(err) != codes.Canceled {
 			t.Errorf("error=%v, want canceled", err)
+		}
+	}
+}
+
+func TestManagedTelemetryPreservesBackfill(t *testing.T) {
+	for _, backfill := range []bool{false, true} {
+		record := telemetry.Record{Backfill: backfill, ReceivedAt: time.Now().UTC()}
+		got := managementwire.Telemetry(telemetryToPB(record))
+		if got.Backfill != backfill || !got.ReceivedAt.Equal(record.ReceivedAt) {
+			t.Fatal(got)
 		}
 	}
 }

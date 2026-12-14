@@ -9,6 +9,48 @@ import (
 	"iot/internal/command"
 )
 
+// DispatchAllowedSQL applies to a dispatch candidate named c. It is a
+// scheduling filter only. LockNotification remains the final delivery fence.
+const DispatchAllowedSQL = `NOT EXISTS (
+	SELECT 1 FROM ota_targets t JOIN ota_rollouts r ON (r.tenant,r.id)=(t.tenant,t.job)
+	WHERE t.notification_command_id=c.id
+	  AND (r.status<>'running' OR t.status<>'ready' OR t.batch<>r.batch
+	       OR t.deadline IS NULL OR t.deadline<=statement_timestamp())
+)`
+
+// A paused worker may already have committed the Kafka offset. Re-arm a
+// still valid notice or request a fresh command if its own window elapsed.
+// Never replace a command which might have reached the device.
+func resumeNotifications(ctx context.Context, tx *sql.Tx, tenant, job string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT t.notification_command_id
+		FROM ota_targets t JOIN ota_rollouts r ON (r.tenant,r.id)=(t.tenant,t.job)
+		WHERE t.tenant=$1 AND t.job=$2 AND t.batch=r.batch AND t.status='ready'
+		  AND t.deadline>clock_timestamp() AND t.notification_command_id IS NOT NULL
+		ORDER BY t.device FOR UPDATE OF t`, tenant, job)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil || len(ids) == 0 {
+		return err
+	}
+	replace, err := command.ResumeNotices(ctx, tx, tenant, ids)
+	if err != nil || len(replace) == 0 {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE ota_targets SET notification_command_id=NULL,notify_after=statement_timestamp()
+		WHERE tenant=$1 AND job=$2 AND notification_command_id=ANY($3::text[])`, tenant, job, replace)
+	return err
+}
+
 // Notification identifies one leased wake-up for the current target.
 type Notification struct {
 	Tenant, Job, Device string

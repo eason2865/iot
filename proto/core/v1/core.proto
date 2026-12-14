@@ -35,6 +35,7 @@ message TelemetryRecord {
   string version = 6;
   bytes payload = 7;
   google.protobuf.Timestamp received_at = 8;
+  bool backfill = 9;
 }
 
 message CommandResult {

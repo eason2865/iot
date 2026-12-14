@@ -164,7 +164,7 @@ After publishing, POST to `/device-api/v1/tenants/{tenant}/devices/{device}/tele
 
 Both device endpoints return HTTP 401 for invalid or revoked credentials. HTTP 503 indicates a temporary service failure. Retry the request with the same credentials.
 
-MQTT telemetry may carry `backfill: true` for buffered samples. The inbox preserves the event timestamp, applies normal message-ID deduplication and records receipt time. Historical delivery bypasses live status, latest-value and alarm transitions. The same rule applies to samples from a previous device activation. The platform captures the activation version and receipt time from PostgreSQL. Devices do not supply the version. If the database is unavailable during the initial check, Kafka recovery treats the sample as historical. An explicit denial for an unknown, disabled, retired or revoked device prevents forwarding the new sample to Kafka. Kafka recovery checks millisecond timestamps against the original server receive time, from 2000-01-01 UTC through five minutes after receipt. [Edge operation](modbus-edge.md)
+MQTT telemetry may carry `backfill: true` for buffered samples. Omission or `false` means ordinary reporting. The flag must be a boolean. Null, duplicate keys and ambiguous casing are rejected. Management telemetry lists include `backfill: true` on historical records. A missing flag means live processing was allowed. For `mqtt.kafka` dead letters, `receivedAt` is the original server receipt time and `occurredAt` is the publication failure time. Replay requires the former and defaults to historical processing without an existing receipt. The inbox preserves the event timestamp, applies normal message-ID deduplication and records receipt time. Historical delivery bypasses live status, latest-value and alarm transitions. The same rule applies to samples from a previous device activation. The platform captures the activation version and receipt time from PostgreSQL. Devices do not supply the version. If the database is unavailable during the initial check, Kafka recovery treats the sample as historical. An explicit denial for an unknown, disabled, retired or revoked device prevents forwarding the new sample to Kafka. Kafka recovery checks millisecond timestamps against the original server receive time, from 2000-01-01 UTC through five minutes after receipt. [Edge operation](modbus-edge.md)
 
 ## Product models and fleet operations
 
@@ -189,6 +189,10 @@ The fleet device response includes `modelVersion`. Version zero identifies a dev
 that accepts raw JSON telemetry without a published model. To use model-based
 history and rules, publish the model before registering the device. Declared numeric
 fields are checked whenever supplied. Additional payload fields remain available as raw telemetry.
+
+Fleet device lists and details return a positive `revision`. Include that revision when sending a PATCH to `/console/api/tenants/{tenant}/fleet/devices/{device}` for a site, lifecycle or credential change, for example `{"revision":1,"siteId":"west"}`. A successful edit increments the revision. Missing versions return HTTP 400. On HTTP 409, reload and compare changes before resubmitting. This revision is independent of the access profile and device shadow.
+
+A threshold rule uses receipt time. A gap longer than the configured duration restarts its timer. Late live measurements within twice the duration of the latest measurement for that rule can reconnect or split the pending interval. Earlier activations, historical records and data before rule creation are excluded. Previously emitted events remain in the audit history.
 
 Under `/console/api/tenants/{tenant}/fleet`, the `/devices/{device}/history`
 resource accepts `metric`, `from`, and `to` with optional `format=csv` or

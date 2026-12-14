@@ -281,3 +281,21 @@ func TestPartialPlatformReceiptKeepsUnconfirmedSamples(t *testing.T) {
 		t.Fatalf("remaining=%v err=%v", batch, err)
 	}
 }
+
+func TestEdgeURLsEscapeEachIdentifierOnce(t *testing.T) {
+	const origin = "https://api.example.test"
+	setupFieldDevice(t, origin)
+	t.Setenv("EDGE_TENANT_ID", "area%20")
+	for id, encoded := range map[string]string{"meter-50%": "meter-50%25", "meter%20A": "meter%2520A", "meter A": "meter%20A"} {
+		t.Setenv("EDGE_DEVICE_ID", id)
+		c, err := configure()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.store.Close()
+		base := origin + "/device-api/v1/tenants/area%2520/devices/" + encoded
+		if c.profileURL != base+"/access" || c.receiptURL != base+"/telemetry/receipts" {
+			t.Fatal(c.profileURL, c.receiptURL)
+		}
+	}
+}

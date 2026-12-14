@@ -48,7 +48,7 @@ type Envelope struct {
 // ingress receipt, which may be a database timestamp or a stored DLQ timestamp.
 func DecodeEnvelope(raw []byte) (Envelope, error) {
 	var env Envelope
-	if err := json.Unmarshal(raw, &env); err != nil {
+	if err := DecodeTelemetryJSON(raw, &env); err != nil {
 		return Envelope{}, fmt.Errorf("%w: %v", ErrInvalidEnvelope, err)
 	}
 	if err := ValidateEnvelopeFields(env); err != nil {

@@ -159,7 +159,7 @@ test("command, ACK and raw telemetry display numeric literals without rounding",
     if (path.endsWith("/telemetry"))
       return route.fulfill({
         contentType: "application/json",
-        body: `{"items":[{"msgId":"m","type":"sample","ts":1700000000000,"payload":${payload}}]}`,
+        body: `{"items":[{"msgId":"m","backfill":true,"type":"sample","ts":1700000000000,"payload":${payload}}]}`,
       });
     return route.fulfill({ json: { online: true } });
   });
@@ -169,6 +169,7 @@ test("command, ACK and raw telemetry display numeric literals without rounding",
   expect((await blocks.allTextContents()).map((s) => s.replace(/\s/g, ""))).toEqual([payload, ack]);
   await page.getByRole("button", { name: "d", exact: true }).click();
   const row = page.getByRole("row").filter({ hasText: "sample" });
+  await expect(row).toContainText("历史补传");
   await expect(row.locator("code")).toHaveText(payload);
   await expect(row.getByRole("cell").first()).toContainText("2023");
 });

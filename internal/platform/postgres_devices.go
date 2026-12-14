@@ -146,7 +146,7 @@ func (s *PostgresStore) CreateDeviceContext(ctx context.Context, d Device) (Devi
 
 // Every registration starts with an offline status in the same transaction.
 func insertDevice(ctx context.Context, tx *sql.Tx, d Device, site, hash string) (Device, error) {
-	model, err := lookupProductModel(ctx, tx, d.TenantID, d.ProductID, -1)
+	model, err := latestProductModel(ctx, tx, d.TenantID, d.ProductID)
 	if err != nil {
 		return Device{}, err
 	}

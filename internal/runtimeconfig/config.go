@@ -1,6 +1,7 @@
 package runtimeconfig
 
 import (
+	"fmt"
 	"log"
 	"net"
 	"os"
@@ -41,23 +42,20 @@ func Int(key string, fallback int) int {
 	return fallback
 }
 
-func CommandAckTimeout() time.Duration {
-	if timeout := Duration("COMMAND_ACK_TIMEOUT", 0); timeout > 0 {
-		return timeout
+// Duration defaults only an unset value. Unitless integers denote milliseconds.
+func Duration(key string, fallback time.Duration) (time.Duration, error) {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return fallback, nil
 	}
-	return 5 * time.Minute
-}
-
-func Duration(key string, fallback time.Duration) time.Duration {
-	if v := os.Getenv(key); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			return d
-		}
-		if ms, err := strconv.Atoi(v); err == nil {
-			return time.Duration(ms) * time.Millisecond
-		}
+	if _, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		raw += "ms"
 	}
-	return fallback
+	value, err := time.ParseDuration(raw)
+	if err != nil || value <= 0 {
+		return 0, fmt.Errorf("%s must be a positive duration or integer milliseconds", key)
+	}
+	return value, nil
 }
 
 func ListenAddr(addrKey, portKey, fallback string) string {

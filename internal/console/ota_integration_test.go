@@ -442,7 +442,7 @@ func TestBatchedOTA(t *testing.T) {
 	retiring := newJob(custom, []string{"retire-canary", "retire-next", "retire-later"}, 1, 204)
 	retire := func(device string) {
 		t.Helper()
-		call("PATCH", "/console/api/tenants/t/fleet/devices/"+device, `{"lifecycle":"retired"}`, 204)
+		call("PATCH", "/console/api/tenants/t/fleet/devices/"+device, `{"revision":1,"lifecycle":"retired"}`, 204)
 	}
 	retire("retire-later")
 	retire("retire-canary")

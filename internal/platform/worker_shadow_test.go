@@ -78,10 +78,10 @@ func TestShadowReadChecksCurrentDeviceAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := s.UpdateFleetDevice(ctx, "t", "revoked", device.Update{Revoke: true}); err != nil {
+	if err := updateCurrentDevice(ctx, s, "t", "revoked", device.Update{Revoke: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateFleetDevice(ctx, "t", "disabled", device.Update{Lifecycle: "disabled"}); err != nil {
+	if err := updateCurrentDevice(ctx, s, "t", "disabled", device.Update{Lifecycle: "disabled"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetDeviceAccess(ctx, "t", "fieldbus", contracts.AccessProfile{ProductID: productmodel.StorageProduct, Protocol: contracts.ProtocolModbusTCP, UnitID: 1, Registers: []contracts.RegisterMapping{{Metric: "soc", Table: "input", Encoding: "uint16", Scale: 1}}}); err != nil {

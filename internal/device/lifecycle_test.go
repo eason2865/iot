@@ -12,8 +12,8 @@ func TestAccessWithdrawal(t *testing.T) {
 		update    device.Update
 		withdrawn bool
 	}{
-		{device.Update{SiteID: &site}, false}, {device.Update{Lifecycle: "active"}, false},
-		{device.Update{Revoke: true}, true}, {device.Update{Lifecycle: "disabled"}, true}, {device.Update{Lifecycle: "retired"}, true},
+		{device.Update{Revision: 1, SiteID: &site}, false}, {device.Update{Revision: 1, Lifecycle: "active"}, false},
+		{device.Update{Revision: 1, Revoke: true}, true}, {device.Update{Revision: 1, Lifecycle: "disabled"}, true}, {device.Update{Revision: 1, Lifecycle: "retired"}, true},
 	} {
 		c, err := tc.update.Prepare()
 		if err != nil || c.Withdrawn() != tc.withdrawn {
@@ -23,7 +23,7 @@ func TestAccessWithdrawal(t *testing.T) {
 }
 func TestInvalidChangeRejectedBeforeTransaction(t *testing.T) {
 	badSite := "invalid/site"
-	for _, update := range []device.Update{{SiteID: &badSite}, {Lifecycle: "missing"}, {Revoke: true, Secret: "1234567890abcdef"}, {Secret: "short"}} {
+	for _, update := range []device.Update{{Lifecycle: "active"}, {Revision: 1, SiteID: &badSite}, {Revision: 1, Lifecycle: "missing"}, {Revision: 1, Revoke: true, Secret: "1234567890abcdef"}, {Revision: 1, Secret: "short"}} {
 		if _, err := update.Prepare(); err == nil {
 			t.Errorf("accepted %+v", update)
 		}

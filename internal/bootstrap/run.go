@@ -237,7 +237,7 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 			MQTTUsername:     os.Getenv("EMQX_USERNAME"),
 			MQTTPassword:     os.Getenv("EMQX_PASSWORD"),
 			TenantIDs:        res.workerTenants,
-			AckTimeout:       runtimeconfig.CommandAckTimeout(),
+			AckTimeout:       store.CommandAckTimeout(),
 			// The DLQ writer already uses RequireAll, so the topics must tolerate
 			// it: min.insync.replicas has to match what the producers require.
 			TopicConfig:    topicConfigFromEnv(),
@@ -259,11 +259,15 @@ func mqttClientID(key, fallback string) string {
 
 func buildTDengineWriter(metrics *platform.Metrics) (*platform.TDengineWriter, func() error, error) {
 	dsn := runtimeconfig.EnvOrDefault("TDENGINE_DSN", "root:taosdata@http(127.0.0.1:6041)/iot")
+	timeout, err := runtimeconfig.Duration("TDENGINE_WRITE_TIMEOUT", 5*time.Second)
+	if err != nil {
+		return nil, nil, err
+	}
 	writer, err := platform.OpenTDengineWriter(platform.TDengineConfig{
 		DSN:          dsn,
 		Database:     runtimeconfig.EnvOrDefault("TDENGINE_DATABASE", "iot"),
 		Table:        runtimeconfig.EnvOrDefault("TDENGINE_TABLE", "telemetry_v2"),
-		WriteTimeout: runtimeconfig.Duration("TDENGINE_WRITE_TIMEOUT", 5*time.Second),
+		WriteTimeout: timeout,
 	}, metrics)
 	if err != nil {
 		return nil, nil, err

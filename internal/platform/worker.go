@@ -274,7 +274,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		if w.prepareConsumers == nil {
 			return nil
 		}
-		if err := w.prepareConsumers(groupCtx); err != nil {
+		if err := w.metrics.PrepareKafka(groupCtx, w.prepareConsumers); err != nil {
 			return err
 		}
 		defer w.telemetryReader.Close()

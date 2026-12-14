@@ -1,6 +1,9 @@
 package runtimeconfig
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // TestIntHandlesValidUnparseableAndUnset covers the three cases that decide
 // whether a configured value is actually in effect. The unparseable case is not
@@ -64,5 +67,15 @@ func TestKafkaTopicDurabilityDefaults(t *testing.T) {
 	}
 	if got := KafkaDLQRetentionMs(); got != 3600000 {
 		t.Fatalf("KafkaDLQRetentionMs() = %d, want 3600000", got)
+	}
+}
+
+func TestDurationRequiresPositiveValue(t *testing.T) {
+	for raw, want := range map[string]time.Duration{"": time.Minute, "250": 250 * time.Millisecond, "2s": 2 * time.Second, "0": 0, "-1ms": 0, "one": 0, "9223372036854775807": 0} {
+		t.Setenv("TICK", raw)
+		got, err := Duration("TICK", time.Minute)
+		if (err != nil) != (want == 0) || got != want {
+			t.Fatal(raw, got, err)
+		}
 	}
 }

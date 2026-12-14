@@ -104,6 +104,7 @@ message ListFleetModelsResponse {
 }
 
 message FleetDevice {
+  int64 revision = 8;
   string device_id = 1;
   string product_id = 2;
   string site_id = 3;
@@ -138,6 +139,7 @@ message ImportFleetDevicesRequest {
 }
 
 message UpdateFleetDeviceRequest {
+  int64 revision = 7;
   string tenant_id = 1;
   string device_id = 2;
   optional string site_id = 3;

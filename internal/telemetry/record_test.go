@@ -73,3 +73,15 @@ func TestLiveStateRequiresCurrentActivation(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveAndRecoveredTelemetryRejectAmbiguousFlags(t *testing.T) {
+	for _, field := range []string{`"backfill":null,`, `"backfill":true,"backfill":false,`, `"backfill":"false",`, `"Backfill":true,`, `"backfill":1,`, `"backfill":false,`, `"backfill":true,`, ""} {
+		base := field + `"msgId":"m","deviceId":"d","tenantId":"t","ts":1700000000000,"type":"telemetry","version":"v1","payload":{"nullable":null}`
+		env, err := contracts.DecodeEnvelope([]byte("{" + base + "}"))
+		rec, recoveryErr := Decode([]byte(`{"receivedAt":"2024-01-01T00:00:00Z",` + base + "}"))
+		valid := field == "" || field == `"backfill":false,` || field == `"backfill":true,`
+		if (err == nil) != valid || (recoveryErr == nil) != valid || valid && (env.Backfill != rec.Backfill || env.Backfill != (field == `"backfill":true,`)) {
+			t.Fatalf("%q: %v %v", field, err, recoveryErr)
+		}
+	}
+}

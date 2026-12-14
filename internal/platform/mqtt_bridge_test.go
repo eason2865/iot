@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -296,5 +297,37 @@ func TestBridgeNormalReceiptBehindColdDeadLetters(t *testing.T) {
 		b.cancel()
 		<-done
 		t.Fatal("dead letters blocked a valid delivery while Kafka was offline")
+	}
+}
+
+func TestMQTTDeadLetterPreservesReceiptAcrossDelayedFailure(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	at := time.Now().UTC().Add(-30 * time.Second)
+	b := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://127.0.0.1:1", DeadLetters: s, AdmitTelemetry: func(ctx context.Context, r telemetry.Record) telemetry.Admission {
+		r.ReceivedAt = at
+		return telemetry.Admission{Outcome: telemetry.Retry, Record: r, Err: context.DeadlineExceeded}
+	}}, failedBridgePublisher{}, nil)
+	defer b.stop()
+	msg := telemetryBridgeMessage(t)
+	b.processMessage(msg, true)
+	var body []byte
+	if err := s.db.QueryRow("SELECT body FROM mqtt_dead_letter_outbox").Scan(&body); err != nil || msg.acked.Load() != 1 {
+		t.Fatal(err)
+	}
+	var item DeadLetter
+	if err := json.Unmarshal(body, &item); err != nil {
+		t.Fatal(err)
+	}
+	value, err := base64.StdEncoding.DecodeString(item.ValueBase64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := ReplayKafkaMessage(item, value, "iot.telemetry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := telemetry.Decode(event.Value)
+	if err != nil || !rec.ReceivedAt.Equal(at) || !rec.Backfill || item.OccurredAt == item.ReceivedAt {
+		t.Fatal(rec, err)
 	}
 }

@@ -42,16 +42,8 @@ func EvaluateSample(ctx context.Context, tx *sql.Tx, rec telemetry.Record, produ
 			last_sample=EXCLUDED.last_sample WHERE fleet_alarm_state.last_sample<EXCLUDED.last_sample RETURNING since`,
 			rule.ID, rec.TenantID, rec.DeviceID, rec.ReceivedAt, breach, rule.DurationSec).Scan(&since)
 		if errors.Is(err, sql.ErrNoRows) {
-			// A delayed normal reading can split the pending breach interval.
-			// Keep the watermark and restart at the first subsequent live reading.
-			if !breach && rule.DurationSec > 0 {
-				_, err = tx.ExecContext(ctx, `UPDATE fleet_alarm_state s SET since=(
-					SELECT min(received_at) FROM telemetry_records
-					WHERE tenant_id=$1 AND device_id=$2 AND activation_version=$5 AND NOT backfill
-					AND received_at>$4 AND received_at<=s.last_sample AND jsonb_typeof(payload->$6::text)='number')
-					WHERE tenant_id=$1 AND device_id=$2 AND rule_id=$3 AND since<=$4 AND last_sample>$4`,
-					rec.TenantID, rec.DeviceID, rule.ID, rec.ReceivedAt, rec.ActivationVersion, rule.Metric)
-				if err != nil {
+			if rule.DurationSec > 0 {
+				if err := rule.reconcileLateSample(ctx, tx, rec); err != nil {
 					return err
 				}
 			}
@@ -68,6 +60,47 @@ func EvaluateSample(ctx context.Context, tx *sql.Tx, rec telemetry.Record, produ
 		}
 	}
 	return nil
+}
+
+// A gap longer than the duration resets a run. Two durations therefore
+// cover every point needed to prove a sustained breach at the watermark.
+// Rebuild only the live tail. Never retract an already emitted event.
+func (r Rule) reconcileLateSample(ctx context.Context, tx *sql.Tx, rec telemetry.Record) error {
+	var latest time.Time
+	var since sql.NullTime
+	var value float64
+	err := tx.QueryRowContext(ctx, `
+		WITH samples AS (
+			SELECT s.last_sample, t.received_at, (t.payload->>$6::text)::float8 AS v
+			FROM fleet_alarm_state s
+			JOIN fleet_rules r ON r.id=s.rule_id
+			JOIN telemetry_records t ON (t.tenant_id,t.device_id)=(s.tenant_id,s.device_id)
+			WHERE s.tenant_id=$1 AND s.device_id=$2 AND s.rule_id=$3 AND s.since IS NOT NULL
+			  AND $4::timestamptz >= s.last_sample - make_interval(secs=>2*$7::int)
+			  AND t.activation_version=$5 AND NOT t.backfill
+			  AND t.received_at BETWEEN greatest(r.created_at,s.last_sample-make_interval(secs=>2*$7::int)) AND s.last_sample
+			  AND jsonb_typeof(t.payload->$6::text)='number'
+		), points AS (
+			SELECT received_at, last_sample, CASE WHEN $8='above' THEN min(v) ELSE max(v) END AS v,
+			       lead(received_at) OVER (ORDER BY received_at) AS following
+			FROM samples GROUP BY received_at,last_sample
+		), tail AS (
+			SELECT *, count(*) FILTER (WHERE following-received_at > make_interval(secs=>$7)
+				OR CASE WHEN $8='above' THEN v<=$9 ELSE v>=$9 END)
+				OVER (ORDER BY received_at DESC) AS breaks
+			FROM points
+		)
+		UPDATE fleet_alarm_state SET since=(SELECT min(received_at) FROM tail WHERE breaks=0)
+		WHERE tenant_id=$1 AND device_id=$2 AND rule_id=$3 AND EXISTS (SELECT 1 FROM tail)
+		RETURNING last_sample,since,(SELECT v FROM tail WHERE received_at=last_sample)`,
+		rec.TenantID, rec.DeviceID, r.ID, rec.ReceivedAt, rec.ActivationVersion, r.Metric, r.DurationSec, r.Direction, r.Threshold).Scan(&latest, &since, &value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil || !since.Valid || !r.sustained(since.Time, latest) {
+		return err
+	}
+	return transition(ctx, tx, r.ID, rec.TenantID, rec.DeviceID, latest, &value, true)
 }
 
 func transition(ctx context.Context, tx *sql.Tx, rule int64, tenant, device string, at time.Time, value *float64, open bool) error {

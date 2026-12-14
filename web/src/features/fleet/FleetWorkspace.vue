@@ -18,11 +18,13 @@ import type { Request } from "../../request";
 const props = defineProps<{
   tenant: string;
   deviceId: string;
+  initialTab: string | null;
   uploadOrigin?: string;
   grant: Grant;
   api: Request;
   refreshKey: number;
 }>();
+const emit = defineEmits<{ navigate: [device: string, tab: string] }>();
 const root = "/tenants/" + encodeURIComponent(props.tenant) + "/fleet";
 const tab = ref<"sites" | "models" | "devices" | "alarms" | "ota">("devices");
 const { request, run, busy, failure, message, signal } = useWorkspaceActions(props.api, root);
@@ -44,6 +46,8 @@ const {
   selected,
   deviceModel,
   siteEdit,
+  draftRevision,
+  resetDraft,
   nextSecret,
   alarm,
   selectionKey,
@@ -71,6 +75,7 @@ defineExpose({
 });
 async function openTab(next: typeof tab.value) {
   tab.value = next;
+  emit("navigate", selected.value?.deviceId ?? props.deviceId, next);
   if (next === "models") await ensureModels();
   if (next === "sites") {
     await loadSites();
@@ -80,7 +85,8 @@ async function openTab(next: typeof tab.value) {
   }
   if (next === "devices") {
     await loadDevices();
-    await refreshDevice();
+    if (!selected.value && props.deviceId) await selectDevice(props.deviceId);
+    else await refreshDevice();
   }
   if (next === "alarms") {
     visitedAlarms.value = true;
@@ -92,6 +98,7 @@ async function openTab(next: typeof tab.value) {
 async function openSiteDevices(siteId: string) {
   clearSelection();
   tab.value = "devices";
+  emit("navigate", "", "devices");
   await applyDeviceFilters(siteId);
 }
 
@@ -116,8 +123,8 @@ onMounted(() => {
     if (!signal.aborted && tab.value === "devices") failure.value = messageOf(error);
   });
   void run(async () => {
-    await openTab("devices");
-    if (props.deviceId) await selectDevice(props.deviceId);
+    const initial = props.initialTab;
+    await openTab(initial === "sites" || initial === "alarms" || initial === "models" || initial === "ota" ? initial : "devices");
   });
 });
 
@@ -135,8 +142,10 @@ watch(
 );
 
 async function openAlarmHistory(alarm: Alarm) {
-  await openSiteDevices("");
+  tab.value = "devices";
+  await applyDeviceFilters("");
   await selectDevice(alarm.deviceId, alarm);
+  emit("navigate", alarm.deviceId, "devices");
 }
 </script>
 
@@ -243,7 +252,7 @@ async function openAlarmHistory(alarm: Alarm) {
         <tbody>
           <tr v-for="d in devices" :key="d.deviceId">
             <td>
-              <button class="record-button" :disabled="busy" @click="run(() => selectDevice(d))">
+              <button class="record-button" :disabled="busy" @click="run(async () => { await selectDevice(d); emit('navigate', d.deviceId, 'devices'); })">
                 {{ d.deviceId }}
               </button>
             </td>
@@ -277,6 +286,10 @@ async function openAlarmHistory(alarm: Alarm) {
       <template
         v-if="grant.registerDevices && selected.lifecycle && selected.lifecycle !== 'retired'"
       >
+        <p v-if="draftRevision && draftRevision !== selected.revision" role="status">
+          设备台账已更新，当前站点为 {{ selected.siteId || "未分配" }}。草稿仍基于旧版本。
+          <button :disabled="busy" @click="resetDraft">放弃草稿，使用最新台账</button>
+        </p>
         <form
           class="filterbar lookup"
           @submit.prevent="run(() => updateDevice({ siteId: siteEdit.trim() }))"

@@ -342,6 +342,7 @@ func telemetryToPB(record telemetry.Record) *corev1.TelemetryRecord {
 		Version:    record.Version,
 		Payload:    []byte(record.Payload),
 		ReceivedAt: toTimestamp(record.ReceivedAt),
+		Backfill:   record.Backfill,
 	}
 }
 

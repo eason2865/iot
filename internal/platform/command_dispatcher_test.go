@@ -2,17 +2,21 @@ package platform
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 )
 
 type stubDispatchStore struct {
+	mu       sync.Mutex
 	claims   int
 	commands []Command
 	limits   []int
 }
 
 func (s *stubDispatchStore) ClaimCommandsForDispatchContext(_ context.Context, limit int, _ time.Duration) ([]Command, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.claims++
 	s.limits = append(s.limits, limit)
 	if len(s.commands) > 0 {
@@ -47,6 +51,7 @@ func TestDispatcherClaimsJustBeforeEachBoundedPublish(t *testing.T) {
 		return nil
 	}}
 	d := NewCommandDispatcher(s, p, time.Minute)
+	d.concurrency = 1
 	d.batchSize = 2
 	d.lease = time.Second
 	d.dispatchOnce(t.Context())
@@ -89,4 +94,53 @@ func TestCommandDispatcherRunStopsOnContextCancel(t *testing.T) {
 		t.Fatal("CommandDispatcher.Run kept running after the context was cancelled")
 	}
 
+}
+
+func TestSlowPublishDoesNotBlockOtherDevices(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	if _, err := s.CreateDeviceContext(ctx, Device{TenantID: "t", DeviceID: "other", ProductID: "p", Secret: "example-device-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	create := func(id string) Command {
+		c, err := s.CreateCommandWithKey(ctx, "t", id, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	first := create("d")
+	next := create("d")
+	release := make(chan struct{})
+	seen := make(chan string, 3)
+	d := NewCommandDispatcher(s, dispatchPublisher{publish: func(ctx context.Context, c Command) error {
+		seen <- c.ID
+		if c.ID == first.ID {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}}, time.Minute)
+	d.pollEvery = 20 * time.Millisecond
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); d.Run(ctx, nil) }()
+	defer func() { cancel(); <-done }()
+	expect := func(id string) {
+		t.Helper()
+		select {
+		case got := <-seen:
+			if got != id {
+				t.Fatalf("expected %s, got %s", id, got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("publish stalled: %s", id)
+		}
+	}
+	expect(first.ID)
+	expect(create("other").ID)
+	close(release)
+	expect(next.ID)
 }

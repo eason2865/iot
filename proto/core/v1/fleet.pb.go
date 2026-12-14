@@ -741,6 +741,7 @@ func (x *ListFleetModelsResponse) GetHasMore() bool {
 
 type FleetDevice struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Revision      int64                  `protobuf:"varint,8,opt,name=revision,proto3" json:"revision,omitempty"`
 	DeviceId      string                 `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
 	ProductId     string                 `protobuf:"bytes,2,opt,name=product_id,json=productId,proto3" json:"product_id,omitempty"`
 	SiteId        string                 `protobuf:"bytes,3,opt,name=site_id,json=siteId,proto3" json:"site_id,omitempty"`
@@ -780,6 +781,13 @@ func (x *FleetDevice) ProtoReflect() protoreflect.Message {
 // Deprecated: Use FleetDevice.ProtoReflect.Descriptor instead.
 func (*FleetDevice) Descriptor() ([]byte, []int) {
 	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *FleetDevice) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
 }
 
 func (x *FleetDevice) GetDeviceId() string {
@@ -1073,6 +1081,7 @@ func (x *ImportFleetDevicesRequest) GetDevices() []*FleetRegistration {
 
 type UpdateFleetDeviceRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Revision      int64                  `protobuf:"varint,7,opt,name=revision,proto3" json:"revision,omitempty"`
 	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	DeviceId      string                 `protobuf:"bytes,2,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
 	SiteId        *string                `protobuf:"bytes,3,opt,name=site_id,json=siteId,proto3,oneof" json:"site_id,omitempty"`
@@ -1111,6 +1120,13 @@ func (x *UpdateFleetDeviceRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use UpdateFleetDeviceRequest.ProtoReflect.Descriptor instead.
 func (*UpdateFleetDeviceRequest) Descriptor() ([]byte, []int) {
 	return file_proto_core_v1_fleet_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *UpdateFleetDeviceRequest) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
 }
 
 func (x *UpdateFleetDeviceRequest) GetTenantId() string {
@@ -2611,8 +2627,9 @@ const file_proto_core_v1_fleet_proto_rawDesc = "" +
 	"product_id\x18\x04 \x01(\tR\tproductId\"h\n" +
 	"\x17ListFleetModelsResponse\x122\n" +
 	"\x06models\x18\x01 \x03(\v2\x1a.core.v1.FleetModelSummaryR\x06models\x12\x19\n" +
-	"\bhas_more\x18\x02 \x01(\bR\ahasMore\"\xfd\x01\n" +
-	"\vFleetDevice\x12\x1b\n" +
+	"\bhas_more\x18\x02 \x01(\bR\ahasMore\"\x99\x02\n" +
+	"\vFleetDevice\x12\x1a\n" +
+	"\brevision\x18\b \x01(\x03R\brevision\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12\x1d\n" +
 	"\n" +
 	"product_id\x18\x02 \x01(\tR\tproductId\x12\x17\n" +
@@ -2639,8 +2656,9 @@ const file_proto_core_v1_fleet_proto_rawDesc = "" +
 	"\x06secret\x18\x04 \x01(\tR\x06secret\"n\n" +
 	"\x19ImportFleetDevicesRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x124\n" +
-	"\adevices\x18\x02 \x03(\v2\x1a.core.v1.FleetRegistrationR\adevices\"\xcc\x01\n" +
-	"\x18UpdateFleetDeviceRequest\x12\x1b\n" +
+	"\adevices\x18\x02 \x03(\v2\x1a.core.v1.FleetRegistrationR\adevices\"\xe8\x01\n" +
+	"\x18UpdateFleetDeviceRequest\x12\x1a\n" +
+	"\brevision\x18\a \x01(\x03R\brevision\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\x12\x1c\n" +
 	"\asite_id\x18\x03 \x01(\tH\x00R\x06siteId\x88\x01\x01\x12\x1c\n" +

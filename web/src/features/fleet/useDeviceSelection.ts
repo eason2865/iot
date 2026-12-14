@@ -14,12 +14,18 @@ export function useDeviceSelection(
   const deviceModel = ref<Model>();
   const siteEdit = ref("");
   const nextSecret = ref("");
+  const draftRevision = ref(0);
+  function resetDraft() {
+    siteEdit.value = selected.value?.siteId ?? "";
+    nextSecret.value = "";
+    draftRevision.value = selected.value?.revision ?? 0;
+  }
   const alarm = ref<Alarm>();
   const selectionKey = ref(0);
 
   function clearSelection() {
     selected.value = deviceModel.value = alarm.value = undefined;
-    siteEdit.value = nextSecret.value = "";
+    resetDraft();
     selectionKey.value++;
   }
   async function selectDevice(target: Device | string, focus?: Alarm) {
@@ -27,9 +33,9 @@ export function useDeviceSelection(
     const device = typeof target === "string" ? await request<Device>(devicePath(target)) : target;
     if (device.modelVersion > 0)
       deviceModel.value = await definition(device.productId, device.modelVersion);
-    siteEdit.value = device.siteId;
     alarm.value = focus;
     selected.value = device;
+    resetDraft();
   }
   async function refreshDevice() {
     const previous = selected.value;
@@ -37,13 +43,16 @@ export function useDeviceSelection(
     const device = await request<Device>(devicePath(previous.deviceId));
     if (device.productId !== previous.productId || device.modelVersion !== previous.modelVersion)
       return selectDevice(device);
-    if (siteEdit.value === previous.siteId) siteEdit.value = device.siteId;
+    const clean = siteEdit.value === previous.siteId && !nextSecret.value;
     selected.value = device;
+    if (clean) resetDraft();
   }
   async function updateDevice(change: Record<string, unknown>) {
     if (!selected.value) return;
-    await request(devicePath(selected.value.deviceId), "PATCH", change);
-    nextSecret.value = "";
+    const revision = "siteId" in change || "secret" in change ? draftRevision.value : selected.value.revision;
+    await request(devicePath(selected.value.deviceId), "PATCH", { ...change, revision });
+    if ("secret" in change) nextSecret.value = "";
+    if ("siteId" in change) siteEdit.value = selected.value.siteId;
     message.value = "设备已更新";
     await refreshDevice();
     await loadDevices();
@@ -52,6 +61,8 @@ export function useDeviceSelection(
     selected,
     deviceModel,
     siteEdit,
+    draftRevision,
+    resetDraft,
     nextSecret,
     alarm,
     selectionKey,

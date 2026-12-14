@@ -8,6 +8,7 @@ import (
 
 	"iot/internal/alarm"
 	"iot/internal/contracts"
+	"iot/internal/productmodel"
 )
 
 func (s *PostgresStore) SaveFleetRule(ctx context.Context, tenant string, replacesID int64, rule alarm.Rule) error {
@@ -15,10 +16,13 @@ func (s *PostgresStore) SaveFleetRule(ctx context.Context, tenant string, replac
 	if version < 0 || replacesID < 0 {
 		return contracts.ErrInvalidPayload
 	}
+	var model productmodel.Model
+	var err error
 	if version == 0 {
-		version = -1
+		model, err = latestProductModel(ctx, s.db, tenant, rule.ProductID)
+	} else {
+		model, err = lookupProductModel(ctx, s.db, tenant, rule.ProductID, version)
 	}
-	model, err := lookupProductModel(ctx, s.db, tenant, rule.ProductID, version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return contracts.ErrInvalidPayload
 	}

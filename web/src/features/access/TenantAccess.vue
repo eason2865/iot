@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowRight, Layers3 } from "@lucide/vue";
-import { deviceManagementLabel } from "../../access";
+import { businessWriteLabel, deviceManagementLabel } from "../../access";
 import type { Grant } from "../../workspace";
 defineProps<{ tenants: Record<string, Grant> }>();
 const emit = defineEmits<{ select: [tenant: string] }>();
@@ -27,7 +27,7 @@ const emit = defineEmits<{ select: [tenant: string] }>();
           <td>{{ t }}</td>
           <td>
             <div class="grant-list">
-              <span>查看</span><span v-if="g.write">命令下发</span
+              <span>查看</span><span v-if="g.write">{{ businessWriteLabel }}</span
               ><span v-if="g.registerDevices">{{ deviceManagementLabel }}</span
               ><span v-if="g.diagnose">命令诊断</span>
             </div>

@@ -45,13 +45,14 @@ export function roles(a: Access) {
       .join("、") || "租户成员"
   );
 }
+export const businessWriteLabel = "业务写入（含命令下发、规则修改与通知补发）";
 export const deviceManagementLabel = "设备管理与凭据维护";
 
 export function permissions(g: Grant) {
   return [
     "查看",
     g.registerDevices && deviceManagementLabel,
-    g.write && "命令下发",
+    g.write && businessWriteLabel,
     g.diagnose && "命令诊断",
   ]
     .filter(Boolean)

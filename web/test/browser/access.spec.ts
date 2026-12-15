@@ -10,11 +10,13 @@ test("refreshing tenant access updates the directory and role-based navigation",
   const nav = page.getByRole("navigation");
   await expect(nav.getByRole("button")).toHaveCount(9);
   await expect(page.getByRole("row", { name: /lab/ })).toBeVisible();
+  const writeGrant = page.getByText(/业务写入.*命令下发.*规则修改.*通知补发/);
+  await expect(writeGrant).toBeVisible();
   operator = false;
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   await expect(nav.getByRole("button")).toHaveCount(5);
   await expect(page.getByRole("row", { name: /lab/ })).toHaveCount(0);
-  await expect(page.getByText("命令下发", { exact: true })).toHaveCount(0);
+  await expect(writeGrant).toHaveCount(0);
 });
 
 test("refresh preserves the applied audit action until a new search", async ({ page }) => {

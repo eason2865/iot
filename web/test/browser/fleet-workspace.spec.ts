@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 test("confirming and refreshing an older alarm keeps the loaded page and its notes", async ({ page }) => {
   const rule = {id: 1, productId: "meter", modelVersion: 1, metric: "offline", durationSeconds: 5};
@@ -542,34 +542,82 @@ test("device selection follows history and survives a reload", async ({page}) =>
   await expect(page.getByRole("button",{name:"产品物模型"})).toHaveAttribute("aria-pressed","true");
 });
 
-test("registry drafts follow only confirmed local changes and retired access is read-only", async ({page})=>{
-  const device = {deviceId:"meter",productId:"p",modelVersion:0,siteId:"north",lifecycle:"active",revision:7};
-  const changes: Record<string,unknown>[] = [];
-  await page.route("**/console/api/**", route=>{
-    const path=new URL(route.request().url()).pathname;
-    const json=(json:unknown)=>route.fulfill({json});
-    if(path.endsWith("/session"))return json({user:"op",fleet:true,deviceAccess:true,tenants:{t:{registerDevices:true}}});
-    if(path.endsWith("/devices"))return json({items:[device]});
-    if(path.endsWith("/devices/meter")){
-      if(route.request().method()==="PATCH"){
-        const change=route.request().postDataJSON();
+async function registryEditor(page: Page, { failReadback = false } = {}) {
+  const device = {
+    deviceId: "meter", productId: "p", modelVersion: 0, siteId: "north", lifecycle: "active", revision: 7,
+  };
+  const changes: Record<string, unknown>[] = [];
+  await page.route("**/console/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    const json = (json: unknown) => route.fulfill({ json });
+    if (path.endsWith("/session"))
+      return json({ user: "op", fleet: true, deviceAccess: true, tenants: { t: { registerDevices: true } } });
+    if (path.endsWith("/devices")) return json({ items: [device] });
+    if (path.endsWith("/devices/meter")) {
+      if (route.request().method() === "PATCH") {
+        const change = route.request().postDataJSON();
         changes.push(change);
-        if(change.revision!==device.revision)return route.fulfill({status:409});
-        if(change.siteId)device.siteId=change.siteId;
+        if (change.revision !== device.revision) return route.fulfill({ status: 409, body: "台账已更新" });
+        if ("siteId" in change) device.siteId = change.siteId;
         device.revision++;
-        return route.fulfill({status:204});
+        return route.fulfill({ status: 204 });
       }
+      if (failReadback && changes.length) return route.fulfill({ status: 503, body: "详情读取失败" });
       return json(device);
     }
-    if(path.endsWith("/access"))return json({productId:"p",protocol:"mqtt",revision:0});
-    if(path.endsWith("/shadow"))return json({version:0,desired:{},reported:{}});
-    return json({items:[]});
+    if (path.endsWith("/access")) return json({ productId: "p", protocol: "mqtt", revision: 0 });
+    if (path.endsWith("/shadow")) return json({ version: 0, desired: {}, reported: {} });
+    return json({ items: [] });
   });
   await page.goto("./#/t/fleet/meter");
-  const site=page.getByLabel("所属站点");
-  const key=page.getByLabel(/新设备密钥/);
-  const save=page.getByRole("button",{name:"保存站点"});
-  const rotate=page.getByRole("button",{name:"轮换密钥"});
+  const site = page.getByLabel("所属站点");
+  const key = page.getByLabel(/新设备密钥/);
+  const save = page.getByRole("button", { name: "保存站点" });
+  const rotate = page.getByRole("button", { name: "轮换密钥" });
+  return { device, changes, site, key, save, rotate };
+}
+
+test("a confirmed registry edit advances the sibling draft even if detail refresh fails", async ({ page }) => {
+  const { changes, site, key, save, rotate } = await registryEditor(page, { failReadback: true });
+  await site.fill("south");
+  await key.fill("first-test-secret");
+  await save.click();
+  await expect(page.getByRole("alert")).toContainText("详情读取失败");
+  await expect(key).toHaveValue("first-test-secret");
+  await rotate.click();
+  await expect(save).toBeEnabled();
+  expect(changes[1]).toEqual({ secret: "first-test-secret", revision: 8 });
+  await expect(key).toHaveValue("");
+
+  await site.fill("west");
+  await key.fill("second-test-secret");
+  await rotate.click();
+  await expect(save).toBeEnabled();
+  await expect(site).toHaveValue("west");
+  await expect(page.getByText(/草稿仍基于旧版本/)).toHaveCount(0);
+  await save.click();
+  await expect(save).toBeEnabled();
+  expect(changes[3]).toEqual({ siteId: "west", revision: 10 });
+  await expect(page.getByRole("alert")).toContainText("详情读取失败");
+});
+
+test("a local save cannot rebase a secret draft across another operator's revision", async ({ page }) => {
+  const { device, changes, site, key, save, rotate } = await registryEditor(page);
+  await key.fill("first-test-secret");
+  device.revision++;
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await expect(page.getByText(/密钥草稿仍基于旧版本/)).toBeVisible();
+  await site.fill("south");
+  await save.click();
+  await expect(rotate).toBeEnabled();
+  await rotate.click();
+  await expect(page.getByRole("alert")).toContainText("台账已更新");
+  expect(changes.map(c => c.revision)).toEqual([8, 7]);
+  await expect(key).toHaveValue("first-test-secret");
+});
+
+test("registry drafts follow only confirmed local changes and retired access is read-only", async ({page})=>{
+  const { device, changes, site, key, save, rotate } = await registryEditor(page);
   await site.fill("south");
   await key.fill("first-test-secret");
   await save.click();

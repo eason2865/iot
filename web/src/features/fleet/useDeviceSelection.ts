@@ -1,6 +1,9 @@
 import { computed, ref, type Ref } from "vue";
 import type { Request } from "../../request";
 import type { Alarm, Device, Model } from "./types";
+import { finishReads } from "./workspaceActions";
+
+type RegistryChange = { siteId: string } | { secret: string } | { lifecycle: string } | { revoke: true };
 
 export const devicePath = (id: string, path = "") => "/devices/" + encodeURIComponent(id) + path;
 
@@ -60,29 +63,39 @@ export function useDeviceSelection(
     selected.value = device;
     resetDraft();
   }
-  async function refreshDevice(ownBase?: number) {
+  async function refreshDevice() {
     const previous = selected.value;
     if (!previous) return;
     const device = await request<Device>(devicePath(previous.deviceId));
+    if (device.revision < previous.revision) return;
     if (device.productId !== previous.productId || device.modelVersion !== previous.modelVersion)
       return selectDevice(device);
     selected.value = device;
     const retired = device.lifecycle === "retired";
-    site.sync(device.siteId, device.revision, retired, ownBase);
-    secret.sync("", device.revision, retired, ownBase);
+    site.sync(device.siteId, device.revision, retired);
+    secret.sync("", device.revision, retired);
   }
-  async function updateDevice(change: Record<string, unknown>) {
-    if (!selected.value) return;
+  async function updateDevice(change: RegistryChange) {
+    const current = selected.value;
+    if (!current) return;
     const revision = "siteId" in change ? site.revision.value
-      : "secret" in change ? secret.revision.value : selected.value.revision;
-    await request(devicePath(selected.value.deviceId), "PATCH", { ...change, revision });
-    // A successful patch advances the registry by exactly one. Keep this
-    // acknowledgement even if the following detail request fails.
-    if ("siteId" in change) site.sync(String(change.siteId), revision + 1, true);
-    if ("secret" in change || "revoke" in change) secret.sync("", revision + 1, true);
+      : "secret" in change ? secret.revision.value : current.revision;
+    await request(devicePath(current.deviceId), "PATCH", { ...change, revision });
+
+    // Only the PATCH confirms our own revision. A later GET may fail or
+    // already include another operator's changes. Never copy a secret into Device.
+    const updated = { ...current, revision: revision + 1 };
+    if ("siteId" in change) updated.siteId = change.siteId;
+    if ("lifecycle" in change) updated.lifecycle = change.lifecycle;
+    const retired = updated.lifecycle === "retired";
+    if ("secret" in change) updated.revoked = false;
+    if ("revoke" in change || retired) updated.revoked = true;
+    if (updated.revoked || updated.lifecycle !== "active") updated.lastSeenAt = undefined;
+    selected.value = updated;
+    site.sync(updated.siteId, updated.revision, retired || "siteId" in change, revision);
+    secret.sync("", updated.revision, retired || "secret" in change || "revoke" in change, revision);
     message.value = "设备已更新";
-    await refreshDevice(revision);
-    await loadDevices();
+    await finishReads(refreshDevice(), loadDevices());
   }
   return {
     selected,

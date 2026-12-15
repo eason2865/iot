@@ -214,8 +214,10 @@ openssl rand -hex 32  # sessionKey
 ```
 
 - 在 management-api 的 `MANAGEMENT_API_TOKENS` 中登记 `{"<租户令牌>":"factory"}`。维护已有映射时合并新条目。控制台会在启动时检查令牌所属租户。
-- 用户被授予某租户即有查看权限。`write` 控制下发命令，`diagnose` 控制调用诊断。只读账号可将两项设为 false。仅启用设备查询时可省略 `operator`。`grafanaURL` 可省略；配置后，平台值班员从「平台监控」进入 Grafana，其他用户从侧栏进入；Grafana 自行鉴权。
-- 启用诊断时配置已有的 ops-agent 和 management-api 单命令读取凭据。网关默认访问 `http://ops-agent:8084`，也可通过 `CONSOLE_AGENT_URL` 指定。模型、Prometheus 或 Tempo 的可用性在诊断页分别显示。
+- 用户被授予某租户即有查看权限。业务写入（`write`）允许下发命令、修改设备影子和告警规则、确认告警、补发通知、配置和生成预测。执行 OTA 操作还需 `registerDevices`，在 AI 告警助手确认处置还需 `platformAlerts`。
+- 只读租户授权可使用空对象 `{}`，省略 `write`、`registerDevices` 和 `diagnose`。仅启用设备查询时可省略 `operator`。
+- `grafanaURL` 可省略。配置后，平台值班员从「平台监控」进入 Grafana，其他用户从侧栏进入。Grafana 自行鉴权。
+- 授予 `diagnose` 可调用命令诊断和设备告警分析。启用诊断时配置已有的 ops-agent 和 management-api 单命令读取凭据。网关默认访问 `http://ops-agent:8084`，也可通过 `CONSOLE_AGENT_URL` 指定。模型、Prometheus 或 Tempo 的可用性在诊断页分别显示。
 - 会话有效期八小时，通过 HttpOnly、SameSite=Strict Cookie 传递。对外发布时使用 HTTPS；本机环回地址可用 HTTP。修改 Secret 后滚动更新全部网关副本。移除账号、轮换个人密钥摘要或会话签名密钥，会使对应旧会话失效。静态模式的下发操作记录在网关日志中。启用持久化人员目录后，人员权限和密钥轮换由数据库管理。
 
 ## 构建和部署

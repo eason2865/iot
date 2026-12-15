@@ -23,7 +23,7 @@ test("account grants and credentials are locked while saving and editable on fai
   await dialog.getByLabel("人员账号").fill("staff");
   await generate.click();
   await dialog.getByLabel("field").check();
-  const grant = dialog.getByLabel("命令下发");
+  const grant = dialog.getByLabel(/业务写入.*命令下发.*规则修改.*通知补发/);
   await grant.check();
   const sent = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/accounts"));
   await dialog.getByRole("button", { name: "保存", exact: true }).click();

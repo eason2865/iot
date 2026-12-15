@@ -8,11 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"iot/internal/device"
+	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
-
-	"github.com/segmentio/kafka-go"
+	"iot/internal/device"
 )
 
 func TestSecretAndJSONBInputBounds(t *testing.T) {
@@ -73,7 +72,8 @@ func TestNearLimitAcceptedCommandPublishesToRealKafka(t *testing.T) {
 	if p.commandWriter.AllowAutoTopicCreation || p.telemetryWriter.AllowAutoTopicCreation {
 		t.Fatal("producer may auto-create unmanaged topics")
 	}
-	payload := json.RawMessage(`{"v":"` + strings.Repeat("x", maxCommandValueBytes-1024) + `"}`)
+	expected := strings.Repeat("x", maxCommandValueBytes-1024)
+	payload := json.RawMessage(`{"v":"` + expected + `"}`)
 	c, err := s.CreateCommandWithKey(t.Context(), "t", "d", "near-limit", payload)
 	if err != nil {
 		t.Fatal(err)
@@ -93,9 +93,20 @@ func TestNearLimitAcceptedCommandPublishesToRealKafka(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var fields map[string]json.RawMessage
+	if err = json.Unmarshal(m.Value, &fields); err != nil || len(fields) != 4 || fields["payload"] != nil {
+		t.Fatalf("unexpected notice fields=%d size=%d err=%v", len(fields), len(m.Value), err)
+	}
 	var got Command
-	if err = json.Unmarshal(m.Value, &got); err != nil || got.ID != c.ID || len(got.Payload) != len(payload) {
-		t.Fatalf("command changed: err=%v", err)
+	if err = json.Unmarshal(m.Value, &got); err != nil || got.notice() != claimed[0].notice() {
+		t.Fatalf("wrong notice: err=%v", err)
+	}
+	stored, err := s.AdmitCommandDelivery(ctx, got, commandDeliveryLease)
+	var decoded struct {
+		V string `json:"v"`
+	}
+	if err != nil || stored.ID != c.ID || json.Unmarshal(stored.Payload, &decoded) != nil || decoded.V != expected {
+		t.Fatalf("stored command changed: err=%v", err)
 	}
 	// A short exponent form can expand past capacity when read back from JSONB.
 	expanding := json.RawMessage(`[` + strings.TrimSuffix(strings.Repeat("1e131071,", 9), ",") + `]`)

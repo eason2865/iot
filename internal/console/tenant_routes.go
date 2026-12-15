@@ -4,10 +4,8 @@ import (
 	"net/http"
 	"time"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
 	"iot/internal/contracts"
+	"iot/internal/managementwire"
 )
 
 func (g *gateway) tenantRoute(method, path, action string, allowed func(Grant) bool, handle http.HandlerFunc, writeTimeout ...time.Duration) {
@@ -32,17 +30,23 @@ func invalidTenantRequest(w http.ResponseWriter) {
 }
 
 func tenantRPCError(w http.ResponseWriter, err error) {
-	switch status.Code(err) {
-	case codes.InvalidArgument:
+	code := managementwire.HTTPStatus(err)
+	switch code {
+	case http.StatusBadRequest:
 		invalidTenantRequest(w)
-	case codes.Unauthenticated:
+	case http.StatusUnauthorized:
 		w.Header().Set("WWW-Authenticate", `Basic realm="iot-device"`)
-		http.Error(w, "设备凭据无效", http.StatusUnauthorized)
-	case codes.NotFound:
-		http.Error(w, "设备或告警不存在", http.StatusNotFound)
-	case codes.AlreadyExists, codes.Aborted:
-		http.Error(w, "记录已存在或已更新，请刷新后重试", http.StatusConflict)
+		http.Error(w, "设备凭据无效", code)
+	case http.StatusNotFound:
+		http.Error(w, "请求的资源不存在", code)
+	case http.StatusConflict:
+		http.Error(w, "记录已存在或已更新，请刷新后重试", code)
+	case http.StatusForbidden:
+		http.Error(w, "没有此操作权限", code)
+	case http.StatusTooManyRequests:
+		http.Error(w, "请求过多，请稍后重试", code)
 	default:
+		// Console clients retry dependency errors without exposing upstream detail.
 		http.Error(w, "服务暂不可用", http.StatusServiceUnavailable)
 	}
 }

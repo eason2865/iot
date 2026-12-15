@@ -402,3 +402,11 @@ func TestQueueReadiness(t *testing.T) {
 	check("/readyz", http.StatusServiceUnavailable)
 	check("/healthz", http.StatusOK)
 }
+
+func TestBacklogMetricAndDiagnosticServices(t *testing.T) {
+	e := makeEvent("iot-tdengine-backlog", grafanaAlert{})
+	prom, trace := e.selectors()
+	if prom != `max(iot_backlog_oldest_seconds{job="iot-core",queue="tdengine"})` || !strings.Contains(trace, `resource.service.name =~ "device-worker|iot-core"`) {
+		t.Fatalf("metric=%s trace=%s", prom, trace)
+	}
+}

@@ -28,8 +28,8 @@ import (
 //
 //   - A record is only republished once the operator asked for it, and only
 //     after the failing stage was actually fixed. A record replayed into a still
-//     broken path simply lands back in the DLQ, and a replayed command re-sends
-//     its MQTT downlink to the device.
+//     broken path can return to the DLQ. Quarantined telemetry and already
+//     admitted command notices are diagnostic only.
 //   - A run that does not ask to mutate anything cannot move the consumer group,
 //     so -dry-run is safe to repeat.
 func main() {

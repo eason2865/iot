@@ -16,12 +16,12 @@ import (
 	"iot/internal/telemetry"
 )
 
-func TestTimestampRangeRejectionDoesNotBlockCompensation(t *testing.T) {
+func shortRetentionWriter(t *testing.T) *TDengineWriter {
+	t.Helper()
 	dsn := os.Getenv("IOT_TDENGINE_TEST_DSN")
 	if dsn == "" {
 		t.Skip("set IOT_TDENGINE_TEST_DSN")
 	}
-	s := isolatedPostgresStore(t)
 	database := fmt.Sprintf("range_%d", time.Now().UnixNano())
 	admin, err := sql.Open("taosRestful", dsn)
 	if err != nil {
@@ -37,6 +37,12 @@ func TestTimestampRangeRejectionDoesNotBlockCompensation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = w.Close() })
+	return w
+}
+
+func TestTimestampRangeRejectionDoesNotBlockCompensation(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	w := shortRetentionWriter(t)
 	for i, msg := range []string{"out-of-retention", "healthy"} {
 		ts := time.Now().UnixMilli()
 		if i == 0 {
@@ -72,7 +78,7 @@ func TestTimestampRangeRejectionDoesNotBlockCompensation(t *testing.T) {
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("quarantine re-claimed: %v %v", rows, err)
 	}
-	res, err := s.db.Exec(`UPDATE telemetry_records SET tdengine_rejection=NULL WHERE msg_id='out-of-retention' AND tdengine_rejection='timestamp_range' AND compensation_until IS NULL`)
+	res, err := s.db.Exec(`UPDATE telemetry_records SET tdengine_rejection=NULL,tdengine_dlq_sent=false WHERE msg_id='out-of-retention' AND tdengine_rejection='timestamp_range' AND compensation_until IS NULL`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,4 +391,58 @@ func TestLiveWriteMarkerFailureRecoversWithoutDeadLetter(t *testing.T) {
 		t.Fatal(stored, err)
 	}
 	assertOneRow()
+}
+
+func TestQuarantinedReceiptRetriesOnlyMissingDeadLetter(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	brokers, topic := regressionKafkaTopic(t)
+	_, dlq := regressionKafkaTopic(t)
+	td := shortRetentionWriter(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	rec, err := s.RecordTelemetryContext(ctx, contracts.Envelope{MsgID: "early", TenantID: "t", DeviceID: "d", Ts: 946684800000, Type: "telemetry", Version: "v1", Payload: []byte(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(rec)
+	writer := NewBusinessKafkaWriter(brokers, topic)
+	defer writer.Close()
+	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, MinBytes: 1, MaxBytes: 2 << 20})
+	defer reader.Close()
+	w := &Worker{store: s, compensation: s, tdengine: td, telemetryReader: reader}
+	for i := 0; i < 2; i++ {
+		if err = writer.WriteMessages(ctx, kafka.Message{Key: []byte("d"), Value: raw}); err != nil {
+			t.Fatal(err)
+		}
+		msg, err := reader.FetchMessage(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if err := w.handleTelemetry(ctx, msg); err == nil {
+				t.Fatal("committed without DLQ")
+			}
+			stored, err := telemetry.ReadReceipt(ctx, s.db, rec)
+			if err != nil || stored.Pending() || stored.Rejection != "timestamp_range" || stored.DeadLetterSent {
+				t.Fatalf("missing durable quarantine: %+v err=%v", stored.SinkState, err)
+			}
+			w.dlqWriter = newDeadLetterWriter(brokers, dlq)
+			defer w.dlqWriter.Close()
+		}
+		if err := w.handleTelemetry(ctx, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored, err := telemetry.ReadReceipt(ctx, s.db, rec)
+	if err != nil || !stored.DeadLetterSent || stored.Rejection != "timestamp_range" {
+		t.Fatalf("missing DLQ confirmation: %+v err=%v", stored.SinkState, err)
+	}
+	conn, err := kafka.DialLeader(ctx, "tcp", brokers[0], dlq, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if end, err := conn.ReadLastOffset(); err != nil || end != 1 {
+		t.Fatalf("dead letters=%d err=%v", end, err)
+	}
 }

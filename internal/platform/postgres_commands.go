@@ -250,7 +250,7 @@ func (s *PostgresStore) ClaimCommandsForDispatchContext(ctx context.Context, lim
         AND (prior.created_at,prior.id)<(c.created_at,c.id)
     )
   ORDER BY created_at, id FOR UPDATE OF c SKIP LOCKED LIMIT $1
-) UPDATE commands c SET dispatch_attempts = c.dispatch_attempts + 1, next_dispatch_at = NOW() + $2::interval, updated_at = NOW()
+) UPDATE commands c SET dispatch_attempts = c.dispatch_attempts + 1, dispatch_lease_until = NOW() + $2::interval, updated_at = NOW()
 FROM claimed WHERE c.id = claimed.id
 RETURNING `+commandColumns, limit, lease.String(), maxDispatchAttempts)
 	if err != nil {
@@ -272,8 +272,8 @@ RETURNING `+commandColumns, limit, lease.String(), maxDispatchAttempts)
 func (s *PostgresStore) MarkCommandPublishedContext(ctx context.Context, id string, attempt int) error {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	return s.transitionCommand(ctx, command.Publish, `notification_pending=true,updated_at=NOW()`,
-		`id=$1 AND dispatch_attempts=$2 AND delivery_lease_until IS NULL AND NOT delivery_revoked AND next_dispatch_at>NOW() AND expires_at>clock_timestamp()`, id, attempt)
+	return s.transitionCommand(ctx, command.Publish, `notification_pending=true,dispatch_lease_until=NULL,updated_at=NOW()`,
+		`id=$1 AND dispatch_attempts=$2 AND delivery_lease_until IS NULL AND NOT delivery_revoked AND dispatch_lease_until>clock_timestamp() AND expires_at>clock_timestamp()`, id, attempt)
 }
 
 // MarkCommandSentContext transitions a command to sent once the MQTT downlink
@@ -292,8 +292,8 @@ func (s *PostgresStore) MarkCommandSentContext(ctx context.Context, cmd Command,
 func (s *PostgresStore) RescheduleCommandContext(ctx context.Context, id string, attempt int, retryAfter time.Duration) error {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	_, err := s.db.ExecContext(ctx, `UPDATE commands SET next_dispatch_at = NOW() + $3::interval, updated_at = NOW()
- WHERE id = $1 AND status = 'created' AND dispatch_attempts = $2 AND delivery_lease_until IS NULL AND NOT delivery_revoked AND next_dispatch_at > NOW() AND expires_at > clock_timestamp()`, id, attempt, retryAfter.String())
+	_, err := s.db.ExecContext(ctx, `UPDATE commands SET dispatch_lease_until=NULL,next_dispatch_at = NOW() + $3::interval, updated_at = NOW()
+ WHERE id = $1 AND status = 'created' AND dispatch_attempts = $2 AND delivery_lease_until IS NULL AND NOT delivery_revoked AND dispatch_lease_until > clock_timestamp() AND expires_at > clock_timestamp()`, id, attempt, retryAfter.String())
 	return err
 }
 
@@ -447,7 +447,7 @@ func (s *PostgresStore) tryAdmitCommandDelivery(ctx context.Context, event Comma
 	}
 	started := time.Now()
 	row := tx.QueryRowContext(ctx, `WITH locked AS MATERIALIZED (SELECT id,expires_at FROM commands WHERE id=$1 AND tenant_id=$2 AND device_id=$3 FOR UPDATE)
- UPDATE commands c SET delivery_dispatch=dispatch_attempts,notification_pending=false,
+ UPDATE commands c SET delivery_dispatch=dispatch_attempts,notification_pending=false,dispatch_lease_until=NULL,
  delivery_attempt=delivery_attempt+1,delivery_lease_until=clock_timestamp()+$5::interval,updated_at=clock_timestamp()
  WHERE id=(SELECT id FROM locked WHERE expires_at > clock_timestamp()) AND
  `+command.AdmissionSQL+`

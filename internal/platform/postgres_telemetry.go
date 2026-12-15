@@ -65,7 +65,7 @@ func (s *PostgresStore) persistSample(ctx context.Context, rec telemetry.Record)
 	if err := contracts.ValidateTelemetryPayload(rec.Payload); err != nil {
 		return telemetry.Record{}, err
 	}
-	rec.TDengineWritten = false
+	rec.SinkState = telemetry.SinkState{}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return telemetry.Record{}, err
@@ -131,6 +131,12 @@ func (s *PostgresStore) MarkTelemetryTDengineRejected(ctx context.Context, rec t
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	return telemetry.MarkRejected(ctx, s.db, rec, reason)
+}
+
+func (s *PostgresStore) MarkTelemetryDeadLetterSent(ctx context.Context, rec telemetry.Record) error {
+	ctx, cancel := postgresOperationContext(ctx)
+	defer cancel()
+	return telemetry.MarkDeadLetterSent(ctx, s.db, rec)
 }
 
 func (s *PostgresStore) ClaimUnwrittenTelemetry(ctx context.Context, minAge time.Duration, afterID int64, tenantIDs []string, limit int) ([]telemetry.Record, int64, error) {

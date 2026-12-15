@@ -29,7 +29,7 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 		if err := w.tdengine.prepare(ctx); err == nil {
 			break
 		} else if ctx.Err() == nil {
-			log.Printf("TDengine initialization pending: %v", err)
+			log.Printf(LogTDengineInitializationPending+": %v", err)
 			w.metrics.IncDeviceWorker("telemetry_compensate", "init_error")
 		}
 		select {

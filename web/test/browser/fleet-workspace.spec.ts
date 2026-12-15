@@ -131,6 +131,7 @@ test("model pages are fetched on demand and publication finds an off-page produc
   const second = {...first, id:"zeta", label:"Z", version:7};
   const pages: string[] = [];
   const lookup = Promise.withResolvers<void>();
+  const attempts: number[] = [];
   let submittedKey = "";
   let published: number | undefined;
   await page.route("**/console/api/**", async route => {
@@ -142,6 +143,15 @@ test("model pages are fetched on demand and publication finds an off-page produc
       if (route.request().method() === "POST") {
         submittedKey = route.request().postDataJSON().metrics[0].key;
         published = route.request().postDataJSON().version;
+        attempts.push(published!);
+        if (attempts.length === 1) {
+          second.version = published!;
+          return route.fulfill({ status: 503, body: "响应丢失" });
+        }
+        if (attempts.length === 3) {
+          second.version = published!;
+          return route.fulfill({status:409,body:"版本已占用"});
+        }
         return route.fulfill({status:204});
       }
       pages.push(url.search);
@@ -169,10 +179,20 @@ test("model pages are fetched on demand and publication finds an off-page produc
   await expect.poll(() => pages.at(-1)).toBe("?product=zeta");
   await page.getByLabel("键名", {exact:true}).fill("changed");
   lookup.resolve();
+  await expect(page.getByText("响应丢失")).toBeVisible();
+  await page.getByLabel("键名", {exact:true}).fill("temp");
+  await page.getByRole("button",{name:"发布下一版本"}).click();
   await expect(page.getByRole("status")).toContainText("物模型已发布");
   expect(submittedKey).toBe("temp");
-  expect(published).toBe(8);
+  expect(attempts).toEqual([8, 8]);
   await expect.poll(() => pages.slice(2)).toEqual(["", "?product=zeta", ""]);
+  await page.getByLabel("键名", {exact:true}).fill("changed");
+  await page.getByRole("button",{name:"发布下一版本"}).click();
+  await expect(page.getByText("版本已占用")).toBeVisible();
+  expect(attempts).toEqual([8, 8, 9]);
+  await page.getByRole("button",{name:"发布下一版本"}).click();
+  await expect(page.getByRole("status")).toContainText("物模型已发布 · v10");
+  expect(attempts).toEqual([8, 8, 9, 10]);
 });
 
 test("site edits stay locked until the saved registry revision is loaded", async ({ page }) => {

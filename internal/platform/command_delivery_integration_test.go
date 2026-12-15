@@ -660,3 +660,62 @@ func TestFailedReminderCannotInvalidatePublishedNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFinalRedispatchSurvivesShortAckWindow(t *testing.T) {
+	for _, outcome := range []string{"publish", "ack", "backoff"} {
+		t.Run(outcome, func(t *testing.T) {
+			ctx, s := t.Context(), isolatedPostgresStore(t)
+			s.ackTimeout = time.Second
+			cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.AdmitCommandDelivery(ctx, claimNotice(t, s, cmd.ID), time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.db.Exec(`UPDATE commands SET delivery_lease_until=now()-interval '1s' WHERE id=$1`, cmd.ID); err != nil {
+				t.Fatal(err)
+			}
+			if n, _, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts); err != nil || n != 1 {
+				t.Fatal(n, err)
+			}
+			for i := 1; i < maxDispatchAttempts; i++ {
+				notice := claimNotice(t, s, cmd.ID)
+				if err := s.RescheduleCommandContext(ctx, cmd.ID, notice.DispatchAttempts, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			final := claimNotice(t, s, cmd.ID)
+			if outcome == "backoff" {
+				if err := s.RescheduleCommandContext(ctx, cmd.ID, final.DispatchAttempts, time.Minute); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.db.Exec(`UPDATE commands SET updated_at=now()-interval '2s' WHERE id=$1`, cmd.ID); err != nil {
+				t.Fatal(err)
+			}
+			if outcome == "ack" {
+				got, err := s.AckCommandResultContext(ctx, cmd.ID, "t", "d", contracts.CommandResult{Status: contracts.CommandStatusAcked})
+				if err != nil || got.Status != contracts.CommandStatusAcked {
+					t.Fatalf("ACK: %s %v", got.Status, err)
+				}
+				return
+			}
+			want := int64(0)
+			if outcome == "backoff" {
+				want = 1
+			}
+			if _, n, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts); err != nil || n != want {
+				t.Fatalf("timed out=%d want=%d err=%v", n, want, err)
+			}
+			if outcome == "publish" {
+				if err := s.MarkCommandPublishedContext(ctx, cmd.ID, final.DispatchAttempts); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.AdmitCommandDelivery(ctx, final, time.Minute); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}

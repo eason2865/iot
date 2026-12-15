@@ -50,6 +50,7 @@ type WorkerConfig struct {
 // WorkerStore persists received telemetry, command results and MQTT admission.
 type WorkerStore interface {
 	RestoreTelemetryContext(context.Context, telemetry.Record) (telemetry.Record, error)
+	MarkTelemetryDeadLetterSent(context.Context, telemetry.Record) error
 	CommandResultStore
 	AdmitCommandDelivery(context.Context, Command, time.Duration) (Command, error)
 	MarkCommandSentContext(context.Context, Command, time.Duration) error
@@ -267,28 +268,12 @@ func (w *Worker) Run(ctx context.Context) error {
 	if w.tdengine != nil {
 		group.Go(func() error { w.compensateUnwrittenTelemetry(groupCtx); return nil })
 	}
-	group.Go(func() error {
-		if err := w.connectMQTT(groupCtx); err != nil || groupCtx.Err() != nil {
-			return err
-		}
-		if w.prepareConsumers == nil {
-			return nil
-		}
-		if err := w.metrics.PrepareKafka(groupCtx, w.prepareConsumers); err != nil {
-			return err
-		}
-		defer w.telemetryReader.Close()
-		defer w.commandReader.Close()
-		consumers, consumerCtx := errgroup.WithContext(groupCtx)
-		if w.metrics != nil {
-			consumers.Go(func() error { w.monitorConsumerLag(consumerCtx); return nil })
-		}
-		consumers.Go(func() error { return w.consumeTelemetry(consumerCtx) })
-		if w.mqtt != nil {
-			consumers.Go(func() error { return w.consumeCommands(consumerCtx) })
-		}
-		return consumers.Wait()
-	})
+	// Only command admission depends on the MQTT subscription. Telemetry and
+	// consumer lag monitoring can make progress while EMQX is unavailable.
+	group.Go(func() error { return w.connectMQTT(groupCtx) })
+	if w.prepareConsumers != nil {
+		group.Go(func() error { return w.runConsumers(groupCtx) })
+	}
 	group.Go(func() error {
 		select {
 		case <-groupCtx.Done():
@@ -302,6 +287,23 @@ func (w *Worker) Run(ctx context.Context) error {
 		return nil
 	}
 	return err
+}
+
+func (w *Worker) runConsumers(ctx context.Context) error {
+	if err := w.metrics.PrepareKafka(ctx, w.prepareConsumers); err != nil {
+		return err
+	}
+	defer w.telemetryReader.Close()
+	defer w.commandReader.Close()
+	consumers, consumerCtx := errgroup.WithContext(ctx)
+	if w.metrics != nil {
+		consumers.Go(func() error { w.monitorConsumerLag(consumerCtx); return nil })
+	}
+	consumers.Go(func() error { return w.consumeTelemetry(consumerCtx) })
+	if w.mqtt != nil {
+		consumers.Go(func() error { return w.consumeCommands(consumerCtx) })
+	}
+	return consumers.Wait()
 }
 
 func (w *Worker) connectMQTT(ctx context.Context) error {

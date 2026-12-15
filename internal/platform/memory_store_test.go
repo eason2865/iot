@@ -75,6 +75,10 @@ func (s *memoryStore) CreateDevice(d Device) (Device, error) {
 	return d, nil
 }
 
+func (s *memoryStore) MarkTelemetryDeadLetterSent(ctx context.Context, _ telemetry.Record) error {
+	return ctx.Err()
+}
+
 func (s *memoryStore) RestoreTelemetryContext(ctx context.Context, rec telemetry.Record) (telemetry.Record, error) {
 	if err := ctx.Err(); err != nil {
 		return telemetry.Record{}, err

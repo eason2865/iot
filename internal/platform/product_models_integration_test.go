@@ -34,6 +34,12 @@ func TestPublishedProductModelDrivesTelemetryAndAlarms(t *testing.T) {
 		{Key: "speedKmh", Label: "Speed", Unit: "km/h", Min: 0, Max: 100},
 	}}
 	must(store.PublishProductModel(ctx, tenant, model))
+	must(store.PublishProductModel(ctx, tenant, model))
+	conflict := model
+	conflict.Label = "Conflicting definition"
+	if err := store.PublishProductModel(ctx, tenant, conflict); !errors.Is(err, ErrConfigConflict) {
+		t.Fatalf("replaced immutable version: %v", err)
+	}
 	_, err := store.CreateTenantContext(ctx, Tenant{ID: "other", Name: "Other tenant"})
 	must(err)
 	other, err := store.ListProductModels(ctx, "other", "", "", 0)
@@ -127,6 +133,10 @@ func TestModelSummaryPageBoundary(t *testing.T) {
 		if err := s.PublishProductModel(ctx, "t", m); err != nil {
 			t.Fatal(err)
 		}
+	}
+	m.Version = 1
+	if err := s.PublishProductModel(ctx, "t", m); err != nil {
+		t.Fatalf("retry after newer versions were published: %v", err)
 	}
 	page, err := s.ListProductModels(ctx, "t", "", "", 0)
 	if err != nil || len(page) != 51 || page[0].Version != 90 || page[49].Version != 41 {

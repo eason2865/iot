@@ -284,7 +284,12 @@ test("OTA retry reuses the job ID and leaving the tab stops follow-up requests",
         tenants: { t: { write: true, registerDevices: true } },
       });
     if (path.endsWith("/models") || path.endsWith("/devices")) return json({ items: [], next: "" });
-    if (path.endsWith("/firmware")) return json({ items: [{ id: "f1", firmware }], next: "" });
+    if (path.endsWith("/firmware")) {
+      if (req.method() === "POST") return route.fulfill({ status: 204 });
+      return new URL(req.url()).searchParams.has("after")
+        ? json({ items: [{ id: "f1", firmware }], next: "" })
+        : json({ items: [{ id: "new", firmware: { ...firmware, version: "3" } }], next: "new" });
+    }
     if (path.endsWith("/inventory"))
       return json({
         items: [{ device: "meter-A", product: "meter", hardware: "T1", version: "1" }],
@@ -307,8 +312,17 @@ test("OTA retry reuses the job ID and leaving the tab stops follow-up requests",
   await page.goto("./#/t/fleet");
   await page.getByRole("button", { name: "OTA 固件升级" }).click();
   const selection = page.getByLabel("目标固件");
+  await page.getByRole("button", {name:"加载更多固件"}).click();
   await selection.selectOption("f1");
   await page.getByRole("checkbox", { name: /meter-A/ }).check();
+  await page.getByLabel(/签名固件清单/).setInputFiles({
+    name: "new.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(firmware)),
+  });
+  await page.getByRole("button", {name:"验签并登记"}).click();
+  await expect(page.getByText("固件清单已验签并登记")).toBeVisible();
+  await expect(selection).toBeEnabled();
+  await expect(selection).toHaveValue("f1");
+  await expect(page.getByRole("checkbox", { name: /meter-A/ })).toBeChecked();
   const publish = page.getByRole("button", { name: "发布到 1 台设备" });
   await publish.click();
   await expect(page.getByText("暂不可用")).toBeVisible();

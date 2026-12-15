@@ -57,15 +57,14 @@ func makeEvent(rule string, a grafanaAlert) alertEvent {
 }
 
 func (e alertEvent) selectors() (prom, trace string) {
-	if e.Rule == "iot-kafka-setup" {
-		prom = `job=~"iot-core|device-worker|telemetry-ingestor"`
-		trace = `resource.service.name =~ "iot-core|device-worker|telemetry-ingestor"`
-	} else if e.Service == "iot-pipeline" {
-		prom = `job=~"device-worker|telemetry-ingestor"`
-		trace = `resource.service.name =~ "device-worker|telemetry-ingestor"`
-	} else {
-		prom = "job=" + strconv.Quote(e.Service)
-		trace = "resource.service.name = " + strconv.Quote(e.Service)
+	prom = "job=" + strconv.Quote(e.Service)
+	trace = "resource.service.name = " + strconv.Quote(e.Service)
+	if services := contracts.DiagnosticServices(e.Rule, e.Service); len(services) > 1 {
+		pattern := strconv.Quote(strings.Join(services, "|"))
+		trace = "resource.service.name =~ " + pattern
+		if e.Service == "iot-pipeline" {
+			prom = "job=~" + pattern
+		}
 	}
 	spec := alertRules[e.Rule]
 	filters := prom

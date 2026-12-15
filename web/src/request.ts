@@ -55,7 +55,7 @@ export function createConsoleRequest<S>(session: { value: S | undefined }): Requ
       } catch {
         /* plain text error */
       }
-      throw Error(message.trim() || String(res.status));
+      throw Object.assign(Error(message.trim() || String(res.status)), { status: res.status });
     }
     if (res.status === 204) return undefined as T;
     if (lossless) return parse(await res.text(), undefined, parsePayloadNumber) as T;

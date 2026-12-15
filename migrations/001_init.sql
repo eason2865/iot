@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS telemetry_records (
   compensation_until timestamptz,
   payload_bytes INTEGER GENERATED ALWAYS AS (octet_length(payload::text)) STORED,
   tdengine_written BOOLEAN NOT NULL DEFAULT FALSE,
+  tdengine_dlq_sent BOOLEAN NOT NULL DEFAULT FALSE,
   tdengine_rejection TEXT CHECK (tdengine_rejection IS NULL OR (tdengine_rejection IN ('invalid_field','timestamp_range') AND NOT tdengine_written)),
   received_at TIMESTAMPTZ NOT NULL,
   UNIQUE (msg_id, tenant_id, device_id)
@@ -93,6 +94,7 @@ CREATE TABLE IF NOT EXISTS commands (
   idempotency_key TEXT,
   result JSONB,
   next_dispatch_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  dispatch_lease_until TIMESTAMPTZ,
   dispatch_attempts INTEGER NOT NULL DEFAULT 0,
   trace_parent TEXT NOT NULL DEFAULT '',
   -- All Kafka notices up to this sequence belong to the last MQTT lease.

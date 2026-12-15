@@ -38,6 +38,7 @@ const {
   nextJob,
   nextInventory,
   selection,
+  options,
   devices,
   eligible,
   batchSize,
@@ -126,13 +127,13 @@ watch(() => props.refreshKey, refresh);
       加载更多固件
     </button>
     <p v-if="inventoryError" role="alert" class="error">{{ inventoryError }}</p>
-    <form v-if="editable && releases.length" @submit.prevent="!refreshDisabled && act(create)">
+    <form v-if="editable && options.length" @submit.prevent="!refreshDisabled && act(create)">
       <h3>分批升级</h3>
       <div class="filterbar lookup">
         <label
           >目标固件<select :disabled="refreshDisabled" v-model="selection" required>
             <option value="">选择固件</option>
-            <option v-for="e in releases" :key="e.id" :value="e.id">
+            <option v-for="e in options" :key="e.id" :value="e.id">
               {{ modelLabel(e.firmware.product) }} · {{ e.firmware.hardware }} ·
               {{ e.firmware.fromVersion }} → {{ e.firmware.version }}
             </option>

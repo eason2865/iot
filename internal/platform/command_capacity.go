@@ -9,10 +9,9 @@ import (
 	"iot/internal/contracts"
 )
 
-// Business records share a 1 MiB writer/topic floor. Reserve transport framing,
-// the key and future metadata; measure the full command, not only its payload.
+// Kafka carries a small notice. Bound the full MQTT downlink separately.
 const businessBatchBytes = 1 << 20
-const maxCommandValueBytes = businessBatchBytes - 1024
+const maxCommandValueBytes = (1 << 20) - 1024
 
 func validateCommandInput(tenant, device string, payload json.RawMessage) error {
 	if len(payload) == 0 {
@@ -25,9 +24,9 @@ func validateCommandInput(tenant, device string, payload json.RawMessage) error 
 }
 
 func checkCommandCapacity(tenant, device string, payload json.RawMessage) error {
-	// Reserve the longest dispatcher state, timestamp precision and attempt value.
+	// Reserve the longest status and timestamp precision after JSONB normalization.
 	stamp := time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
-	value, err := json.Marshal(Command{ID: strings.Repeat("x", 36), TenantID: tenant, DeviceID: device, Payload: payload, Status: CommandStatusPublished, CreatedAt: stamp, UpdatedAt: stamp, DeadlineAt: stamp, ExpiresAt: stamp, DispatchAttempts: 2147483647})
+	value, err := json.Marshal(CommandDownlink{ID: strings.Repeat("x", 36), TenantID: tenant, DeviceID: device, Payload: payload, Status: CommandStatusPublished, CreatedAt: stamp, UpdatedAt: stamp, ExpiresAt: stamp})
 	if err != nil {
 		return err
 	}

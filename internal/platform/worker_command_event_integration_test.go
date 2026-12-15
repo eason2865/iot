@@ -69,7 +69,7 @@ func TestReconnectBeforeCommandAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			event := publishNotice(t, s)
-			raw, _ := json.Marshal(event)
+			raw, _ := json.Marshal(event.notice())
 			if err := writer.WriteMessages(ctx, kafka.Message{Key: []byte("d"), Value: raw}); err != nil {
 				t.Fatal(err)
 			}
@@ -164,7 +164,7 @@ func TestInvalidEventRejectedAndMQTTFailureKeepsAdmission(t *testing.T) {
 			}
 			cmd.DispatchAttempts = attempt
 			cmd.Status = CommandStatusPublished
-			raw, err := json.Marshal(cmd)
+			raw, err := json.Marshal(cmd.notice())
 			if err != nil {
 				t.Fatal(err)
 			}

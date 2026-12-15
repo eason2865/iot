@@ -28,7 +28,7 @@ const emit = defineEmits<{ navigate: [device: string, tab: string] }>();
 const root = "/tenants/" + encodeURIComponent(props.tenant) + "/fleet";
 const tab = ref<"sites" | "models" | "devices" | "alarms" | "ota">("devices");
 const { request, run, busy, failure, message, signal } = useWorkspaceActions(props.api, root);
-const { models, hasMore, definition, ensureModels, loadMore, refreshModels, nextVersion } =
+const { models, hasMore, definition, ensureModels, loadMore, refreshModels, publish } =
   useModelCatalog(request);
 const {
   devices,
@@ -112,8 +112,7 @@ async function loadSites(more = false) {
   moreSites.value = page.hasMore;
 }
 async function publishModel(model: Omit<Model, "version">) {
-  const version = await nextVersion(model.id);
-  await request("/models", "POST", { ...model, version });
+  const version = await publish(model);
   inspectedModel.value = undefined;
   message.value = "物模型已发布 · v" + version;
   await refreshModels();

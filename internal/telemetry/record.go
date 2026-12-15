@@ -20,11 +20,18 @@ type Record struct {
 	Type              string          `json:"type"`
 	Version           string          `json:"version"`
 	Payload           json.RawMessage `json:"payload"`
-	// TDengineWritten is an internal sink-completion marker used only for DLQ
-	// replay compensation; it must not be exposed on the management API.
-	TDengineWritten bool      `json:"-"`
-	ReceivedAt      time.Time `json:"receivedAt"`
+	// Sink state comes only from the receipt. Never trust it on the wire.
+	SinkState  `json:"-"`
+	ReceivedAt time.Time `json:"receivedAt"`
 }
+
+type SinkState struct {
+	TDengineWritten bool
+	Rejection       string
+	DeadLetterSent  bool
+}
+
+func (s SinkState) Pending() bool { return !s.TDengineWritten && s.Rejection == "" }
 
 // AppliesToLiveState fences delayed records even when wall clocks disagree.
 func (record Record) AppliesToLiveState(activationVersion int64) bool {

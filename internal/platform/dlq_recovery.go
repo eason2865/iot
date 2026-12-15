@@ -12,12 +12,21 @@ import (
 	"iot/internal/telemetry"
 )
 
+// A quarantined receipt needs a targeted release after correcting the cause.
+// Replaying its unchanged value cannot clear the durable rejection.
+func (item DeadLetter) Quarantined() bool {
+	return item.Stage == contracts.StageTelemetryTDengine && (item.Error == "invalid_field" || item.Error == "timestamp_range")
+}
+
 // ReplayKafkaMessage uses the same device key as a live business event.
 func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (kafka.Message, error) {
 	var msg kafka.Message
 	msg.Topic = item.SourceTopic
 	msg.Value = value
 	var device string
+	if item.Quarantined() {
+		return msg, fmt.Errorf("quarantined TDengine receipt (%s): correct the cause and release the receipt for compensation", item.Error)
+	}
 	if command.NoticeConsumed(item.Stage) {
 		return msg, fmt.Errorf("stage %s is diagnostic only: command notification consumed; recovery belongs to the dispatcher", item.Stage)
 	}
@@ -45,14 +54,12 @@ func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (k
 		}
 		device = id
 	case contracts.StageCommandDecode:
-		cmd, err := decodeCommandEvent(value)
+		cmd, err := command.DecodeNotice(value)
 		if err != nil {
 			return msg, err
 		}
-		if err = contracts.ValidateDeviceIdentity(cmd.TenantID, cmd.DeviceID); err != nil {
-			return msg, err
-		}
-		if err = contracts.ValidateCommandID(cmd.ID); err != nil {
+		msg.Value, err = json.Marshal(cmd)
+		if err != nil {
 			return msg, err
 		}
 		device = cmd.DeviceID

@@ -41,8 +41,8 @@ func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
 			w.metrics.IncDeviceWorker("telemetry", "error")
 			return commitAfterDeadLetter(ctx, w.dlqWriter, w.telemetryReader, msg, contracts.StageTelemetryPostgres, err, w.metrics)
 		}
-		if stored.TDengineWritten {
-			return w.telemetryReader.CommitMessages(ctx, msg)
+		if !stored.Pending() {
+			return w.finishReceipt(ctx, msg, stored)
 		}
 		storedRec = stored
 	}
@@ -53,11 +53,33 @@ func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
 			w.metrics.IncDeviceWorker("telemetry", "deferred")
 			return w.telemetryReader.CommitMessages(ctx, msg)
 		}
+		if result.rejection != "" {
+			w.metrics.IncDeviceWorker("telemetry", "error")
+			if result.markErr != nil {
+				return result.markErr
+			}
+			storedRec.Rejection = result.rejection
+			return w.finishReceipt(ctx, msg, storedRec)
+		}
 		if result.writeErr != nil {
 			w.metrics.IncDeviceWorker("telemetry", "error")
 			return commitAfterDeadLetter(ctx, w.dlqWriter, w.telemetryReader, msg, contracts.StageTelemetryTDengine, result.writeErr, w.metrics)
 		}
 	}
 	w.metrics.IncDeviceWorker("telemetry", "ok")
+	return w.telemetryReader.CommitMessages(ctx, msg)
+}
+
+// Commit only after a permanent rejection has reached both stores.
+// Compensation alone does not synthesize a Kafka record.
+func (w *Worker) finishReceipt(ctx context.Context, msg kafka.Message, rec telemetry.Record) error {
+	if rec.Rejection != "" && !rec.DeadLetterSent {
+		if err := publishDeadLetter(ctx, w.dlqWriter, msg, contracts.StageTelemetryTDengine, errors.New(rec.Rejection), w.metrics); err != nil {
+			return err
+		}
+		if err := w.store.MarkTelemetryDeadLetterSent(ctx, rec); err != nil {
+			return err
+		}
+	}
 	return w.telemetryReader.CommitMessages(ctx, msg)
 }

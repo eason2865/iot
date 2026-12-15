@@ -50,15 +50,23 @@ func (c *ScanCursor) Finish(now time.Time, probe bool, next int64, empty bool) b
 // MarkWritten records that the telemetry row was persisted to
 // TDengine, so a later DLQ replay does not write it twice.
 func MarkWritten(ctx context.Context, db *sql.DB, msgID, tenantID, deviceID string) error {
-	_, err := db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_written = TRUE, tdengine_rejection=NULL, compensation_until=NULL WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
+	_, err := db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_written = TRUE, tdengine_rejection=NULL, tdengine_dlq_sent=false, compensation_until=NULL WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
 		msgID, tenantID, deviceID)
 	return err
 }
 
 // A concurrent successful write always wins over an earlier rejection.
 func MarkRejected(ctx context.Context, db *sql.DB, rec Record, reason string) error {
-	_, err := db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_rejection=$4,compensation_until=NULL
- WHERE msg_id=$1 AND tenant_id=$2 AND device_id=$3 AND NOT tdengine_written`, rec.MsgID, rec.TenantID, rec.DeviceID, reason)
+	_, err := db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_rejection=$4,tdengine_dlq_sent=false,compensation_until=NULL
+ WHERE msg_id=$1 AND tenant_id=$2 AND device_id=$3 AND NOT tdengine_written AND tdengine_rejection IS NULL`, rec.MsgID, rec.TenantID, rec.DeviceID, reason)
+	return err
+}
+
+// A failed DLQ publish must be retried without writing the rejected sample again.
+func MarkDeadLetterSent(ctx context.Context, db *sql.DB, rec Record) error {
+	_, err := db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_dlq_sent=true
+ WHERE msg_id=$1 AND tenant_id=$2 AND device_id=$3 AND tdengine_rejection=$4`,
+		rec.MsgID, rec.TenantID, rec.DeviceID, rec.Rejection)
 	return err
 }
 

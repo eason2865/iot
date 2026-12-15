@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
+	"iot/internal/command"
 	"iot/internal/contracts"
 )
 
@@ -25,19 +26,8 @@ func (w *Worker) consumeCommands(ctx context.Context) error {
 	return w.consume(ctx, w.commandReader, "command", w.handleCommand)
 }
 
-func decodeCommandEvent(value []byte) (Command, error) {
-	var cmd Command
-	if err := json.Unmarshal(value, &cmd); err != nil {
-		return Command{}, err
-	}
-	if cmd.DispatchAttempts <= 0 {
-		return Command{}, errors.New("command dispatchAttempts must be positive")
-	}
-	return cmd, nil
-}
-
 func (w *Worker) handleCommand(ctx context.Context, msg kafka.Message) error {
-	cmd, err := decodeCommandEvent(msg.Value)
+	cmd, err := command.DecodeNotice(msg.Value)
 	if err != nil {
 		log.Printf("command decode error: %v", err)
 		w.metrics.IncDeviceWorker("command", "error")
@@ -57,7 +47,7 @@ func (w *Worker) handleCommand(ctx context.Context, msg kafka.Message) error {
 		return err
 	}
 	// Recheck expiry, revocation and notification sequence after waiting.
-	storedCommand, deliver, lookupErr := w.commandForDelivery(ctx, cmd)
+	storedCommand, deliver, lookupErr := w.commandForDelivery(ctx, Command{ID: cmd.ID, TenantID: cmd.TenantID, DeviceID: cmd.DeviceID, DispatchAttempts: cmd.DispatchAttempts})
 	if lookupErr != nil {
 		return fmt.Errorf("command delivery lookup: %w", lookupErr)
 	}

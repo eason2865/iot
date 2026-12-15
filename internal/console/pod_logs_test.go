@@ -48,6 +48,7 @@ func TestTDengineLogEventsHideRecordDetails(t *testing.T) {
 		{`tdengine receipt mark error: msg=private rejection="timestamp_range" err=private`, "tdengine receipt mark error"},
 		{"tdengine write error: msg=private err=connection refused", "tdengine write error · connection refused"},
 		{"tdengine compensation scan error: private", "tdengine compensation scan error"},
+		{"TDengine initialization pending: private", "TDengine initialization pending"},
 	} {
 		if got := logEvent(tc.line); got != tc.want {
 			t.Errorf("logEvent(%q) = %q, want %q", tc.line, got, tc.want)
@@ -57,7 +58,7 @@ func TestTDengineLogEventsHideRecordDetails(t *testing.T) {
 
 func TestKafkaSetupLogScopeAndRedaction(t *testing.T) {
 	scope := alertScope{Service: "iot-pipeline", Rule: "iot-kafka-setup"}
-	if strings.Join(scope.services(), ",") != "iot-core,telemetry-ingestor,device-worker" {
+	if strings.Join(scope.services(), ",") != "iot-core,device-worker,telemetry-ingestor" {
 		t.Fatal(scope.services())
 	}
 	scope.Rule = "iot-dlq-writes"
@@ -75,7 +76,7 @@ func TestKafkaSetupLogScopeAndRedaction(t *testing.T) {
 	}
 }
 
-func TestKafkaSetupLogsPrioritizeFailuresAcrossServices(t *testing.T) {
+func TestAlertLogsPrioritizeFailuresAcrossServices(t *testing.T) {
 	s := alertScope{Service: "iot-pipeline", Rule: "iot-kafka-setup", At: time.Now().UTC()}
 	stamp := s.At.Format(time.RFC3339Nano)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -91,12 +92,18 @@ func TestKafkaSetupLogsPrioritizeFailuresAcrossServices(t *testing.T) {
 			}
 		case "device-worker":
 			fmt.Fprintf(w, "%s Kafka setup waiting: private: connection refused\n", stamp)
+			fmt.Fprintf(w, "%s tdengine receipt mark error: private\n", stamp)
 		}
 	}))
 	defer api.Close()
 	logs := podLogs{client: api.Client(), base: api.URL, namespace: "iot", token: func() ([]byte, error) { return []byte("token"), nil }}
 	result, err := logs.read(t.Context(), s)
 	if err != nil || !strings.Contains(result, "device-worker-01  Kafka setup waiting") || strings.Contains(result, "private") || strings.Count(result, "HTTP 200") != 39 {
+		t.Fatal(result, err)
+	}
+	s.Service, s.Rule = "iot-core", "iot-tdengine-backlog"
+	result, err = logs.read(t.Context(), s)
+	if err != nil || !strings.Contains(result, "device-worker-01  tdengine receipt mark error") || strings.Contains(result, "private") {
 		t.Fatal(result, err)
 	}
 }

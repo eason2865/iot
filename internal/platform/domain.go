@@ -28,6 +28,10 @@ type DeviceStatus struct {
 	LastSeenAt time.Time `json:"lastSeenAt"`
 }
 
+func (c Command) notice() command.Notice {
+	return command.Notice{ID: c.ID, TenantID: c.TenantID, DeviceID: c.DeviceID, DispatchAttempts: c.DispatchAttempts}
+}
+
 func (c Command) TimeoutReason() string {
 	return command.TimeoutReason(c.Status, c.DeadlineAt)
 }

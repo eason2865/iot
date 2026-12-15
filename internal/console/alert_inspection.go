@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"iot/internal/contracts"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
+
+	"iot/internal/contracts"
 )
 
 type alertScope struct {
@@ -22,16 +23,7 @@ type alertScope struct {
 
 func (s alertScope) start() time.Time { return s.At.Add(-5 * time.Minute) }
 func (s alertScope) services() []string {
-	switch s.Service {
-	case "iot-pipeline":
-		if s.Rule == "iot-kafka-setup" {
-			return []string{"iot-core", "telemetry-ingestor", "device-worker"}
-		}
-		return []string{"telemetry-ingestor", "device-worker"}
-	case "telemetry-ingestor", "device-worker", "management-api", "iot-core":
-		return []string{s.Service}
-	}
-	return nil
+	return contracts.DiagnosticServices(s.Rule, s.Service)
 }
 
 func (g *gateway) loadAlert(w http.ResponseWriter, r *http.Request) (alertScope, bool) {

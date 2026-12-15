@@ -20,10 +20,10 @@ type rowQuerier interface {
 func ReadReceipt(ctx context.Context, query rowQuerier, rec Record) (Record, error) {
 	var stored Record
 	var payload []byte
-	if err := query.QueryRowContext(ctx, `SELECT msg_id, tenant_id, device_id, ts, type, version, payload, received_at, backfill, activation_version, tdengine_written
+	if err := query.QueryRowContext(ctx, `SELECT msg_id, tenant_id, device_id, ts, type, version, payload, received_at, backfill, activation_version, tdengine_written, COALESCE(tdengine_rejection,''), tdengine_dlq_sent
 			FROM telemetry_records WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
 		rec.MsgID, rec.TenantID, rec.DeviceID).
-		Scan(&stored.MsgID, &stored.TenantID, &stored.DeviceID, &stored.Ts, &stored.Type, &stored.Version, &payload, &stored.ReceivedAt, &stored.Backfill, &stored.ActivationVersion, &stored.TDengineWritten); err != nil {
+		Scan(&stored.MsgID, &stored.TenantID, &stored.DeviceID, &stored.Ts, &stored.Type, &stored.Version, &payload, &stored.ReceivedAt, &stored.Backfill, &stored.ActivationVersion, &stored.TDengineWritten, &stored.Rejection, &stored.DeadLetterSent); err != nil {
 		return Record{}, err
 	}
 	stored.Payload = json.RawMessage(payload)

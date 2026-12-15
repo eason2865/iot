@@ -68,7 +68,7 @@ func TestFinalDispatchAttemptKeepsActiveLease(t *testing.T) {
 	if err != nil || failed != 0 {
 		t.Fatalf("active last attempt failed: count=%d err=%v", failed, err)
 	}
-	if _, err = s.db.Exec(`UPDATE commands SET next_dispatch_at=NOW()-INTERVAL '1 second' WHERE id=$1`, cmd.ID); err != nil {
+	if _, err = s.db.Exec(`UPDATE commands SET dispatch_lease_until=NOW()-INTERVAL '1 second' WHERE id=$1`, cmd.ID); err != nil {
 		t.Fatal(err)
 	}
 	claimed, err = s.ClaimCommandsForDispatchContext(t.Context(), 1, time.Minute)
@@ -106,7 +106,7 @@ func TestFinalDispatchLeaseBlocksNextCommandUntilReleased(t *testing.T) {
 			if outcome == "published" {
 				err = s.MarkCommandPublishedContext(ctx, first.ID, maxDispatchAttempts)
 			} else {
-				_, err = s.db.Exec(`UPDATE commands SET next_dispatch_at=statement_timestamp() WHERE id=$1`, first.ID)
+				_, err = s.db.Exec(`UPDATE commands SET dispatch_lease_until=statement_timestamp() WHERE id=$1`, first.ID)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -124,7 +124,7 @@ func TestStaleDispatcherCannotOverwriteNewLease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.db.Exec(`UPDATE commands SET dispatch_attempts=2,next_dispatch_at=NOW()+INTERVAL '1 minute' WHERE id=$1`, cmd.ID); err != nil {
+	if _, err = s.db.Exec(`UPDATE commands SET dispatch_attempts=2,dispatch_lease_until=NOW()+INTERVAL '1 minute' WHERE id=$1`, cmd.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.MarkCommandPublishedContext(t.Context(), cmd.ID, 1); err != nil {
@@ -134,7 +134,7 @@ func TestStaleDispatcherCannotOverwriteNewLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	var untouched bool
-	if err = s.db.QueryRow(`SELECT status='created' AND next_dispatch_at < NOW()+INTERVAL '2 minutes' AND NOT EXISTS(SELECT 1 FROM command_events WHERE command_id=$1 AND event_type='published') FROM commands WHERE id=$1`, cmd.ID).Scan(&untouched); err != nil || !untouched {
+	if err = s.db.QueryRow(`SELECT status='created' AND dispatch_lease_until < NOW()+INTERVAL '2 minutes' AND NOT EXISTS(SELECT 1 FROM command_events WHERE command_id=$1 AND event_type='published') FROM commands WHERE id=$1`, cmd.ID).Scan(&untouched); err != nil || !untouched {
 		t.Fatalf("stale dispatcher changed current claim: %v %v", untouched, err)
 	}
 	if err = s.MarkCommandPublishedContext(t.Context(), cmd.ID, 2); err != nil {
@@ -184,7 +184,7 @@ func TestCommandTransitionAuditAtomicity(t *testing.T) {
 				t.Fatal(err)
 			}
 			if event == "published" {
-				if _, err = s.db.Exec(`UPDATE commands SET next_dispatch_at=NOW()+INTERVAL '1 hour' WHERE id=$1`, cmd.ID); err != nil {
+				if _, err = s.db.Exec(`UPDATE commands SET dispatch_lease_until=NOW()+INTERVAL '1 hour' WHERE id=$1`, cmd.ID); err != nil {
 					t.Fatal(err)
 				}
 			}

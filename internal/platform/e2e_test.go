@@ -527,6 +527,7 @@ func testDeviceDelivery(t *testing.T, tenantID string, checkTimeSeries bool) {
 		return got.Status == platform.CommandStatusAcked
 	})
 	// A replay of an already ACKed event must not reach the real device again.
+	created.DispatchAttempts = 1
 	if err := publisher.PublishCommand(context.Background(), created); err != nil {
 		t.Fatal(err)
 	}
@@ -911,11 +912,25 @@ func TestCompensationWhileMQTTOffline(t *testing.T) {
 	if _, err = db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at) VALUES($1,$2,'missed',$3,'telemetry','v1','{"n":1}',now()-interval '3 minutes')`, tenant, device, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
+	// This second reading exists only on Kafka, so compensation alone cannot
+	// satisfy the assertion if startup still waits for MQTT.
+	now := time.Now().UTC()
+	value, err := json.Marshal(telemetry.Record{TenantID: tenant, DeviceID: device, MsgID: "kafka-only", Ts: now.UnixMilli(), Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{"n":2}`), ReceivedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := platform.NewBusinessKafkaWriter(splitCSV(os.Getenv("KAFKA_BROKERS")), "iot.telemetry")
+	defer writer.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if err := writer.WriteMessages(ctx, kafka.Message{Key: []byte(device), Value: value}); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, 70*time.Second, func() bool {
-		var written bool
-		return db.QueryRow(`SELECT tdengine_written FROM telemetry_records WHERE tenant_id=$1 AND device_id=$2 AND msg_id='missed'`, tenant, device).Scan(&written) == nil && written
+		var written int
+		return db.QueryRow(`SELECT count(*) FROM telemetry_records WHERE tenant_id=$1 AND device_id=$2 AND msg_id IN ('missed','kafka-only') AND tdengine_written`, tenant, device).Scan(&written) == nil && written == 2
 	})
-	if n, err := tdengineTelemetryCount(os.Getenv("TDENGINE_DSN"), tenant, device); err != nil || n != 1 {
+	if n, err := tdengineTelemetryCount(os.Getenv("TDENGINE_DSN"), tenant, device); err != nil || n != 2 {
 		t.Fatalf("TDengine count=%d err=%v", n, err)
 	}
 }

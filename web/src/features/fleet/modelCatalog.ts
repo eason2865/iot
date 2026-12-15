@@ -1,4 +1,5 @@
 import { ref } from "vue";
+import type { Request } from "../../request";
 import type { Model, ModelSummary } from "./types";
 
 export function modelLabelFor(models: ModelSummary[], id: string, version?: number) {
@@ -10,7 +11,7 @@ export const modelVersionPath = (id: string, version: number) => "/models/" + en
 
 type Page = {items: ModelSummary[]; hasMore: boolean};
 
-export function useModelCatalog(request: <T>(path: string) => Promise<T>) {
+export function useModelCatalog(request: Request) {
   const models = ref<ModelSummary[]>([]);
   const hasMore = ref(false);
   const definitions = new Map<string, Model>();
@@ -45,10 +46,28 @@ export function useModelCatalog(request: <T>(path: string) => Promise<T>) {
     return model;
   }
 
-  async function nextVersion(product: string) {
-    const page = await request<Page>("/models?" + new URLSearchParams({product}));
-    return (page.items[0]?.version ?? 0) + 1;
+  // POST is idempotent for an identical definition at the same version.
+  // Keep the original version across unknown outcomes, including a lost response.
+  let publication: { fingerprint: string; body: Model } | undefined;
+  async function publish(model: Omit<Model, "version">) {
+    const fingerprint = JSON.stringify(model);
+    if (publication?.fingerprint !== fingerprint) {
+      const page = await request<Page>("/models?" + new URLSearchParams({ product: model.id }));
+      const version = (page.items[0]?.version ?? 0) + 1;
+      publication = { fingerprint, body: { ...model, version } };
+    }
+    const { body } = publication;
+    try {
+      await request("/models", "POST", body);
+    } catch (error) {
+      // A definitive conflict ends this attempt. Only a new user action
+      // can choose another version, never auto-increment during recovery.
+      if (error instanceof Error && "status" in error && error.status === 409) publication = undefined;
+      throw error;
+    }
+    publication = undefined;
+    return body.version;
   }
 
-  return {models, hasMore, ensureModels, loadMore, refreshModels: () => loadPage(), nextVersion, definition};
+  return {models, hasMore, ensureModels, loadMore, refreshModels: () => loadPage(), publish, definition};
 }

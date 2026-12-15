@@ -82,7 +82,7 @@
 - 命令创建先写 PostgreSQL `created` 状态；`iot-core` 多副本通过 `FOR UPDATE SKIP LOCKED` 领取租约，发布到 Kafka 成功后变为 `published`，Worker 收到 Broker 的 QoS 1 PUBACK 后记录 `sent` 和设备回执截止时间，达到 deadline 未 ACK 变为 `timeout`，ACK 写入 `command_ack` 和 `command_events`。命令 ID 使用 UUIDv7，便于排序和跨副本唯一。首次回执必须已有投递尝试。设备快速返回结果时，回执可能先于 `sent` 落库。
 - Kafka 尚未就绪时，Core 仍可提供设备鉴权和基于 PostgreSQL 的接口。新命令在有效期内等待派发，REST 遥测已收件但发布失败时返回可重试的服务错误。
 - PostgreSQL 和 EMQX 可用时，Kafka 中断期间接入服务仍将有效 MQTT 遥测写入收件表，Worker 根据收件记录补写 TDengine。此时重启 Worker 也能接收已发命令的设备回执。Kafka 启动期间若 PostgreSQL 写入超时，接入服务会重试未确认的遥测。Kafka 恢复后仅派发仍在有效期内的命令。接入服务将格式错误或设备标识不匹配的 MQTT 消息写入 PostgreSQL 后确认收件。Kafka 恢复后，任一接入副本都可接手并投递到 `iot.dlq`，投递语义为至少一次。
-- TDengine 尚未就绪时，Worker 可下发命令、处理回执、检查离线告警和投递 Webhook。已收件遥测在 PostgreSQL 中等待补写，时序表结构验证通过后恢复写入。EMQX 不可用期间重启 Worker，离线设备扫描和通知入队仍会运行。只要 PostgreSQL 和 TDengine 可用，已收件遥测也能完成时序补写。
+- TDengine 尚未就绪时，Worker 可下发命令、处理回执、检查离线告警和投递 Webhook。已收件遥测在 PostgreSQL 中等待补写，时序表结构验证通过后恢复写入。EMQX 不可用期间重启 Worker，离线设备扫描和通知入队仍会运行。只要 PostgreSQL 和 TDengine 可用，已收件遥测也能完成时序补写。Kafka 可用时，遥测消费和积压监控会独立启动。命令投递需等待 MQTT 连接和回执订阅就绪。
 - 需要重放的解码、存储和投递错误记录会写入 `iot.dlq`，成功后才提交原消费位点。人工检查 `stage/error` 后使用 `dlq-replay --limit N` 重放，工具会输出永久不可重放记录的死信分区、位点和原因，并推进重放消费组。`command.topic`、`command.encode` 和 `command.mqtt` 发生在投递准入后，原派发序号已用完，仅供诊断。重放工具会跳过这些记录，符合条件的重试由调度器重新派发。找不到命令、尚无投递尝试或与已存结果冲突的 ACK 会被跳过，已有结果保留。暂时性存储或发布故障会保留位点，`-dry-run` 保留所有位点。
 - 租户和命令列表使用 keyset cursor 分页，单页上限 100；禁止在 REST 层一次性拉取全表。
 - TDengine 使用 `telemetry_v2` 超级表和每设备子表，`tenant_id/device_id` 为 Tags，保存 `msg_id/type/version/payload_hash/payload_bytes`；完整 payload 的权威副本为 PostgreSQL JSONB，摘要和字节数均按 PostgreSQL 中 `payload::text` 的 UTF-8 字节计算。
@@ -142,9 +142,11 @@ FROM telemetry_records
 WHERE NOT tdengine_written AND tdengine_rejection IS NULL AND received_at <= now() - interval '2 minutes';
 ```
 
-Worker 将永久拒绝的记录单独计入 `iot_backlog_records{queue="tdengine_rejected"}`，自动补偿会跳过这些记录。按 `tdengine_rejection` 区分字段错误（`invalid_field`）和时间范围错误（`timestamp_range`）。修复原因后，用 `tenant_id`、`device_id` 和 `msg_id` 定位单条记录，将它的 `tdengine_rejection` 设为 `NULL`，再核对 `tdengine_written`。
+Worker 将永久拒绝的记录单独计入 `iot_backlog_records{queue="tdengine_rejected"}`，自动补偿会跳过这些记录。按 `tdengine_rejection` 区分字段错误（`invalid_field`）和时间范围错误（`timestamp_range`）。重复消费隔离记录只会补发尚未确认的死信。若 Kafka 已确认、PostgreSQL 标记尚未提交时进程退出，仍可能出现重复死信。按租户、设备和消息 ID 核对。修复原因后，用 `tenant_id`、`device_id` 和 `msg_id` 定位单条记录，同时设置 `tdengine_rejection=NULL` 和 `tdengine_dlq_sent=false`，再核对 `tdengine_written`。
 
 每设备子表以原始毫秒时间戳和消息 ID 为复合主键。同毫秒不同消息分别保留，同一消息补写仍只有一行。启动时 Worker 检查超级表的复合主键。全新部署使用空时序库。数值列、数据生命周期与高可用容量按业务规划。
+
+PostgreSQL 收件记录同时承担消息去重、边缘回执和故障恢复。平台默认保留原始记录，不按时间自动删除。归档前先确定在线查询期限、最长离线补传时间和死信重放窗口。保留覆盖这些窗口的收件标识及结果，未完成补写和未处置的隔离记录必须留在在线库中。TDengine 的摘要无法还原原始测点。
 
 租户总览、设备历史曲线与 CSV 均读取 PostgreSQL。以目标设备数、实际采样率和留存天数准备数据，在持续写入时并发查询总览、长时间窗曲线并导出 CSV。对照既有 216 万行基线，核实实际写入速率、各项 P95 及表和索引增长是否符合部署目标。[混合负载测试步骤](../CONTRIBUTING.md#console-and-database-regression-tests)
 

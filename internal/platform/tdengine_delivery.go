@@ -10,6 +10,7 @@ import (
 
 // The console recognizes these fixed event names and strips the dynamic fields.
 const (
+	LogTDengineInitializationPending = "TDengine initialization pending"
 	LogTDengineWriteError            = "tdengine write error"
 	LogTDengineReceiptMarkError      = "tdengine receipt mark error"
 	LogTDengineCompensationScanError = "tdengine compensation scan error"

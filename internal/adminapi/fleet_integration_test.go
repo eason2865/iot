@@ -98,7 +98,8 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 		t.Fatalf("unexpected filtered catalog: %s", filtered)
 	}
 	request("GET", base+"/models?product=fleet-terminal&afterProduct=energy-storage&afterVersion=1", "", 400)
-	request("POST", base+"/models", terminalModel, 409)
+	request("POST", base+"/models", terminalModel, 204)
+	request("POST", base+"/models", strings.Replace(terminalModel, "Vehicle terminal", "Different label", 1), 409)
 	request("POST", base+"/models", strings.Replace(terminalModel, "fleet-terminal", "energy-storage", 1), 409)
 	request("POST", "/console/api/tenants/t/devices", `{"deviceId":"terminal","productId":"fleet-terminal","secret":"example-local-device-secret"}`, 201)
 	const terminalProfile = `{"revision":0,"productId":"fleet-terminal","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"speedKmh","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`

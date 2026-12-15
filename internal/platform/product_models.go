@@ -129,6 +129,20 @@ func (s *PostgresStore) PublishProductModel(ctx context.Context, tenant string, 
 	if err != nil {
 		return err
 	}
+	// A lost response can be retried even after a later release or at quota.
+	// Compare the normalized immutable definition under the catalog lock.
+	if model.Version <= current {
+		var matches bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM product_models
+			WHERE tenant_id=$1 AND product_id=$2 AND version=$3 AND definition=$4::jsonb)`,
+			tenant, model.ID, model.Version, body).Scan(&matches); err != nil {
+			return err
+		}
+		if matches {
+			return nil
+		}
+		return ErrConfigConflict
+	}
 	if model.Version != current+1 || count >= maxPublishedModels {
 		return ErrConfigConflict
 	}

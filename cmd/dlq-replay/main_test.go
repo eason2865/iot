@@ -194,7 +194,7 @@ func TestCommandDecodeReplayUsesWorkerDecoder(t *testing.T) {
 		{"invalid JSON", "{", false},
 		{"missing sequence", `{"id":"cmd-1","tenantId":"tenant","deviceId":"meter"}`, false},
 		{"invalid attempt", `{"dispatchAttempts":-1}`, false},
-		{"decodable command", `{"id":"cmd-1","tenantId":"tenant","deviceId":"meter","dispatchAttempts":1}`, true},
+		{"decodable command", `{"id":"cmd-1","tenantId":"tenant","deviceId":"meter","dispatchAttempts":1,"payload":{"extra":true}}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			item := platform.DeadLetter{Stage: contracts.StageCommandDecode, SourceTopic: "iot.command", ValueBase64: base64.StdEncoding.EncodeToString([]byte(tc.payload))}
@@ -202,7 +202,12 @@ func TestCommandDecodeReplayUsesWorkerDecoder(t *testing.T) {
 			if (err == nil) != tc.replay {
 				t.Fatalf("plan=%+v err=%v", plan, err)
 			}
-			if tc.replay && (plan.message.Topic != item.SourceTopic || string(plan.message.Value) != tc.payload) {
+			if !tc.replay {
+				return
+			}
+			var notice map[string]any
+			if err := json.Unmarshal(plan.message.Value, &notice); err != nil || plan.message.Topic != item.SourceTopic || len(notice) != 4 ||
+				notice["id"] != "cmd-1" || notice["tenantId"] != "tenant" || notice["deviceId"] != "meter" || notice["dispatchAttempts"] != float64(1) {
 				t.Fatalf("changed replay: %+v", plan)
 			}
 		})

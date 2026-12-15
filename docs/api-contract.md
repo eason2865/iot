@@ -58,7 +58,11 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
   When the window closes, an in-flight publish can finish under its lease.
   If no worker claims a publication, the dispatcher can retry with the same ID
   once the publication has waited 30 seconds by default and the dispatch window is still open.
-  Dispatch sequences start at one. The worker waits for an open MQTT
+  Kafka `iot.command` notices carry `id`, `tenantId`, `deviceId` and `dispatchAttempts`.
+  Dispatch sequences start at one. The last active publication lease still
+  protects the command from retry exhaustion. Retry backoff after a failed
+  publish does not extend that lease. The worker reads the payload from
+  PostgreSQL at delivery admission. It waits for an open MQTT
   connection and active ACK subscriptions before claiming a delivery lease.
   It checks expiry and revocation when it claims the lease. A disconnect
   after admission leaves the lease in effect.
@@ -184,7 +188,9 @@ The model list returns `{items, hasMore}` with up to 50 summaries (id, label, ve
 The energy sites endpoint (`GET .../fleet/sites`) uses the same page envelope, up to 100 groups, and the last group's `afterSite` and `afterProduct`. Read a single alarm at `GET .../fleet/alarms/{alarm}` after confirming it.
 
 Published definitions are immutable. Versions start at 1 and increment per
-tenant and product. Publishing a duplicate or skipping a version returns 409.
+tenant and product. Retry a publication with the same version and definition if the
+response is lost. An identical retry returns 204, including after later versions
+have been published. A different definition at an existing version or a skipped version returns 409.
 The built-in product IDs `connected-vehicle`, `energy-storage` and `virtual-power-plant` are reserved. The tenant catalog can store up
 to 100 published versions with up to 32 numeric measurements each.
 

@@ -54,6 +54,18 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 	if strings.HasPrefix(item.Stage, "mqtt.") {
 		service = "telemetry-ingestor"
 	}
+	switch s.Rule {
+	case "iot-tdengine-backlog":
+		if item.Stage != contracts.StageTelemetryTDengine {
+			return recoveryRecord{}, false
+		}
+	case "iot-command-backlog":
+		if !strings.HasPrefix(item.Stage, "command.") {
+			return recoveryRecord{}, false
+		}
+	case "iot-offline-backlog", "iot-webhook-backlog", "iot-webhook-exhausted":
+		return recoveryRecord{}, false
+	}
 	if !slices.Contains(s.services(), service) {
 		return recoveryRecord{}, false
 	}
@@ -123,6 +135,9 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 		}
 	}
 	switch {
+	case item.Quarantined():
+		rec.Reason = item.Error
+		rec.Impact = "时序写入已隔离。修复原因后解除该收件记录的隔离，由 Worker 补写。"
 	case command.NoticeConsumed(item.Stage):
 		rec.Impact = "仅供诊断。该通知已领取，命令调度器会按有效期和重试规则处理。"
 	case rec.ack != nil:

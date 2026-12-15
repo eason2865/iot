@@ -23,6 +23,7 @@ func decodeProtoBody(w http.ResponseWriter, r *http.Request, m proto.Message, li
 }
 func protoResult(w http.ResponseWriter, m proto.Message, err error) {
 	if err != nil {
+		// These endpoints expose Core's business validation messages as 422.
 		code := status.Code(err)
 		if code == codes.Aborted {
 			http.Error(w, status.Convert(err).Message(), http.StatusConflict)

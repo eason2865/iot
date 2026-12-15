@@ -64,6 +64,14 @@ func TestDeadLetterVisibilityAndScope(t *testing.T) {
 	if recovered, visible := describe(); !visible || !recovered.Replayable || recovered.key != item.Key {
 		t.Fatal("valid historical Kafka telemetry must be replayable")
 	}
+	item.Stage, scope.Stage, item.Error = contracts.StageTelemetryTDengine, contracts.StageTelemetryTDengine, "timestamp_range"
+	if recovered, visible := describe(); !visible || recovered.Replayable || recovered.Reason != item.Error {
+		t.Fatal("quarantine is diagnostic only")
+	}
+	item.Error = "connection refused"
+	if recovered, visible := describe(); !visible || !recovered.Replayable {
+		t.Fatal("transient TDengine failure must remain replayable")
+	}
 	item.Key = "other-device"
 	if recovered, visible := describe(); !visible || recovered.Replayable {
 		t.Fatal("mismatched source key must not authorize replay")
@@ -87,6 +95,25 @@ func TestAdmittedCommandLettersAreDiagnostic(t *testing.T) {
 		rec, ok := b.describe("cluster", kafka.Message{Time: now, Value: raw}, alertScope{Service: "device-worker", At: now}, "t")
 		if !ok || rec.Replayable != (stage == contracts.StageCommandDecode) || (!rec.Replayable && !strings.Contains(rec.Impact, "仅供诊断")) {
 			t.Fatalf("%s: %+v", stage, rec)
+		}
+	}
+}
+
+func TestTDengineBacklogDeadLetterScope(t *testing.T) {
+	scope := alertScope{Service: "iot-core", Rule: "iot-tdengine-backlog", At: time.Now().UTC()}
+	b := letterBroker{telemetry: "iot.telemetry"}
+	for _, tc := range []struct {
+		stage, tenant string
+		visible       bool
+	}{
+		{contracts.StageTelemetryTDengine, "alpha", true},
+		{contracts.StageTelemetryTDengine, "other", false},
+		{contracts.StageTelemetryDecode, "alpha", false},
+	} {
+		value, _ := json.Marshal(contracts.Envelope{TenantID: tc.tenant, DeviceID: "meter", Payload: json.RawMessage(`{}`)})
+		raw, _ := json.Marshal(platform.DeadLetter{SourceTopic: b.telemetry, Key: "meter", Stage: tc.stage, OccurredAt: scope.At.Format(time.RFC3339Nano), ValueBase64: base64.StdEncoding.EncodeToString(value)})
+		if _, ok := b.describe("cluster", kafka.Message{Value: raw, Time: scope.At}, scope, "alpha"); ok != tc.visible {
+			t.Errorf("stage=%s tenant=%s visible=%t", tc.stage, tc.tenant, ok)
 		}
 	}
 }

@@ -1,4 +1,4 @@
-import { computed, ref, watch, type Ref } from "vue";
+import { computed, ref, shallowRef, type Ref } from "vue";
 import type { Request } from "../../request";
 import { useOTAPage, type FirmwareEntry, type InventoryDevice } from "./ota";
 import { finishReads } from "./workspaceActions";
@@ -35,12 +35,27 @@ export function useRollout(
   } = useOTAPage<InventoryDevice>(request, "inventory");
   const { items: jobs, next: nextJob, load: loadJobs } = useOTAPage<Job>(request, "jobs");
   const detail = ref<Detail>();
-  const selection = ref("");
+  const selected = shallowRef<FirmwareEntry>();
   const devices = ref<string[]>([]);
   const batchSize = ref(1);
   const failureLimit = ref(1);
   const timeout = ref(60);
-  const picked = computed(() => releases.value.find((r) => r.id === selection.value)?.firmware);
+  // A refreshed first page may no longer contain the immutable release in the draft.
+  const options = computed(() => {
+    const current = selected.value;
+    return current && !releases.value.some(r => r.id === current.id)
+      ? [current, ...releases.value]
+      : releases.value;
+  });
+  const selection = computed({
+    get: () => selected.value?.id ?? "",
+    set(id: string) {
+      if (id === selected.value?.id) return;
+      selected.value = options.value.find(r => r.id === id);
+      devices.value = [];
+    },
+  });
+  const picked = computed(() => selected.value?.firmware);
   const eligible = computed(() =>
     inventory.value.filter(
       (d) =>
@@ -50,12 +65,6 @@ export function useRollout(
         d.version === picked.value.fromVersion,
     ),
   );
-  watch(picked, (firmware) => {
-    if (!firmware) selection.value = "";
-  });
-  watch(selection, () => {
-    devices.value = [];
-  });
   let retryId = "",
     priorRequest = "";
 
@@ -112,6 +121,7 @@ export function useRollout(
     nextJob,
     nextInventory,
     selection,
+    options,
     devices,
     eligible,
     batchSize,

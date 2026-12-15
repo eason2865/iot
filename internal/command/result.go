@@ -8,15 +8,25 @@ import (
 	"iot/internal/contracts"
 )
 
-// Columns is shared by command reads and locked transitions.
-const Columns = `c.id,c.tenant_id,c.device_id,c.status,c.payload,c.created_at,c.updated_at,c.dispatch_attempts,c.deadline_at,c.result,c.trace_parent,c.expires_at`
+type LockedResult struct {
+	Record      Record
+	Observation Observation
+	SameResult  bool
+}
 
 // LockResult and the sweeper use the same database clock and abandonment
 // predicate. Keep the row locked until the decision and its events commit.
-func LockResult(ctx context.Context, tx *sql.Tx, id, tenant string, encoded []byte, grace time.Duration) *sql.Row {
-	return tx.QueryRowContext(ctx, `SELECT `+Columns+`,
+func LockResult(ctx context.Context, tx *sql.Tx, id, tenant string, encoded []byte, grace time.Duration) (LockedResult, error) {
+	row := tx.QueryRowContext(ctx, `SELECT `+Columns+`,
  statement_timestamp(),delivery_lease_until,delivery_attempt,COALESCE(result=$2::jsonb,false),`+abandonedSQL+`
  FROM commands c WHERE id=$1 AND tenant_id=$3 FOR UPDATE`, id, encoded, tenant, grace.String(), MaxDispatchAttempts)
+	var locked LockedResult
+	var lease sql.NullTime
+	o := &locked.Observation
+	rec, err := scanCommandRow(row, &o.ObservedAt, &lease, &o.Attempts, &locked.SameResult, &o.Abandoned)
+	locked.Record = rec
+	o.Status, o.ExpiresAt, o.LeaseUntil, o.DeadlineAt = rec.Status, rec.ExpiresAt, lease.Time, rec.DeadlineAt
+	return locked, err
 }
 
 // RecordResult persists only a first result. In a late arrival, the platform

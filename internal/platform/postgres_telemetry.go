@@ -107,7 +107,7 @@ func (s *PostgresStore) MarkTelemetryTDengineWrittenContext(ctx context.Context,
 	return telemetry.MarkWritten(ctx, s.db, msgID, tenantID, deviceID)
 }
 
-func (s *PostgresStore) MarkTelemetryTDengineRejected(ctx context.Context, rec telemetry.Record, reason string) error {
+func (s *PostgresStore) MarkTelemetryTDengineRejected(ctx context.Context, rec telemetry.Record, reason string) (telemetry.SinkState, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	return telemetry.MarkRejected(ctx, s.db, rec, reason)

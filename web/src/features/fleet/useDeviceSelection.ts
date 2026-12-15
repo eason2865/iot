@@ -1,8 +1,25 @@
-import { ref, type Ref } from "vue";
+import { computed, ref, type Ref } from "vue";
 import type { Request } from "../../request";
 import type { Alarm, Device, Model } from "./types";
 
 export const devicePath = (id: string, path = "") => "/devices/" + encodeURIComponent(id) + path;
+
+// A field follows refreshes until edited. Only our own confirmed next
+// revision may advance the base of an unsaved sibling field.
+function registryField() {
+  const value = ref("");
+  let baseline = "";
+  const revision = ref(0);
+  function sync(latest: string, version: number, reset = false, ownBase?: number) {
+    if (reset || value.value === baseline) {
+      value.value = baseline = latest;
+      revision.value = version;
+    } else if (ownBase === revision.value && version === ownBase + 1) {
+      revision.value = version;
+    }
+  }
+  return { value, revision, sync };
+}
 
 export function useDeviceSelection(
   request: Request,
@@ -12,13 +29,19 @@ export function useDeviceSelection(
 ) {
   const selected = ref<Device>();
   const deviceModel = ref<Model>();
-  const siteEdit = ref("");
-  const nextSecret = ref("");
-  const draftRevision = ref(0);
+  const site = registryField();
+  const secret = registryField();
+  const siteConflict = computed(() => site.revision.value !== selected.value?.revision);
+  const secretConflict = computed(() => secret.revision.value !== selected.value?.revision);
+  function resetSite() {
+    site.sync(selected.value?.siteId ?? "", selected.value?.revision ?? 0, true);
+  }
+  function resetSecret() {
+    secret.sync("", selected.value?.revision ?? 0, true);
+  }
   function resetDraft() {
-    siteEdit.value = selected.value?.siteId ?? "";
-    nextSecret.value = "";
-    draftRevision.value = selected.value?.revision ?? 0;
+    resetSite();
+    resetSecret();
   }
   const alarm = ref<Alarm>();
   const selectionKey = ref(0);
@@ -37,33 +60,39 @@ export function useDeviceSelection(
     selected.value = device;
     resetDraft();
   }
-  async function refreshDevice() {
+  async function refreshDevice(ownBase?: number) {
     const previous = selected.value;
     if (!previous) return;
     const device = await request<Device>(devicePath(previous.deviceId));
     if (device.productId !== previous.productId || device.modelVersion !== previous.modelVersion)
       return selectDevice(device);
-    const clean = siteEdit.value === previous.siteId && !nextSecret.value;
     selected.value = device;
-    if (clean) resetDraft();
+    const retired = device.lifecycle === "retired";
+    site.sync(device.siteId, device.revision, retired, ownBase);
+    secret.sync("", device.revision, retired, ownBase);
   }
   async function updateDevice(change: Record<string, unknown>) {
     if (!selected.value) return;
-    const revision = "siteId" in change || "secret" in change ? draftRevision.value : selected.value.revision;
+    const revision = "siteId" in change ? site.revision.value
+      : "secret" in change ? secret.revision.value : selected.value.revision;
     await request(devicePath(selected.value.deviceId), "PATCH", { ...change, revision });
-    if ("secret" in change) nextSecret.value = "";
-    if ("siteId" in change) siteEdit.value = selected.value.siteId;
+    // A successful patch advances the registry by exactly one. Keep this
+    // acknowledgement even if the following detail request fails.
+    if ("siteId" in change) site.sync(String(change.siteId), revision + 1, true);
+    if ("secret" in change || "revoke" in change) secret.sync("", revision + 1, true);
     message.value = "设备已更新";
-    await refreshDevice();
+    await refreshDevice(revision);
     await loadDevices();
   }
   return {
     selected,
     deviceModel,
-    siteEdit,
-    draftRevision,
-    resetDraft,
-    nextSecret,
+    siteEdit: site.value,
+    nextSecret: secret.value,
+    siteConflict,
+    secretConflict,
+    resetSite,
+    resetSecret,
     alarm,
     selectionKey,
     clearSelection,

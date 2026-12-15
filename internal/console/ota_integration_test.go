@@ -534,3 +534,23 @@ func checkOTAAfterLockWait(t *testing.T, db *sql.DB, handler http.Handler, job, 
 		t.Fatalf("expired OTA request changed target to %q", phase)
 	}
 }
+
+func TestRolloutRequestBudget(t *testing.T) {
+	ids := make([]string, 500)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("%s%04d", strings.Repeat("x", 60), i)
+	}
+	raw, _ := json.Marshal(map[string]any{"devices": ids})
+	for _, body := range []string{string(raw), strings.ReplaceAll(string(raw), "x", `\u0078`)} {
+		req := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		var in pb.CreateRolloutRequest
+		if !decodeProtoBody(httptest.NewRecorder(), req, &in, rolloutRequestLimit) || len(in.Devices) != 500 || in.Devices[499] != ids[499] {
+			t.Fatal(len(body))
+		}
+	}
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/", strings.NewReader(strings.Repeat(" ", rolloutRequestLimit+1)))
+	if decodeProtoBody(w, req, new(pb.CreateRolloutRequest), rolloutRequestLimit) || w.Code != 413 {
+		t.Fatal(w.Code)
+	}
+}

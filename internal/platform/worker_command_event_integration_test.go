@@ -69,7 +69,7 @@ func TestReconnectBeforeCommandAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			event := publishNotice(t, s)
-			raw, _ := json.Marshal(event.notice())
+			raw, _ := json.Marshal(event.Notice())
 			if err := writer.WriteMessages(ctx, kafka.Message{Key: []byte("d"), Value: raw}); err != nil {
 				t.Fatal(err)
 			}
@@ -164,12 +164,11 @@ func TestInvalidEventRejectedAndMQTTFailureKeepsAdmission(t *testing.T) {
 			}
 			cmd.DispatchAttempts = attempt
 			cmd.Status = CommandStatusPublished
-			raw, err := json.Marshal(cmd.notice())
+			raw, err := json.Marshal(cmd.Notice())
 			if err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-			defer cancel()
 			writer := newDeadLetterWriter(brokers, topic)
 			defer writer.Close()
 			if err = writer.WriteMessages(ctx, kafka.Message{Value: raw}); err != nil {
@@ -177,7 +176,6 @@ func TestInvalidEventRejectedAndMQTTFailureKeepsAdmission(t *testing.T) {
 			}
 			reader := kafka.NewReader(kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic + "-worker", StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 2 << 20})
 			defer reader.Close()
-			defer cancel()
 			dlqWriter := newDeadLetterWriter(brokers, dlq)
 			defer dlqWriter.Close()
 			mqttClient := &rejectedPublishClient{}

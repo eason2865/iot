@@ -46,8 +46,10 @@ const {
   selected,
   deviceModel,
   siteEdit,
-  draftRevision,
-  resetDraft,
+  siteConflict,
+  secretConflict,
+  resetSite,
+  resetSecret,
   nextSecret,
   alarm,
   selectionKey,
@@ -285,9 +287,9 @@ async function openAlarmHistory(alarm: Alarm) {
       <template
         v-if="grant.registerDevices && selected.lifecycle && selected.lifecycle !== 'retired'"
       >
-        <p v-if="draftRevision && draftRevision !== selected.revision" role="status">
+        <p v-if="siteConflict" role="status">
           设备台账已更新，当前站点为 {{ selected.siteId || "未分配" }}。草稿仍基于旧版本。
-          <button :disabled="busy" @click="resetDraft">放弃草稿，使用最新台账</button>
+          <button :disabled="busy" @click="resetSite">放弃草稿，使用最新台账</button>
         </p>
         <form
           class="filterbar lookup"
@@ -319,6 +321,10 @@ async function openAlarmHistory(alarm: Alarm) {
             退役
           </button>
         </form>
+        <p v-if="secretConflict" role="status">
+          设备台账已更新，密钥草稿仍基于旧版本。
+          <button :disabled="busy" @click="resetSecret">放弃密钥草稿</button>
+        </p>
         <form
           class="filterbar lookup"
           @submit.prevent="run(() => updateDevice({ secret: nextSecret }))"
@@ -344,6 +350,7 @@ async function openAlarmHistory(alarm: Alarm) {
       <DevicePanels
         :key="selectionKey"
         :selected="selected"
+        :refresh-key="refreshKey"
         :device-model="deviceModel"
         :alarm="alarm"
         :tenant="tenant"

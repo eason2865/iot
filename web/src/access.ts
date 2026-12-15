@@ -45,10 +45,12 @@ export function roles(a: Access) {
       .join("、") || "租户成员"
   );
 }
+export const deviceManagementLabel = "设备管理与凭据维护";
+
 export function permissions(g: Grant) {
   return [
     "查看",
-    g.registerDevices && "设备注册",
+    g.registerDevices && deviceManagementLabel,
     g.write && "命令下发",
     g.diagnose && "命令诊断",
   ]

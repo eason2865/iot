@@ -3,6 +3,9 @@ package alarm
 import (
 	"context"
 	"database/sql"
+
+	"iot/internal/contracts"
+	"iot/internal/productmodel"
 )
 
 type Rule struct {
@@ -13,6 +16,25 @@ type Rule struct {
 	Threshold    float64 `json:"threshold"`
 	Direction    string  `json:"direction"`
 	DurationSec  int     `json:"durationSeconds"`
+}
+
+// Bind validates a strict comparison against the same domain used at ingestion.
+// It must succeed before retiring the previous rule or clearing any timers.
+func (r Rule) Bind(model productmodel.Model) (Rule, error) {
+	if model.Version < 1 || r.DurationSec < 1 || r.DurationSec > 86400 {
+		return Rule{}, contracts.ErrInvalidPayload
+	}
+	r.ModelVersion = model.Version
+	if r.Metric == "offline" {
+		r.Direction, r.Threshold = "above", 0
+		return r, nil
+	}
+	field, ok := model.FindMetric(r.Metric)
+	if !ok || !field.Contains(r.Threshold) ||
+		!(r.Direction == "above" && r.Threshold < field.Max || r.Direction == "below" && r.Threshold > field.Min) {
+		return Rule{}, contracts.ErrInvalidPayload
+	}
+	return r, nil
 }
 
 const activeRuleSelect = `SELECT id,product_id,model_version,metric,threshold,direction,duration_seconds FROM fleet_rules WHERE tenant_id=$1 AND disabled_at IS NULL`

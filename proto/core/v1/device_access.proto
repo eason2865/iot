@@ -22,7 +22,7 @@ message DeviceCredentials {
 
 message RegisterMapping {
   string metric = 1;
-  int64 address = 2;
+  optional int64 address = 2;
   string table = 3;
   string encoding = 4;
   double scale = 5;

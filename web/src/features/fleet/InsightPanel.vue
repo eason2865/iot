@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useWorkspaceActions } from "./workspaceActions";
 import type { Request } from "../../request";
 import type { Grant } from "../../workspace";
@@ -20,6 +20,7 @@ const props = defineProps<{
   api: Request;
   base: string;
   metric: Metric;
+  refreshKey: number;
   grant: Grant;
 }>();
 const workspace = ref<InsightWorkspace>(),
@@ -45,19 +46,33 @@ function clearRun() {
   question.value = "";
 }
 
-async function load() {
-  workspace.value = await request<InsightWorkspace>("");
-  if (workspace.value.profile.revision !== profile.value?.revision) scenario.value = {};
-  profile.value = JSON.parse(
-    JSON.stringify(workspace.value.profile),
-  ) as Profile;
-  if (!target.value) target.value = siteDay(profile.value.utcOffsetMinutes, 1);
+const conflict = computed(() =>
+  !!workspace.value && !!profile.value && workspace.value.profile.revision !== profile.value.revision,
+);
+function acceptProfile(latest: Profile) {
+  if (latest.revision !== profile.value?.revision) {
+    scenario.value = {};
+    clearRun();
+    selected.value = "";
+  }
+  profile.value = JSON.parse(JSON.stringify(latest)) as Profile;
+  if (!target.value) target.value = siteDay(latest.utcOffsetMinutes, 1);
 }
+async function load() {
+  const latest = await request<InsightWorkspace>("");
+  const keepDraft = dirty.value;
+  workspace.value = latest;
+  if (!keepDraft) acceptProfile(latest.profile);
+}
+watch(() => props.refreshKey, () => {
+  if (workspace.value && !busy.value) void act(load);
+});
 async function save() {
-  await request("", "PUT", profile.value);
+  if (conflict.value) return;
+  const saved = await request<Profile>("", "PUT", profile.value);
+  workspace.value!.profile = saved;
+  acceptProfile(saved);
   await load();
-  clearRun();
-  selected.value = "";
 }
 let pending: { body: string; id: string } | undefined;
 async function generate() {
@@ -150,6 +165,16 @@ const paths = computed(() => {
       {{ error }} <button v-if="!workspace" @click="act(load)">重试</button>
     </p>
     <template v-if="profile && workspace">
+      <button type="button" :disabled="busy" @click="act(load)">重新读取预测配置</button>
+      <div v-if="conflict" role="status">
+        草稿基于 v{{ profile.revision }}，当前配置 v{{ workspace.profile.revision }}。
+        <details>
+          <summary>对比配置</summary>
+          <h4>当前配置</h4><pre>{{ JSON.stringify(workspace.profile, null, 2) }}</pre>
+          <h4>我的草稿</h4><pre>{{ JSON.stringify(profile, null, 2) }}</pre>
+        </details>
+        <button :disabled="busy" @click="acceptProfile(workspace.profile)">放弃草稿，使用最新预测配置</button>
+      </div>
       <form @submit.prevent="act(save)">
         <fieldset :disabled="busy || !grant.write">
           <legend>预测配置</legend>
@@ -189,7 +214,7 @@ const paths = computed(() => {
             >
           </div>
           <StorageSettings v-if="profile.storage" v-model="profile.storage" />
-          <button v-if="grant.write" :disabled="!dirty && !!profile.revision">
+          <button v-if="grant.write" :disabled="conflict || (!dirty && !!profile.revision)">
             保存配置
           </button>
         </fieldset>

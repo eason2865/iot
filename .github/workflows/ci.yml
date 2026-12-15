@@ -23,6 +23,13 @@ jobs:
             browser: false
 
     services:
+      emqx:
+        image: emqx/emqx-enterprise:6.3.1
+        ports:
+          - 1883:1883
+        options: >-
+          --health-cmd "/opt/emqx/bin/emqx ping"
+          --health-interval 5s --health-timeout 5s --health-retries 30
       kafka:
         image: bitnamilegacy/kafka:4.0.0@sha256:f45d5b813412e1ef7ce67b467309a84e4c6dc03d7626a0b6da867db9b69bd107
         env:
@@ -64,6 +71,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      IOT_ACK_TEST_BROKER: tcp://127.0.0.1:1883
       IOT_POSTGRES_TEST_DSN: postgres://postgres:regression-only@localhost:5432/iot?sslmode=disable
       IOT_TDENGINE_TEST_DSN: root:taosdata@http(127.0.0.1:6041)/
       IOT_KAFKA_TEST_BROKERS: ${{ matrix.kafka-bootstrap }}

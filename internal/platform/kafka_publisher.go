@@ -150,7 +150,7 @@ func (p *KafkaPublisher) PublishCommand(ctx context.Context, cmd Command) (retEr
 	}
 	ctx, span := startCommandSpan(ctx, "command.kafka.publish", cmd.ID, trace.SpanKindProducer)
 	defer func() { endCommandSpan(span, retErr) }()
-	value, err := json.Marshal(cmd.notice())
+	value, err := json.Marshal(cmd.Notice())
 	if err != nil {
 		p.metrics.IncKafkaPublish("command", "error")
 		return err

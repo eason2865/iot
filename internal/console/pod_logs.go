@@ -132,7 +132,7 @@ func (p *podLogs) read(ctx context.Context, s alertScope) (string, error) {
 				// Busy HTTP pods must not fill the result before we inspect
 				// the other services for Kafka setup failures.
 				if (s.Rule == "iot-kafka-setup" && !strings.HasPrefix(event, "Kafka setup ")) ||
-					(s.Rule == "iot-tdengine-backlog" && !strings.HasPrefix(strings.ToLower(event), "tdengine ")) {
+					((s.Rule == "iot-tdengine-backlog" || s.Rule == "iot-tdengine-rejected") && !strings.HasPrefix(strings.ToLower(event), "tdengine ")) {
 					if len(background) < limit {
 						background = append(background, stamp+"  "+name+"  "+event)
 					}

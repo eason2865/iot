@@ -11,7 +11,7 @@ func DiagnosticServices(rule, service string) []string {
 		return []string{"telemetry-ingestor", "device-worker"}
 	case "iot-core":
 		switch rule {
-		case "iot-tdengine-backlog", "iot-command-backlog", "iot-offline-backlog", "iot-webhook-backlog", "iot-webhook-exhausted":
+		case "iot-tdengine-rejected", "iot-tdengine-backlog", "iot-command-backlog", "iot-offline-backlog", "iot-webhook-backlog", "iot-webhook-exhausted":
 			return []string{"device-worker", "iot-core"}
 		}
 		return []string{service}

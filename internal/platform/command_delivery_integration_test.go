@@ -572,7 +572,7 @@ func TestDelayedKafkaNotificationSurvivesRedispatch(t *testing.T) {
 	}
 	w := Worker{store: s}
 	admitted, ok, err := w.commandForDelivery(ctx, first)
-	if err != nil || !ok || admitted.deliveryAttempt != 1 {
+	if err != nil || !ok || admitted.DeliveryAttempt != 1 {
 		t.Fatalf("first delayed notice rejected: admitted=%v err=%v", ok, err)
 	}
 	if _, ok, err := w.commandForDelivery(ctx, next); ok || err != nil {
@@ -638,7 +638,7 @@ func TestNotificationBudgetAndDeliveryFence(t *testing.T) {
 			t.Fatal("consumed reminder admitted", old.DispatchAttempts, err)
 		}
 	}
-	if cmd, err := s.AdmitCommandDelivery(ctx, retry, commandDeliveryLease); err != nil || cmd.deliveryAttempt != 2 {
+	if cmd, err := s.AdmitCommandDelivery(ctx, retry, commandDeliveryLease); err != nil || cmd.DeliveryAttempt != 2 {
 		t.Fatal(cmd, err)
 	}
 }

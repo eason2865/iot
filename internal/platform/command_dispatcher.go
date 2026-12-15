@@ -137,14 +137,14 @@ func (d *CommandDispatcher) dispatch(ctx context.Context, continuous bool) {
 }
 
 func (d *CommandDispatcher) dispatchClaimed(ctx context.Context, cmd Command) {
-	ctx, span := startCommandSpan(withCommandParent(ctx, cmd.traceParent), "command.dispatch", cmd.ID, trace.SpanKindInternal)
+	ctx, span := startCommandSpan(withCommandParent(ctx, cmd.TraceParent), "command.dispatch", cmd.ID, trace.SpanKindInternal)
 	span.SetAttributes(attribute.Int("iot.command.attempt", cmd.DispatchAttempts))
 	commandElapsed(span, "iot.command.age_at_dispatch_ms", cmd.CreatedAt, cmd.UpdatedAt)
 	var err error
 	defer func() { endCommandSpan(span, err) }()
 	budget := d.lease / 2
-	if !cmd.publishUntil.IsZero() {
-		budget = min(budget, time.Until(cmd.publishUntil))
+	if !cmd.PublishUntil.IsZero() {
+		budget = min(budget, time.Until(cmd.PublishUntil))
 		if budget <= 0 {
 			return
 		}

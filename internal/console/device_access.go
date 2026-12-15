@@ -5,6 +5,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"iot/internal/contracts"
 	corev1 "iot/proto/core/v1"
@@ -73,7 +74,7 @@ func accessProfile(a *corev1.DeviceAccess) contracts.AccessProfile {
 func accessProfileToPB(a contracts.AccessProfile) *corev1.DeviceAccess {
 	out := &corev1.DeviceAccess{Revision: a.Revision, ProductId: a.ProductID, Protocol: a.Protocol, UnitId: int64(a.UnitID)}
 	out.Registers = mapItems(a.Registers, func(r contracts.RegisterMapping) *corev1.RegisterMapping {
-		return &corev1.RegisterMapping{Metric: r.Metric, Address: int64(r.Address), Table: r.Table, Encoding: r.Encoding, Scale: r.Scale}
+		return &corev1.RegisterMapping{Metric: r.Metric, Address: proto.Int64(int64(r.Address)), Table: r.Table, Encoding: r.Encoding, Scale: r.Scale}
 	})
 	return out
 }

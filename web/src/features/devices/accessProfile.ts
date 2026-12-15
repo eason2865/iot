@@ -13,3 +13,7 @@ export type AccessProfile = {
   unitId?: number;
   registers?: RegisterMapping[];
 };
+
+export function canEditAccess(register: boolean | undefined, lifecycle?: string) {
+  return !!register && lifecycle !== "retired";
+}

@@ -85,7 +85,7 @@ func (x *DeviceCredentials) GetSecret() string {
 type RegisterMapping struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Metric        string                 `protobuf:"bytes,1,opt,name=metric,proto3" json:"metric,omitempty"`
-	Address       int64                  `protobuf:"varint,2,opt,name=address,proto3" json:"address,omitempty"`
+	Address       *int64                 `protobuf:"varint,2,opt,name=address,proto3,oneof" json:"address,omitempty"`
 	Table         string                 `protobuf:"bytes,3,opt,name=table,proto3" json:"table,omitempty"`
 	Encoding      string                 `protobuf:"bytes,4,opt,name=encoding,proto3" json:"encoding,omitempty"`
 	Scale         float64                `protobuf:"fixed64,5,opt,name=scale,proto3" json:"scale,omitempty"`
@@ -131,8 +131,8 @@ func (x *RegisterMapping) GetMetric() string {
 }
 
 func (x *RegisterMapping) GetAddress() int64 {
-	if x != nil {
-		return x.Address
+	if x != nil && x.Address != nil {
+		return *x.Address
 	}
 	return 0
 }
@@ -450,13 +450,15 @@ const file_proto_core_v1_device_access_proto_rawDesc = "" +
 	"\x11DeviceCredentials\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\x12\x16\n" +
-	"\x06secret\x18\x03 \x01(\tR\x06secret\"\x8b\x01\n" +
+	"\x06secret\x18\x03 \x01(\tR\x06secret\"\x9c\x01\n" +
 	"\x0fRegisterMapping\x12\x16\n" +
-	"\x06metric\x18\x01 \x01(\tR\x06metric\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\x03R\aaddress\x12\x14\n" +
+	"\x06metric\x18\x01 \x01(\tR\x06metric\x12\x1d\n" +
+	"\aaddress\x18\x02 \x01(\x03H\x00R\aaddress\x88\x01\x01\x12\x14\n" +
 	"\x05table\x18\x03 \x01(\tR\x05table\x12\x1a\n" +
 	"\bencoding\x18\x04 \x01(\tR\bencoding\x12\x14\n" +
-	"\x05scale\x18\x05 \x01(\x01R\x05scale\"\xb6\x01\n" +
+	"\x05scale\x18\x05 \x01(\x01R\x05scaleB\n" +
+	"\n" +
+	"\b_address\"\xb6\x01\n" +
 	"\fDeviceAccess\x12\x1d\n" +
 	"\n" +
 	"product_id\x18\x01 \x01(\tR\tproductId\x12\x1a\n" +
@@ -539,6 +541,7 @@ func file_proto_core_v1_device_access_proto_init() {
 		return
 	}
 	file_proto_core_v1_core_proto_init()
+	file_proto_core_v1_device_access_proto_msgTypes[1].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

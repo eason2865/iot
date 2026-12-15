@@ -110,9 +110,9 @@
 
 每个 Core 最多同时发布 4 条不同设备的命令。同一设备尚在发布或退避中的有效命令会阻止后续命令抢先派发。数据库连接预算需要同时覆盖这些发布任务的领取、结果回写及超时扫描。
 
-在 [Pipeline 看板](../monitoring/grafana/dashboards/iot-pipeline.json) 同时查看积压量、最老记录年龄、Kafka 消费组滞后、设备在线率、连接等待，以及从命令创建到首次设备结果的 P95/P99。延迟统计包含迟到结果，不包含无回执命令。在线率分母是拥有凭据的活跃设备，分子取五分钟内在线的设备。多副本共享同一数据库或消费组的统计应取最大值。采集失败时检查采集状态，缺少样本不能按零积压处理。
+在 [Pipeline 看板](../monitoring/grafana/dashboards/iot-pipeline.json) 同时查看积压量、最老记录年龄、Kafka 消费组滞后、设备在线率、连接等待，以及从命令创建到首次设备结果的 P95/P99。延迟统计包含迟到结果，不包含无回执命令。在线率分母是拥有凭据的活跃设备，分子取五分钟内在线的设备。各副本先分别计算在线率，看板按数据库快照时间选择最新成功样本。活跃设备为零时不显示比率。共享积压量按副本取最大值。采集失败时检查采集状态，缺少样本不能按零积压处理。
 
-- 从 [Grafana 告警目录](../monitoring/grafana/alerts) 导入规则并配置通知策略。默认下发等待、离线扫描滞后超过 60 秒，时序写入、Webhook 等待超过 300 秒，通知重试耗尽超过 0 条或 Kafka 单个消费组主题积压超过 10000 条，持续一分钟触发。按业务时效和现场吞吐调整。
+- 从 [Grafana 告警目录](../monitoring/grafana/alerts) 导入规则并配置通知策略。默认下发等待、离线扫描滞后超过 60 秒，时序写入、Webhook 等待超过 300 秒，有时序隔离记录或通知重试耗尽或 Kafka 单个消费组主题积压超过 10000 条，持续一分钟触发。按业务时效和现场吞吐调整。
 - 每个 Worker 每 5 秒最多扫描 10 批离线设备，每批 100 台。Webhook 最多并发 4 个请求，同一告警按事件顺序投递。时序补偿领取至少两分钟前的未写记录，每页最多 128 条且载荷合计不超过 8 MiB。成功后间隔 100 毫秒继续领取，空闲或暂时失败后等待 30 秒。连续补写时，每推进 8 页或满 30 秒，在下一页领取前回查一次队首，以接管已到期的租约。
 - 通过 `postgres.pools.<服务名>` 设置 `maxOpen`、`maxIdle` 和 `lifetime`，对应 `POSTGRES_MAX_OPEN_CONNS`、`POSTGRES_MAX_IDLE_CONNS` 和 `POSTGRES_CONN_MAX_LIFETIME`。默认空闲上限为 5 与最大连接数的较小值，连接寿命 30 分钟。生产 HPA 上限下，三个业务库客户端最多合计 180 条连接。启用控制台库和单副本 Agent 队列时可另占 72 和 5 条。按实际 PostgreSQL 实例合计，并为滚动发布、迁移和管理连接预留空间。
 
@@ -140,6 +140,17 @@ Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭�
 SELECT count(*) AS pending_rows, now() - min(received_at) AS oldest_age
 FROM telemetry_records
 WHERE NOT tdengine_written AND tdengine_rejection IS NULL AND received_at <= now() - interval '2 minutes';
+```
+
+`iot-tdengine-rejected` 直接检查收件记录，即使隔离发生在补写阶段、没有 Kafka 死信也会告警。在业务库用 `psql` 查询指定租户最早的 100 条隔离记录。
+
+```sql
+\set tenant demo
+SELECT device_id, msg_id, received_at, tdengine_rejection, tdengine_dlq_sent
+FROM telemetry_records
+WHERE tenant_id = :'tenant' AND tdengine_rejection IS NOT NULL
+ORDER BY received_at, id
+LIMIT 100;
 ```
 
 Worker 将永久拒绝的记录单独计入 `iot_backlog_records{queue="tdengine_rejected"}`，自动补偿会跳过这些记录。按 `tdengine_rejection` 区分字段错误（`invalid_field`）和时间范围错误（`timestamp_range`）。重复消费隔离记录只会补发尚未确认的死信。若 Kafka 已确认、PostgreSQL 标记尚未提交时进程退出，同一隔离事件可能产生多条 Kafka 记录。控制台在一次查询范围内按租户、设备、消息 ID 和拒绝原因合并。外部消费者可按 `eventId` 去重，投递计数仍包含重发。修复原因后，用 `tenant_id`、`device_id` 和 `msg_id` 定位单条记录，同时设置 `tdengine_rejection=NULL` 和 `tdengine_dlq_sent=false`，再核对 `tdengine_written`。
@@ -204,7 +215,7 @@ tracing:
 
 原始告警由 Grafana 联系人直接发送。一个联系人可组合钉钉、企业微信、邮件、Slack、Microsoft Teams 和通用 Webhook。自建 Grafana 使用邮件时先配置 SMTP。另加一个指向 Agent 的 Webhook，即可按服务和时间窗生成补充报告。报告可在控制台查看，也可由 Agent 同时投递到钉钉机器人和 HTTPS 通知网关。[Grafana 联系人配置](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/)
 
-1. 给告警队列准备独立的空 PostgreSQL 数据库。库所有者运行 `psql "$QUEUE_OWNER_DSN" -v ON_ERROR_STOP=1 -f deploy/ops-agent/alert-queue.sql`。确认 `ops_alert_jobs.report` 为 `jsonb`，并配套部署同版本的 Agent 和控制台。初始化脚本不会修改已有表的列类型。给运行账号授予连接数据库、使用对应 schema 以及对 `ops_alert_jobs` 的 SELECT、INSERT、UPDATE、DELETE 权限。运行账号仅访问队列，不需要业务表权限。
+1. 给告警队列准备独立的空 PostgreSQL 数据库。库所有者运行 `psql "$QUEUE_OWNER_DSN" -v ON_ERROR_STOP=1 -f deploy/ops-agent/alert-queue.sql`。确认 `ops_alert_jobs.report` 为 `jsonb` 且 `delivery_unknown` 为布尔列，并配套部署同版本的 Agent 和控制台。初始化脚本不会修改已有表的列类型。给运行账号授予连接数据库、使用对应 schema 以及对 `ops_alert_jobs` 的 SELECT、INSERT、UPDATE、DELETE 权限。运行账号仅访问队列，不需要业务表权限。
 2. 在 Agent 专用 Secret（默认 `iot-ops-agent`）中增加 `OPS_ALERT_DSN`（运行账号 DSN）、`OPS_GRAFANA_TOKEN`（独立随机 Bearer 凭据）。启用钉钉补充通知时设置 `OPS_DINGTALK_URL`（包含机器人 access_token 的完整 URL）。加签机器人另外设置 `OPS_DINGTALK_SECRET`。若启用关键词校验，放行「IoT 告警补充分析」。接入通知网关时设置 `OPS_REPORT_WEBHOOK_URL` 为 HTTPS 端点，按需设置独立 Bearer 凭据 `OPS_REPORT_WEBHOOK_TOKEN`。两种渠道可以同时启用。通过 Secret 管理工具写入这些值；轮换后滚动更新 Agent。
 3. 设置 `alertAssistant.enabled=true`、`alertAssistant.alerts.enabled=true` 和 Pod 可访问的 `alertAssistant.prometheusURL`。按需配置 `alertAssistant.tempoURL` 和共享的 `languageModel`。仅启用告警时可省略 `OPS_TENANTS`。使用当前环境的 Helm values 发布。
 4. 在 Grafana 的「告警 → 联系人」中打开规则使用的联系人，保留已有通知渠道，再添加指向 Agent 的 Webhook 集成。使用默认 Grafana JSON、POST、Bearer，凭据填 `OPS_GRAFANA_TOKEN`，启用恢复通知。集群内地址为 `http://ops-agent.iot.svc:8084/api/v1/webhooks/grafana`。本地 Compose 可在部署使用的上下文运行 `COMPOSE_PROFILES=ops-alerts scripts/port-forward-local-monitoring.py` 启动转发，地址见[联系人样例](../monitoring/grafana/notifications/ops-agent-contact.json)。使用样例时，将 `name` 设为告警规则实际使用的联系人名称。通过 API 配置时，在内存中补入 `settings.authorization_credentials`。跨信任边界使用 HTTPS 或服务网格。保留 Max Alerts 为 0，按告警规则分组，每组最多 128 个实例。
@@ -212,7 +223,7 @@ tracing:
 
 规则由 `rule_uid` 标签识别。已有同名规则可直接使用；自定义过标题的实例请添加对应的规则 UID 标签。积压规则取触发或恢复时刻的数量或时长，管理 API 的 5xx、healthz QPS 和死信规则取此前五分钟的平均速率。Agent 查询同一服务与时间窗的 Tempo 错误链路，最多五条。死信有已识别的 job、stage 时缩小指标范围。原始注解、业务载荷和任意标签不会送入模型。
 
-HTTP 202 表示本组中受支持的告警已持久化。共享队列按「规则、指纹、本次开始时间、触发/恢复」去重，处理记录在结束后保留七天。控制台「AI 告警助手」显示每份报告的投递状态，部分送达时可在会话中查看剩余渠道。入队时记录启用的渠道。钉钉响应 `errcode=0` 确认送达。失败最多尝试六次，重试复用已保存的报告并跳过已确认的渠道。进程退出后其他副本可在租约到期后接手。远端已收取消息但回包丢失时可能重复送达。检查队列中 `finished_at IS NOT NULL AND cardinality(pending_channels) > 0` 的记录及 Agent 日志可定位最终失败。
+HTTP 202 表示本组中受支持的告警已持久化。共享队列按「规则、指纹、本次开始时间、触发/恢复」去重，处理记录在结束后保留七天。控制台「AI 告警助手」显示每份报告的投递状态，部分送达时可在会话中查看剩余渠道。入队时记录启用的渠道。钉钉响应 `errcode=0` 确认送达。每个事件最多领取六轮，进程中断也消耗一轮。重试复用已保存的报告并跳过已确认的渠道。第六轮租约失效后停止外发，若分析或渠道结果尚未确认，`delivery_unknown` 为真。再次联系接收端前先按事件 ID 核对。远端已收取消息但回包丢失时可能重复送达。检查队列中 `finished_at IS NOT NULL AND cardinality(pending_channels) > 0` 的记录及 Agent 日志可定位最终失败。
 
 ### 报告 Webhook
 

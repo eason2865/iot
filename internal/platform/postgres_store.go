@@ -95,20 +95,6 @@ func (s *PostgresStore) MigrateSchema(ctx context.Context) error {
 	return tx.Commit()
 }
 
-func listBoundTime(stamp time.Time, present bool) any {
-	if !present {
-		return nil
-	}
-	return stamp
-}
-
-func nullTime(value time.Time) any {
-	if value.IsZero() {
-		return nil
-	}
-	return value
-}
-
 func translateSQLError(err error, kind string) error {
 	if err == nil {
 		return nil

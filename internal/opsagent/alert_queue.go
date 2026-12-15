@@ -195,6 +195,10 @@ func (s *Server) RunAlerts(ctx context.Context) {
 		}
 	}
 }
+
+// Budget is counted at claim time, including a lease lost to a crash.
+const maxAlertClaims = 6
+
 func (s *Server) processAlert(parent context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(parent, 65*time.Second)
 	defer cancel()
@@ -204,16 +208,24 @@ func (s *Server) processAlert(parent context.Context) (bool, error) {
 	var raw []byte
 	var pending []string
 	var attempt int
+	var finalized bool
 	err := q.db.QueryRowContext(ctx, `WITH picked AS (
  SELECT event_id FROM ops_alert_jobs WHERE finished_at IS NULL AND available_at<=now()
  ORDER BY available_at,event_id LIMIT 1 FOR UPDATE SKIP LOCKED)
- UPDATE ops_alert_jobs j SET attempts=j.attempts+1,available_at=now()+interval '90 seconds'
- FROM picked WHERE j.event_id=picked.event_id RETURNING j.event_id,j.event,j.report,j.attempts,j.pending_channels`).Scan(&id, &raw, &stored, &attempt, pgtype.NewMap().SQLScanner(&pending))
+ UPDATE ops_alert_jobs j SET
+ attempts=LEAST(j.attempts+1,$1),
+ finished_at=CASE WHEN j.attempts >= $1 THEN now() END,
+ delivery_unknown=j.attempts >= $1 AND (j.report IS NULL OR cardinality(j.pending_channels)>0),
+ available_at=now()+interval '90 seconds'
+ FROM picked WHERE j.event_id=picked.event_id RETURNING j.event_id,j.event,j.report,j.attempts,j.pending_channels,j.finished_at IS NOT NULL`, maxAlertClaims).Scan(&id, &raw, &stored, &attempt, pgtype.NewMap().SQLScanner(&pending), &finalized)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if finalized {
+		return true, nil
 	}
 	var event alertEvent
 	if err = json.Unmarshal(raw, &event); err != nil {
@@ -230,7 +242,7 @@ func (s *Server) processAlert(parent context.Context) (bool, error) {
 		if err != nil {
 			return true, err
 		}
-		result, err := q.db.ExecContext(ctx, "UPDATE ops_alert_jobs SET report=$3 WHERE event_id=$1 AND attempts=$2", id, attempt, stored)
+		result, err := q.db.ExecContext(ctx, "UPDATE ops_alert_jobs SET report=$3 WHERE event_id=$1 AND attempts=$2 AND finished_at IS NULL", id, attempt, stored)
 		if err != nil {
 			return true, err
 		}
@@ -249,7 +261,7 @@ func (s *Server) processAlert(parent context.Context) (bool, error) {
 		}
 		// Persist each acknowledgement before starting the next channel.
 		result, err := q.db.ExecContext(ctx, `UPDATE ops_alert_jobs SET pending_channels=array_remove(pending_channels,$3)
- WHERE event_id=$1 AND attempts=$2`, id, attempt, channel)
+ WHERE event_id=$1 AND attempts=$2 AND finished_at IS NULL`, id, attempt, channel)
 		if err != nil {
 			return true, err
 		}
@@ -258,7 +270,7 @@ func (s *Server) processAlert(parent context.Context) (bool, error) {
 		}
 	}
 	_, err = q.db.ExecContext(ctx, `UPDATE ops_alert_jobs SET
- finished_at=CASE WHEN cardinality(pending_channels)=0 OR attempts>=6 THEN now() END,
- available_at=now()+$3 * interval '1 second' WHERE event_id=$1 AND attempts=$2`, id, attempt, 10<<min(attempt-1, 5))
+ finished_at=CASE WHEN cardinality(pending_channels)=0 OR attempts>=$4 THEN now() END,
+ available_at=now()+$3 * interval '1 second' WHERE event_id=$1 AND attempts=$2 AND finished_at IS NULL`, id, attempt, 10<<min(attempt-1, 5), maxAlertClaims)
 	return true, err
 }

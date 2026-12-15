@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, nextTick } from "vue";
 import { Plus, Pencil } from "@lucide/vue";
-import { roles, type Access, type Person } from "../../access";
+import { deviceManagementLabel, roles, type Access, type Person } from "../../access";
 import type { Request } from "../../request";
 const props = defineProps<{ api: Request; user: string }>();
 type Directory = {
@@ -197,7 +197,7 @@ async function save() {
                 ><input
                   type="checkbox"
                   v-model="access.tenants[t].registerDevices"
-                />设备注册</label
+                />{{ deviceManagementLabel }}</label
               ><label
                 ><input
                   type="checkbox"

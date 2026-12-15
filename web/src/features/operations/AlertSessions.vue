@@ -18,10 +18,10 @@ export type AlertRecord = {
     modelStatus: string;
     advice?: string;
   } | null;
-  delivery: "console" | "pending" | "delivered" | "exhausted";
+  delivery: "console" | "pending" | "delivered" | "exhausted" | "unknown";
   pendingChannels: string[];
 };
-const deliveryLabel = { console: "仅控制台", pending: "等待投递", delivered: "全部已送达", exhausted: "重试已耗尽" };
+const deliveryLabel = { console: "仅控制台", pending: "等待投递", delivered: "全部已送达", exhausted: "重试已耗尽", unknown: "处理结果未确认" };
 type Letter = { ref: { cluster: string; topic: string; partition: number; offset: string; digest: string }; stage: string; at: string; writtenAt: string; source: string; device?: string; sourcePartition: number; sourceOffset: string; replayable: boolean; impact: string; reason?: string };
 type ToolResponse = { answer: string; observed?: boolean; preview?: ActionPreview; records?: Letter[] };
 type Message = { role: "user" | "assistant"; content: string; observed?: boolean; preview?: ActionPreview; outcome?: string; records?: Letter[] };
@@ -188,7 +188,7 @@ function onEnter(event: KeyboardEvent) {
       <div ref="transcript" class="chat-history">
         <article class="initial-report">
           <h3><FileText aria-hidden="true" />告警摘要</h3>
-          <p v-if="selected.pendingChannels?.length">待送达渠道 · {{ selected.pendingChannels.join("、") }}（{{ deliveryLabel[selected.delivery] }}）</p>
+          <p v-if="selected.pendingChannels?.length">未确认渠道 · {{ selected.pendingChannels.join("、") }}（{{ deliveryLabel[selected.delivery] }}）</p>
           <p>{{ report.summary || "正在取证，稍后刷新告警列表可查看报告。" }}</p>
           <div class="suggestions tools">
             <button type="button" :disabled="!!pending" @click="ask('查看相关日志', 'logs')">查看相关日志</button>

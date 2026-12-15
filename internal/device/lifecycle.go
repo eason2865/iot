@@ -26,9 +26,12 @@ type Change struct {
 
 // Prepare validates the change and hashes any replacement before opening a transaction.
 func (update Update) Prepare() (Change, error) {
+	if update.SiteID == nil && update.Lifecycle == "" && update.Secret == "" && !update.Revoke {
+		return Change{}, contracts.ErrInvalidPayload
+	}
 	if update.Revision < 1 || update.SiteID != nil && *update.SiteID != "" && !contracts.IsValidTopicPart(*update.SiteID) ||
 		update.Lifecycle != "" && update.Lifecycle != "active" && update.Lifecycle != "disabled" && update.Lifecycle != "retired" ||
-		update.Revoke && update.Secret != "" {
+		(update.Revoke || update.Lifecycle == "retired") && update.Secret != "" {
 		return Change{}, contracts.ErrInvalidPayload
 	}
 	var nextHash *string

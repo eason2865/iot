@@ -299,8 +299,8 @@ func checkPauseDuringAdmission(t *testing.T, pauseInProgress bool) {
 	if _, err = service.ControlRollout(ctx, &pb.RolloutControl{Key: key, Action: "resume", Revision: 2}); err != nil {
 		t.Fatal(err)
 	}
-	if cmd, err := s.AdmitCommandDelivery(ctx, event, commandDeliveryLease); err != nil || cmd.deliveryAttempt != 1 {
-		t.Fatalf("first admission after resume: attempt=%d err=%v", cmd.deliveryAttempt, err)
+	if cmd, err := s.AdmitCommandDelivery(ctx, event, commandDeliveryLease); err != nil || cmd.DeliveryAttempt != 1 {
+		t.Fatalf("first admission after resume: attempt=%d err=%v", cmd.DeliveryAttempt, err)
 	}
 }
 

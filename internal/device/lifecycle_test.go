@@ -23,7 +23,7 @@ func TestAccessWithdrawal(t *testing.T) {
 }
 func TestInvalidChangeRejectedBeforeTransaction(t *testing.T) {
 	badSite := "invalid/site"
-	for _, update := range []device.Update{{Lifecycle: "active"}, {Revision: 1, SiteID: &badSite}, {Revision: 1, Lifecycle: "missing"}, {Revision: 1, Revoke: true, Secret: "1234567890abcdef"}, {Revision: 1, Secret: "short"}} {
+	for _, update := range []device.Update{{Revision: 1}, {Revision: 1, Lifecycle: "retired", Secret: "1234567890abcdef"}, {Lifecycle: "active"}, {Revision: 1, SiteID: &badSite}, {Revision: 1, Lifecycle: "missing"}, {Revision: 1, Revoke: true, Secret: "1234567890abcdef"}, {Revision: 1, Secret: "short"}} {
 		if _, err := update.Prepare(); err == nil {
 			t.Errorf("accepted %+v", update)
 		}

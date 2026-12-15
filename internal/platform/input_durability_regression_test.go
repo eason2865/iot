@@ -98,7 +98,7 @@ func TestNearLimitAcceptedCommandPublishesToRealKafka(t *testing.T) {
 		t.Fatalf("unexpected notice fields=%d size=%d err=%v", len(fields), len(m.Value), err)
 	}
 	var got Command
-	if err = json.Unmarshal(m.Value, &got); err != nil || got.notice() != claimed[0].notice() {
+	if err = json.Unmarshal(m.Value, &got); err != nil || got.Notice() != claimed[0].Notice() {
 		t.Fatalf("wrong notice: err=%v", err)
 	}
 	stored, err := s.AdmitCommandDelivery(ctx, got, commandDeliveryLease)

@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+// Both live and compensation writes expose unresolved rejections here, even without a Kafka source.
+const BacklogSQL = `SELECT 'tdengine',count(*),greatest(0,extract(epoch from now()-min(received_at))) FROM telemetry_records WHERE NOT tdengine_written AND tdengine_rejection IS NULL
+ UNION ALL SELECT 'tdengine_rejected',count(*),greatest(0,extract(epoch from now()-min(received_at))) FROM telemetry_records WHERE tdengine_rejection IS NOT NULL`
+
 const (
 	MaxClaimSize    = 128
 	maxForwardPages = 8
@@ -56,10 +60,22 @@ func MarkWritten(ctx context.Context, db *sql.DB, msgID, tenantID, deviceID stri
 }
 
 // A concurrent successful write always wins over an earlier rejection.
-func MarkRejected(ctx context.Context, db *sql.DB, rec Record, reason string) error {
-	_, err := db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_rejection=$4,tdengine_dlq_sent=false,compensation_until=NULL
+func MarkRejected(ctx context.Context, db *sql.DB, rec Record, reason string) (SinkState, error) {
+	res, err := db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_rejection=$4,tdengine_dlq_sent=false,compensation_until=NULL
  WHERE msg_id=$1 AND tenant_id=$2 AND device_id=$3 AND NOT tdengine_written AND tdengine_rejection IS NULL`, rec.MsgID, rec.TenantID, rec.DeviceID, reason)
-	return err
+	if err != nil {
+		return SinkState{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return SinkState{}, err
+	}
+	if n == 1 {
+		return SinkState{Rejection: reason}, nil
+	}
+	// The other writer may already have succeeded or confirmed the quarantine.
+	stored, err := ReadReceipt(ctx, db, rec)
+	return stored.SinkState, err
 }
 
 // A failed DLQ publish must be retried without writing the rejected sample again.

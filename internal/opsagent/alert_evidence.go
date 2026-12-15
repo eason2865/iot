@@ -24,6 +24,7 @@ var alertRules = map[string]ruleSpec{
 	"iot-dlq-write-failures":         {"死信写入失败（消息未保全）", "iot-pipeline", "iot_dlq_publish_total", `result="error"`, "写入死信失败", "次/秒"},
 	"iot-command-backlog":            {"设备命令等待下发超时", "iot-core", "iot_backlog_oldest_seconds", "queue=\"command\"", "最早待下发命令", "秒"},
 	"iot-offline-backlog":            {"离线告警扫描积压", "iot-core", "iot_backlog_oldest_seconds", "queue=\"offline\"", "超出离线阈值的最长时间", "秒"},
+	"iot-tdengine-rejected":          {"时序写入隔离", "iot-core", "iot_backlog_records", "queue=\"tdengine_rejected\"", "隔离遥测", "条"},
 	"iot-tdengine-backlog":           {"时序写入积压", "iot-core", "iot_backlog_oldest_seconds", "queue=\"tdengine\"", "最早待写遥测", "秒"},
 	"iot-webhook-backlog":            {"业务通知投递积压", "iot-core", "iot_backlog_oldest_seconds", "queue=\"webhook\"", "最早待投递通知", "秒"},
 	"iot-webhook-exhausted":          {"业务通知重试耗尽", "iot-core", "iot_backlog_records", "queue=\"webhook_exhausted\"", "未送达通知", "条"},

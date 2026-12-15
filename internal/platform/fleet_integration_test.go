@@ -283,6 +283,19 @@ func TestFleetRuleReplacementPreservesAlarmHistory(t *testing.T) {
 	if _, err := s.db.Exec(`INSERT INTO fleet_alarm_state(rule_id,tenant_id,device_id,since,last_sample) VALUES($1,'t','d',now(),now())`, rule.ID); err != nil {
 		t.Fatal(err)
 	}
+	for _, invalid := range []alarm.Rule{
+		{ProductID: rule.ProductID, Metric: "soc", Direction: "above", Threshold: 100, DurationSec: 1},
+		{ProductID: rule.ProductID, Metric: "soc", Direction: "below", Threshold: 0, DurationSec: 1},
+	} {
+		if err := s.SaveFleetRule(ctx, "t", rule.ID, invalid); !errors.Is(err, contracts.ErrInvalidPayload) {
+			t.Fatalf("unreachable rule: %v", err)
+		}
+	}
+	var intact bool
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM fleet_alarm_state s JOIN fleet_alarms a USING(rule_id) JOIN fleet_rules r ON r.id=s.rule_id
+ WHERE s.rule_id=$1 AND a.retired_at IS NULL AND r.disabled_at IS NULL)`, rule.ID).Scan(&intact); err != nil || !intact {
+		t.Fatalf("rule replacement disturbed active alarm: %v", err)
+	}
 	rule.Threshold = 80
 	if err := s.SaveFleetRule(ctx, "t", rule.ID, rule); err != nil {
 		t.Fatal(err)
@@ -615,5 +628,33 @@ func TestDeviceRevisionProtectsLifecycleAndSite(t *testing.T) {
 	now, err := s.FleetDevice(ctx, "t", "d")
 	if err != nil || now.Revision != before.Revision+1 || now.Revoked || now.SiteID != site || now.Lifecycle != "active" {
 		t.Fatal(now, err)
+	}
+}
+
+func TestReverseFleetImportsPreserveCredentials(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	a := FleetRegistration{DeviceID: "a", ProductID: "p", SiteID: "west", Secret: "unique-secret-for-a"}
+	b := FleetRegistration{DeviceID: "b", ProductID: "p", SiteID: "west", Secret: "unique-secret-for-b"}
+	ctx := t.Context()
+	results := make(chan error, 2)
+	for _, batch := range [][]FleetRegistration{{a, b}, {b, a}} {
+		go func() { results <- s.ImportFleetDevices(ctx, "t", batch) }()
+	}
+	conflicts := 0
+	for range 2 {
+		err := <-results
+		if errors.Is(err, ErrAlreadyExists) {
+			conflicts++
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if conflicts != 1 {
+		t.Fatal(conflicts)
+	}
+	for _, d := range []FleetRegistration{a, b} {
+		if ok, err := s.AuthenticateDeviceContext(ctx, "t", d.DeviceID, d.Secret); err != nil || !ok {
+			t.Fatal(d.DeviceID, err)
+		}
 	}
 }

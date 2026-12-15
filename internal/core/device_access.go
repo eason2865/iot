@@ -5,6 +5,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"iot/internal/contracts"
@@ -47,7 +48,7 @@ func (s *DeviceAccessService) readAccess(ctx context.Context, tenant, device str
 	}
 	out := &corev1.DeviceAccess{Revision: profile.Revision, ProductId: profile.ProductID, Protocol: profile.Protocol, UnitId: int64(profile.UnitID)}
 	for _, r := range profile.Registers {
-		out.Registers = append(out.Registers, &corev1.RegisterMapping{Metric: r.Metric, Address: int64(r.Address), Table: r.Table, Encoding: r.Encoding, Scale: r.Scale})
+		out.Registers = append(out.Registers, &corev1.RegisterMapping{Metric: r.Metric, Address: proto.Int64(int64(r.Address)), Table: r.Table, Encoding: r.Encoding, Scale: r.Scale})
 	}
 	return out, nil
 }
@@ -62,7 +63,7 @@ func (s *DeviceAccessService) SetDeviceAccess(ctx context.Context, req *corev1.S
 	}
 	in := contracts.AccessProfile{Revision: profile.GetRevision(), ProductID: profile.GetProductId(), Protocol: profile.GetProtocol(), UnitID: int(profile.GetUnitId())}
 	for _, r := range profile.GetRegisters() {
-		if r.GetAddress() < 0 || r.GetAddress() > 65535 {
+		if r == nil || r.Address == nil || r.GetAddress() < 0 || r.GetAddress() > 65535 {
 			return nil, status.Error(codes.InvalidArgument, "invalid device access profile")
 		}
 		in.Registers = append(in.Registers, contracts.RegisterMapping{Metric: r.GetMetric(), Address: int(r.GetAddress()), Table: r.GetTable(), Encoding: r.GetEncoding(), Scale: r.GetScale()})

@@ -62,6 +62,16 @@ services:
       EMQX_INTERNAL_PASSWORD: release-mqtt
       IOT_CORE_MQTT_AUTH_TOKEN: release-callback
 
+  # Dedicated broker for the worker replacement test, isolated from the
+  # application's authenticated broker and its shared subscriptions.
+  ack-test-broker:
+    image: emqx/emqx-enterprise:6.3.1
+    healthcheck:
+      test: ["CMD", "/opt/emqx/bin/emqx", "ping"]
+      interval: 4s
+      timeout: 5s
+      retries: 30
+
   emqx:
     image: emqx/emqx-enterprise:6.3.1
     configs:
@@ -98,6 +108,8 @@ services:
     environment:
       <<: *env
       IOT_E2E: "1"
+      IOT_ACK_TEST_BROKER: tcp://ack-test-broker:1883
+      IOT_POSTGRES_TEST_DSN: postgres://iot:e2e@postgres:5432/iot?sslmode=disable
       IOT_E2E_LOAD: "1"
       IOT_E2E_API_URL: http://management-api:8080
       MANAGEMENT_API_TOKEN: release-management

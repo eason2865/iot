@@ -173,3 +173,28 @@ test("command, ACK and raw telemetry display numeric literals without rounding",
   await expect(row.locator("code")).toHaveText(payload);
   await expect(row.getByRole("cell").first()).toContainText("2023");
 });
+
+test("switching lists preserves an outstanding device status refresh", async ({ page }) => {
+  const pending = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.route("**/console/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    const json = (json: unknown) => route.fulfill({ json });
+    if (path.endsWith("/session")) return json({user:"operator", tenants:{t:{}}});
+    if (path.endsWith("/devices/d")) return json({deviceId:"d",productId:"meter"});
+    if (path.endsWith("/status")) {
+      if (++reads === 2) await pending.promise;
+      return json({online:reads === 1});
+    }
+    return json({items:[]});
+  });
+  await page.goto("./#/t/devices/d");
+  await expect(page.getByText("在线", {exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"刷新",exact:true}).click();
+  try {
+    await expect.poll(() => reads).toBe(2);
+    await page.getByRole("button",{name:"设备命令"}).click();
+  } finally { pending.resolve(); }
+  await expect(page.getByText("离线",{exact:true})).toBeVisible();
+  expect(reads).toBe(2);
+});

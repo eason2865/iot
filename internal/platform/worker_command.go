@@ -82,7 +82,7 @@ func (w *Worker) waitForDownlink(ctx context.Context) error {
 }
 
 func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Command, consumedAt time.Time) (retErr error) {
-	ctx = commandDeliveryContext(ctx, msg.Headers, cmd.traceParent)
+	ctx = commandDeliveryContext(ctx, msg.Headers, cmd.TraceParent)
 	ctx, span := startCommandSpan(ctx, "command.kafka.consume", cmd.ID, trace.SpanKindConsumer, trace.WithTimestamp(consumedAt))
 	defer func() { endCommandSpan(span, retErr) }()
 	commandElapsed(span, "iot.command.kafka_age_ms", msg.Time, consumedAt)
@@ -109,10 +109,10 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 		w.metrics.IncDeviceWorker("command", "error")
 		return commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, contracts.StageCommandEncode, err, w.metrics)
 	}
-	if time.Until(cmd.deliveryUntil) <= 2*mqttPublishTimeout {
+	if time.Until(cmd.DeliveryUntil) <= 2*mqttPublishTimeout {
 		return errors.New("insufficient MQTT command delivery lease remaining")
 	}
-	if !cmd.publishUntil.IsZero() && time.Until(cmd.publishUntil) <= 0 {
+	if !cmd.PublishUntil.IsZero() && time.Until(cmd.PublishUntil) <= 0 {
 		// The expiry sweep finalizes the command once this lease is clear.
 		return w.commandReader.CommitMessages(ctx, msg)
 	}

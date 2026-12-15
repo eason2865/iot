@@ -39,7 +39,7 @@ type consoleAlert struct {
 
 func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.alerts.db.QueryContext(r.Context(), `SELECT event_id,event,COALESCE(report,'null'::jsonb),pending_channels,
-        CASE WHEN channel_count=0 THEN 'console'
+        CASE WHEN delivery_unknown THEN 'unknown' WHEN channel_count=0 THEN 'console'
              WHEN cardinality(pending_channels)=0 THEN 'delivered'
              WHEN finished_at IS NOT NULL THEN 'exhausted'
              ELSE 'pending' END

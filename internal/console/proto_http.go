@@ -1,6 +1,7 @@
 package console
 
 import (
+	"errors"
 	"io"
 	"net/http"
 
@@ -15,6 +16,11 @@ func protoBody(w http.ResponseWriter, r *http.Request, m proto.Message) bool {
 }
 func decodeProtoBody(w http.ResponseWriter, r *http.Request, m proto.Message, limit int64) bool {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		http.Error(w, "请求体过大，请减少单次提交的数据量", http.StatusRequestEntityTooLarge)
+		return false
+	}
 	if err != nil || protojson.Unmarshal(data, m) != nil {
 		invalidTenantRequest(w)
 		return false

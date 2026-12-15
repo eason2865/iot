@@ -88,7 +88,16 @@ export function useAlarmRules(props: {
       rule.value.threshold = current?.threshold ?? selectedMetric.value?.min ?? 0;
     },
   );
+  const thresholdHint = computed(() => {
+    const field = selectedMetric.value;
+    if (!field || rule.value.metric === "offline") return "";
+    const { direction, threshold } = rule.value;
+    if (direction === "above" && threshold >= field.max) return "高于规则的阈值必须小于 " + field.max;
+    if (direction === "below" && threshold <= field.min) return "低于规则的阈值必须大于 " + field.min;
+    return "";
+  });
   async function saveRule() {
+    if (thresholdHint.value) throw Error(thresholdHint.value);
     if (resolvingRule.value) throw Error("正在读取当前规则，请稍后重试");
     const previous = existingRule.value;
     if (previous && !globalThis.confirm("替换当前规则并关闭它的活动告警？历史记录将保留原阈值。"))
@@ -110,6 +119,7 @@ export function useAlarmRules(props: {
     ruleModelKey,
     ruleModel,
     selectedMetric,
+    thresholdHint,
     loadRules,
     chooseRuleModel,
     existingRule,

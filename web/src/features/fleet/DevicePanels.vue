@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import { Activity, Download } from "@lucide/vue";
+import { canEditAccess } from "../devices/accessProfile";
 import DeviceAccess from "../devices/DeviceAccess.vue";
 import VehicleAssistant from "./VehicleAssistant.vue";
 import InsightPanel from "./InsightPanel.vue";
@@ -14,6 +15,7 @@ import { useDeviceShadow } from "./useDeviceShadow";
 
 const props = defineProps<{
   selected: Device;
+  refreshKey: number;
   deviceModel?: Model;
   alarm?: Alarm;
   tenant: string;
@@ -67,13 +69,14 @@ watch(
     <button :disabled="busy || loadingConfig" @click="loadDeviceConfig()">重试接入配置</button>
   </p>
   <div v-show="!configError">
+    <p v-if="selected.lifecycle === 'retired'">设备已退役，接入配置只读。</p>
     <DeviceAccess
       v-if="access"
       @reload="loadDeviceConfig()"
       :profile="access"
       :metrics="deviceModel?.metrics"
       :editable="
-        !!(grant.registerDevices && selected.lifecycle && selected.lifecycle !== 'retired')
+        canEditAccess(grant.registerDevices, selected.lifecycle)
       "
       :busy="busy || loadingConfig"
       @save="(profile) => save(() => saveAccess(profile))"
@@ -181,6 +184,7 @@ watch(
     <InsightPanel
       v-for="m in deviceModel.metrics.filter((field) => field.key === metric)"
       :key="path + '/' + m.key"
+      :refresh-key="refreshKey"
       :base="root + path + '/insights/' + encodeURIComponent(m.key)"
       :api="api"
       :metric="m"

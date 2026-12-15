@@ -78,6 +78,17 @@ func TestTimestampRangeRejectionDoesNotBlockCompensation(t *testing.T) {
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("quarantine re-claimed: %v %v", rows, err)
 	}
+	s.AttachMetrics(NewMetrics())
+	if err := newBacklogMetrics(s.metrics).sample(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if body := scrapeMetrics(t, s.metrics); !strings.Contains(body, `iot_backlog_records{queue="tdengine_rejected"} 1`) {
+		t.Fatal("compensation quarantine was invisible to alerts")
+	}
+	state, err := telemetry.MarkRejected(t.Context(), s.db, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "healthy"}, "invalid_field")
+	if err != nil || !state.TDengineWritten || state.Rejection != "" {
+		t.Fatal("stale rejection won over completed receipt", state, err)
+	}
 	res, err := s.db.Exec(`UPDATE telemetry_records SET tdengine_rejection=NULL,tdengine_dlq_sent=false WHERE msg_id='out-of-retention' AND tdengine_rejection='timestamp_range' AND compensation_until IS NULL`)
 	if err != nil {
 		t.Fatal(err)

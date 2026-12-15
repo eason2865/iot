@@ -45,7 +45,7 @@ test("a tenant change discards visible and in-flight alert previews", async ({ p
   await expect(page.getByRole("dialog")).toContainText("异常数：2；Tempo：3 条");
   await page.getByText("模型建议（待核实）",{exact:true}).click();
   await expect(page.getByText("检查上游",{exact:true})).toBeVisible();
-  await expect(page.getByRole("dialog")).toContainText("待送达渠道 · webhook（重试已耗尽）");
+  await expect(page.getByRole("dialog")).toContainText("未确认渠道 · webhook（重试已耗尽）");
   await ask();
   await expect(confirm).toBeVisible();
   const started = page.waitForRequest("**/tenants/a/alerts/unit/messages");

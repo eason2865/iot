@@ -37,6 +37,7 @@ const {
   ruleModelKey,
   ruleModel,
   selectedMetric,
+  thresholdHint,
   loadRules,
   chooseRuleModel,
   existingRule,
@@ -193,7 +194,8 @@ defineExpose({ load, refreshDisabled });
             max="86400"
             required
         /></label>
-        <button :disabled="ruleAction.busy || alarmBusy || !ruleModel || resolvingRule">
+        <span v-if="thresholdHint" role="alert" class="error">{{ thresholdHint }}</span>
+        <button :disabled="ruleAction.busy || alarmBusy || !ruleModel || resolvingRule || !!thresholdHint">
           {{ existingRule ? "替换规则" : "添加规则" }}
         </button>
       </form>

@@ -23,9 +23,9 @@ func (m recordingTelemetryMarker) MarkTelemetryTDengineWrittenContext(_ context.
 	return nil
 }
 
-func (m recordingTelemetryMarker) MarkTelemetryTDengineRejected(_ context.Context, rec telemetry.Record, _ string) error {
+func (m recordingTelemetryMarker) MarkTelemetryTDengineRejected(_ context.Context, rec telemetry.Record, reason string) (telemetry.SinkState, error) {
 	m[rec.MsgID] = false
-	return nil
+	return telemetry.SinkState{Rejection: reason}, nil
 }
 
 func TestCompensationSkipsPermanentFieldsButRetriesOutages(t *testing.T) {

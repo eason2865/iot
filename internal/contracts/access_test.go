@@ -1,6 +1,7 @@
 package contracts
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 )
@@ -27,6 +28,21 @@ func TestModbusMappingValidation(t *testing.T) {
 		change(&p)
 		if err := p.Validate(); err == nil {
 			t.Errorf("accepted invalid profile %+v", p)
+		}
+	}
+}
+
+func TestRegisterAddressPresence(t *testing.T) {
+	for _, suffix := range []string{``, `,"address":null`, `,"address":0,"unexpected":1`, `,"address":-1`, `,"address":65536`, `,"address":0`, `,"address":65535`} {
+		raw := `{"productId":"meter","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"n","table":"holding","encoding":"uint16","scale":1` + suffix + `}]}`
+		var p AccessProfile
+		err := json.Unmarshal([]byte(raw), &p)
+		if err == nil {
+			err = p.Validate()
+		}
+		valid := suffix == `,"address":0` || suffix == `,"address":65535`
+		if (err == nil) != valid || valid && (p.Registers[0].Address == 0) != (suffix == `,"address":0`) {
+			t.Fatalf("%s: %+v %v", raw, p, err)
 		}
 	}
 }

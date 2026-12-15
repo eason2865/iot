@@ -92,12 +92,14 @@ func (w *Worker) compensateTelemetryRows(ctx context.Context, rows []telemetry.R
 			w.metrics.IncDeviceWorker("telemetry_compensate", "mark_error")
 		}
 		switch {
-		case result.rejection != "":
+		case result.markErr != nil:
+			continue
+		case result.state.Rejection != "":
 			w.metrics.IncDeviceWorker("telemetry_compensate", "permanent_error")
 		case result.writeErr != nil:
 			w.metrics.IncDeviceWorker("telemetry_compensate", "transient_error")
 			return false
-		case result.markErr == nil:
+		default:
 			w.metrics.IncDeviceWorker("telemetry_compensate", "ok")
 		}
 	}

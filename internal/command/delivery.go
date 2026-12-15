@@ -9,10 +9,11 @@ import (
 
 // ReserveDelivery runs after the device and any OTA target are locked.
 // One admission consumes all notices issued since the previous delivery.
-func ReserveDelivery(ctx context.Context, tx *sql.Tx, event Notice, lease time.Duration, cutoff *time.Time) *sql.Row {
+func ReserveDelivery(ctx context.Context, tx *sql.Tx, event Notice, lease time.Duration, cutoff *time.Time) (Record, error) {
 	const admissionSQL = `$4>delivery_dispatch AND $4<=dispatch_attempts
  AND delivery_lease_until IS NULL AND NOT delivery_revoked AND delivery_attempt < $6`
-	return tx.QueryRowContext(ctx, `WITH locked AS MATERIALIZED (SELECT id,expires_at FROM commands WHERE id=$1 AND tenant_id=$2 AND device_id=$3 FOR UPDATE)
+	started := time.Now()
+	row := tx.QueryRowContext(ctx, `WITH locked AS MATERIALIZED (SELECT id,expires_at FROM commands WHERE id=$1 AND tenant_id=$2 AND device_id=$3 FOR UPDATE)
  UPDATE commands c SET delivery_dispatch=dispatch_attempts,notification_pending=false,dispatch_lease_until=NULL,
  delivery_attempt=delivery_attempt+1,delivery_lease_until=clock_timestamp()+$5::interval,updated_at=clock_timestamp()
  WHERE id=(SELECT id FROM locked WHERE expires_at > clock_timestamp()) AND
@@ -21,6 +22,15 @@ func ReserveDelivery(ctx context.Context, tx *sql.Tx, event Notice, lease time.D
  AND ($7::timestamptz IS NULL OR $7>clock_timestamp())
  RETURNING `+Columns+`,delivery_attempt,delivery_lease_until`,
 		event.ID, event.TenantID, event.DeviceID, event.DispatchAttempts, lease.String(), MaxDispatchAttempts, cutoff)
+	var until time.Time
+	var attempt int
+	cmd, err := scanCommandRow(row, &attempt, &until)
+	if err != nil {
+		return Record{}, err
+	}
+	cmd.DeliveryAttempt, cmd.DeliveryUntil = attempt, LocalDeadline(started, cmd.UpdatedAt, until)
+	cmd.PublishUntil = LocalDeadline(started, cmd.UpdatedAt, cmd.ExpiresAt)
+	return cmd, nil
 }
 
 // Both publication outcomes must still belong to the same active owner.

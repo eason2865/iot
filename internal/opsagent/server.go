@@ -1,4 +1,6 @@
-// Package opsagent serves tenant-scoped, read-only command diagnoses.
+// Package opsagent diagnoses tenant commands without changing their state.
+// For platform alerts it persists jobs and evidence, optionally requests model
+// advice and delivers supplementary reports to configured channels.
 package opsagent
 
 import (
@@ -129,7 +131,7 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 	if s.alerts != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()
-		if _, err := s.alerts.db.ExecContext(ctx, "SELECT event_id, jsonb_typeof(report), channel_count, pending_channels FROM ops_alert_jobs LIMIT 0"); err != nil {
+		if _, err := s.alerts.db.ExecContext(ctx, "SELECT event_id, jsonb_typeof(report), delivery_unknown, channel_count, pending_channels FROM ops_alert_jobs LIMIT 0"); err != nil {
 			http.Error(w, "alert queue unavailable", http.StatusServiceUnavailable)
 			return
 		}

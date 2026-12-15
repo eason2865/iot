@@ -1,6 +1,8 @@
 package contracts
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"math"
 	"strings"
@@ -27,6 +29,27 @@ type RegisterMapping struct {
 	Table    string  `json:"table"`
 	Encoding string  `json:"encoding"`
 	Scale    float64 `json:"scale"`
+}
+
+// Register zero is valid. Require its presence even when the caller omits
+// every other mapping field or sends null.
+func (r *RegisterMapping) UnmarshalJSON(data []byte) error {
+	type mapping RegisterMapping
+	var wire struct {
+		mapping
+		Address *int `json:"address"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&wire); err != nil {
+		return err
+	}
+	if wire.Address == nil {
+		return errors.New("register address is required")
+	}
+	*r = RegisterMapping(wire.mapping)
+	r.Address = *wire.Address
+	return nil
 }
 
 func (p AccessProfile) Validate() error {

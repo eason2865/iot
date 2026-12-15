@@ -137,3 +137,52 @@ test("a new vehicle terminal can be configured, forecast and reviewed from its b
   await page.getByRole("button", { name: "生成预测" }).click();
   await expect(page.getByText(/local-daytype-v1/)).toBeVisible();
 });
+
+test("a profile conflict keeps the draft until the user adopts the latest revision", async ({page}) => {
+  const device = {deviceId:"d",productId:"p",modelVersion:1,siteId:"s",lifecycle:"active"};
+  const metric = {key:"v",label:"电压",unit:"V",min:0,max:500};
+  const profile = {revision:1,provider:"local",intervalMinutes:15,utcOffsetMinutes:480};
+  const revisions: number[] = [];
+  await page.route("**/console/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    const json = (json:unknown) => route.fulfill({json});
+    if (path.endsWith("/session")) return json({user:"op",fleet:true,tenants:{t:{write:true}}});
+    if (path.endsWith("/devices")) return json({items:[device], next:""});
+    if (path.endsWith("/devices/d")) return json(device);
+    if (path.endsWith("/versions/1")) return json({id:"p",version:1,metrics:[metric]});
+    if (path.endsWith("/history")) return json({metric,points:[]});
+    if (path.endsWith("/access")) return json({productId:"p",protocol:"modbus-tcp"});
+    if (path.endsWith("/insights/v")) {
+      if (route.request().method()==="PUT") {
+        const body=route.request().postDataJSON();
+        revisions.push(body.revision);
+        if (body.revision!==profile.revision) return route.fulfill({status:409,body:"预测配置冲突"});
+        Object.assign(profile,body,{revision:profile.revision+1});
+        return json(profile);
+      }
+      if (profile.revision===3) return route.fulfill({status:503,body:"读取暂时失败"});
+      return json({profile,recent:[]});
+    }
+    return json({items:[]});
+  });
+  await page.goto("./#/t/fleet/d");
+  await page.getByText("测点预测 · 电压").click();
+  const interval = page.getByLabel("时段长度");
+  await interval.selectOption("60");
+  profile.revision=2;
+  const save=page.getByRole("button",{name:"保存配置",exact:true});
+  await save.click();
+  await expect(page.getByText("预测配置冲突")).toBeVisible();
+  await page.getByRole("button",{name:"刷新",exact:true}).click();
+  await expect(page.getByText(/草稿基于 v1/)).toBeVisible();
+  await expect(interval).toHaveValue("60");
+  await expect(save).toBeDisabled();
+  await page.getByRole("button",{name:"放弃草稿，使用最新预测配置"}).click();
+  await expect(interval).toHaveValue("15");
+  await interval.selectOption("60");
+  await save.click();
+  await expect(page.getByText("读取暂时失败")).toBeVisible();
+  await interval.selectOption("15");
+  await save.click();
+  await expect.poll(()=>revisions).toEqual([1,2,3]);
+});

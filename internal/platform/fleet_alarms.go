@@ -29,21 +29,15 @@ func (s *PostgresStore) SaveFleetRule(ctx context.Context, tenant string, replac
 	if err != nil {
 		return err
 	}
-	field, ok := model.FindMetric(rule.Metric)
-	if rule.Metric == "offline" {
-		ok = model.Version > 0
-		rule.Direction, rule.Threshold = "above", 0
-	}
-	if !ok || rule.DurationSec < 1 || rule.DurationSec > 86400 ||
-		!field.Contains(rule.Threshold) || (rule.Direction != "above" && rule.Direction != "below") {
-		return contracts.ErrInvalidPayload
+	rule, err = rule.Bind(model)
+	if err != nil {
+		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	rule.ModelVersion = model.Version
 	if err := alarm.SaveRule(ctx, tx, tenant, replacesID, rule); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrConfigConflict

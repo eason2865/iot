@@ -756,7 +756,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(iot_devices_online and on(job, instance) (iot_backlog_sample_up == 1)) / (max(iot_devices_active and on(job, instance) (iot_backlog_sample_up == 1)) > 0)",
+          "expr": "max((iot_devices_online / (iot_devices_active > 0)) and topk(1, iot_backlog_snapshot_timestamp_seconds and (iot_backlog_sample_up == 1)))",
           "legendFormat": "在线率",
           "refId": "A",
           "range": true

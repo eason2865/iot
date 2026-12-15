@@ -3,13 +3,17 @@ package console
 import (
 	"context"
 	"errors"
-	"google.golang.org/grpc"
-	"google.golang.org/protobuf/proto"
-	pb "iot/proto/core/v1"
 	"net/http"
 	"net/url"
 	"regexp"
+
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
+
+	pb "iot/proto/core/v1"
 )
+
+const rolloutRequestLimit = 192 << 10
 
 var uploadHost = regexp.MustCompile(`^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$`)
 
@@ -49,7 +53,8 @@ func (g *gateway) registerOTA() {
 	})
 	g.fleetRoute("POST", "/ota/jobs", "ota.rollout.create", release, func(w http.ResponseWriter, r *http.Request) {
 		in := new(pb.CreateRolloutRequest)
-		if !decodeProtoBody(w, r, in, 64<<10) {
+		// Up to 500 IDs of 64 bytes, each byte potentially escaped as \uXXXX.
+		if !decodeProtoBody(w, r, in, rolloutRequestLimit) {
 			return
 		}
 		in.Tenant = r.PathValue("tenant")

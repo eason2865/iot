@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"iot/internal/alarm"
@@ -35,6 +37,9 @@ func (s *PostgresStore) ImportFleetDevices(ctx context.Context, tenant string, d
 	if len(devices) == 0 || len(devices) > 20 {
 		return contracts.ErrInvalidPayload
 	}
+	// Every concurrent batch acquires unique-index locks in device order.
+	devices = slices.Clone(devices)
+	slices.SortFunc(devices, func(a, b FleetRegistration) int { return strings.Compare(a.DeviceID, b.DeviceID) })
 	hashes := make([]string, len(devices))
 	seen := make(map[string]bool, len(devices))
 	for i, row := range devices {

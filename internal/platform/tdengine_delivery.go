@@ -17,35 +17,40 @@ const (
 )
 
 type telemetryCompletionMarker interface {
-	MarkTelemetryTDengineRejected(context.Context, telemetry.Record, string) error
+	MarkTelemetryTDengineRejected(context.Context, telemetry.Record, string) (telemetry.SinkState, error)
 	MarkTelemetryTDengineWrittenContext(ctx context.Context, msgID, tenantID, deviceID string) error
 }
 
 // A marker failure leaves the receipt available for another scan. It must
 // never turn a successful sink write into a Kafka dead letter.
 type tdengineResult struct {
-	writeErr  error
-	rejection string
-	markErr   error
+	writeErr error
+	state    telemetry.SinkState
+	markErr  error
 }
 
 func (w *TDengineWriter) writeAndMark(ctx context.Context, rec telemetry.Record, marker telemetryCompletionMarker) tdengineResult {
 	result := tdengineResult{writeErr: w.WriteTelemetryContext(ctx, rec)}
+	var reason string
 	if result.writeErr != nil {
 		if errors.Is(result.writeErr, errTDengineNotReady) {
 			return result
 		}
 		log.Printf(LogTDengineWriteError+": msg=%s err=%v", rec.MsgID, result.writeErr)
-		result.rejection = tdengineRejection(result.writeErr)
-		if result.rejection == "" {
+		reason = tdengineRejection(result.writeErr)
+		if reason == "" {
 			return result
 		}
-		result.markErr = marker.MarkTelemetryTDengineRejected(ctx, rec, result.rejection)
+		result.state, result.markErr = marker.MarkTelemetryTDengineRejected(ctx, rec, reason)
+		if result.markErr == nil && result.state.TDengineWritten {
+			result.writeErr = nil
+		}
 	} else {
 		result.markErr = marker.MarkTelemetryTDengineWrittenContext(ctx, rec.MsgID, rec.TenantID, rec.DeviceID)
+		result.state.TDengineWritten = result.markErr == nil
 	}
 	if result.markErr != nil {
-		log.Printf(LogTDengineReceiptMarkError+": msg=%s rejection=%q err=%v", rec.MsgID, result.rejection, result.markErr)
+		log.Printf(LogTDengineReceiptMarkError+": msg=%s rejection=%q err=%v", rec.MsgID, reason, result.markErr)
 	}
 	return result
 }

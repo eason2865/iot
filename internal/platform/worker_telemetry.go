@@ -53,12 +53,12 @@ func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
 			w.metrics.IncDeviceWorker("telemetry", "deferred")
 			return w.telemetryReader.CommitMessages(ctx, msg)
 		}
-		if result.rejection != "" {
+		if result.markErr != nil && result.writeErr != nil {
+			return result.markErr
+		}
+		if result.state.Rejection != "" {
 			w.metrics.IncDeviceWorker("telemetry", "error")
-			if result.markErr != nil {
-				return result.markErr
-			}
-			storedRec.Rejection = result.rejection
+			storedRec.SinkState = result.state
 			return w.finishReceipt(ctx, msg, storedRec)
 		}
 		if result.writeErr != nil {

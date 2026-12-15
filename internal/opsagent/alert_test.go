@@ -223,6 +223,23 @@ func TestGrafanaSupplement(t *testing.T) {
 	if worked, err := s.processAlert(t.Context()); err != nil || !worked || notify.Load() != 3 || callbacks.Load() != 3 || model.Load() != 2 {
 		t.Fatal("webhook retry repeated a successful delivery or analysis", err)
 	}
+	// Simulate a lost final lease before analysis, or after the peer
+	// accepted the request but before its acknowledgement was recorded.
+	for _, withReport := range []bool{true, false} {
+		if _, err := s.alerts.db.Exec(`UPDATE ops_alert_jobs SET attempts=6,available_at=now()-interval '1 second',
+  finished_at=NULL,pending_channels=ARRAY['webhook'],report=CASE WHEN $1 THEN report END
+  WHERE event_id=(SELECT min(event_id) FROM ops_alert_jobs)`, withReport); err != nil {
+			t.Fatal(err)
+		}
+		if worked, err := peer.processAlert(t.Context()); err != nil || !worked {
+			t.Fatal(worked, err)
+		}
+		var done bool
+		if err := s.alerts.db.QueryRow(`SELECT attempts=6 AND finished_at IS NOT NULL AND delivery_unknown AND pending_channels=ARRAY['webhook']
+   FROM ops_alert_jobs ORDER BY event_id LIMIT 1`).Scan(&done); err != nil || !done || callbacks.Load() != 3 || model.Load() != 2 {
+			t.Fatal("exhausted job was retried", done, err)
+		}
+	}
 	s.alerts.db.Close()
 	if postGrafanaAlert(s, "grafana-test", body) != 503 {
 		t.Fatal("acknowledged alert while queue unavailable")

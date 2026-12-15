@@ -56,8 +56,8 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 		service = "telemetry-ingestor"
 	}
 	switch s.Rule {
-	case "iot-tdengine-backlog":
-		if item.Stage != contracts.StageTelemetryTDengine {
+	case "iot-tdengine-rejected", "iot-tdengine-backlog":
+		if item.Stage != contracts.StageTelemetryTDengine || (s.Rule == "iot-tdengine-rejected" && !item.Quarantined()) {
 			return recoveryRecord{}, false
 		}
 	case "iot-command-backlog":

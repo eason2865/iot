@@ -113,10 +113,7 @@ func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, k
 }
 
 func findIdempotentCommand(ctx context.Context, tx *sql.Tx, tenant, device, key string, payload []byte, ttl int32) (Command, error) {
-	var matched bool
-	row := tx.QueryRowContext(ctx, `SELECT `+command.Columns+`,
- (device_id=$3 AND payload=$4::jsonb AND expires_at-created_at=make_interval(secs=>$5::int)) FROM commands c WHERE tenant_id=$1 AND idempotency_key=$2`, tenant, key, device, payload, ttl)
-	command, err := scanCommandRow(row, &matched)
+	command, matched, err := command.FindRequest(ctx, tx, tenant, device, key, payload, ttl)
 	if err == nil && !matched {
 		return Command{}, ErrIdempotencyConflict
 	}
@@ -146,11 +143,8 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 		return Command{}, err
 	}
 	defer tx.Rollback()
-	var observedAt time.Time
-	var lease sql.NullTime
-	var attempts int
-	var sameResult, abandoned bool
-	cmd, err := scanCommandRow(command.LockResult(ctx, tx, id, tenantID, encoded, s.ackTimeout), &observedAt, &lease, &attempts, &sameResult, &abandoned)
+	locked, err := command.LockResult(ctx, tx, id, tenantID, encoded, s.ackTimeout)
+	cmd, observedAt := locked.Record, locked.Observation.ObservedAt
 	if err == sql.ErrNoRows {
 		return Command{}, fmt.Errorf("command %w", ErrNotFound)
 	}
@@ -163,7 +157,7 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 		// that tenant's data to the caller.
 		return Command{}, fmt.Errorf("command %w", ErrNotFound)
 	}
-	ctx, span := startCommandSpan(withCommandParent(ctx, cmd.traceParent), "command.ack", cmd.ID, trace.SpanKindInternal, trace.WithTimestamp(receivedAt))
+	ctx, span := startCommandSpan(withCommandParent(ctx, cmd.TraceParent), "command.ack", cmd.ID, trace.SpanKindInternal, trace.WithTimestamp(receivedAt))
 	defer func() { endCommandSpan(span, retErr) }()
 	span.SetAttributes(attribute.String("iot.command.ack.status", string(normalized.Status)))
 	if cmd.Status == contracts.CommandStatusSent {
@@ -172,15 +166,12 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 	// ACK delivery is at-least-once. Duplicate or late ACKs are harmless and
 	// must not turn a healthy consumer into an error loop.
 	if cmd.Result != nil {
-		if !sameResult {
+		if !locked.SameResult {
 			return Command{}, fmt.Errorf("%w: different execution result", ErrAcknowledgementConflict)
 		}
 		return cmd, tx.Commit()
 	}
-	decision, err := (command.Observation{
-		Status: cmd.Status, Attempts: attempts, ObservedAt: observedAt, Abandoned: abandoned,
-		ExpiresAt: cmd.ExpiresAt, LeaseUntil: lease.Time, DeadlineAt: cmd.DeadlineAt,
-	}).FirstResult(normalized.Status)
+	decision, err := locked.Observation.FirstResult(normalized.Status)
 	if err != nil {
 		return Command{}, err
 	}
@@ -237,11 +228,7 @@ RETURNING `+command.Columns, limit, lease.String(), maxDispatchAttempts)
 		return nil, err
 	}
 	defer rows.Close()
-	commands, err := scanCommands(rows)
-	for i := range commands {
-		c := &commands[i]
-		c.publishUntil = command.LocalDeadline(started, c.UpdatedAt, c.ExpiresAt)
-	}
+	commands, err := command.Dispatched(rows, started)
 	return commands, err
 }
 
@@ -254,7 +241,7 @@ func (s *PostgresStore) MarkCommandPublishedContext(ctx context.Context, id stri
 func (s *PostgresStore) MarkCommandSentContext(ctx context.Context, cmd Command, ackTimeout time.Duration) error {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	return command.Delivered(ctx, s.db, cmd.ID, cmd.deliveryAttempt, ackTimeout)
+	return command.Delivered(ctx, s.db, cmd.ID, cmd.DeliveryAttempt, ackTimeout)
 }
 
 func (s *PostgresStore) RescheduleCommandContext(ctx context.Context, id string, attempt int, retryAfter time.Duration) error {
@@ -308,15 +295,17 @@ func (s *PostgresStore) ListCommandsPageContext(ctx context.Context, page PageRe
 	if err != nil {
 		return nil, "", err
 	}
-	direction, operator := "DESC", "<"
-	if page.Sort == "asc" {
-		direction, operator = "ASC", ">"
+	var filter = command.Filter{TenantID: page.TenantID, DeviceID: page.DeviceID, Status: page.Status, Ascending: page.Sort == "asc", AfterID: id, Limit: page.Size + 1}
+	if !createdAt.IsZero() {
+		filter.After = &createdAt
 	}
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT `+command.Columns+`
- FROM commands c WHERE tenant_id=$1 AND ($2::timestamptz IS NULL OR (created_at,id) %s ($2,$3))
- AND ($4='' OR device_id=$4) AND ($5='' OR status=$5)
- AND ($6::timestamptz IS NULL OR created_at >= $6) AND ($7::timestamptz IS NULL OR created_at < $7)
- ORDER BY created_at %s,id %s LIMIT $8`, operator, direction, direction), page.TenantID, nullTime(createdAt), id, page.DeviceID, page.Status, listBoundTime(page.StartTime, page.HasStartTime), listBoundTime(page.EndTime, page.HasEndTime), page.Size+1)
+	if page.HasStartTime {
+		filter.From = &page.StartTime
+	}
+	if page.HasEndTime {
+		filter.To = &page.EndTime
+	}
+	rows, err := command.List(ctx, s.db, filter)
 	if err != nil {
 		return nil, "", err
 	}
@@ -325,7 +314,7 @@ func (s *PostgresStore) ListCommandsPageContext(ctx context.Context, page PageRe
 	next := ""
 	var budget responsePageBudget
 	for rows.Next() {
-		cmd, err := scanCommandRow(rows)
+		cmd, err := rows.Record()
 		if err != nil {
 			return nil, "", err
 		}
@@ -344,24 +333,6 @@ func (s *PostgresStore) ListCommandsPageContext(ctx context.Context, page PageRe
 		return nil, "", err
 	}
 	return out, next, nil
-}
-
-type commandRows interface {
-	Next() bool
-	Scan(...any) error
-	Err() error
-}
-
-func scanCommands(rows commandRows) ([]Command, error) {
-	var out []Command
-	for rows.Next() {
-		cmd, err := scanCommandRow(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, cmd)
-	}
-	return out, rows.Err()
 }
 
 // AdmitCommandDelivery reserves one attempt before a worker publishes to MQTT.
@@ -401,49 +372,22 @@ func (s *PostgresStore) tryAdmitCommandDelivery(ctx context.Context, event Comma
 	if err != nil {
 		return Command{}, err
 	}
-	started := time.Now()
-	row := command.ReserveDelivery(ctx, tx, event.notice(), lease, cutoff)
-	var attempt int
-	var until time.Time
-	cmd, err := scanCommandRow(row, &attempt, &until)
+	cmd, err := command.ReserveDelivery(ctx, tx, event.Notice(), lease, cutoff)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Command{}, ErrNotFound
 	}
 	if err != nil {
 		return Command{}, err
 	}
-	cmd.deliveryAttempt, cmd.deliveryUntil = attempt, command.LocalDeadline(started, cmd.UpdatedAt, until)
-	cmd.publishUntil = command.LocalDeadline(started, cmd.UpdatedAt, cmd.ExpiresAt)
 	return cmd, tx.Commit()
 }
 
 func (s *PostgresStore) GetCommandContext(ctx context.Context, id string) (Command, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	cmd, err := scanCommandRow(s.db.QueryRowContext(ctx, `SELECT `+command.Columns+` FROM commands c WHERE id=$1`, id))
+	cmd, err := command.Get(ctx, s.db, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Command{}, ErrNotFound
 	}
 	return cmd, err
-}
-
-func scanCommandRow(rows interface{ Scan(...any) error }, extra ...any) (Command, error) {
-	var cmd Command
-	var payload []byte
-	var deadline sql.NullTime
-	var result []byte
-	fields := []any{&cmd.ID, &cmd.TenantID, &cmd.DeviceID, &cmd.Status, &payload, &cmd.CreatedAt, &cmd.UpdatedAt, &cmd.DispatchAttempts, &deadline, &result, &cmd.traceParent, &cmd.ExpiresAt}
-	if err := rows.Scan(append(fields, extra...)...); err != nil {
-		return Command{}, err
-	}
-	cmd.Payload = json.RawMessage(payload)
-	if len(result) > 0 {
-		if err := json.Unmarshal(result, &cmd.Result); err != nil {
-			return Command{}, err
-		}
-	}
-	if deadline.Valid {
-		cmd.DeadlineAt = deadline.Time
-	}
-	return cmd, nil
 }

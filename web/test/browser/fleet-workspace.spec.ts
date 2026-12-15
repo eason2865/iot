@@ -295,6 +295,15 @@ test("replacing an alarm rule submits the displayed active revision", async ({pa
   });
   await page.goto("./#/t/fleet");
   await page.getByRole("button",{name:"设备告警"}).click();
+  const replace = page.getByRole("button", { name: "替换规则" });
+  await page.getByLabel("阈值").fill("100");
+  await expect(replace).toBeDisabled();
+  await expect(page.getByRole("alert")).toContainText("必须小于 100");
+  await page.getByLabel("方向").selectOption("below");
+  await page.getByLabel("阈值").fill("0");
+  await expect(replace).toBeDisabled();
+  await expect(page.getByRole("alert")).toContainText("必须大于 0");
+  await page.getByLabel("方向").selectOption("above");
   await page.getByLabel("阈值").fill("80");
   page.once("dialog",d=>d.accept());
   await page.getByRole("button",{name:"替换规则"}).click();
@@ -531,4 +540,55 @@ test("device selection follows history and survives a reload", async ({page}) =>
   await page.getByRole("button",{name:"产品物模型"}).click();
   await page.reload();
   await expect(page.getByRole("button",{name:"产品物模型"})).toHaveAttribute("aria-pressed","true");
+});
+
+test("registry drafts follow only confirmed local changes and retired access is read-only", async ({page})=>{
+  const device = {deviceId:"meter",productId:"p",modelVersion:0,siteId:"north",lifecycle:"active",revision:7};
+  const changes: Record<string,unknown>[] = [];
+  await page.route("**/console/api/**", route=>{
+    const path=new URL(route.request().url()).pathname;
+    const json=(json:unknown)=>route.fulfill({json});
+    if(path.endsWith("/session"))return json({user:"op",fleet:true,deviceAccess:true,tenants:{t:{registerDevices:true}}});
+    if(path.endsWith("/devices"))return json({items:[device]});
+    if(path.endsWith("/devices/meter")){
+      if(route.request().method()==="PATCH"){
+        const change=route.request().postDataJSON();
+        changes.push(change);
+        if(change.revision!==device.revision)return route.fulfill({status:409});
+        if(change.siteId)device.siteId=change.siteId;
+        device.revision++;
+        return route.fulfill({status:204});
+      }
+      return json(device);
+    }
+    if(path.endsWith("/access"))return json({productId:"p",protocol:"mqtt",revision:0});
+    if(path.endsWith("/shadow"))return json({version:0,desired:{},reported:{}});
+    return json({items:[]});
+  });
+  await page.goto("./#/t/fleet/meter");
+  const site=page.getByLabel("所属站点");
+  const key=page.getByLabel(/新设备密钥/);
+  const save=page.getByRole("button",{name:"保存站点"});
+  const rotate=page.getByRole("button",{name:"轮换密钥"});
+  await site.fill("south");
+  await key.fill("first-test-secret");
+  await save.click();
+  await expect(rotate).toBeEnabled();
+  await expect(site).toHaveValue("south");
+  await rotate.click();
+  await site.fill("west");
+  await key.fill("second-test-secret");
+  await rotate.click();
+  await expect(site).toHaveValue("west");
+  await save.click();
+  await expect.poll(()=>changes.map(c=>c.revision)).toEqual([7,8,9,10]);
+  device.lifecycle="retired";
+  device.revision++;
+  await page.getByRole("button",{name:"刷新",exact:true}).click();
+  await expect(page.getByText("设备已退役，接入配置只读。")).toBeVisible();
+  await expect(page.getByRole("button",{name:"保存接入配置"})).toHaveCount(0);
+  await page.goto("./#/t/devices/meter");
+  await page.getByText("接入配置",{exact:true}).click();
+  await expect(page.getByText("设备已退役，接入配置只读。")).toBeVisible();
+  await expect(page.getByRole("button",{name:"保存接入配置"})).toHaveCount(0);
 });

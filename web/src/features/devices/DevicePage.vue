@@ -3,7 +3,7 @@ import { computed, ref, watch } from "vue";
 import { Command as CommandIcon, Plus, Search } from "@lucide/vue";
 import DeviceFirmware from "../fleet/DeviceFirmware.vue";
 import DeviceAccess from "./DeviceAccess.vue";
-import type { AccessProfile } from "./accessProfile";
+import { canEditAccess, type AccessProfile } from "./accessProfile";
 import { modelVersionPath } from "../fleet/modelCatalog";
 import type { Device as FleetDevice, Model } from "../fleet/types";
 import RegisterDevice from "./RegisterDevice.vue";
@@ -41,22 +41,37 @@ const lookup = ref(""),
   tab = ref<"commands" | "telemetry">("telemetry");
 const profile = ref<AccessProfile>();
 const boundModel = ref<Model>();
+const lifecycle = ref<string>();
 const registering = ref(false),
   editing = ref(false),
   payload = ref("{}"),
   ttlSeconds = ref(300);
 let pending: { path: string; body: string; key: string } | undefined;
 const { busy, error, run, guard } = usePageRequest();
+const { busy: loadingStatus, error: statusError, run: readStatus } = usePageRequest();
+function loadStatus() {
+  if (!props.id) return;
+  const endpoint = props.base + "/devices/" + encodeURIComponent(props.id);
+  return readStatus(async (current, signal) => {
+    const [d, h] = await Promise.all([
+      props.api<Device>(endpoint, { signal }),
+      props.api<Health>(endpoint + "/status", { signal }),
+    ]);
+    if (!current()) return;
+    device.value = d;
+    health.value = h;
+  });
+}
 const { busy: sending, error: sendError, run: submit } = usePageRequest();
 const { busy: loadingAccess, error: accessError, run: readAccess } = usePageRequest();
 defineExpose({
   refreshDisabled: computed(
-    () => busy.value || sending.value || registering.value,
+    () => busy.value || loadingStatus.value || sending.value || registering.value,
   ),
 });
 function load(mode: "refresh" | "tab" | "more" = "refresh") {
   const more = mode === "more";
-  return run(async (current) => {
+  return run(async (current, signal) => {
     if (!more) {
       next.value = "";
       devices.value = [];
@@ -67,7 +82,7 @@ function load(mode: "refresh" | "tab" | "more" = "refresh") {
     if (more) params.set("cursor", next.value);
     const base = props.base + "/devices";
     if (!props.id) {
-      const page = await props.api<Page<Device>>(base + "?" + params);
+      const page = await props.api<Page<Device>>(base + "?" + params, { signal });
       if (current()) {
         devices.value.push(...page.items);
         next.value = page.nextCursor || "";
@@ -75,19 +90,10 @@ function load(mode: "refresh" | "tab" | "more" = "refresh") {
       return;
     }
     const endpoint = base + "/" + encodeURIComponent(props.id);
-    if (mode === "refresh") {
-      const [d, h] = await Promise.all([
-        props.api<Device>(endpoint),
-        props.api<Health>(endpoint + "/status"),
-      ]);
-      if (!current()) return;
-      device.value = d;
-      health.value = h;
-    }
     if (tab.value === "telemetry") {
       const page = await props.api<Page<Sample>>(
         endpoint + "/telemetry?" + params,
-        { lossless: true },
+        { lossless: true, signal },
       );
       if (current()) {
         telemetry.value.push(...page.items);
@@ -96,6 +102,7 @@ function load(mode: "refresh" | "tab" | "more" = "refresh") {
     } else {
       const page = await props.api<Page<CommandRecord>>(
         endpoint + "/commands?" + params,
+        { signal },
       );
       if (current()) {
         commands.value.push(...page.items);
@@ -123,11 +130,13 @@ async function registerDevice(input: {
 const { busy: loadingModel, error: modelError, run: readModel } = usePageRequest();
 function loadBoundModel() {
   if (!props.fleetEnabled || !props.id) return;
-  return readModel(async current => {
+  return readModel(async (current, signal) => {
     const fleet = props.base + "/fleet";
-    const bound = await props.api<FleetDevice>(fleet + "/devices/" + encodeURIComponent(props.id));
+    const bound = await props.api<FleetDevice>(fleet + "/devices/" + encodeURIComponent(props.id), { signal });
+    if (!current()) return;
+    lifecycle.value = bound.lifecycle;
     const model = bound.modelVersion > 0
-      ? await props.api<Model>(fleet + modelVersionPath(bound.productId, bound.modelVersion))
+      ? await props.api<Model>(fleet + modelVersionPath(bound.productId, bound.modelVersion), { signal })
       : undefined;
     if (current()) boundModel.value = model;
   });
@@ -137,12 +146,12 @@ function accessProfile(update?: AccessProfile) {
   // An in-flight load or save already reads the current profile before it finishes.
   if (loadingAccess.value) return;
   const path = props.base + "/devices/" + encodeURIComponent(props.id) + "/access";
-  return readAccess(async current => {
+  return readAccess(async (current, signal) => {
     if (update) {
       await props.api(path, "PUT", update);
       if (!current()) return;
     }
-    const result = await props.api<AccessProfile>(path);
+    const result = await props.api<AccessProfile>(path, { signal });
     if (current()) profile.value = result;
   });
 }
@@ -177,7 +186,7 @@ async function send() {
 }
 watch(
   () => props.refreshKey,
-  () => load(),
+  () => { void loadStatus(); void load(); },
   { immediate: true },
 );
 </script>
@@ -192,7 +201,7 @@ watch(
       <Plus />注册设备
     </button>
     <button
-      v-if="device && grant.write"
+      v-if="device && grant.write && lifecycle !== 'retired'"
       class="primary"
       @click="editing = !editing"
     >
@@ -204,6 +213,7 @@ watch(
     :save="registerDevice"
     @close="registering = false"
   />
+  <p v-if="statusError" class="error" role="alert">{{ statusError }} <button @click="loadStatus">重试设备状态</button></p>
   <p v-if="error" class="error" role="alert">{{ error }}</p>
   <form
     v-if="!id"
@@ -220,7 +230,7 @@ watch(
   <section v-if="device">
     <div class="deviceHead">
       <h2>{{ device.deviceId }}</h2>
-      <span class="pill">{{ health?.online ? "在线" : "离线" }}</span>
+      <span class="pill">{{ statusError ? "状态未知" : health?.online ? "在线" : "离线" }}</span>
     </div>
     <dl>
       <dt>产品 ID</dt>
@@ -234,9 +244,10 @@ watch(
     <details v-if="accessEnabled && (profile || (!loadingModel && !modelError))" @toggle="event => { if ((event.target as HTMLDetailsElement).open) accessProfile(); }">
       <summary>接入配置</summary>
       <p v-if="accessError" role="alert">{{ accessError }}</p>
-      <DeviceAccess v-if="profile" :profile="profile" :metrics="boundModel?.metrics" :editable="grant.registerDevices === true" :busy="loadingAccess || loadingModel || !!modelError" @save="accessProfile" @reload="accessProfile()" />
+      <p v-if="lifecycle === 'retired'">设备已退役，接入配置只读。</p>
+      <DeviceAccess v-if="profile" :profile="profile" :metrics="boundModel?.metrics" :editable="canEditAccess(grant.registerDevices, lifecycle)" :busy="loadingAccess || loadingModel || !!modelError" @save="accessProfile" @reload="accessProfile()" />
     </details>
-    <form v-if="editing" class="compose" @submit.prevent="send">
+    <form v-if="editing && lifecycle !== 'retired'" class="compose" @submit.prevent="send">
       <p v-if="sendError" class="error" role="alert">{{ sendError }}</p>
       <label
         >发给 {{ device.deviceId }} 的命令载荷<textarea

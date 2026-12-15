@@ -93,3 +93,6 @@ suite_test dlq-replay TestE2EBatchReplaySkipsPermanentRecords TestE2EAckReplayPo
 "${compose[@]}" stop emqx
 "${compose[@]}" up -d --force-recreate --no-deps device-worker
 cold_test TestCompensationWhileMQTTOffline
+
+"${compose[@]}" up -d --wait --wait-timeout 150 ack-test-broker
+cold_test TestMQTTResultRecoveryAfterWorkerReplacement

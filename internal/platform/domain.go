@@ -1,7 +1,6 @@
 package platform
 
 import (
-	"encoding/json"
 	"time"
 
 	"iot/internal/command"
@@ -28,31 +27,7 @@ type DeviceStatus struct {
 	LastSeenAt time.Time `json:"lastSeenAt"`
 }
 
-func (c Command) notice() command.Notice {
-	return command.Notice{ID: c.ID, TenantID: c.TenantID, DeviceID: c.DeviceID, DispatchAttempts: c.DispatchAttempts}
-}
-
-func (c Command) TimeoutReason() string {
-	return command.TimeoutReason(c.Status, c.DeadlineAt)
-}
-
-type Command struct {
-	traceParent      string                   // Durable server context, excluded from wire formats.
-	deliveryAttempt  int                      // Local token for the worker that admitted the MQTT publish.
-	publishUntil     time.Time                // Local monotonic deadline derived from the database dispatch window.
-	deliveryUntil    time.Time                // The worker must start publishing before this lease expires.
-	ID               string                   `json:"id"`
-	TenantID         string                   `json:"tenantId"`
-	DeviceID         string                   `json:"deviceId"`
-	Status           contracts.CommandStatus  `json:"status"`
-	Payload          json.RawMessage          `json:"payload"`
-	CreatedAt        time.Time                `json:"createdAt"`
-	ExpiresAt        time.Time                `json:"expiresAt"`
-	UpdatedAt        time.Time                `json:"updatedAt"`
-	DispatchAttempts int                      `json:"dispatchAttempts"`
-	DeadlineAt       time.Time                `json:"deadlineAt,omitempty"`
-	Result           *contracts.CommandResult `json:"result,omitempty"`
-}
+type Command = command.Record
 
 const (
 	CommandStatusCreated   = contracts.CommandStatusCreated

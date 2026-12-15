@@ -163,8 +163,8 @@ func (s *memoryStore) AckCommandResultContext(ctx context.Context, id, tenantID,
 		return cmd, nil
 	}
 	now := time.Now().UTC()
-	decision, err := (command.Observation{Status: cmd.Status, Attempts: cmd.deliveryAttempt, ObservedAt: now,
-		ExpiresAt: cmd.ExpiresAt, LeaseUntil: cmd.deliveryUntil, DeadlineAt: cmd.DeadlineAt}).FirstResult(result.Status)
+	decision, err := (command.Observation{Status: cmd.Status, Attempts: cmd.DeliveryAttempt, ObservedAt: now,
+		ExpiresAt: cmd.ExpiresAt, LeaseUntil: cmd.DeliveryUntil, DeadlineAt: cmd.DeadlineAt}).FirstResult(result.Status)
 	if err != nil {
 		return Command{}, err
 	}
@@ -183,12 +183,12 @@ func (s *memoryStore) AdmitCommandDelivery(ctx context.Context, event Command, l
 	defer s.mu.Unlock()
 	cmd, ok := s.commands[event.ID]
 	knownNotice := event.DispatchAttempts > 0 && event.DispatchAttempts <= cmd.DispatchAttempts
-	if !ok || cmd.TenantID != event.TenantID || cmd.DeviceID != event.DeviceID || !knownNotice || cmd.deliveryAttempt != 0 ||
+	if !ok || cmd.TenantID != event.TenantID || cmd.DeviceID != event.DeviceID || !knownNotice || cmd.DeliveryAttempt != 0 ||
 		!command.Deliver.Rule().Allows(cmd.Status) {
 		return Command{}, ErrNotFound
 	}
-	cmd.deliveryAttempt = 1
-	cmd.deliveryUntil = time.Now().Add(lease)
+	cmd.DeliveryAttempt = 1
+	cmd.DeliveryUntil = time.Now().Add(lease)
 	s.commands[cmd.ID] = cmd
 	return cmd, nil
 }
@@ -198,7 +198,7 @@ func (s *memoryStore) MarkCommandSentContext(_ context.Context, attempt Command,
 	defer s.mu.Unlock()
 	cmd := s.commands[attempt.ID]
 	rule := command.Deliver.Rule()
-	if cmd.deliveryAttempt > 0 && cmd.deliveryAttempt == attempt.deliveryAttempt && rule.Allows(cmd.Status) {
+	if cmd.DeliveryAttempt > 0 && cmd.DeliveryAttempt == attempt.DeliveryAttempt && rule.Allows(cmd.Status) {
 		cmd.Status, cmd.DeadlineAt = rule.To, time.Now().Add(ackTimeout)
 		s.commands[cmd.ID] = cmd
 	}

@@ -2,6 +2,7 @@ package console
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -62,7 +63,19 @@ func TestDeadLetterScanHandlesOutOfOrderTimes(t *testing.T) {
 	check(0, false)
 	write(now, s.start(), s.start().Add(-time.Millisecond))
 	check(2, false)
-	late := make([]time.Time, 125)
+	// A worker may crash between publishing and marking a rejection.
+	s.Stage = contracts.StageTelemetryTDengine
+	for i, id := range []string{"same", "same", "different"} {
+		env := contracts.Envelope{TenantID: "t", DeviceID: "d", MsgID: id}
+		payload, _ := json.Marshal(env)
+		item := platform.DeadLetter{SourceTopic: b.telemetry, SourceOffset: int64(i), Stage: s.Stage, Error: "invalid_field", OccurredAt: now.Format(time.RFC3339Nano), ValueBase64: base64.StdEncoding.EncodeToString(payload)}
+		item.EventID = item.QuarantineID(env)
+		raw, _ = json.Marshal(item)
+		write(now)
+	}
+	check(2, false)
+	s.Stage = contracts.StageTelemetryDecode
+	late := make([]time.Time, 122)
 	for i := range late {
 		late[i] = now.Add(time.Second)
 	}

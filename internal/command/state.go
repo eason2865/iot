@@ -96,6 +96,7 @@ type Observation struct {
 
 type Decision struct {
 	Status contracts.CommandStatus
+	Reason string // audit reason when the ACK itself finalizes the timeout
 	Before string // deadline event to record before a late ACK, if not already swept
 	Event  string
 }
@@ -114,12 +115,12 @@ func (o Observation) FirstResult(result contracts.CommandStatus) (Decision, erro
 	case Expire.Rule().Allows(o.Status):
 		if o.Abandoned || !o.ObservedAt.Before(o.ExpiresAt) && !o.ObservedAt.Before(o.LeaseUntil) {
 			rule := AbandonDelivery.Rule()
-			return Decision{Status: rule.To, Before: rule.Event, Event: "late_ack"}, nil
+			return Decision{Status: rule.To, Before: rule.Event, Reason: AbandonDelivery.reason(), Event: "late_ack"}, nil
 		}
 	case Timeout.Rule().Allows(o.Status):
 		if !o.ObservedAt.Before(o.DeadlineAt) {
 			rule := Timeout.Rule()
-			return Decision{Status: rule.To, Before: rule.Event, Event: "late_ack"}, nil
+			return Decision{Status: rule.To, Before: rule.Event, Reason: Timeout.reason(), Event: "late_ack"}, nil
 		}
 	case o.Status == contracts.CommandStatusTimeout, o.Status == contracts.CommandStatusExpired, o.Status == contracts.CommandStatusFailed:
 		return Decision{Status: o.Status, Event: "late_ack"}, nil

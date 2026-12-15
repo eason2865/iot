@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useCursorPage } from "./cursorPage";
 import { computed, reactive, ref } from "vue";
 import { useAlarmRules } from "./useAlarmRules";
 import { finishReads, useAction } from "./workspaceActions";
@@ -70,19 +71,13 @@ function webhookEventLabel(event: string) {
 }
 
 type FailedDelivery = { id: string; alarmId: string; event: string; createdAt: string };
-const failedDeliveries = ref<FailedDelivery[]>([]);
-const nextFailure = ref("");
+const { items: failedDeliveries, next: nextFailure, load: loadFailures } =
+  useCursorPage<FailedDelivery>(request, "/webhook-failures", {}, "before");
 
 const note = ref(""),
   question = ref(""),
   answer = ref("");
 let analysisRevision = 0;
-async function loadFailures(more = false) {
-  const path = "/webhook-failures" + (more ? "?before=" + nextFailure.value : "");
-  const page = await request<{ items: FailedDelivery[]; next: string }>(path);
-  failedDeliveries.value = more ? [...failedDeliveries.value, ...page.items] : page.items;
-  nextFailure.value = page.next;
-}
 async function retryDelivery(item: FailedDelivery) {
   if (!globalThis.confirm(`补发告警 #${item.alarmId} 的${webhookEventLabel(item.event)}通知？`))
     return;

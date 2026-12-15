@@ -142,11 +142,24 @@ FROM telemetry_records
 WHERE NOT tdengine_written AND tdengine_rejection IS NULL AND received_at <= now() - interval '2 minutes';
 ```
 
-Worker 将永久拒绝的记录单独计入 `iot_backlog_records{queue="tdengine_rejected"}`，自动补偿会跳过这些记录。按 `tdengine_rejection` 区分字段错误（`invalid_field`）和时间范围错误（`timestamp_range`）。重复消费隔离记录只会补发尚未确认的死信。若 Kafka 已确认、PostgreSQL 标记尚未提交时进程退出，仍可能出现重复死信。按租户、设备和消息 ID 核对。修复原因后，用 `tenant_id`、`device_id` 和 `msg_id` 定位单条记录，同时设置 `tdengine_rejection=NULL` 和 `tdengine_dlq_sent=false`，再核对 `tdengine_written`。
+Worker 将永久拒绝的记录单独计入 `iot_backlog_records{queue="tdengine_rejected"}`，自动补偿会跳过这些记录。按 `tdengine_rejection` 区分字段错误（`invalid_field`）和时间范围错误（`timestamp_range`）。重复消费隔离记录只会补发尚未确认的死信。若 Kafka 已确认、PostgreSQL 标记尚未提交时进程退出，同一隔离事件可能产生多条 Kafka 记录。控制台在一次查询范围内按租户、设备、消息 ID 和拒绝原因合并。外部消费者可按 `eventId` 去重，投递计数仍包含重发。修复原因后，用 `tenant_id`、`device_id` 和 `msg_id` 定位单条记录，同时设置 `tdengine_rejection=NULL` 和 `tdengine_dlq_sent=false`，再核对 `tdengine_written`。
 
 每设备子表以原始毫秒时间戳和消息 ID 为复合主键。同毫秒不同消息分别保留，同一消息补写仍只有一行。启动时 Worker 检查超级表的复合主键。全新部署使用空时序库。数值列、数据生命周期与高可用容量按业务规划。
 
 PostgreSQL 收件记录同时承担消息去重、边缘回执和故障恢复。平台默认保留原始记录，不按时间自动删除。归档前先确定在线查询期限、最长离线补传时间和死信重放窗口。保留覆盖这些窗口的收件标识及结果，未完成补写和未处置的隔离记录必须留在在线库中。TDengine 的摘要无法还原原始测点。
+
+建议按租户逐日归档已结束的 UTC 时间窗。通过 `POSTGRES_DSN` 提供只读连接，按 `received_at` 取左闭右开区间，每次最多 31 天。输出是压缩的 JSON Lines，每行一条已完成时序写入的收件记录。工具不会覆盖已有文件或删除在线数据。
+
+```sh
+go run ./cmd/telemetry-archive -tenant demo \
+  -from 2026-12-01T00:00:00Z -to 2026-12-02T00:00:00Z \
+  -out demo-20261201.jsonl.gz
+gzip -t demo-20261201.jsonl.gz
+gzip -dc demo-20261201.jsonl.gz | wc -l
+shasum -a 256 demo-20261201.jsonl.gz
+```
+
+核对解压行数与 `exported`、压缩文件摘要与 `sha256`。`skipped` 表示窗口内尚未完成写入的记录，包含隔离记录。补写完成或有延迟收件时，用新文件名重导该窗口，按租户、设备和消息 ID 核对。恢复演练先导入隔离环境，抽查测点和时间范围。归档只保存遥测，不包含台账、告警或去重所需的全部状态，仍需整库备份。
 
 租户总览、设备历史曲线与 CSV 均读取 PostgreSQL。以目标设备数、实际采样率和留存天数准备数据，在持续写入时并发查询总览、长时间窗曲线并导出 CSV。对照既有 216 万行基线，核实实际写入速率、各项 P95 及表和索引增长是否符合部署目标。[混合负载测试步骤](../CONTRIBUTING.md#console-and-database-regression-tests)
 

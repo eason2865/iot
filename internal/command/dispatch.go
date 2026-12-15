@@ -24,11 +24,6 @@ const dispatchBudgetSQL = `c.dispatch_attempts-c.delivery_dispatch<$3`
 const DispatchCandidateSQL = dispatchQueueSQL + ` AND ` + dispatchBudgetSQL + ` AND c.next_dispatch_at<=statement_timestamp() AND ` + dispatchIdleSQL
 const DispatchBlockerSQL = dispatchQueueSQL + ` AND (` + dispatchBudgetSQL + ` OR NOT ` + dispatchIdleSQL + `)`
 
-// AdmissionSQL consumes any positive notification issued after the last
-// delivery. The update fences all earlier notifications in the same row lock.
-const AdmissionSQL = `$4>delivery_dispatch AND $4<=dispatch_attempts
- AND delivery_lease_until IS NULL AND NOT delivery_revoked AND delivery_attempt < $6`
-
 // These failures occur after admission. Only the dispatcher may issue a
 // fresh notice. Republishing the consumed sequence cannot retry delivery.
 func NoticeConsumed(stage string) bool {

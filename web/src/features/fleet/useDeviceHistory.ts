@@ -20,7 +20,7 @@ export function useDeviceHistory(request: Request, path: string, model?: Model, 
 
   function readHistory() {
     history.value = undefined;
-    return run(async (current) => {
+    return run(async (current, signal) => {
       if (!metric.value) return;
       const focus = alarmFocus.value;
       const end = focus === undefined ? Date.now() : focus + 15 * 60_000;
@@ -34,7 +34,7 @@ export function useDeviceHistory(request: Request, path: string, model?: Model, 
         clock: focus === undefined ? "" : "received",
       });
       const url = path + "/history?" + params;
-      const result = await request<{ metric: Metric; points: FleetPoint[] }>(url);
+      const result = await request<{ metric: Metric; points: FleetPoint[] }>(url, { signal });
       // Keep the CSV URL and chart bounds tied to the displayed response.
       if (current()) history.value = { ...result, from, to, url };
     });

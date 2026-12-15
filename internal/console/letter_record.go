@@ -40,9 +40,10 @@ type letterView struct {
 }
 type recoveryRecord struct {
 	letterView
-	topic, key string
-	value      []byte
-	ack        *pb.AckCommandRequest
+	quarantineID string
+	topic, key   string
+	value        []byte
+	ack          *pb.AckCommandRequest
 }
 
 func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope, tenant string) (recoveryRecord, bool) {
@@ -136,6 +137,7 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 	}
 	switch {
 	case item.Quarantined():
+		rec.quarantineID = item.QuarantineID(env)
 		rec.Reason = item.Error
 		rec.Impact = "时序写入已隔离。修复原因后解除该收件记录的隔离，由 Worker 补写。"
 	case command.NoticeConsumed(item.Stage):

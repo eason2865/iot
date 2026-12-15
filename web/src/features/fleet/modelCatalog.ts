@@ -1,4 +1,5 @@
 import { ref } from "vue";
+import { createSubmission } from "./submission.ts";
 import type { Request } from "../../request";
 import type { Model, ModelSummary } from "./types";
 
@@ -46,27 +47,15 @@ export function useModelCatalog(request: Request) {
     return model;
   }
 
-  // POST is idempotent for an identical definition at the same version.
-  // Keep the original version across unknown outcomes, including a lost response.
-  let publication: { fingerprint: string; body: Model } | undefined;
+  const submit = createSubmission(
+    async (draft: Omit<Model, "version">) => {
+      const page = await request<Page>("/models?" + new URLSearchParams({ product: draft.id }));
+      return { ...draft, version: (page.items[0]?.version ?? 0) + 1 };
+    },
+    body => request("/models", "POST", body),
+  );
   async function publish(model: Omit<Model, "version">) {
-    const fingerprint = JSON.stringify(model);
-    if (publication?.fingerprint !== fingerprint) {
-      const page = await request<Page>("/models?" + new URLSearchParams({ product: model.id }));
-      const version = (page.items[0]?.version ?? 0) + 1;
-      publication = { fingerprint, body: { ...model, version } };
-    }
-    const { body } = publication;
-    try {
-      await request("/models", "POST", body);
-    } catch (error) {
-      // A definitive conflict ends this attempt. Only a new user action
-      // can choose another version, never auto-increment during recovery.
-      if (error instanceof Error && "status" in error && error.status === 409) publication = undefined;
-      throw error;
-    }
-    publication = undefined;
-    return body.version;
+    return (await submit(model)).version;
   }
 
   return {models, hasMore, ensureModels, loadMore, refreshModels: () => loadPage(), publish, definition};

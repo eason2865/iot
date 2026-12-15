@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http/httptest"
@@ -51,4 +52,21 @@ func scrapeMetrics(t *testing.T, metrics *Metrics) string {
 		t.Fatalf("read metrics: %v", err)
 	}
 	return string(body)
+}
+
+func TestQuarantineEventID(t *testing.T) {
+	id := func(tenant, reason string, offset int64) string {
+		t.Helper()
+		value, _ := json.Marshal(contracts.Envelope{TenantID: tenant, DeviceID: "d", MsgID: "m"})
+		data, err := encodeDeadLetter(kafka.Message{Topic: "telemetry", Offset: offset, Value: value}, contracts.StageTelemetryTDengine, errors.New(reason))
+		var item DeadLetter
+		if err != nil || json.Unmarshal(data, &item) != nil {
+			t.Fatal("invalid letter", err)
+		}
+		return item.EventID
+	}
+	first := id("t", "invalid_field", 1)
+	if first == "" || first != id("t", "invalid_field", 2) || first == id("other", "invalid_field", 1) || first == id("t", "timestamp_range", 1) || id("t", "temporary", 1) != "" {
+		t.Fatal("quarantine identity must be stable and scoped to receipt and reason")
+	}
 }

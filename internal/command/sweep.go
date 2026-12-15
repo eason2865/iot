@@ -36,7 +36,7 @@ func (s Sweeper) Expire(ctx context.Context) (int64, error) {
 
 // Both the locking ACK read and recovery use this predicate. Parameters
 // $4 and $5 are the unconfirmed ACK grace period and the attempt limit.
-const AbandonedSQL = `delivery_attempt>0 AND (delivery_revoked OR delivery_attempt >= $5
+const abandonedSQL = `delivery_attempt>0 AND (delivery_revoked OR delivery_attempt >= $5
         OR (status='created' AND NOT notification_pending AND dispatch_attempts-delivery_dispatch >= $5 AND ` + dispatchIdleSQL + `))
 		AND (delivery_lease_until IS NULL OR delivery_lease_until <= statement_timestamp()) AND updated_at <= statement_timestamp()-$4::interval`
 
@@ -63,7 +63,7 @@ func (s Sweeper) Recover(ctx context.Context, staleFor time.Duration, maxAttempt
 		return requeued, 0, err
 	}
 	timedOut, err := s.apply(ctx, AbandonDelivery, `updated_at=NOW(),delivery_lease_until=NULL`,
-		`expires_at>statement_timestamp() AND `+AbandonedSQL, staleFor.String(), maxAttempts)
+		`expires_at>statement_timestamp() AND `+abandonedSQL, staleFor.String(), maxAttempts)
 	return requeued, failed + timedOut, err
 }
 

@@ -1,6 +1,8 @@
 import { computed, ref, shallowRef, type Ref } from "vue";
 import type { Request } from "../../request";
-import { useOTAPage, type FirmwareEntry, type InventoryDevice } from "./ota";
+import { useCursorPage } from "./cursorPage";
+import { createSubmission } from "./submission";
+import type { FirmwareEntry, InventoryDevice } from "./ota";
 import { finishReads } from "./workspaceActions";
 
 type Job = {
@@ -32,8 +34,8 @@ export function useRollout(
     items: inventory,
     next: nextInventory,
     load: loadInventory,
-  } = useOTAPage<InventoryDevice>(request, "inventory");
-  const { items: jobs, next: nextJob, load: loadJobs } = useOTAPage<Job>(request, "jobs");
+  } = useCursorPage<InventoryDevice>(request, "inventory");
+  const { items: jobs, next: nextJob, load: loadJobs } = useCursorPage<Job>(request, "jobs");
   const detail = ref<Detail>();
   const selected = shallowRef<FirmwareEntry>();
   const devices = ref<string[]>([]);
@@ -65,8 +67,17 @@ export function useRollout(
         d.version === picked.value.fromVersion,
     ),
   );
-  let retryId = "",
-    priorRequest = "";
+  type Spec = {
+    firmwareId: string;
+    devices: string[];
+    batchSize: number;
+    failureLimit: number;
+    batchTimeoutMinutes: number;
+  };
+  const submit = createSubmission(
+    (draft: Spec) => ({ id: crypto.randomUUID(), ...draft }),
+    (body) => request("jobs", "POST", body),
+  );
 
   async function open(id: string) {
     if (detail.value?.rollout.id !== id) detail.value = undefined;
@@ -93,15 +104,8 @@ export function useRollout(
       )
     )
       return;
-    const fingerprint = JSON.stringify(spec);
-    if (fingerprint !== priorRequest) {
-      retryId = crypto.randomUUID();
-      priorRequest = fingerprint;
-    }
-    await request("jobs", "POST", { id: retryId, ...spec });
-    const id = retryId;
+    const { id } = await submit(spec);
     devices.value = [];
-    retryId = priorRequest = "";
     notice.value = "发布任务已创建";
     await finishReads(open(id), loadJobs());
   }

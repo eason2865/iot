@@ -1,6 +1,3 @@
-import { ref, shallowRef } from "vue";
-import type { Request } from "../../request";
-
 export const otaStates: Record<string, string> = {
   running: "发布中",
   paused: "已暂停",
@@ -33,15 +30,3 @@ export type InventoryDevice = {
   hardware: string;
   version: string;
 };
-
-export function useOTAPage<T>(request: Request, resource: string) {
-  const items = shallowRef<T[]>([]);
-  const next = ref("");
-  async function load(more = false) {
-    const query = more ? "?after=" + encodeURIComponent(next.value) : "";
-    const page = await request<{ items: T[]; next: string }>(resource + query);
-    items.value = more ? [...items.value, ...page.items] : page.items;
-    next.value = page.next;
-  }
-  return { items, next, load };
-}

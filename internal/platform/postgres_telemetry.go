@@ -2,7 +2,6 @@ package platform
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,30 +26,11 @@ func (s *PostgresStore) RecordTelemetryContext(ctx context.Context, env contract
 // RestoreTelemetryContext preserves the server receive time from a trusted
 // Kafka record. Public ingress stamps its own time via RecordTelemetryContext.
 func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec telemetry.Record) (telemetry.Record, error) {
-	if err := rec.ValidateRecoveryFields(); err != nil {
-		return telemetry.Record{}, err
-	}
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	stored, err := telemetry.ReadReceipt(ctx, s.db, rec)
-	if err == nil {
-		return stored, ErrDuplicateTelemetry
-	}
-	if err != sql.ErrNoRows {
-		return telemetry.Record{}, err
-	}
-	stored, err = s.persistSample(ctx, rec)
-	// Ingress may commit a receipt and retire the device between our initial
-	// lookup and acquiring the device lock. That receipt still needs delivery.
+	stored, err := telemetry.Restore(ctx, s.db, rec, s.persistSample)
 	if errors.Is(err, telemetry.ErrDeviceUnavailable) {
-		err = ErrNotFound
-		receipt, lookupErr := telemetry.ReadReceipt(ctx, s.db, rec)
-		if lookupErr == nil {
-			return receipt, ErrDuplicateTelemetry
-		}
-		if lookupErr != sql.ErrNoRows {
-			return telemetry.Record{}, lookupErr
-		}
+		return telemetry.Record{}, ErrNotFound
 	}
 	return stored, err
 }

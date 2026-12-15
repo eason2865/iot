@@ -16,9 +16,9 @@ type FirmwareState = {
 const state = ref<FirmwareState>();
 const { run, error, busy } = usePageRequest();
 function load() {
-  return run(async current => {
+  return run(async (current, signal) => {
     const endpoint = "/tenants/" + encodeURIComponent(props.tenant) + "/fleet/devices/" + encodeURIComponent(props.device) + "/firmware";
-    const result = await props.api<FirmwareState>(endpoint);
+    const result = await props.api<FirmwareState>(endpoint, { signal });
     if (current()) state.value = result;
   });
 }

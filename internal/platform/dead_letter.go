@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -27,6 +28,7 @@ func newDeadLetterWriter(brokers []string, topic string) *kafka.Writer {
 }
 
 type DeadLetter struct {
+	EventID         string `json:"eventId,omitempty"`
 	SourceTopic     string `json:"sourceTopic"`
 	SourcePartition int    `json:"sourcePartition"`
 	SourceOffset    int64  `json:"sourceOffset"`
@@ -38,6 +40,16 @@ type DeadLetter struct {
 	ReceivedAt      string `json:"receivedAt,omitempty"`
 }
 
+// QuarantineID identifies the rejected PostgreSQL receipt, independent of
+// retries, Kafka offsets and the time a worker published the diagnostic.
+func (item DeadLetter) QuarantineID(env contracts.Envelope) string {
+	if !item.Quarantined() || env.TenantID == "" || env.DeviceID == "" || env.MsgID == "" {
+		return ""
+	}
+	key, _ := json.Marshal([5]string{item.Stage, env.TenantID, env.DeviceID, env.MsgID, item.Error})
+	return fmt.Sprintf("%x", sha256.Sum256(key))
+}
+
 func encodeDeadLetter(msg kafka.Message, stage string, cause error) ([]byte, error) {
 	item := DeadLetter{SourceTopic: msg.Topic, SourcePartition: msg.Partition, SourceOffset: msg.Offset, Key: string(msg.Key), ValueBase64: base64.StdEncoding.EncodeToString(msg.Value), Stage: stage, Error: cause.Error(), OccurredAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	if stage == contracts.StageMQTTKafka {
@@ -45,6 +57,12 @@ func encodeDeadLetter(msg kafka.Message, stage string, cause error) ([]byte, err
 			return nil, fmt.Errorf("missing MQTT receipt time")
 		}
 		item.ReceivedAt = msg.Time.UTC().Format(time.RFC3339Nano)
+	}
+	if item.Quarantined() {
+		var env contracts.Envelope
+		if json.Unmarshal(msg.Value, &env) == nil {
+			item.EventID = item.QuarantineID(env)
+		}
 	}
 	return json.Marshal(item)
 }

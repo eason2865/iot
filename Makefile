@@ -1,6 +1,6 @@
 .PHONY: image image-name web-build all test fmt fmt-check build clean helm-local proto ota-local ota-local-stop
 
-BINS := ota-tool ops-agent management-api iot-core demo telemetry-ingestor device-worker dlq-replay migrate modbus-edge
+BINS := ota-tool ops-agent management-api iot-core demo telemetry-ingestor device-worker dlq-replay telemetry-archive migrate modbus-edge
 GOOS ?= linux
 GOARCH ?= $(shell go env GOHOSTARCH)
 BIN_DIR = bin/$(GOOS)/$(GOARCH)

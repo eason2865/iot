@@ -1,9 +1,13 @@
+import { useCursorPage } from "./cursorPage";
 import { computed, ref, type Ref } from "vue";
 import type { Request } from "../../request";
 import type { Device, ModelSummary } from "./types";
 
 export function useDeviceList(request: Request, models: Ref<ModelSummary[]>, message: Ref<string>) {
-  const devices = ref<Device[]>([]);
+  const { items: devices, next, load: loadDevices } = useCursorPage<Device>(request, "/devices", {
+    site: "",
+    product: "",
+  });
   const site = ref("");
   const product = ref("");
   const csv = ref<File>();
@@ -13,24 +17,12 @@ export function useDeviceList(request: Request, models: Ref<ModelSummary[]>, mes
     for (const model of [...models.value].reverse()) options.set(model.id, model.label);
     return options;
   });
-  // The cursor belongs to the committed filters, not the editable fields.
-  const applied = ref({ site: "", product: "", next: "" });
-  async function loadDevices(more = false, filter = applied.value) {
-    const params = new URLSearchParams({
-      site: filter.site,
-      product: filter.product,
-      after: more ? filter.next : "",
-    });
-    const page = await request<{ items: Device[]; next: string }>("/devices?" + params);
-    devices.value = more ? [...devices.value, ...page.items] : page.items;
-    applied.value = { site: filter.site, product: filter.product, next: page.next };
-  }
   function applyDeviceFilters(siteId?: string) {
     if (siteId !== undefined) {
       site.value = siteId;
       product.value = "";
     }
-    return loadDevices(false, { site: site.value.trim(), product: product.value, next: "" });
+    return loadDevices(false, { site: site.value.trim(), product: product.value });
   }
   async function importDevices() {
     const file = csv.value;
@@ -48,7 +40,7 @@ export function useDeviceList(request: Request, models: Ref<ModelSummary[]>, mes
     productOptions,
     csv,
     csvInput,
-    hasNext: computed(() => !!applied.value.next),
+    hasNext: computed(() => !!next.value),
     loadDevices,
     applyDeviceFilters,
     importDevices,

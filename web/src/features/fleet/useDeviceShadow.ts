@@ -18,10 +18,10 @@ export function useDeviceShadow(api: Request, request: Request, tenant: string, 
     desiredSeconds.value = shadow.value?.desired.reportIntervalSeconds ?? 60;
   }
   function loadDeviceConfig() {
-    return run(async (current) => {
-      const profile = await api<AccessProfile>(accessPath);
+    return run(async (current, signal) => {
+      const profile = await api<AccessProfile>(accessPath, { signal });
       if (!current()) return;
-      const latest = profile.protocol === "mqtt" ? await request<Shadow>(shadowPath) : undefined;
+      const latest = profile.protocol === "mqtt" ? await request<Shadow>(shadowPath, { signal }) : undefined;
       if (!current()) return;
       access.value = profile;
       shadow.value = latest;

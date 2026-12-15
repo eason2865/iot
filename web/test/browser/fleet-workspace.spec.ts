@@ -426,7 +426,7 @@ test("access and measurement history load and recover independently", async ({pa
   expect(accessReads).toBe(accessBeforeRetry);
 });
 
-test("late panel responses cannot replace a newly selected device", async ({ page }) => {
+test("switching devices cancels old panel reads and preserves the new details", async ({ page }) => {
   const devices = ["first", "second"].map((deviceId) => ({
     deviceId,
     productId: "meter",
@@ -465,15 +465,16 @@ test("late panel responses cannot replace a newly selected device", async ({ pag
   try {
     await page.getByRole("button", { name: "first", exact: true }).click();
     await expect.poll(() => waiting).toBe(2);
+    const cancelled = ["access", "history"].map((resource) =>
+      page.waitForEvent("requestfailed", (r) => r.url().includes("/first/" + resource)),
+    );
     await page.getByRole("button", { name: "second", exact: true }).click();
     await expect(page.getByText("v2 · 90 秒")).toBeVisible();
     const csv = page.getByRole("link", { name: "导出 CSV" });
     await expect(csv).toHaveAttribute("href", /devices\/second\/history/);
-    const responses = ["access", "history"].map((resource) =>
-      page.waitForResponse((r) => r.url().includes("/first/" + resource)),
-    );
     release();
-    await Promise.all(responses);
+    for (const request of await Promise.all(cancelled))
+      expect(request.failure()?.errorText).toContain("ABORTED");
     await expect(page.getByLabel("上报周期（秒）")).toHaveValue("90");
     await expect(csv).toBeVisible();
     await expect(page.getByRole("alert")).toHaveCount(0);

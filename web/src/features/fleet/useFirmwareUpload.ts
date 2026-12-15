@@ -1,6 +1,7 @@
 import { ref, type Ref } from "vue";
 import type { Request } from "../../request";
-import { useOTAPage, type FirmwareEntry } from "./ota";
+import { useCursorPage } from "./cursorPage";
+import type { FirmwareEntry } from "./ota";
 
 export function useFirmwareUpload(
   request: Request,
@@ -12,7 +13,7 @@ export function useFirmwareUpload(
     items: releases,
     next: nextFirmware,
     load: loadFirmware,
-  } = useOTAPage<FirmwareEntry>(request, "firmware");
+  } = useCursorPage<FirmwareEntry>(request, "firmware");
   const file = ref<File>();
   const imageFile = ref<File>();
   const uploadUrl = ref("");

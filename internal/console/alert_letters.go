@@ -62,6 +62,7 @@ func (b *letterBroker) list(ctx context.Context, s alertScope, tenant string) ([
 		return nil, false, err
 	}
 	remaining := 128
+	seen := make(map[string]bool)
 	for _, p := range parts[:min(16, len(parts))] {
 		conn, err := b.connect(ctx, p)
 		if err != nil {
@@ -97,7 +98,10 @@ func (b *letterBroker) list(ctx context.Context, s alertScope, tenant string) ([
 					break
 				}
 				msg.Partition = p.ID
-				if rec, ok := b.describe(cluster, msg, s, tenant); ok {
+				if rec, ok := b.describe(cluster, msg, s, tenant); ok && !seen[rec.quarantineID] {
+					if rec.quarantineID != "" {
+						seen[rec.quarantineID] = true
+					}
 					result = append(result, rec.letterView)
 				}
 				remaining--

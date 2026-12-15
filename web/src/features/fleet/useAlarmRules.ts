@@ -1,3 +1,4 @@
+import { useCursorPage, type CursorPage } from "./cursorPage";
 import { computed, ref, watch } from "vue";
 import type { Request } from "../../request";
 import { messageOf, type Grant } from "../../workspace";
@@ -11,14 +12,7 @@ export function useAlarmRules(props: {
   definition: (id: string, version: number) => Promise<Model>;
 }) {
   const { request } = props;
-  type RulePage = { items: Rule[]; next: string };
-  const rules = ref<Rule[]>([]);
-  const nextRule = ref("");
-  async function loadRules(more = false) {
-    const page = await request<RulePage>("/rules" + (more ? "?after=" + nextRule.value : ""));
-    rules.value = more ? [...rules.value, ...page.items] : page.items;
-    nextRule.value = page.next;
-  }
+  const { items: rules, next: nextRule, load: loadRules } = useCursorPage<Rule>(request, "/rules");
   const rule = ref<Rule>({
     productId: "",
     modelVersion: 0,
@@ -58,18 +52,17 @@ export function useAlarmRules(props: {
   const resolved = ref<{ query: string; rule?: Rule }>();
   const lookupError = ref("");
   watch([lookup, rules], async ([query], _, onCleanup) => {
-    let current = true;
-    onCleanup(() => {
-      current = false;
-    });
+    const controller = new AbortController();
+    const { signal } = controller;
+    onCleanup(() => controller.abort());
     resolved.value = undefined;
     lookupError.value = "";
     if (!query) return;
     try {
-      const page = await request<RulePage>("/rules?" + query);
-      if (current) resolved.value = { query, rule: page.items[0] };
+      const page = await request<CursorPage<Rule>>("/rules?" + query, { signal });
+      if (!signal.aborted) resolved.value = { query, rule: page.items[0] };
     } catch (error) {
-      if (current) lookupError.value = messageOf(error);
+      if (!signal.aborted) lookupError.value = messageOf(error);
     }
   });
   const resolvingRule = computed(() => !!lookup.value && resolved.value?.query !== lookup.value);

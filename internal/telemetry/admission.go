@@ -81,3 +81,31 @@ func Admit(ctx context.Context, db rowQuerier, rec Record, save func(context.Con
 		return Admission{Outcome: Retry, Record: rec, Err: err}
 	}
 }
+
+// Restore processes a trusted Kafka event. A durable receipt wins even if the
+// device was retired while the event was waiting for its identity lock.
+func Restore(ctx context.Context, db rowQuerier, rec Record, save func(context.Context, Record) (Record, error)) (Record, error) {
+	if err := rec.ValidateRecoveryFields(); err != nil {
+		return Record{}, err
+	}
+	stored, err := ReadReceipt(ctx, db, rec)
+	if err == nil {
+		return stored, ErrDuplicate
+	}
+	if err != sql.ErrNoRows {
+		return Record{}, err
+	}
+	stored, err = save(ctx, rec)
+	// Ingress may commit a receipt and retire the device between our initial
+	// lookup and acquiring the device lock. That receipt still needs delivery.
+	if errors.Is(err, ErrDeviceUnavailable) {
+		receipt, lookupErr := ReadReceipt(ctx, db, rec)
+		if lookupErr == nil {
+			return receipt, ErrDuplicate
+		}
+		if lookupErr != sql.ErrNoRows {
+			return Record{}, lookupErr
+		}
+	}
+	return stored, err
+}

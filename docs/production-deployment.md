@@ -161,9 +161,22 @@ FROM telemetry_records
 WHERE NOT tdengine_written AND tdengine_rejection IS NULL AND received_at <= now() - interval '2 minutes';
 ```
 
-Workers exclude permanently rejected records from automatic retries and report them in `iot_backlog_records{queue="tdengine_rejected"}`. Check `tdengine_rejection` for `invalid_field` or `timestamp_range`. Redelivery of a quarantined record retries only an outstanding dead letter. A crash between the Kafka acknowledgement and the PostgreSQL marker can still duplicate that letter. Check the tenant, device and message ID. After fixing the cause, set `tdengine_rejection=NULL` and `tdengine_dlq_sent=false` together only for the affected `tenant_id`, `device_id` and `msg_id`. Verify `tdengine_written` after the next scan.
+Workers exclude permanently rejected records from automatic retries and report them in `iot_backlog_records{queue="tdengine_rejected"}`. Check `tdengine_rejection` for `invalid_field` or `timestamp_range`. Redelivery of a quarantined record retries only an outstanding dead letter. A crash between the Kafka acknowledgement and the PostgreSQL marker can still produce duplicate Kafka records. Within a single scan the console groups quarantines by tenant, device, message ID and rejection reason. External consumers can deduplicate by `eventId`. Publish counters still include retries. After fixing the cause, set `tdengine_rejection=NULL` and `tdengine_dlq_sent=false` together only for the affected `tenant_id`, `device_id` and `msg_id`. Verify `tdengine_written` after the next scan.
 
 PostgreSQL receipts support deduplication, edge confirmations and recovery. The platform retains raw records by default without age-based deletion. Before archiving, define the online query horizon, maximum offline interval and dead-letter replay window. Preserve receipt identities and outcomes across those windows. Keep unfinished writes and unresolved quarantines online. TDengine digests cannot reconstruct original readings.
+
+Archive closed UTC days per tenant with a read-only `POSTGRES_DSN`. The export covers `received_at` from the inclusive start to the exclusive end, at most 31 days. It writes one JSON line per completed receipt without overwriting files or deleting online data.
+
+```sh
+go run ./cmd/telemetry-archive -tenant demo \
+  -from 2026-12-01T00:00:00Z -to 2026-12-02T00:00:00Z \
+  -out demo-20261201.jsonl.gz
+gzip -t demo-20261201.jsonl.gz
+gzip -dc demo-20261201.jsonl.gz | wc -l
+shasum -a 256 demo-20261201.jsonl.gz
+```
+
+Compare the line count with `exported` and the compressed file digest with `sha256`. The `skipped` count includes pending and quarantined rows. After compensation or late arrivals, export the window to a new file and reconcile by tenant, device and message ID. Test restores in isolation and sample the timestamps and readings. Maintain full database backups for inventory, alarms and deduplication state.
 
 Tenant overviews, device history and CSV exports read from PostgreSQL. Size the dataset for the target device count, sampling rate and retention. Run sustained writes alongside concurrent overviews, long-range charts and CSV exports. Compare achieved write throughput, each P95 and table/index growth with the 2.16-million-row baseline and the deployment targets. [Mixed-load benchmark](../CONTRIBUTING.md#console-and-database-regression-tests)
 

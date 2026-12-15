@@ -6,19 +6,20 @@ import { messageOf } from "./workspace";
 export function usePageRequest() {
   const busy = ref(false);
   const error = ref("");
-  let revision = 0;
-  onBeforeUnmount(() => revision++);
+  let active = new AbortController();
+  onBeforeUnmount(() => active.abort());
   function guard() {
-    const token = revision;
-    return () => token === revision;
+    const { signal } = active;
+    return () => !signal.aborted;
   }
-  async function run(work: (current: () => boolean) => Promise<void>) {
-    revision++;
+  async function run(work: (current: () => boolean, signal: AbortSignal) => Promise<void>) {
+    active.abort();
+    active = new AbortController();
     const current = guard();
     busy.value = true;
     error.value = "";
     try {
-      await work(current);
+      await work(current, active.signal);
     } catch (cause) {
       if (current()) error.value = messageOf(cause);
     } finally {

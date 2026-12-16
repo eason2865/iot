@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { locale, tr } from "../../i18n.ts";
 import { computed, onMounted, watch } from "vue";
 import { otaStates as states } from "./ota";
 import type { Request } from "../../request";
@@ -69,41 +70,41 @@ watch(() => props.refreshKey, refresh);
 <template>
   <p v-if="error" role="alert" class="error">{{ error }}</p>
   <p v-if="notice" role="status">{{ notice }}</p>
-  <p v-if="jobId && busy" role="status">正在读取发布任务…</p>
+  <p v-if="jobId && busy" role="status">{{ tr('正在读取发布任务…') }}</p>
   <section v-if="!jobId" class="ota-panel">
-    <h2>OTA 固件升级</h2>
+    <h2>{{ tr('OTA 固件升级') }}</h2>
     <p v-if="firmwareError" role="alert" class="error">{{ firmwareError }}</p>
     <p v-if="firmwareNotice" role="status">{{ firmwareNotice }}</p>
     <form v-if="editable" class="filterbar lookup" @submit.prevent="manageFirmware(publish)">
       <label
-        >签名固件清单（JSON）<input
+        >{{ tr('签名固件清单（JSON）') }}<input
           type="file"
           :disabled="firmwareBusy"
           accept=".json,application/json"
           @change="file = ($event.target as HTMLInputElement).files?.[0]"
       /></label>
       <label v-if="uploadOrigin"
-        ><input type="checkbox" :disabled="firmwareBusy" v-model="upload" />同时上传固件文件</label
+        ><input type="checkbox" :disabled="firmwareBusy" v-model="upload" />{{ tr('同时上传固件文件') }}</label
       >
       <template v-if="upload"
         ><label
-          >固件文件<input
+          >{{ tr('固件文件') }}<input
             type="file"
             :disabled="firmwareBusy"
             required
             @change="imageFile = ($event.target as HTMLInputElement).files?.[0]" /></label
       ></template>
       <button :disabled="firmwareBusy || !file">
-        {{ upload ? "上传并登记" : "验签并登记" }}
+        {{ upload ? tr('上传并登记') : tr('验签并登记') }}
       </button>
     </form>
     <table v-if="releases.length">
       <thead>
         <tr>
-          <th>产品</th>
-          <th>硬件型号</th>
-          <th>源版本</th>
-          <th>目标版本</th>
+          <th>{{ tr('产品') }}</th>
+          <th>{{ tr('硬件型号') }}</th>
+          <th>{{ tr('源版本') }}</th>
+          <th>{{ tr('目标版本') }}</th>
         </tr>
       </thead>
       <tbody>
@@ -115,17 +116,17 @@ watch(() => props.refreshKey, refresh);
         </tr>
       </tbody>
     </table>
-    <p v-else class="muted">暂无已登记的固件。</p>
+    <p v-else class="muted">{{ tr('暂无已登记的固件。') }}</p>
     <button v-if="nextFirmware" :disabled="firmwareBusy" @click="manageFirmware(() => loadFirmware(true))">
-      加载更多固件
+      {{ tr('加载更多固件') }}
     </button>
     <p v-if="inventoryError" role="alert" class="error">{{ inventoryError }}</p>
     <form v-if="editable && options.length" @submit.prevent="!refreshDisabled && act(create)">
-      <h3>分批升级</h3>
+      <h3>{{ tr('分批升级') }}</h3>
       <div class="filterbar lookup">
         <label
-          >目标固件<select :disabled="refreshDisabled" v-model="selection" required>
-            <option value="">选择固件</option>
+          >{{ tr('目标固件') }}<select :disabled="refreshDisabled" v-model="selection" required>
+            <option value="">{{ tr('选择固件') }}</option>
             <option v-for="e in options" :key="e.id" :value="e.id">
               {{ modelLabel(e.firmware.product) }} · {{ e.firmware.hardware }} ·
               {{ e.firmware.fromVersion }} → {{ e.firmware.version }}
@@ -133,7 +134,7 @@ watch(() => props.refreshKey, refresh);
           </select></label
         >
         <label
-          >每批台数<input
+          >{{ tr('每批台数') }}<input
             type="number"
             :disabled="refreshDisabled"
             min="1"
@@ -141,7 +142,7 @@ watch(() => props.refreshKey, refresh);
             required
             v-model.number="batchSize" /></label
         ><label
-          >每批失败几台暂停<input
+          >{{ tr('每批失败几台暂停') }}<input
             type="number"
             :disabled="refreshDisabled"
             min="1"
@@ -149,7 +150,7 @@ watch(() => props.refreshKey, refresh);
             required
             v-model.number="failureLimit" /></label
         ><label
-          >批次时限（分钟）<input
+          >{{ tr('批次时限（分钟）') }}<input
             type="number"
             :disabled="refreshDisabled"
             min="1"
@@ -159,39 +160,39 @@ watch(() => props.refreshKey, refresh);
         /></label>
       </div>
       <fieldset v-if="selection" :disabled="refreshDisabled">
-        <legend>兼容设备（按勾选顺序分批）</legend>
+        <legend>{{ tr('兼容设备（按勾选顺序分批）') }}</legend>
         <label v-for="d in eligible" :key="d.device"
           ><input type="checkbox" v-model="devices" :value="d.device" /> {{ d.device }} ·
           {{ d.version }}
           <small v-if="devices.includes(d.device)"
-            >第
+            >{{ tr('第') }}
             {{ Math.floor(devices.indexOf(d.device) / batchSize) + 1 }}
-            批</small
+            {{ tr('批') }}</small
           ></label
         >
-        <p v-if="!eligible.length">本页没有已上报兼容型号与源版本的终端。</p>
+        <p v-if="!eligible.length">{{ tr('本页没有已上报兼容型号与源版本的终端。') }}</p>
         <button
           v-if="nextInventory"
           type="button"
           :disabled="refreshDisabled"
           @click="readInventory(() => loadInventory(true))"
         >
-          加载更多设备
+          {{ tr('加载更多设备') }}
         </button>
       </fieldset>
       <button :disabled="refreshDisabled || !devices.length || devices.length > 500">
-        发布到 {{ devices.length }} 台设备
+        {{ tr('发布到') }} {{ devices.length }} {{ tr('台设备') }}
       </button>
     </form>
-    <h3>发布任务</h3>
-    <button :disabled="busy" @click="act(refreshJobs)">刷新状态</button>
+    <h3>{{ tr('发布任务') }}</h3>
+    <button :disabled="busy" @click="act(refreshJobs)">{{ tr('刷新状态') }}</button>
     <table v-if="jobs.length">
       <thead>
         <tr>
-          <th>产品 / 固件</th>
-          <th>创建时间</th>
-          <th>当前批次</th>
-          <th>状态</th>
+          <th>{{ tr('产品 / 固件') }}</th>
+          <th>{{ tr('创建时间') }}</th>
+          <th>{{ tr('当前批次') }}</th>
+          <th>{{ tr('状态') }}</th>
         </tr>
       </thead>
       <tbody>
@@ -201,49 +202,49 @@ watch(() => props.refreshKey, refresh);
               {{ modelLabel(j.product) }} · {{ j.version }}
             </button>
           </td>
-          <td>{{ new Date(j.createdAt).toLocaleString() }}</td>
+          <td>{{ new Date(j.createdAt).toLocaleString(locale) }}</td>
           <td>{{ j.batch }}</td>
           <td>{{ states[j.status] }}</td>
         </tr>
       </tbody>
     </table>
-    <p v-else class="muted">暂无发布任务。</p>
-    <button v-if="nextJob" :disabled="busy" @click="act(() => loadJobs(true))">加载更多任务</button>
+    <p v-else class="muted">{{ tr('暂无发布任务。') }}</p>
+    <button v-if="nextJob" :disabled="busy" @click="act(() => loadJobs(true))">{{ tr('加载更多任务') }}</button>
   </section>
   <section v-if="detail" class="ota-panel">
     <h3>
       {{ modelLabel(detail.rollout.product) }} · {{ detail.rollout.version }} ·
       {{ states[detail.rollout.status] }}
     </h3>
-    <p class="muted">任务 {{ detail.rollout.id }} · 当前第 {{ detail.rollout.batch }} 批</p>
+    <p class="muted">{{ tr('任务') }} {{ detail.rollout.id }} {{ tr('· 当前第') }} {{ detail.rollout.batch }} {{ tr('批') }}</p>
     <div v-if="editable" class="filterbar">
       <button
         v-if="detail.rollout.status === 'running'"
         :disabled="busy"
         @click="act(() => control('pause'))"
       >
-        暂停发布</button
+        {{ tr('暂停发布') }}</button
       ><button
         v-if="detail.rollout.status === 'paused'"
         :disabled="busy"
         @click="act(() => control('resume'))"
       >
-        继续发布</button
+        {{ tr('继续发布') }}</button
       ><button
         v-if="['running', 'paused'].includes(detail.rollout.status)"
         :disabled="busy"
         @click="act(() => control('cancel'))"
       >
-        取消未领取任务
+        {{ tr('取消未领取任务') }}
       </button>
     </div>
     <table>
       <thead>
         <tr>
-          <th>设备</th>
-          <th>批次</th>
-          <th>结果</th>
-          <th>说明</th>
+          <th>{{ tr('设备') }}</th>
+          <th>{{ tr('批次') }}</th>
+          <th>{{ tr('结果') }}</th>
+          <th>{{ tr('说明') }}</th>
         </tr>
       </thead>
       <tbody>

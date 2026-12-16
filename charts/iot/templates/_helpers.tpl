@@ -54,3 +54,17 @@ topologySpreadConstraints:
 - name: POSTGRES_CONN_MAX_LIFETIME
   value: {{ default "30m" $pool.lifetime | quote }}
 {{- end }}
+
+{{- define "iot.kafkaSecrets" -}}
+{{- $k := .Values.kafka }}
+{{- if $k.existingSecret }}
+{{- range $key := list "KAFKA_CA_PEM" "KAFKA_USERNAME" "KAFKA_PASSWORD" }}
+- name: {{ $key }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ $k.existingSecret | quote }}
+      key: {{ $key }}
+      optional: {{ or (eq $key "KAFKA_CA_PEM") (not $k.sasl) (eq $k.sasl "MSK_IAM") }}
+{{- end }}
+{{- end }}
+{{- end }}

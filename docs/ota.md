@@ -33,7 +33,7 @@ set +a
 | 发布系统先用 SDK 上传，控制台只登记签名清单 | 设置 `ota.downloadOrigin`，留空 `ota.uploadOrigin` | 读取固件对象 |
 | 控制台同时上传固件和登记清单 | 设置 `ota.downloadOrigin` 和 `ota.uploadOrigin` | 读取固件对象、仅在对象不存在时创建 |
 
-两种方式都要配置 `ota.signingKeys` 和 `ota.existingSecret`。Secret 包含 `S3_ENDPOINT`、`S3_REGION`、`S3_ACCESS_KEY`、`S3_SECRET_KEY`，指向支持路径式访问的 S3 服务。下载源使用稳定的 HTTPS 地址，下载入口单独验证终端身份。浏览器上传代理须保留签名中的 Host、路径、查询串和请求头。
+两种方式都要配置 `ota.signingKeys` 和 `ota.existingSecret`。Secret 中用 `S3_ENDPOINT`、`S3_REGION` 指向支持路径式访问的 S3 服务。`ota.auth=static` 时提供 `S3_ACCESS_KEY`、`S3_SECRET_KEY`，临时凭据还需 `S3_SESSION_TOKEN`。使用 AWS 工作负载身份时设置 `ota.auth=aws`（进程变量 `S3_AUTH=aws`），指定 HTTPS 端点和区域，移除静态密钥，向管理网关的 ServiceAccount 授予固件读取和所需的上传权限。下载源使用稳定的 HTTPS 地址，下载入口单独验证终端身份。浏览器上传代理须保留签名中的 Host、路径、查询串和请求头。
 
 例如，清单 URL 为 `https://firmware.example.org/firmware/depot/connected-vehicle/TBOX-A/1.1/gateway.bin` 时，发布系统将文件写入固件桶，键为 `depot/connected-vehicle/TBOX-A/1.1/gateway.bin`。网关按此键回读并核对大小与 SHA-256，校验失败时拒绝登记。两个源都留空时，平台只验证清单，不从 S3 回读固件。
 

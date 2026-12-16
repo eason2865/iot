@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from "../../i18n.ts";
 import { ref, watch } from "vue";
 import ServiceMonitor from "./ServiceMonitor.vue";
 import ScenarioDiagrams from "./ScenarioDiagrams.vue";
@@ -45,5 +46,5 @@ watch(
     :tenant="tenant"
     :api="api"
   />
-  <p v-if="busy" role="status">正在读取…</p>
+  <p v-if="busy" role="status">{{ tr('正在读取…') }}</p>
 </template>

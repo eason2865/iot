@@ -15,6 +15,8 @@ import (
 	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
+	"iot/internal/kafkaclient"
+	"iot/internal/kafkatest"
 	"iot/internal/platform"
 	"iot/internal/telemetry"
 )
@@ -31,7 +33,7 @@ func TestConcurrentSelectedReplay(t *testing.T) {
 	defer cancel()
 	prefix := fmt.Sprintf("iot-confirm-%d", time.Now().UnixNano())
 	b := letterBroker{strings.Split(brokers, ","), prefix + "-dlq", prefix + "-telemetry", prefix + "-command"}
-	client := kafka.Client{Addr: kafka.TCP(b.brokers...)}
+	client := kafka.Client{Transport: kafkaclient.Transport(), Addr: kafka.TCP(b.brokers...)}
 	topics := []string{b.topic, b.telemetry}
 	var configs []kafka.TopicConfig
 	for _, name := range topics {
@@ -47,13 +49,18 @@ func TestConcurrentSelectedReplay(t *testing.T) {
 		}
 	}
 	defer client.DeleteTopics(context.Background(), &kafka.DeleteTopicsRequest{Topics: topics})
+	for _, name := range topics {
+		if err := kafkatest.WaitForTopic(ctx, &client, name); err != nil {
+			t.Fatal(err)
+		}
+	}
 	at := time.Now().UTC()
 	payload, err := json.Marshal(telemetry.Record{MsgID: "reading", TenantID: "alpha", DeviceID: "meter", ReceivedAt: at, Ts: at.UnixMilli(), Type: "telemetry", Version: "1", Payload: json.RawMessage(`{"private":"keep-out"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(platform.DeadLetter{Stage: contracts.StageTelemetryTDengine, OccurredAt: at.Add(-7 * time.Minute).Format(time.RFC3339Nano), ValueBase64: base64.StdEncoding.EncodeToString(payload), Key: "meter", SourceTopic: b.telemetry})
-	writer := kafka.Writer{Addr: client.Addr, Topic: b.topic, RequiredAcks: kafka.RequireAll, BatchSize: 1}
+	writer := kafka.Writer{Transport: kafkaclient.Transport(), Addr: client.Addr, Topic: b.topic, RequiredAcks: kafka.RequireAll, BatchSize: 1}
 	if err := writer.WriteMessages(ctx, kafka.Message{Time: at, Value: raw}); err != nil {
 		t.Fatal(err)
 	}

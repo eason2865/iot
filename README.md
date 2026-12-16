@@ -12,6 +12,7 @@ Use it to collect readings from connected equipment, track device health, and se
 
 | Capability | What it gives you |
 | --- | --- |
+| **Regional operation** | Switch the console between English and Simplified Chinese. Vehicle reports and forecasts follow local calendar days, including daylight saving changes. The [regional deployment profile](docs/production-deployment.md#regional-deployment) covers managed Kafka and S3 workload identities. |
 | **Tenant isolation and access control** | MQTT devices authenticate with individual credentials and tenant/device-scoped topic permissions. The console supports personnel accounts, tenant grants, platform roles, and operation audit with a persistent personnel directory. |
 | **MQTT and industrial edge collection** | MQTT devices connect through EMQX. A read-only Modbus TCP collector maps registers to measurements, keeps sampling with cached configuration during outages, and replays its disk-backed queue after reconnection. |
 | **Reliable telemetry processing** | A durable inbox and Kafka decouple ingestion from processing. The worker retries unfinished time-series writes, and failed messages can be inspected and selectively replayed from a dead-letter topic. Backfilled samples retain their event time and stay out of live state and alert evaluation. |

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from "../../i18n.ts";
 import { autoUpdate, computePosition, flip, offset, shift, size } from "@floating-ui/dom";
 import { GitCompareArrows, KeyRound } from "@lucide/vue";
 import { onBeforeUnmount, ref, useId } from "vue";
@@ -76,21 +77,21 @@ onBeforeUnmount(() => {
     :aria-expanded="open" @pointerenter="$event.pointerType === 'mouse' && show()"
     @pointerleave="leave" @focus="trigger?.matches(':focus-visible') && show()"
     @focusout="onFocusOut" @click="togglePin">
-    <GitCompareArrows aria-hidden="true" />授权变化
+    <GitCompareArrows aria-hidden="true" />{{ tr('授权变化') }}
   </button>
-  <section :id="id" ref="panel" popover="auto" class="change-card" aria-label="授权变化" tabindex="0"
+  <section :id="id" ref="panel" popover="auto" class="change-card" :aria-label="tr('授权变化')" tabindex="0"
     @toggle="onToggle" @pointerenter="cancelClose" @pointerleave="leave" @focusout="onFocusOut">
     <div v-for="(access, label) in { 变更前: changes.before, 变更后: changes.after }" :key="label" class="change-state">
-      <strong>{{ label }}</strong>
+      <strong>{{ tr(label) }}</strong>
       <div v-if="access">
-        <p>{{ access.disabled ? "停用" : "启用" }} · {{ roles(access) }}</p>
+        <p>{{ access.disabled ? tr('停用') : tr('启用') }} · {{ roles(access) }}</p>
         <p v-for="(grant, tenant) in access.tenants" :key="tenant">
           <b>{{ tenant }}</b> · {{ permissions(grant) }}
         </p>
       </div>
-      <p v-else>账号尚未开通</p>
+      <p v-else>{{ tr('账号尚未开通') }}</p>
     </div>
-    <footer v-if="changes.keyChanged"><KeyRound aria-hidden="true" />已设置新的个人访问密钥</footer>
+    <footer v-if="changes.keyChanged"><KeyRound aria-hidden="true" />{{ tr('已设置新的个人访问密钥') }}</footer>
   </section>
 </template>
 

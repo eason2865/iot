@@ -1,3 +1,4 @@
+import { tr } from "../../i18n.ts";
 import { onBeforeUnmount, ref } from "vue";
 import type { Request, RequestOptions } from "../../request";
 import { messageOf } from "../../workspace";
@@ -36,7 +37,7 @@ export function useAction(signal: AbortSignal) {
   const message = ref("");
   async function run(work: () => Promise<void>) {
     if (busy.value) {
-      failure.value = "上一项操作尚未完成，请稍后重试";
+      failure.value = tr('上一项操作尚未完成，请稍后重试');
       return;
     }
     busy.value = true;

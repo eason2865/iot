@@ -28,6 +28,9 @@ func (a alertAnalysis) notification(e alertEvent) string {
 	if e.Stage != "" {
 		scope += " / " + e.Stage
 	}
+	if english(context.Background()) {
+		return a.englishNotification(e, scope)
+	}
 	phase := "触发"
 	if e.Status == "resolved" {
 		phase = "恢复"

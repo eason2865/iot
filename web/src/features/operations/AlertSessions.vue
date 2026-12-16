@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { locale, tr } from "../../i18n.ts";
 import ActionConfirmation, { type ActionPreview } from "./ActionConfirmation.vue";
 import type { Request } from "../../request";
 import RecordButton from "../../RecordButton.vue";
@@ -21,7 +22,7 @@ export type AlertRecord = {
   delivery: "console" | "pending" | "delivered" | "exhausted" | "unknown";
   pendingChannels: string[];
 };
-const deliveryLabel = { console: "仅控制台", pending: "等待投递", delivered: "全部已送达", exhausted: "重试已耗尽", unknown: "处理结果未确认" };
+const deliveryLabel = { console: tr('仅控制台'), pending: tr('等待投递'), delivered: tr('全部已送达'), exhausted: tr('重试已耗尽'), unknown: tr('处理结果未确认') };
 type Letter = { ref: { cluster: string; topic: string; partition: number; offset: string; digest: string }; stage: string; at: string; writtenAt: string; source: string; device?: string; sourcePartition: number; sourceOffset: string; replayable: boolean; impact: string; reason?: string };
 type ToolResponse = { answer: string; observed?: boolean; preview?: ActionPreview; records?: Letter[] };
 type Message = { role: "user" | "assistant"; content: string; observed?: boolean; preview?: ActionPreview; outcome?: string; records?: Letter[] };
@@ -55,15 +56,15 @@ const report = computed(() => {
   if (!item) return { evidence: "", advice: "", window: "", summary: "" };
   const { start, end, measure, metric, traces } = item.evidence;
   const utc = (stamp: string) => new Date(stamp).toISOString().slice(0, 19).replace("T", " ");
-  const window = utc(start) + " 至 " + utc(end) + " (UTC)";
+  const window = utc(start) + tr(' 至 ') + utc(end) + " (UTC)";
   const summary = measure + "：" + metric + "；Tempo：" + traces;
-  const model = item.modelStatus === "ok" ? "" : item.modelStatus === "disabled" ? "\n模型：未配置" : "\n模型：暂不可用";
-  const evidence = "窗口：" + window + "\nPrometheus · " + measure + "：" + metric + "\nTempo：" + traces + model;
+  const model = item.modelStatus === "ok" ? "" : item.modelStatus === "disabled" ? tr('\n模型：未配置') : tr('\n模型：暂不可用');
+  const evidence = tr('窗口：') + window + "\nPrometheus · " + measure + "：" + metric + "\nTempo：" + traces + model;
   return { evidence, advice: item.advice, window, summary };
 });
 const prompts = computed(() => [
-  selected.value?.rule.startsWith("iot-dlq-") ? "怎么定位这条原始消息？" : "哪些证据可以解释这条告警？",
-  "查询这条告警时间窗的指标和错误链路",
+  selected.value?.rule.startsWith("iot-dlq-") ? tr('怎么定位这条原始消息？') : tr('哪些证据可以解释这条告警？'),
+  tr('查询这条告警时间窗的指标和错误链路'),
 ]);
 
 function reset() {
@@ -107,7 +108,7 @@ async function ask(text = question.value, endpoint = "messages", record?: Letter
     turns.value.push(message, { role: "assistant", content: result.answer, observed: result.observed, preview: result.preview, records: result.records });
   } catch (e) {
     if (version !== generation) return;
-    error.value = e instanceof Error ? e.message : "追问失败，请重试";
+    error.value = e instanceof Error ? e.message : tr('追问失败，请重试');
     if (endpoint === "messages") question.value = content;
   } finally {
     if (version === generation) {
@@ -126,15 +127,15 @@ function onEnter(event: KeyboardEvent) {
 <template>
   <div class="filterbar lookup">
     <label
-      >搜索告警<input
+      >{{ tr('搜索告警') }}<input
         type="search"
         v-model="query"
-        placeholder="告警、服务或阶段" /></label
+        :placeholder="tr('告警、服务或阶段')" /></label
     ><label
-      >事件状态<select v-model="state">
-        <option value="">全部状态</option>
-        <option value="firing">触发</option>
-        <option value="resolved">恢复</option>
+      >{{ tr('事件状态') }}<select v-model="state">
+        <option value="">{{ tr('全部状态') }}</option>
+        <option value="firing">{{ tr('触发') }}</option>
+        <option value="resolved">{{ tr('恢复') }}</option>
       </select></label
     >
   </div>
@@ -142,10 +143,10 @@ function onEnter(event: KeyboardEvent) {
     <table v-if="visible.length">
       <thead>
         <tr>
-          <th>告警</th>
-          <th>服务</th>
-          <th>事件时间</th>
-          <th>状态</th><th>报告投递</th>
+          <th>{{ tr('告警') }}</th>
+          <th>{{ tr('服务') }}</th>
+          <th>{{ tr('事件时间') }}</th>
+          <th>{{ tr('状态') }}</th><th>{{ tr('报告投递') }}</th>
         </tr>
       </thead>
       <tbody>
@@ -158,15 +159,15 @@ function onEnter(event: KeyboardEvent) {
           </td>
           <td>{{ item.service }}</td>
           <td>
-            {{ new Date(item.at).toLocaleString("zh-CN", { hour12: false }) }}
+            {{ new Date(item.at).toLocaleString(locale, { hour12: false }) }}
           </td>
-          <td>{{ item.status === "resolved" ? "恢复" : "触发" }}</td>
+          <td>{{ item.status === "resolved" ? tr('恢复') : tr('触发') }}</td>
           <td>{{ deliveryLabel[item.delivery] }}</td>
         </tr>
       </tbody>
     </table>
     <p v-else class="empty">
-      {{ alerts.length ? "没有匹配的告警" : "暂无平台告警" }}
+      {{ alerts.length ? tr('没有匹配的告警') : tr('暂无平台告警') }}
     </p>
   </section>
   <dialog ref="dialog" class="chat-drawer" aria-labelledby="alert-title" @close="closeSession">
@@ -174,50 +175,50 @@ function onEnter(event: KeyboardEvent) {
       <div class="chat-context">
         <div class="context-heading">
           <span class="event-state" :class="{ resolved: selected.status === 'resolved' }">
-            {{ selected.status === "resolved" ? "恢复" : "触发" }}
+            {{ selected.status === "resolved" ? tr('恢复') : tr('触发') }}
           </span>
           <h2 id="alert-title">{{ selected.title }}</h2>
-          <button type="button" class="icon-button" autofocus aria-label="关闭会话" @click="dialog?.close()"><X /></button>
+          <button type="button" class="icon-button" autofocus :aria-label="tr('关闭会话')" @click="dialog?.close()"><X /></button>
         </div>
-        <div class="scope">操作租户 {{ tenant }} · {{ selected.service }}<span v-if="selected.stage"> / {{ selected.stage }}</span></div>
+        <div class="scope">{{ tr('操作租户') }} {{ tenant }} · {{ selected.service }}<span v-if="selected.stage"> / {{ selected.stage }}</span></div>
         <div class="context-time">
-          {{ report.window ? "取证窗口" : "事件时间" }} · {{ report.window || new Date(selected.at).toLocaleString("zh-CN", { hour12: false }) }}
+          {{ report.window ? tr('取证窗口') : tr('事件时间') }} · {{ report.window || new Date(selected.at).toLocaleString(locale, { hour12: false }) }}
         </div>
       </div>
 
       <div ref="transcript" class="chat-history">
         <article class="initial-report">
-          <h3><FileText aria-hidden="true" />告警摘要</h3>
-          <p v-if="selected.pendingChannels?.length">未确认渠道 · {{ selected.pendingChannels.join("、") }}（{{ deliveryLabel[selected.delivery] }}）</p>
-          <p>{{ report.summary || "正在取证，稍后刷新告警列表可查看报告。" }}</p>
+          <h3><FileText aria-hidden="true" />{{ tr('告警摘要') }}</h3>
+          <p v-if="selected.pendingChannels?.length">{{ tr('未确认渠道 ·') }} {{ selected.pendingChannels.join("、") }}（{{ deliveryLabel[selected.delivery] }}）</p>
+          <p>{{ report.summary || tr('正在取证，稍后刷新告警列表可查看报告。') }}</p>
           <div class="suggestions tools">
-            <button type="button" :disabled="!!pending" @click="ask('查看相关日志', 'logs')">查看相关日志</button>
-            <button v-if="['iot-pipeline','device-worker','telemetry-ingestor'].includes(selected.service)" type="button" :disabled="!!pending" @click="ask('检查死信', 'dead-letters')">检查死信</button>
+            <button type="button" :disabled="!!pending" @click="ask(tr('查看相关日志'), 'logs')">{{ tr('查看相关日志') }}</button>
+            <button v-if="['iot-pipeline','device-worker','telemetry-ingestor'].includes(selected.service)" type="button" :disabled="!!pending" @click="ask(tr('检查死信'), 'dead-letters')">{{ tr('检查死信') }}</button>
           </div>
           <details v-if="report.evidence">
-            <summary>查看证据</summary><pre>{{ report.evidence }}</pre>
+            <summary>{{ tr('查看证据') }}</summary><pre>{{ report.evidence }}</pre>
           </details>
           <details v-if="report.advice">
-            <summary>模型建议（待核实）</summary><p>{{ report.advice }}</p>
+            <summary>{{ tr('模型建议（待核实）') }}</summary><p>{{ report.advice }}</p>
           </details>
         </article>
-        <div class="conversation" role="log" aria-label="告警问答">
+        <div class="conversation" role="log" :aria-label="tr('告警问答')">
           <div v-for="(turn, index) in turns" :key="index" class="turn" :class="turn.role">
-            <div class="speaker"><Bot v-if="turn.role === 'assistant'" aria-hidden="true" />{{ turn.role === "user" ? "你" : turn.preview ? "操作预览" : turn.observed ? "工具查询结果" : "运维助手 · 待核实" }}</div>
+            <div class="speaker"><Bot v-if="turn.role === 'assistant'" aria-hidden="true" />{{ turn.role === "user" ? tr('你') : turn.preview ? tr('操作预览') : turn.observed ? tr('工具查询结果') : tr('运维助手 · 待核实') }}</div>
             <p>{{ turn.content }}</p>
             <details v-for="row in turn.records" :key="row.ref.digest + ':' + row.ref.partition + ':' + row.ref.offset" class="letter">
-              <summary>{{ row.stage }} · 分区 {{ row.ref.partition }} / 偏移 {{ row.ref.offset }}</summary>
-              <div>写入死信 {{ new Date(row.writtenAt).toLocaleString() }}</div>
-              <div>原始错误 {{ new Date(row.at).toLocaleString() }} · {{ row.device || '租户未识别' }}</div>
-              <div>来源 {{ row.source }}<span v-if="!row.source.includes('/')"> · {{ row.sourcePartition }} / {{ row.sourceOffset }}</span></div>
+              <summary>{{ row.stage }} {{ tr('· 分区') }} {{ row.ref.partition }} {{ tr('/ 偏移') }} {{ row.ref.offset }}</summary>
+              <div>{{ tr('写入死信') }} {{ new Date(row.writtenAt).toLocaleString(locale) }}</div>
+              <div>{{ tr('原始错误') }} {{ new Date(row.at).toLocaleString(locale) }} · {{ row.device || tr('租户未识别') }}</div>
+              <div>{{ tr('来源') }} {{ row.source }}<span v-if="!row.source.includes('/')"> · {{ row.sourcePartition }} / {{ row.sourceOffset }}</span></div>
               <div v-if="row.reason">{{ row.reason }}</div><p>{{ row.impact }}</p>
-              <button v-if="row.replayable" :disabled="!!pending" type="button" @click="ask('预览重放 · 分区 ' + row.ref.partition + ' / 偏移 ' + row.ref.offset, 'replay-previews', row)">预览单条重放</button>
+              <button v-if="row.replayable" :disabled="!!pending" type="button" @click="ask(tr('预览重放 · 分区 ') + row.ref.partition + tr(' / 偏移 ') + row.ref.offset, 'replay-previews', row)">{{ tr('预览单条重放') }}</button>
             </details>
             <ActionConfirmation v-if="turn.preview" :preview="turn.preview" :alert-id="selected.id" :api="api" @outcome="turn.outcome = $event" />
           </div>
           <template v-if="pending">
-            <div class="turn user"><div class="speaker">你</div><p>{{ pending }}</p></div>
-            <div class="speaker"><Bot aria-hidden="true" />运维助手正在分析…</div>
+            <div class="turn user"><div class="speaker">{{ tr('你') }}</div><p>{{ pending }}</p></div>
+            <div class="speaker"><Bot aria-hidden="true" />{{ tr('运维助手正在分析…') }}</div>
           </template>
         </div>
       </div>
@@ -230,10 +231,10 @@ function onEnter(event: KeyboardEvent) {
         </div>
         <p v-if="error" role="alert" class="error">{{ error }}</p>
         <div class="composer">
-          <textarea v-model="question" aria-label="就这条告警追问" placeholder="追问告警，或输入设备 ID、指令名称和参数…"
+          <textarea v-model="question" :aria-label="tr('就这条告警追问')" :placeholder="tr('追问告警，或输入设备 ID、指令名称和参数…')"
             rows="2" maxlength="600" :readonly="!!pending" :disabled="!report.evidence"
             @keydown.enter="onEnter"></textarea>
-          <button class="primary" aria-label="发送" :disabled="!!pending || !question.trim() || !report.evidence"><ArrowUp aria-hidden="true" /></button>
+          <button class="primary" :aria-label="tr('发送')" :disabled="!!pending || !question.trim() || !report.evidence"><ArrowUp aria-hidden="true" /></button>
         </div>
       </form>
     </template>

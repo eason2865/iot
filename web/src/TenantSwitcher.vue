@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from "./i18n.ts";
 import { Check, ChevronDown, Search } from "@lucide/vue";
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from "vue";
 
@@ -79,24 +80,24 @@ onUnmounted(() => document.removeEventListener("pointerdown", outside));
 
 <template>
   <div ref="root" class="tenant">
-    <label :for="id">当前租户</label>
+    <label :for="id">{{ tr('当前租户') }}</label>
     <div class="tenant-field">
       <input :id="id" ref="input" v-model="displayValue" role="combobox"
         aria-autocomplete="list" :aria-expanded="open" :aria-controls="id + '-list'"
         :aria-activedescendant="open && matches[active] !== undefined ? optionId(active) : undefined"
-        placeholder="搜索租户 ID" autocomplete="off" autocapitalize="none" :spellcheck="false"
+        :placeholder="tr('搜索租户 ID')" autocomplete="off" autocapitalize="none" :spellcheck="false"
         @focus="show" @click="show" @blur="close" @keydown="keydown" />
       <component :is="open ? Search : ChevronDown" aria-hidden="true" />
     </div>
     <div v-show="open" class="tenant-menu">
-      <ul :id="id + '-list'" role="listbox" aria-label="已授权租户">
+      <ul :id="id + '-list'" role="listbox" :aria-label="tr('已授权租户')">
         <li v-for="(value, index) in matches" :id="optionId(index)" :key="value"
           role="option" :aria-selected="value === current" :class="{ highlighted: index === active }"
           @mousedown.prevent @click="choose(value)">
           <span>{{ value }}</span><Check v-if="value === current" aria-hidden="true" />
         </li>
       </ul>
-      <p v-if="!matches.length" role="status">没有匹配的租户</p>
+      <p v-if="!matches.length" role="status">{{ tr('没有匹配的租户') }}</p>
     </div>
   </div>
 </template>

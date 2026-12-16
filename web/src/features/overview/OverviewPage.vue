@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { locale, tr } from "../../i18n.ts";
 import { ref, watch } from "vue";
 import { Clock3 } from "@lucide/vue";
 import OverviewPanel from "./OverviewPanel.vue";
@@ -58,23 +59,23 @@ watch(
 <template>
   <div class="heading overview-header">
     <div>
-      <h1>工作台总览</h1>
+      <h1>{{ tr('工作台总览') }}</h1>
       <p class="subtitle">
         {{ tenant }} <span> / </span>
         {{
           refreshed
-            ? refreshed.toLocaleDateString("zh-CN", {
+            ? refreshed.toLocaleDateString(locale, {
                 year: "numeric",
                 month: "long",
                 day: "numeric",
               })
-            : "当前租户"
+            : tr('当前租户')
         }}
       </p>
     </div>
     <span v-if="refreshed" class="window-time"
-      ><Clock3 />更新于
-      {{ refreshed.toLocaleTimeString("zh-CN", { hour12: false }) }}</span
+      ><Clock3 />{{ tr('更新于') }}
+      {{ refreshed.toLocaleTimeString(locale, { hour12: false }) }}</span
     >
   </div>
   <p v-if="error" class="error" role="alert">{{ error }}</p>
@@ -88,5 +89,5 @@ watch(
     :monitor-error="monitorError"
     @navigate="(s, id) => emit('navigate', s, id)"
   />
-  <p v-if="busy" role="status">正在读取…</p>
+  <p v-if="busy" role="status">{{ tr('正在读取…') }}</p>
 </template>

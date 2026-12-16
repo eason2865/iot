@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"time"
 
+	"iot/internal/kafkaclient"
+
 	"github.com/segmentio/kafka-go"
 )
 
@@ -56,7 +58,7 @@ func (g *gateway) previewReplay(w http.ResponseWriter, r *http.Request) {
 	a := newAlertAction(r, "replay")
 	a.Device = rec.Device
 	a.Record = &ref
-	detail := fmt.Sprintf("%s · %s / 分区 %d / 偏移 %d。%s", rec.Stage, g.letters.topic, ref.Partition, ref.Offset, rec.Impact)
+	detail := fmt.Sprintf(localized(r, "%s · %s / 分区 %d / 偏移 %d。%s", "%s · %s / partition %d / offset %d. %s"), rec.Stage, g.letters.topic, ref.Partition, ref.Offset, rec.Impact)
 	g.replyPreview(w, r, a, "replay", rec.Impact, detail)
 }
 func (g *gateway) confirmReplay(w http.ResponseWriter, r *http.Request, a alertAction) {
@@ -92,7 +94,7 @@ func (g *gateway) confirmReplay(w http.ResponseWriter, r *http.Request, a alertA
 			http.Error(w, "重放记录不一致", 409)
 			return
 		}
-		replayOutcome(w, completed)
+		replayOutcome(w, r, completed)
 		return
 	}
 	// The browser may disconnect after the durable claim. Never automatically send
@@ -106,19 +108,19 @@ func (g *gateway) confirmReplay(w http.ResponseWriter, r *http.Request, a alertA
 	if rec.ack != nil {
 		_, err = g.core.AckCommand(exec, rec.ack)
 	} else {
-		writer := kafka.Writer{Addr: kafka.TCP(g.letters.brokers...), Topic: rec.topic, Balancer: &kafka.Hash{}, RequiredAcks: kafka.RequireAll, MaxAttempts: 1, BatchSize: 1, WriteTimeout: 5 * time.Second}
+		writer := kafka.Writer{Transport: kafkaclient.Transport(), Addr: kafka.TCP(g.letters.brokers...), Topic: rec.topic, Balancer: &kafka.Hash{}, RequiredAcks: kafka.RequireAll, MaxAttempts: 1, BatchSize: 1, WriteTimeout: 5 * time.Second}
 		err = writer.WriteMessages(exec, kafka.Message{Key: []byte(rec.key), Value: rec.value, Headers: []kafka.Header{{Key: "x-replayed-from-dlq", Value: []byte("true")}}})
 		writer.Close()
 	}
 	if err == nil {
 		_, err = g.db.ExecContext(exec, "UPDATE console_dlq_replays SET completed_at=clock_timestamp()"+where, args[:5]...)
 	}
-	replayOutcome(w, err == nil)
+	replayOutcome(w, r, err == nil)
 }
-func replayOutcome(w http.ResponseWriter, completed bool) {
-	message := "重放已登记，执行中或结果待核实。重复确认不会再次投递。"
+func replayOutcome(w http.ResponseWriter, r *http.Request, completed bool) {
+	message := localized(r, "重放已登记，执行中或结果待核实。重复确认不会再次投递。", "Replay registered. Processing or awaiting verification. Confirming again will not resend.")
 	if completed {
-		message = "单条重放已受理。请通过业务记录核对后续处理结果。"
+		message = localized(r, "单条重放已受理。请通过业务记录核对后续处理结果。", "Replay accepted. Verify the outcome in the business records.")
 	}
 	reply(w, map[string]any{"message": message, "completed": completed})
 }

@@ -12,9 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"iot/internal/device"
-
 	"iot/internal/alarm"
+	"iot/internal/device"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -363,6 +362,7 @@ func (g *gateway) analyzeFleetAlarm(w http.ResponseWriter, r *http.Request) {
 		tenantRPCError(w, err)
 		return
 	}
+	request.Header.Set("Accept-Language", consoleLanguage(r))
 	request.Header.Set("Authorization", "Bearer "+g.AlertToken)
 	request.Header.Set("Content-Type", "application/json")
 	g.forwardAgent(w, request)

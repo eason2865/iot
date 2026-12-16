@@ -16,7 +16,7 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: emqx
+              kubernetes.io/metadata.name: {{ required "set externalDependencies.emqxNamespace" .Values.externalDependencies.emqxNamespace | quote }}
       ports:
         - protocol: TCP
           port: 9090

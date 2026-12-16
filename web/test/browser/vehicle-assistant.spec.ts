@@ -99,7 +99,7 @@ test("vehicle report and trip question use the selected device and current input
         profile: {
           revision: 0,
           intervalMinutes: 15,
-          utcOffsetMinutes: 480,
+          timeZone: "Asia/Shanghai",
           provider: "local",
         },
         recent: [],
@@ -107,7 +107,7 @@ test("vehicle report and trip question use the selected device and current input
     if (path.includes("/EV-017/vehicle/")) {
       const input = route.request().postDataJSON();
       expect(input.date).toBe("2025-05-15");
-      expect(input.utcOffsetMinutes).toBe(480);
+      expect(input.timeZone).toBe("Asia/Shanghai");
       const evidence = {
         ...report,
         estimate: input.plannedKm == null ? undefined : estimate,

@@ -1,3 +1,4 @@
+import { tr } from "../../i18n.ts";
 import { ref, type Ref } from "vue";
 import type { Request } from "../../request";
 import { useCursorPage } from "./cursorPage";
@@ -19,12 +20,12 @@ export function useFirmwareUpload(
   const upload = ref(false);
   async function publish() {
     if (!file.value) return;
-    if (file.value.size > 32768) throw Error("清单超过 32 KiB");
+    if (file.value.size > 32768) throw Error(tr('清单超过 32 KiB'));
     const manifest = JSON.parse(await file.value.text());
     if (upload.value) {
       const image = imageFile.value;
       if (!image || image.size !== Number(manifest.size) || !/^[0-9a-f]{64}$/.test(manifest.sha256))
-        throw Error("固件文件长度或清单摘要无效");
+        throw Error(tr('固件文件长度或清单摘要无效'));
       const ticket = await request<{ url: string }>("uploads", "POST", manifest);
       const destination = new URL(ticket.url);
       if (
@@ -34,7 +35,7 @@ export function useFirmwareUpload(
         destination.username ||
         destination.password
       )
-        throw Error("上传地址须属于配置的对象存储域名");
+        throw Error(tr('上传地址须属于配置的对象存储域名'));
       const checksum = btoa(
         String.fromCharCode(
           ...(manifest.sha256.match(/../g) as string[]).map((h) => parseInt(h, 16)),
@@ -51,13 +52,13 @@ export function useFirmwareUpload(
       });
       if (!res.ok)
         throw Error(
-          "固件上传失败（HTTP " + res.status + "）。请核对上传地址、对象是否已存在及校验和。",
+          tr('固件上传失败（HTTP ') + res.status + tr('）。请核对上传地址、对象是否已存在及校验和。'),
         );
       upload.value = false;
       imageFile.value = undefined;
     }
     await request("firmware", "POST", manifest);
-    notice.value = "固件清单已验签并登记";
+    notice.value = tr('固件清单已验签并登记');
     await loadFirmware();
   }
 

@@ -1,3 +1,4 @@
+import { tr } from "../../i18n.ts";
 import { useCursorPage } from "./cursorPage";
 import { computed, ref, type Ref } from "vue";
 import type { Request } from "../../request";
@@ -30,7 +31,7 @@ export function useDeviceList(request: Request, models: Ref<ModelSummary[]>, mes
     await request("/devices/import", "POST", file.slice(0, file.size, "text/csv"));
     csv.value = undefined;
     if (csvInput.value) csvInput.value.value = "";
-    message.value = "设备已导入";
+    message.value = tr('设备已导入');
     await loadDevices();
   }
   return {

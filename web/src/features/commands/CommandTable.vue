@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from "../../i18n.ts";
 import RecordButton from "../../RecordButton.vue";
 import { commandLabel, stamp, type CommandRecord } from "../../workspace";
 defineProps<{ rows: CommandRecord[] }>();
@@ -8,9 +9,9 @@ const emit = defineEmits<{ open: [id: string] }>();
   <table>
     <thead>
       <tr>
-        <th>命令 ID</th>
-        <th>状态</th>
-        <th>更新时间</th>
+        <th>{{ tr('命令 ID') }}</th>
+        <th>{{ tr('状态') }}</th>
+        <th>{{ tr('更新时间') }}</th>
       </tr>
     </thead>
     <tbody>

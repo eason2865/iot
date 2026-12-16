@@ -28,7 +28,7 @@ test("a new vehicle terminal can be configured, forecast and reviewed from its b
     revision: 0,
     provider: "local",
     intervalMinutes: 15,
-    utcOffsetMinutes: 480,
+    timeZone: "Asia/Shanghai",
   };
   let run: Run | undefined;
   await page.route("**/console/api/**", async (route) => {
@@ -141,7 +141,7 @@ test("a new vehicle terminal can be configured, forecast and reviewed from its b
 test("a profile conflict keeps the draft until the user adopts the latest revision", async ({page}) => {
   const device = {deviceId:"d",productId:"p",modelVersion:1,siteId:"s",lifecycle:"active"};
   const metric = {key:"v",label:"电压",unit:"V",min:0,max:500};
-  const profile = {revision:1,provider:"local",intervalMinutes:15,utcOffsetMinutes:480};
+  const profile = {revision:1,provider:"local",intervalMinutes:15,timeZone:"Asia/Shanghai"};
   const revisions: number[] = [];
   await page.route("**/console/api/**", route => {
     const path = new URL(route.request().url()).pathname;

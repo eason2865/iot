@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { locale, tr } from "../../i18n.ts";
 import { useCursorPage } from "./cursorPage";
 import { computed, reactive, ref } from "vue";
 import { useAlarmRules } from "./useAlarmRules";
@@ -51,7 +52,7 @@ async function createRule() {
   savingRule.value = true;
   try {
     if (!(await saveRule())) return;
-    ruleAction.message = "告警规则已启用";
+    ruleAction.message = tr('告警规则已启用');
     await finishReads(refreshLoadedAlarms(), loadRules());
   } finally {
     savingRule.value = false;
@@ -62,10 +63,10 @@ function webhookEventLabel(event: string) {
   return (
     (
       {
-        opened: "触发",
-        recovered: "恢复",
-        retired: "退役关闭",
-        rule_replaced: "规则替换关闭",
+        opened: tr('触发'),
+        recovered: tr('恢复'),
+        retired: tr('退役关闭'),
+        rule_replaced: tr('规则替换关闭'),
       } as Record<string, string>
     )[event] ?? event
   );
@@ -80,10 +81,10 @@ const note = ref(""),
   answer = ref("");
 let analysisRevision = 0;
 async function retryDelivery(item: FailedDelivery) {
-  if (!globalThis.confirm(`补发告警 #${item.alarmId} 的${webhookEventLabel(item.event)}通知？`))
+  if (!globalThis.confirm(`${tr("补发告警")} #${item.alarmId} · ${webhookEventLabel(item.event)}?`))
     return;
   await request(`/webhook-failures/${item.id}/retries`, "POST");
-  delivery.message = "已加入补发队列，等待接收端确认";
+  delivery.message = tr('已加入补发队列，等待接收端确认');
   await loadFailures();
 }
 
@@ -117,10 +118,10 @@ async function analyze() {
   }
 }
 const date = (value?: string) =>
-  value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
+  value ? new Date(value).toLocaleString(locale, { hour12: false }) : "—";
 const metricLabel = (r: Rule) =>
   r.metric === "offline"
-    ? "设备离线"
+    ? tr('设备离线')
     : (props.models.find((m) => m.id === r.productId && m.version === r.modelVersion)?.metricLabels[
         r.metric
       ] ?? r.metric);
@@ -143,12 +144,12 @@ defineExpose({ load, refreshDisabled });
 <template>
   <div>
     <section>
-      <h2>业务规则</h2>
+      <h2>{{ tr('业务规则') }}</h2>
       <p v-if="ruleAction.failure" class="error" role="alert">{{ ruleAction.failure }}</p>
       <p v-if="ruleAction.message" role="status">{{ ruleAction.message }}</p>
       <form v-if="grant.write" class="filterbar lookup" @submit.prevent="ruleAction.run(createRule)">
         <label
-          >产品与版本<select
+          >{{ tr('产品与版本') }}<select
             :value="ruleModelKey"
             :disabled="ruleAction.busy"
             @change="ruleAction.run(() => chooseRuleModel(($event.target as HTMLSelectElement).value))"
@@ -159,24 +160,24 @@ defineExpose({ load, refreshDisabled });
           </select></label
         >
         <button v-if="moreModels" type="button" :disabled="ruleAction.busy" @click="ruleAction.run(loadMoreModels)">
-          加载更多模型
+          {{ tr('加载更多模型') }}
         </button>
         <label
-          >条件<select v-model="rule.metric" :disabled="ruleAction.busy">
+          >{{ tr('条件') }}<select v-model="rule.metric" :disabled="ruleAction.busy">
             <option v-for="m in ruleModel?.metrics" :key="m.key" :value="m.key">
               {{ m.label }}
             </option>
-            <option value="offline">设备离线</option>
+            <option value="offline">{{ tr('设备离线') }}</option>
           </select></label
         >
         <label v-if="rule.metric !== 'offline'"
-          >方向<select v-model="rule.direction" :disabled="ruleAction.busy || resolvingRule">
-            <option value="above">高于</option>
-            <option value="below">低于</option>
+          >{{ tr('方向') }}<select v-model="rule.direction" :disabled="ruleAction.busy || resolvingRule">
+            <option value="above">{{ tr('高于') }}</option>
+            <option value="below">{{ tr('低于') }}</option>
           </select></label
         >
         <label v-if="rule.metric !== 'offline'"
-          >阈值<input
+          >{{ tr('阈值') }}<input
             v-model.number="rule.threshold"
             :min="selectedMetric?.min"
             :max="selectedMetric?.max"
@@ -186,7 +187,7 @@ defineExpose({ load, refreshDisabled });
             step="any"
         /></label>
         <label
-          >持续秒数<input
+          >{{ tr('持续秒数') }}<input
             v-model.number="rule.durationSeconds"
             :disabled="ruleAction.busy || resolvingRule"
             type="number"
@@ -196,16 +197,16 @@ defineExpose({ load, refreshDisabled });
         /></label>
         <span v-if="thresholdHint" role="alert" class="error">{{ thresholdHint }}</span>
         <button :disabled="ruleAction.busy || alarmBusy || !ruleModel || resolvingRule || !!thresholdHint">
-          {{ existingRule ? "替换规则" : "添加规则" }}
+          {{ existingRule ? tr('替换规则') : tr('添加规则') }}
         </button>
       </form>
       <p v-if="lookupError" role="alert">{{ lookupError }}</p>
       <table v-if="rules.length">
         <thead>
           <tr>
-            <th>产品</th>
-            <th>条件</th>
-            <th>持续</th>
+            <th>{{ tr('产品') }}</th>
+            <th>{{ tr('条件') }}</th>
+            <th>{{ tr('持续') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -214,28 +215,28 @@ defineExpose({ load, refreshDisabled });
             <td>
               {{ metricLabel(r)
               }}<span v-if="r.metric !== 'offline'">
-                {{ r.direction === "above" ? "高于" : "低于" }} {{ r.threshold }}</span
+                {{ r.direction === "above" ? tr('高于') : tr('低于') }} {{ r.threshold }}</span
               >
             </td>
-            <td>{{ r.durationSeconds }} 秒</td>
+            <td>{{ r.durationSeconds }} {{ tr('秒') }}</td>
           </tr>
         </tbody>
       </table>
-      <p v-else class="muted">尚未配置规则</p>
+      <p v-else class="muted">{{ tr('尚未配置规则') }}</p>
       <button v-if="nextRule" :disabled="ruleAction.busy" @click="ruleAction.run(() => loadRules(true))">
-        加载更多规则
+        {{ tr('加载更多规则') }}
       </button>
     </section>
     <section class="grid">
-      <h2 class="padded">设备告警记录</h2>
+      <h2 class="padded">{{ tr('设备告警记录') }}</h2>
       <p v-if="alarmAction.failure" class="error" role="alert">{{ alarmAction.failure }}</p>
       <table v-if="alarms.length">
         <thead>
           <tr>
-            <th>告警</th>
-            <th>设备</th>
-            <th>触发时间</th>
-            <th>处理状态</th>
+            <th>{{ tr('告警') }}</th>
+            <th>{{ tr('设备') }}</th>
+            <th>{{ tr('触发时间') }}</th>
+            <th>{{ tr('处理状态') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -248,28 +249,28 @@ defineExpose({ load, refreshDisabled });
             <td>{{ alarm.deviceId }}</td>
             <td>{{ date(alarm.openedAt) }}</td>
             <td>
-              {{ alarm.retiredAt ? "已关闭" : alarm.recoveredAt ? "已恢复" : "持续中" }} ·
-              {{ alarm.confirmedAt ? "已确认" : "待确认" }}
+              {{ alarm.retiredAt ? tr('已关闭') : alarm.recoveredAt ? tr('已恢复') : tr('持续中') }} ·
+              {{ alarm.confirmedAt ? tr('已确认') : tr('待确认') }}
             </td>
           </tr>
         </tbody>
       </table>
-      <p v-else class="empty">暂无设备告警</p>
+      <p v-else class="empty">{{ tr('暂无设备告警') }}</p>
       <button v-if="nextAlarm" :disabled="alarmBusy" @click="alarmAction.run(() => loadAlarms(true))">
-        加载更多
+        {{ tr('加载更多') }}
       </button>
     </section>
     <section class="grid">
-      <h2 class="padded">通知投递失败</h2>
+      <h2 class="padded">{{ tr('通知投递失败') }}</h2>
       <p v-if="delivery.failure" class="error" role="alert">{{ delivery.failure }}</p>
       <p v-if="delivery.message" role="status">{{ delivery.message }}</p>
       <table v-if="failedDeliveries.length">
         <thead>
           <tr>
-            <th>事件 ID</th>
-            <th>设备告警</th>
-            <th>事件时间</th>
-            <th v-if="grant.write">操作</th>
+            <th>{{ tr('事件 ID') }}</th>
+            <th>{{ tr('设备告警') }}</th>
+            <th>{{ tr('事件时间') }}</th>
+            <th v-if="grant.write">{{ tr('操作') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -278,46 +279,46 @@ defineExpose({ load, refreshDisabled });
             <td>#{{ item.alarmId }} · {{ webhookEventLabel(item.event) }}</td>
             <td>{{ date(item.createdAt) }}</td>
             <td v-if="grant.write">
-              <button :disabled="delivery.busy" @click="delivery.run(() => retryDelivery(item))">补发通知</button>
+              <button :disabled="delivery.busy" @click="delivery.run(() => retryDelivery(item))">{{ tr('补发通知') }}</button>
             </td>
           </tr>
         </tbody>
       </table>
-      <p v-else class="empty">暂无重试耗尽的通知</p>
+      <p v-else class="empty">{{ tr('暂无重试耗尽的通知') }}</p>
       <button v-if="nextFailure" :disabled="delivery.busy" @click="delivery.run(() => loadFailures(true))">
-        加载更多通知
+        {{ tr('加载更多通知') }}
       </button>
     </section>
     <section v-if="openedAlarm">
       <h2>{{ openedAlarm.deviceId }} · {{ metricLabel(openedAlarm.rule) }}</h2>
       <dl>
-        <dt>触发</dt>
+        <dt>{{ tr('触发') }}</dt>
         <dd>{{ date(openedAlarm.openedAt) }}</dd>
-        <dt>实测</dt>
+        <dt>{{ tr('实测') }}</dt>
         <dd>{{ openedAlarm.value ?? "—" }}</dd>
-        <dt>{{ openedAlarm.retiredAt ? "关闭" : "恢复" }}</dt>
+        <dt>{{ openedAlarm.retiredAt ? tr('关闭') : tr('恢复') }}</dt>
         <dd>{{ date(openedAlarm.retiredAt || openedAlarm.recoveredAt) }}</dd>
-        <dt>确认</dt>
+        <dt>{{ tr('确认') }}</dt>
         <dd>{{ openedAlarm.confirmedBy || "—" }} {{ date(openedAlarm.confirmedAt) }}</dd>
       </dl>
       <p v-if="openedAlarm.note">{{ openedAlarm.note }}</p>
-      <button :disabled="alarmBusy" @click="emit('history', openedAlarm!)">查看告警时段曲线</button>
+      <button :disabled="alarmBusy" @click="emit('history', openedAlarm!)">{{ tr('查看告警时段曲线') }}</button>
       <form
         v-if="grant.write && !openedAlarm.confirmedAt"
         class="filterbar lookup"
         @submit.prevent="alarmAction.run(confirmAlarm)"
       >
-        <label>处理记录<input v-model="note" :disabled="alarmBusy" maxlength="300" /></label
-        ><button :disabled="alarmBusy">确认告警</button>
+        <label>{{ tr('处理记录') }}<input v-model="note" :disabled="alarmBusy" maxlength="300" /></label
+        ><button :disabled="alarmBusy">{{ tr('确认告警') }}</button>
       </form>
       <form v-if="grant.diagnose" class="filterbar lookup" @submit.prevent="analyze">
         <label
-          >向 AI 告警助手追问<input
+          >{{ tr('向 AI 告警助手追问') }}<input
             v-model="question"
             maxlength="300"
-            placeholder="例如，接下来应核对什么？"
+            :placeholder="tr('例如，接下来应核对什么？')"
         /></label>
-        <button :disabled="analyzing">{{ analyzing ? "分析中…" : "分析此告警" }}</button>
+        <button :disabled="analyzing">{{ analyzing ? tr('分析中…') : tr('分析此告警') }}</button>
       </form>
       <pre v-if="answer" class="fleet-answer" role="status">{{ answer }}</pre>
     </section>

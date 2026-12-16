@@ -50,7 +50,7 @@ func TestTDengineLogEventsHideRecordDetails(t *testing.T) {
 		{"tdengine compensation scan error: private", "tdengine compensation scan error"},
 		{"TDengine initialization pending: private", "TDengine initialization pending"},
 	} {
-		if got := logEvent(tc.line); got != tc.want {
+		if got := (alertScope{}).logEvent(tc.line); got != tc.want {
 			t.Errorf("logEvent(%q) = %q, want %q", tc.line, got, tc.want)
 		}
 	}
@@ -70,7 +70,7 @@ func TestKafkaSetupLogScopeAndRedaction(t *testing.T) {
 		"Kafka setup waiting: private: connection refused",
 		"command decode error: private",
 	} {
-		if event := logEvent(line); event == "" || strings.Contains(event, "private") {
+		if event := (alertScope{}).logEvent(line); event == "" || strings.Contains(event, "private") {
 			t.Fatal(event)
 		}
 	}

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { locale, tr } from "../../i18n.ts";
 import { computed } from "vue";
 
 import type { FleetPoint } from "./types";
@@ -18,26 +19,26 @@ const coordinates = computed(() => {
   }));
 });
 const labels = computed(() => [domain.value.high, (domain.value.low + domain.value.high)/2, domain.value.low]);
-const format = (value: number) => new Intl.NumberFormat("zh-CN", { maximumSignificantDigits: 5 }).format(value);
+const format = (value: number) => new Intl.NumberFormat(locale, { maximumSignificantDigits: 5 }).format(value);
 </script>
 
 <template>
-  <p v-if="!points.length" class="empty">该时段暂无测点数据</p>
+  <p v-if="!points.length" class="empty">{{ tr('该时段暂无测点数据') }}</p>
   <template v-else>
-    <svg class="fleet-chart" viewBox="0 0 760 181" role="img" :aria-label="'测点历史曲线，单位 ' + unit">
+    <svg class="fleet-chart" viewBox="0 0 760 181" role="img" :aria-label="tr('测点历史曲线，单位 ') + unit">
       <g v-for="(label,i) in labels" :key="i">
         <text x="58" :y="20 + 72.5 * i" text-anchor="end">{{ format(label) }}</text>
         <line x1="63" x2="746" :y1="16 + 72.5 * i" :y2="16 + 72.5 * i"/>
       </g>
       <polyline :points="coordinates.map(p => p.x + ',' + p.y).join(' ')" />
       <circle v-for="({x,y},index) in coordinates" :key="index" :cx="x" :cy="y" r="3.2">
-        <title>{{ new Date(points[index].at).toLocaleString() }} · {{ format(points[index].value) }} {{ unit }}</title>
+        <title>{{ new Date(points[index].at).toLocaleString(locale) }} · {{ format(points[index].value) }} {{ unit }}</title>
       </circle>
     </svg>
-    <div class="fleet-axis muted"><time :datetime="from">{{ new Date(from).toLocaleString() }}</time><time :datetime="to">{{ new Date(to).toLocaleString() }}</time></div>
-    <details><summary>查看数值</summary><table>
-      <thead><tr><th>时间段起点</th><th>平均值 {{ unit }}</th><th>样本数</th></tr></thead>
-      <tbody><tr v-for="p in points" :key="p.at"><td>{{ new Date(p.at).toLocaleString() }}</td><td>{{ format(p.value) }}</td><td>{{ p.samples }}</td></tr></tbody>
+    <div class="fleet-axis muted"><time :datetime="from">{{ new Date(from).toLocaleString(locale) }}</time><time :datetime="to">{{ new Date(to).toLocaleString(locale) }}</time></div>
+    <details><summary>{{ tr('查看数值') }}</summary><table>
+      <thead><tr><th>{{ tr('时间段起点') }}</th><th>{{ tr('平均值') }} {{ unit }}</th><th>{{ tr('样本数') }}</th></tr></thead>
+      <tbody><tr v-for="p in points" :key="p.at"><td>{{ new Date(p.at).toLocaleString(locale) }}</td><td>{{ format(p.value) }}</td><td>{{ p.samples }}</td></tr></tbody>
     </table></details>
   </template>
 </template>

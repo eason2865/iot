@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgtype"
+
 	"iot/internal/contracts"
 )
 
@@ -57,7 +58,17 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "告警记录读取失败", 500)
 			return
 		}
-		item.Title = alertRules[item.Rule].title
+		en := english(r.Context())
+		item.Title = alertTitle(item.Rule, en)
+		if en && string(item.Report) != "null" {
+			var report alertAnalysis
+			if json.Unmarshal(item.Report, &report) != nil {
+				http.Error(w, "Invalid alert report", 500)
+				return
+			}
+			report.Evidence = report.Evidence.localized(item.Rule, true)
+			item.Report, _ = json.Marshal(report)
+		}
 		items = append(items, item)
 	}
 	if rows.Err() != nil {
@@ -175,7 +186,7 @@ func (s *Server) answerAlert(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(map[string]any{"tool": tool})
 			return
 		}
-		answer := event.Service + " · " + s.collectAlertEvidence(r.Context(), event).text()
+		answer := event.Service + " · " + s.collectAlertEvidence(r.Context(), event).localized(event.Rule, english(r.Context())).format(english(r.Context()))
 		json.NewEncoder(w).Encode(map[string]any{"answer": answer, "observed": true})
 		return
 	}

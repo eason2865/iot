@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"iot/internal/kafkaclient"
+
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/segmentio/kafka-go"
 )
@@ -16,7 +18,7 @@ func (w *Worker) monitorConsumerLag(ctx context.Context) {
 	up := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_kafka_lag_sample_up", Help: "Whether all partition offsets were readable."}, labels)
 	w.metrics.registry.MustRegister(lag, up)
 	configs := []kafka.ReaderConfig{w.telemetryReader.Config(), w.commandReader.Config()}
-	client := &kafka.Client{Addr: kafka.TCP(configs[0].Brokers...)}
+	client := &kafka.Client{Transport: kafkaclient.Transport(), Addr: kafka.TCP(configs[0].Brokers...)}
 	for ctx.Err() == nil {
 		for _, cfg := range configs {
 			op, cancel := context.WithTimeout(ctx, 5*time.Second)

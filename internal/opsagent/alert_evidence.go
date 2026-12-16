@@ -35,6 +35,7 @@ var ruleByTitle = func() map[string]string {
 	m := make(map[string]string)
 	for id, spec := range alertRules {
 		m[spec.title] = id
+		m[englishRules[id].title] = id
 	}
 	return m
 }()
@@ -153,7 +154,11 @@ func (s *Server) collectAlertEvidence(ctx context.Context, e alertEvent) alertEv
 		Metric: s.alertMetric(ctx, prom, e.At, spec.unit), Traces: s.alertTraces(ctx, trace, start, e.At)}
 }
 
-func (a alertEvidence) text() string {
+func (a alertEvidence) text() string { return a.format(false) }
+func (a alertEvidence) format(en bool) string {
+	if en {
+		return fmt.Sprintf("%s to %s (UTC)\nPrometheus · %s: %s\nTempo: %s", a.Start.UTC().Format(time.DateTime), a.End.UTC().Format(time.DateTime), a.Measure, a.Metric, a.Traces)
+	}
 	return fmt.Sprintf("%s 至 %s (UTC)\nPrometheus · %s：%s\nTempo：%s", a.Start.UTC().Format(time.DateTime), a.End.UTC().Format(time.DateTime), a.Measure, a.Metric, a.Traces)
 }
 

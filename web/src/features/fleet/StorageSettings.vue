@@ -1,30 +1,35 @@
 <script setup lang="ts">
+import { tr } from "../../i18n.ts";
 import type { StorageSettings } from "./insights";
 const model = defineModel<StorageSettings>({ required: true });
+const currencies = Intl.supportedValuesOf("currency");
 const fields = [
-  ["capacityKwh", "容量 (kWh)"],
-  ["chargeKw", "最大充电功率 (kW)"],
-  ["dischargeKw", "最大放电功率 (kW)"],
-  ["initialPct", "期初及期末电量 (%)"],
-  ["reservePct", "最低备用 (%)"],
-  ["maxPct", "电量上限 (%)"],
-  ["chargeEfficiency", "充电效率 (0–1)"],
-  ["dischargeEfficiency", "放电效率 (0–1)"],
+  ["capacityKwh", tr('容量 (kWh)')],
+  ["chargeKw", tr('最大充电功率 (kW)')],
+  ["dischargeKw", tr('最大放电功率 (kW)')],
+  ["initialPct", tr('期初及期末电量 (%)')],
+  ["reservePct", tr('最低备用 (%)')],
+  ["maxPct", tr('电量上限 (%)')],
+  ["chargeEfficiency", tr('充电效率 (0–1)')],
+  ["dischargeEfficiency", tr('放电效率 (0–1)')],
 ] as const;
 </script>
 <template>
   <div class="settings">
+    <label>{{ tr('计价货币') }}<select v-model="model.currency" required>
+      <option v-for="c in currencies" :key="c">{{ c }}</option>
+    </select></label>
     <label
-      >同站点电池设备 ID<input v-model.trim="model.batteryDevice" required
+      >{{ tr('同站点电池设备 ID') }}<input v-model.trim="model.batteryDevice" required
     /></label>
     <label
-      >电池功率测点<input
+      >{{ tr('电池功率测点') }}<input
         v-model.trim="model.batteryPowerMetric"
-        placeholder="净购电表必填，原始负荷表留空"
+        :placeholder="tr('净购电表必填，原始负荷表留空')"
     /></label>
     <label v-if="model.batteryPowerMetric"
       ><input type="checkbox" v-model="model.dischargeNegative" />
-      电池放电记为负值</label
+      {{ tr('电池放电记为负值') }}</label
     >
     <label v-for="[key, label] in fields" :key="key"
       >{{ label
@@ -37,10 +42,10 @@ const fields = [
     /></label>
   </div>
   <details>
-    <summary>逐小时购电价（元/kWh）</summary>
+    <summary>{{ tr('逐小时购电价（') }}{{ model.currency }}/kWh）</summary>
     <div class="prices">
       <label v-for="(_, i) in model.hourlyPrices" :key="i"
-        >{{ String(i).padStart(2, "0") }} 时
+        >{{ String(i).padStart(2, "0") }} {{ tr('时') }}
         <input
           v-model.number="model.hourlyPrices[i]"
           required

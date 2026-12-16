@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from "../../i18n.ts";
 import { ref, onMounted, nextTick } from "vue";
 import { Plus, Pencil } from "@lucide/vue";
 import { businessWriteLabel, deviceManagementLabel, roles, type Access, type Person } from "../../access";
@@ -79,7 +80,7 @@ function close() {
 async function save() {
   if (saving.value) return;
   if (!access.value.disabled && !Object.keys(access.value.tenants).length) {
-    formError.value = "请选择至少一个租户";
+    formError.value = tr('请选择至少一个租户');
     return;
   }
   formError.value = "";
@@ -109,20 +110,20 @@ async function save() {
 <template>
   <section class="grid">
     <div class="panel-heading padded">
-      <h2>人员目录</h2>
+      <h2>{{ tr('人员目录') }}</h2>
       <button class="primary" :disabled="!catalog || busy" @click="open()">
-        <Plus />开通人员
+        <Plus />{{ tr('开通人员') }}
       </button>
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <table>
       <thead>
         <tr>
-          <th>账号</th>
-          <th>平台角色</th>
-          <th>授权租户</th>
-          <th>状态</th>
-          <th>操作</th>
+          <th>{{ tr('账号') }}</th>
+          <th>{{ tr('平台角色') }}</th>
+          <th>{{ tr('授权租户') }}</th>
+          <th>{{ tr('状态') }}</th>
+          <th>{{ tr('操作') }}</th>
         </tr>
       </thead>
       <tbody>
@@ -130,18 +131,18 @@ async function save() {
           <td>{{ p.username }}</td>
           <td>{{ roles(p) }}</td>
           <td>{{ Object.keys(p.tenants || {}).join("、") || "—" }}</td>
-          <td>{{ p.disabled ? "已停用" : "已启用" }}</td>
+          <td>{{ p.disabled ? tr('已停用') : tr('已启用') }}</td>
           <td>
-            <span v-if="p.username === user">当前账号</span
+            <span v-if="p.username === user">{{ tr('当前账号') }}</span
             ><button v-else class="row-action" @click="open(p)">
-              <Pencil aria-hidden="true" />编辑授权
+              <Pencil aria-hidden="true" />{{ tr('编辑授权') }}
             </button>
           </td>
         </tr>
       </tbody>
     </table>
-    <p v-if="busy" class="empty">正在读取人员…</p>
-    <button v-if="cursor" :disabled="busy" @click="load(true)">加载更多</button>
+    <p v-if="busy" class="empty">{{ tr('正在读取人员…') }}</p>
+    <button v-if="cursor" :disabled="busy" @click="load(true)">{{ tr('加载更多') }}</button>
   </section>
   <dialog
     v-if="editing && catalog"
@@ -153,9 +154,9 @@ async function save() {
   >
     <form @submit.prevent="save">
       <fieldset class="person-editor" :disabled="saving">
-        <h2 id="person-name">{{ revision ? "编辑授权" : "开通人员" }}</h2>
+        <h2 id="person-name">{{ revision ? tr('编辑授权') : tr('开通人员') }}</h2>
         <label class="field"
-          >人员账号<input
+          >{{ tr('人员账号') }}<input
             v-model.trim="name"
             :readonly="!!revision"
             required
@@ -163,7 +164,7 @@ async function save() {
             autofocus
         /></label>
         <label class="field"
-          >{{ revision ? "更换个人访问密钥（可选）" : "个人访问密钥"
+          >{{ revision ? tr('更换个人访问密钥（可选）') : tr('个人访问密钥')
           }}<input
             v-model="key"
             :type="showKey ? 'text' : 'password'"
@@ -173,14 +174,14 @@ async function save() {
             autocomplete="new-password"
         /></label>
         <div class="key-actions">
-          <button type="button" @click="newKey">生成随机密钥</button
+          <button type="button" @click="newKey">{{ tr('生成随机密钥') }}</button
           ><button type="button" @click="showKey = !showKey">
-            {{ showKey ? "隐藏密钥" : "显示密钥" }}
+            {{ showKey ? tr('隐藏密钥') : tr('显示密钥') }}
           </button>
         </div>
-        <small v-if="key">保存前请复制密钥，交给账号本人。</small>
+        <small v-if="key">{{ tr('保存前请复制密钥，交给账号本人。') }}</small>
         <fieldset>
-          <legend>租户授权</legend>
+          <legend>{{ tr('租户授权') }}</legend>
           <div v-for="t in catalog.tenants" :key="t" class="tenant-grant">
             <label
               ><input
@@ -192,7 +193,7 @@ async function save() {
               />{{ t }}</label
             >
             <div v-if="access.tenants[t]" class="checks">
-              <span>可查看</span
+              <span>{{ tr('可查看') }}</span
               ><label
                 ><input
                   type="checkbox"
@@ -208,40 +209,40 @@ async function save() {
                   type="checkbox"
                   :disabled="!catalog.diagnosable[t]"
                   v-model="access.tenants[t].diagnose"
-                />命令诊断</label
+                />{{ tr('命令诊断') }}</label
               >
             </div>
           </div>
         </fieldset>
         <fieldset>
-          <legend>平台角色 · 跨租户</legend>
+          <legend>{{ tr('平台角色 · 跨租户') }}</legend>
           <div class="checks">
             <label
               ><input
                 type="checkbox"
                 v-model="access.manageUsers"
-              />人员管理员</label
-            ><label><input type="checkbox" v-model="access.audit" />审计员</label
+              />{{ tr('人员管理员') }}</label
+            ><label><input type="checkbox" v-model="access.audit" />{{ tr('审计员') }}</label
             ><label
               ><input
                 type="checkbox"
                 :disabled="!catalog.alertsAvailable"
                 v-model="access.platformAlerts"
-              />平台值班员</label
+              />{{ tr('平台值班员') }}</label
             >
           </div>
         </fieldset>
         <label v-if="revision"
-          ><input type="checkbox" v-model="access.disabled" />停用账号</label
+          ><input type="checkbox" v-model="access.disabled" />{{ tr('停用账号') }}</label
         >
-        <p v-if="revision" class="muted">保存变更后，该人员需要重新登录。</p>
+        <p v-if="revision" class="muted">{{ tr('保存变更后，该人员需要重新登录。') }}</p>
       </fieldset>
       <p v-if="formError" role="alert">{{ formError }}</p>
       <div class="form-actions">
         <button type="button" :disabled="saving" @click="modal?.close()">
-          取消</button
+          {{ tr('取消') }}</button
         ><button class="primary" :disabled="saving">
-          {{ saving ? "正在保存…" : "保存" }}
+          {{ saving ? tr('正在保存…') : tr('保存') }}
         </button>
       </div>
     </form>

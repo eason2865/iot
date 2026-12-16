@@ -1,7 +1,22 @@
+import { tr } from "../../i18n.ts";
 import { ref } from "vue";
 import { createSubmission } from "./submission.ts";
 import type { Request } from "../../request";
 import type { Model, ModelSummary } from "./types";
+
+// Only built-in templates have translated labels. Tenant labels are data.
+const templates = new Set(["energy-storage", "virtual-power-plant", "connected-vehicle"]);
+
+export function displayModel(model: Model): Model {
+  if (model.version !== 1 || !templates.has(model.id)) return model;
+  return {...model, label: tr(model.label), metrics: model.metrics.map(m => ({...m, label: tr(m.label)}))};
+}
+
+function displaySummary(model: ModelSummary): ModelSummary {
+  if (model.version !== 1 || !templates.has(model.id)) return model;
+  const entries = Object.entries(model.metricLabels ?? {}).map(([key, label]) => [key, tr(label)]);
+  return {...model, label: tr(model.label), metricLabels: Object.fromEntries(entries)};
+}
 
 export function modelLabelFor(models: ModelSummary[], id: string, version?: number) {
   return models.find(m => m.id === id && (version === undefined || m.version === version))?.label ?? id;
@@ -23,7 +38,8 @@ export function useModelCatalog(request: Request) {
     if (pending) return pending;
     const query = last ? "?" + new URLSearchParams({afterProduct: last.id, afterVersion: String(last.version)}) : "";
     pending = request<Page>("/models" + query).then(page => {
-      models.value = last ? [...models.value, ...page.items] : page.items;
+      const items = page.items.map(displaySummary);
+      models.value = last ? [...models.value, ...items] : items;
       hasMore.value = page.hasMore;
       loaded = true;
     }).finally(() => { pending = undefined; });
@@ -42,7 +58,7 @@ export function useModelCatalog(request: Request) {
     const key = id + "@" + version;
     const cached = definitions.get(key);
     if (cached) return cached;
-    const model = await request<Model>(modelVersionPath(id, version));
+    const model = displayModel(await request<Model>(modelVersionPath(id, version)));
     definitions.set(key, model);
     return model;
   }

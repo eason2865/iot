@@ -15,6 +15,7 @@ import (
 	"github.com/segmentio/kafka-go"
 	metadataAPI "github.com/segmentio/kafka-go/protocol/metadata"
 
+	"iot/internal/kafkaclient"
 	"iot/internal/kafkatest"
 )
 
@@ -30,9 +31,9 @@ func TestKafkaTopicFixturePrimesReconciliationCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	address := kafka.TCP(net.JoinHostPort(controller.Host, strconv.Itoa(controller.Port)))
-	// Prime the same default-transport pool that production reconciliation uses
+	// Prime the same transport pool that production reconciliation uses
 	// before the new topic exists. A bootstrap alias has a different cache key.
-	client := &kafka.Client{Addr: address}
+	client := &kafka.Client{Addr: address, Transport: kafkaclient.Transport()}
 	if _, err := client.Metadata(ctx, &kafka.MetadataRequest{}); err != nil {
 		t.Fatal(err)
 	}
@@ -220,5 +221,41 @@ func TestKafkaBootstrapFallback(t *testing.T) {
 				t.Fatalf("healthy second bootstrap was ignored: %v", err)
 			}
 		})
+	}
+}
+
+func TestKafkaAuthenticatedRoundTrip(t *testing.T) {
+	broker := os.Getenv("IOT_KAFKA_SECURE_TEST_BROKER")
+	if broker == "" {
+		t.Skip("requires isolated Kafka TLS listener")
+	}
+	if kafkaclient.Dialer().TLS == nil || kafkaclient.Dialer().SASLMechanism == nil {
+		t.Fatal("TLS and SASL required")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	brokers := []string{broker}
+	topic := fmt.Sprintf("iot-secure-%d", time.Now().UnixNano())
+	client := &kafka.Client{Addr: kafka.TCP(broker), Transport: kafkaclient.Transport()}
+	defer func() { _, _ = client.DeleteTopics(ctx, &kafka.DeleteTopicsRequest{Topics: []string{topic}}) }()
+	if err := ensureKafkaTopicsUntil(ctx, brokers, KafkaTopicConfig{}, topic); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyExternalTopics(ctx, client, []kafka.TopicConfig{{Topic: topic, NumPartitions: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyExternalTopics(ctx, client, []kafka.TopicConfig{{Topic: topic, NumPartitions: 2}}); !errors.Is(err, errKafkaConfiguration) {
+		t.Fatal(err)
+	}
+	writer := NewBusinessKafkaWriter(brokers, topic)
+	defer writer.Close()
+	if err := writer.WriteMessages(ctx, kafka.Message{Key: []byte("device"), Value: []byte("ok")}); err != nil {
+		t.Fatal(err)
+	}
+	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: brokers, Dialer: kafkaclient.Dialer(), Topic: topic, GroupID: topic, StartOffset: kafka.FirstOffset})
+	defer reader.Close()
+	msg, err := reader.ReadMessage(ctx)
+	if err != nil || string(msg.Value) != "ok" {
+		t.Fatal(err)
 	}
 }

@@ -15,10 +15,18 @@ import (
 )
 
 type alertScope struct {
+	english bool
 	Rule    string    `json:"rule"`
 	Service string    `json:"service"`
 	Stage   string    `json:"stage"`
 	At      time.Time `json:"at"`
+}
+
+func (s alertScope) text(zh, en string) string {
+	if s.english {
+		return en
+	}
+	return zh
 }
 
 func (s alertScope) start() time.Time { return s.At.Add(-5 * time.Minute) }
@@ -53,6 +61,7 @@ func (g *gateway) loadAlert(w http.ResponseWriter, r *http.Request) (alertScope,
 		http.Error(w, "告警窗口不可用", 502)
 		return s, false
 	}
+	s.english = consoleLanguage(r) == "en"
 	return s, true
 }
 func (g *gateway) inspectAlert(w http.ResponseWriter, r *http.Request, tool string) {
@@ -88,25 +97,25 @@ func (g *gateway) inspectAlert(w http.ResponseWriter, r *http.Request, tool stri
 		http.Error(w, "死信队列读取失败", 503)
 		return
 	}
-	answer := "在已检查的记录中，没有可展示的死信。"
+	answer := scope.text("在已检查的记录中，没有可展示的死信。", "No visible dead letters in the inspected records.")
 	if len(records) > 0 {
 		counts := map[string]int{}
 		for i := range records {
 			counts[records[i].Stage]++
 			if records[i].Replayable && (g.db == nil || !current(r).Tenants[r.PathValue("tenant")].Write) {
 				records[i].Replayable = false
-				records[i].Impact += " 重放需要控制台数据库与租户写权限。"
+				records[i].Impact += scope.text(" 重放需要控制台数据库与租户写权限。", " Replay requires the console database and tenant write access.")
 			}
 		}
 		var summary []string
 		for k, n := range counts {
-			summary = append(summary, fmt.Sprintf("%s %d 条", k, n))
+			summary = append(summary, fmt.Sprintf(scope.text("%s %d 条", "%s: %d"), k, n))
 		}
 		sort.Strings(summary)
-		answer = "已检查的窗口记录：" + strings.Join(summary, "，") + "。"
+		answer = scope.text("已检查的窗口记录：", "Records in the window: ") + strings.Join(summary, scope.text("，", ", ")) + scope.text("。", ".")
 	}
 	if partial {
-		answer += " 已达到读取上限，仅显示部分结果。"
+		answer += scope.text(" 已达到读取上限，仅显示部分结果。", " Read limit reached. Results are partial.")
 	}
 	reply(w, map[string]any{"answer": answer, "observed": true, "records": records})
 }

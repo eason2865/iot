@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from "../../i18n.ts";
 import { ref, watch } from "vue";
 import { Search } from "@lucide/vue";
 import RecordButton from "../../RecordButton.vue";
@@ -32,11 +33,11 @@ type Diagnosis = {
   modelStatus: string;
 };
 const labels: Record<string, string> = {
-  partial: "追踪证据不完整",
-  ok: "已获取",
-  no_data: "暂无采样",
-  unavailable: "暂不可用",
-  disabled: "未启用",
+  partial: tr('追踪证据不完整'),
+  ok: tr('已获取'),
+  no_data: tr('暂无采样'),
+  unavailable: tr('暂不可用'),
+  disabled: tr('未启用'),
 };
 
 const commands = ref<CommandRecord[]>([]),
@@ -124,24 +125,24 @@ watch(
     "
   >
     <label
-      >命令状态<select
-        aria-label="命令状态"
+      >{{ tr('命令状态') }}<select
+        :aria-label="tr('命令状态')"
         v-model="filterStatus"
         @change="
           appliedDevice = filterDevice;
           load();
         "
       >
-        <option value="">全部状态</option>
+        <option value="">{{ tr('全部状态') }}</option>
         <option v-for="(label, key) in commandStates" :key="key" :value="key">
           {{ label }}
         </option>
       </select></label
     ><label
-      >设备 ID<input
+      >{{ tr('设备 ID') }}<input
         v-model.trim="filterDevice"
-        placeholder="完整设备 ID" /></label
-    ><button><Search />查询</button>
+        :placeholder="tr('完整设备 ID')" /></label
+    ><button><Search />{{ tr('查询') }}</button>
   </form>
   <p v-if="error" class="error" role="alert">{{ error }}</p>
   <section v-if="command">
@@ -150,34 +151,34 @@ watch(
       <span class="pill" :data-state="command.status">{{ commandLabel(command) }}</span>
     </div>
     <dl>
-      <dt>设备</dt>
+      <dt>{{ tr('设备') }}</dt>
       <dd>
         <RecordButton @click="emit('navigate', 'devices', command.deviceId)">
           {{ command.deviceId }}
         </RecordButton>
       </dd>
       <template v-if="command.expiresAt">
-        <dt>下发截止</dt>
+        <dt>{{ tr('下发截止') }}</dt>
         <dd>
           {{ stamp(command.expiresAt) }}
           <span v-if="remaining !== undefined">
-            {{ remaining ? '剩余 ' + remaining + ' 秒' : '已到期，请刷新查看最终状态' }}
+            {{ remaining ? tr('剩余 ') + remaining + tr(' 秒') : tr('已到期，请刷新查看最终状态') }}
           </span>
         </dd>
       </template>
-      <dt>更新时间</dt>
+      <dt>{{ tr('更新时间') }}</dt>
       <dd>{{ stamp(command.updatedAt) }}</dd>
     </dl>
-    <h3>下发载荷</h3>
+    <h3>{{ tr('下发载荷') }}</h3>
     <pre>{{ formatPayload(command.payload, 2) }}</pre>
-    <h3>执行结果</h3>
+    <h3>{{ tr('执行结果') }}</h3>
     <p v-if="command.status === 'timeout' && !command.result" class="muted">
-      <template v-if="command.timeoutReason === 'delivery_unknown'">未记录 MQTT 发布确认，设备可能已收到命令。</template>
-      <template v-else>未在期限内收到设备回执。</template>
-      请先核实设备状态，再决定是否重发。
+      <template v-if="command.timeoutReason === 'delivery_unknown'">{{ tr('未记录 MQTT 发布确认，设备可能已收到命令。') }}</template>
+      <template v-else>{{ tr('未在期限内收到设备回执。') }}</template>
+      {{ tr('请先核实设备状态，再决定是否重发。') }}
     </p>
     <pre>{{
-      command.result ? formatPayload(command.result, 2) : "暂无设备回执"
+      command.result ? formatPayload(command.result, 2) : tr('暂无设备回执')
     }}</pre>
     <button
       v-if="grant?.diagnose"
@@ -185,24 +186,24 @@ watch(
       @click="diagnose"
       :disabled="diagnosing"
     >
-      {{ diagnosing ? "正在取证…" : "诊断命令" }}
+      {{ diagnosing ? tr('正在取证…') : tr('诊断命令') }}
     </button>
   </section>
   <section v-if="diagnosis">
-    <h2>命令诊断</h2>
+    <h2>{{ tr('命令诊断') }}</h2>
     <p>{{ diagnosis.finding }}</p>
     <CommandTimeline :trace="diagnosis.trace" />
     <p>
-      Worker 指标 ·
+      {{ tr('Worker 指标 ·') }}
       {{
         diagnosis.metrics.allWorkerTargetsUp === undefined
           ? labels[diagnosis.metrics.state]
           : diagnosis.metrics.allWorkerTargetsUp
-            ? "抓取正常"
-            : "部分抓取失败"
+            ? tr('抓取正常')
+            : tr('部分抓取失败')
       }}
     </p>
-    <h3>模型建议</h3>
+    <h3>{{ tr('模型建议') }}</h3>
     <p>{{ diagnosis.modelAdvice || labels[diagnosis.modelStatus] }}</p>
   </section>
   <section v-if="!id" class="grid">
@@ -210,8 +211,8 @@ watch(
       :rows="commands"
       @open="emit('navigate', 'commands', $event)"
     />
-    <div v-if="!busy && !error && !commands.length" class="empty">暂无记录</div>
-    <button v-if="next" :disabled="busy" @click="load(true)">加载更多</button>
+    <div v-if="!busy && !error && !commands.length" class="empty">{{ tr('暂无记录') }}</div>
+    <button v-if="next" :disabled="busy" @click="load(true)">{{ tr('加载更多') }}</button>
   </section>
-  <p v-if="busy && !diagnosing" role="status">正在读取…</p>
+  <p v-if="busy && !diagnosing" role="status">{{ tr('正在读取…') }}</p>
 </template>

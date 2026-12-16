@@ -69,7 +69,7 @@ func (p *podLogs) get(ctx context.Context, path string, q url.Values, limit int6
 
 // Keep timestamps and platform-generated event names. Dynamic log suffixes can
 // contain device payloads, other tenants' identifiers and connection strings.
-func logEvent(line string) string {
+func (s alertScope) logEvent(line string) string {
 	for _, marker := range []string{
 		"telemetry decode error", "telemetry store error",
 		platform.LogTDengineInitializationPending, platform.LogTDengineWriteError, platform.LogTDengineReceiptMarkError, platform.LogTDengineCompensationScanError,
@@ -94,7 +94,7 @@ func logEvent(line string) string {
 			return fmt.Sprintf("HTTP %d", structured.Code)
 		}
 		if slices.Contains([]string{"error", "fatal", "warn", "info"}, structured.Level) {
-			return "应用日志 · " + structured.Level
+			return s.text("应用日志 · ", "Application log · ") + structured.Level
 		}
 	}
 	return ""
@@ -125,7 +125,7 @@ func (p *podLogs) read(ctx context.Context, s alertScope) (string, error) {
 				if err != nil || at.Before(s.start()) || at.After(s.At) {
 					continue
 				}
-				event := logEvent(msg)
+				event := s.logEvent(msg)
 				if event == "" {
 					continue
 				}
@@ -153,7 +153,7 @@ func (p *podLogs) read(ctx context.Context, s alertScope) (string, error) {
 	}
 	lines = append(lines, background[:min(len(background), limit-len(lines))]...)
 	if len(lines) == 0 {
-		return "当前 Pod 在告警窗口内未读到可展示的日志事件。", nil
+		return s.text("当前 Pod 在告警窗口内未读到可展示的日志事件。", "No matching log events on current pods in this window."), nil
 	}
-	return "告警窗口日志（每服务最多 4 个当前 Pod，每 Pod 64 KiB，最多 40 行）\n" + strings.Join(lines, "\n"), nil
+	return s.text("告警窗口日志（每服务最多 4 个当前 Pod，每 Pod 64 KiB，最多 40 行）\n", "Logs for the alert window (up to 4 current pods per service, 64 KiB per pod, 40 lines)\n") + strings.Join(lines, "\n"), nil
 }

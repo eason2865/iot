@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"iot/internal/kafkaclient"
+
 	"github.com/zeromicro/go-zero/core/service"
 	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc"
@@ -30,6 +32,9 @@ import (
 const auxShutdownTimeout = 2 * time.Second
 
 func Run() error {
+	if err := kafkaclient.Validate(); err != nil {
+		return err
+	}
 	observability.ConfigureStdLogger("iot-core")
 	observability.StartTracing("iot-core")
 	defer observability.StopTracing()

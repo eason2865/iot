@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"iot/internal/kafkaclient"
 	"iot/internal/telemetry"
 
 	"github.com/segmentio/kafka-go"
@@ -85,6 +86,7 @@ func (p *KafkaPublisher) Prepare(ctx context.Context) error {
 func NewBusinessKafkaWriter(brokers []string, topic string) *kafka.Writer {
 	// Acknowledge durable business events only after the in-sync replicas agree.
 	return &kafka.Writer{
+		Transport:              kafkaclient.Transport(),
 		Addr:                   kafka.TCP(brokers...),
 		Topic:                  topic,
 		Balancer:               &kafka.Hash{},

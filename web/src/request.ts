@@ -1,3 +1,4 @@
+import { locale, tr } from "./i18n.ts";
 import { LosslessNumber, parse, stringify } from "lossless-json";
 
 export type RequestOptions = string | { method?: string; lossless?: boolean; signal?: AbortSignal };
@@ -36,6 +37,7 @@ export function createConsoleRequest<S>(session: { value: S | undefined }): Requ
       signal,
       headers: {
         "Content-Type": payload instanceof Blob ? payload.type : "application/json",
+        "Accept-Language": locale,
         "X-Console-Request": "1",
         ...(key ? { "Idempotency-Key": key } : {}),
       },
@@ -55,7 +57,7 @@ export function createConsoleRequest<S>(session: { value: S | undefined }): Requ
       } catch {
         /* plain text error */
       }
-      throw Object.assign(Error(message.trim() || String(res.status)), { status: res.status });
+      throw Object.assign(Error(tr(message.trim()) || String(res.status)), { status: res.status });
     }
     if (res.status === 204) return undefined as T;
     if (lossless) return parse(await res.text(), undefined, parsePayloadNumber) as T;

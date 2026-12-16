@@ -1,3 +1,4 @@
+import { locale, tr } from "./i18n.ts";
 export type Grant = {
   write: boolean;
   diagnose: boolean;
@@ -14,24 +15,24 @@ export type ServiceTarget = { name: string; up: number; total: number };
 export type Monitoring = { at: string; services: ServiceTarget[] };
 
 export const serviceNames: Record<string, string> = {
-  "management-api": "管理网关",
-  "iot-core": "核心服务",
-  "telemetry-ingestor": "遥测接入",
-  "device-worker": "设备处理",
+  "management-api": tr('管理网关'),
+  "iot-core": tr('核心服务'),
+  "telemetry-ingestor": tr('遥测接入'),
+  "device-worker": tr('设备处理'),
 };
 export function targetState(s: ServiceTarget) {
-  if (!s.total) return "暂无样本";
-  if (!s.up) return "抓取失败";
-  return s.up === s.total ? "抓取正常" : "部分抓取失败";
+  if (!s.total) return tr('暂无样本');
+  if (!s.up) return tr('抓取失败');
+  return s.up === s.total ? tr('抓取正常') : tr('部分抓取失败');
 }
 export const commandStates: Record<string, string> = {
-  created: "已创建",
-  published: "已发布",
-  sent: "已下发",
-  acked: "已回执",
-  failed: "失败（下发或执行）",
-  timeout: "超时",
-  expired: "下发已过期",
+  created: tr('已创建'),
+  published: tr('已发布'),
+  sent: tr('已下发'),
+  acked: tr('已回执'),
+  failed: tr('失败（下发或执行）'),
+  timeout: tr('超时'),
+  expired: tr('下发已过期'),
 };
 
 export type CommandTrace = {
@@ -60,20 +61,20 @@ export type CommandRecord = {
 export function commandLabel({
   status, result, timeoutReason,
 }: Pick<CommandRecord, "status" | "result" | "timeoutReason">) {
-  if (status === "failed") return result?.status === "failed" ? "设备执行失败" : "下发失败";
+  if (status === "failed") return result?.status === "failed" ? tr('设备执行失败') : tr('下发失败');
   if (status !== "timeout") return commandStates[status] ?? status;
 
-  const label = timeoutReason === "delivery_unknown" ? "投递结果未知" : "回执超时";
+  const label = timeoutReason === "delivery_unknown" ? tr('投递结果未知') : tr('回执超时');
   if (!result) return label;
-  const outcome = result.status === "acked" ? "执行成功" : "执行失败";
-  return `${label} · 迟到回执（${outcome}）`;
+  const outcome = result.status === "acked" ? tr('执行成功') : tr('执行失败');
+  return `${label} · ${tr("迟到回执")}（${outcome}）`;
 }
 export type Page<T> = { items: T[]; nextCursor?: string };
 export function stamp(value?: string | number) {
   return value && !String(value).startsWith("0001-")
-    ? new Date(value).toLocaleString("zh-CN", { hour12: false })
+    ? new Date(value).toLocaleString(locale, { hour12: false })
     : "—";
 }
 export function messageOf(e: unknown) {
-  return e instanceof Error ? e.message : "请求失败";
+  return e instanceof Error ? e.message : tr('请求失败');
 }

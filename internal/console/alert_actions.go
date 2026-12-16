@@ -35,7 +35,7 @@ type alertDraft struct {
 	Tool     *contracts.AlertTool `json:"tool,omitempty"`
 }
 
-func (g *gateway) askAlert(ctx context.Context, id string, body io.Reader) (alertDraft, int, error) {
+func (g *gateway) askAlert(ctx context.Context, lang, id string, body io.Reader) (alertDraft, int, error) {
 	var draft alertDraft
 	if _, err := hex.DecodeString(id); err != nil || len(id) != 64 {
 		return draft, 400, errors.New("告警标识无效")
@@ -45,6 +45,7 @@ func (g *gateway) askAlert(ctx context.Context, id string, body io.Reader) (aler
 		return draft, 400, errors.New("请求无效")
 	}
 	request.Header.Set("Authorization", "Bearer "+g.AlertToken)
+	request.Header.Set("Accept-Language", lang)
 	request.Header.Set("Content-Type", "application/json")
 	response, err := g.callAgent(request)
 	if err != nil {
@@ -63,7 +64,7 @@ func (g *gateway) askAlert(ctx context.Context, id string, body io.Reader) (aler
 }
 
 func (g *gateway) alertConversation(w http.ResponseWriter, r *http.Request) {
-	draft, code, err := g.askAlert(r.Context(), r.PathValue("id"), http.MaxBytesReader(w, r.Body, 64<<10))
+	draft, code, err := g.askAlert(r.Context(), consoleLanguage(r), r.PathValue("id"), http.MaxBytesReader(w, r.Body, 64<<10))
 	if err != nil {
 		http.Error(w, err.Error(), code)
 		return
@@ -103,7 +104,7 @@ func (g *gateway) alertConversation(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "命令查询结果无效", 502)
 			return
 		}
-		reply(w, map[string]any{"observed": true, "answer": fmt.Sprintf("租户 %s · 设备 %s · 命令 %s\n状态：%s", tenant, cmd.DeviceID, cmd.ID, cmd.Status)})
+		reply(w, map[string]any{"observed": true, "answer": fmt.Sprintf(localized(r, "租户 %s · 设备 %s · 命令 %s\n状态：%s", "Tenant %s · Device %s · Command %s\nStatus: %s"), tenant, cmd.DeviceID, cmd.ID, cmd.Status)})
 		return
 	}
 	if tool.Name != contracts.ReadDeviceShadow && tool.Name != contracts.ProposeInterval {
@@ -125,9 +126,9 @@ func (g *gateway) alertConversation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state := shadowView(shadow)
-	text := fmt.Sprintf("租户 %s · 设备 %s\n当前期望周期：%s；设备已上报周期：%s。", tenant, tool.Target, intervalText(state.Desired), intervalText(state.Reported))
+	text := fmt.Sprintf(localized(r, "租户 %s · 设备 %s\n当前期望周期：%s；设备已上报周期：%s。", "Tenant %s · Device %s\nDesired interval: %s. Reported: %s. "), tenant, tool.Target, intervalText(r, state.Desired), intervalText(r, state.Reported))
 	if tool.Name == contracts.ReadDeviceShadow || (state.Desired.ReportIntervalSeconds != nil && *state.Desired.ReportIntervalSeconds == tool.Seconds) {
-		reply(w, map[string]any{"answer": text + syncText(state), "observed": true})
+		reply(w, map[string]any{"answer": text + syncText(r, state), "observed": true})
 		return
 	}
 	profile, err := g.access.GetDeviceAccess(r.Context(), &corev1.GetDeviceRequest{TenantId: tenant, DeviceId: tool.Target})
@@ -148,7 +149,7 @@ func (g *gateway) alertConversation(w http.ResponseWriter, r *http.Request) {
 	action.Device = tool.Target
 	action.Version = state.Version
 	action.Seconds = tool.Seconds
-	g.replyPreview(w, r, action, "interval", "修改前："+text, "")
+	g.replyPreview(w, r, action, "interval", localized(r, "修改前：", "Before: ")+text, "")
 }
 
 func (g *gateway) replyPreview(w http.ResponseWriter, r *http.Request, a alertAction, kind, answer, detail string) {
@@ -171,20 +172,20 @@ func (g *gateway) signAlertAction(action alertAction, actor person) string {
 	return claim + "." + g.mac("alert-confirmation:"+claim, actor.account)
 }
 
-func intervalText(settings contracts.ShadowSettings) string {
+func intervalText(r *http.Request, settings contracts.ShadowSettings) string {
 	if settings.ReportIntervalSeconds == nil {
-		return "未设置"
+		return localized(r, "未设置", "Not set")
 	}
-	return fmt.Sprintf("%d 秒", *settings.ReportIntervalSeconds)
+	return fmt.Sprintf(localized(r, "%d 秒", "%d s"), *settings.ReportIntervalSeconds)
 }
-func syncText(s contracts.DeviceShadow) string {
+func syncText(r *http.Request, s contracts.DeviceShadow) string {
 	if s.InSync {
-		return "设备已同步。"
+		return localized(r, "设备已同步。", "In sync.")
 	}
 	if s.Version == 0 {
-		return "尚无期望配置。"
+		return localized(r, "尚无期望配置。", "No desired configuration.")
 	}
-	return "等待设备同步。"
+	return localized(r, "等待设备同步。", "Waiting for device.")
 }
 
 // A signed preview binds the operator, tenant, event and exact operation inputs.

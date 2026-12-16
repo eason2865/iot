@@ -10,6 +10,8 @@ import (
 	"os"
 	"time"
 
+	"iot/internal/kafkaclient"
+
 	"github.com/zeromicro/go-zero/core/service"
 	"github.com/zeromicro/go-zero/rest"
 	"github.com/zeromicro/go-zero/rest/httpx"
@@ -50,6 +52,9 @@ func limitRequestBodyMiddleware(next http.Handler) http.Handler {
 }
 
 func Run() error {
+	if err := kafkaclient.Validate(); err != nil {
+		return err
+	}
 	client, err := newRPCClient()
 	if err != nil {
 		return err

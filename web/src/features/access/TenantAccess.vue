@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from "../../i18n.ts";
 import { ArrowRight, Layers3 } from "@lucide/vue";
 import { businessWriteLabel, deviceManagementLabel } from "../../access";
 import type { Grant } from "../../workspace";
@@ -10,16 +11,16 @@ const emit = defineEmits<{ select: [tenant: string] }>();
     <div class="panel-heading padded">
       <div class="panel-title">
         <Layers3 />
-        <h2>已授权租户</h2>
+        <h2>{{ tr('已授权租户') }}</h2>
       </div>
-      <span class="muted">{{ Object.keys(tenants).length }} 个租户</span>
+      <span class="muted">{{ Object.keys(tenants).length }} {{ tr('个租户') }}</span>
     </div>
     <table>
       <thead>
         <tr>
-          <th>租户</th>
-          <th>账号权限</th>
-          <th>工作空间</th>
+          <th>{{ tr('租户') }}</th>
+          <th>{{ tr('账号权限') }}</th>
+          <th>{{ tr('工作空间') }}</th>
         </tr>
       </thead>
       <tbody>
@@ -27,14 +28,14 @@ const emit = defineEmits<{ select: [tenant: string] }>();
           <td>{{ t }}</td>
           <td>
             <div class="grant-list">
-              <span>查看</span><span v-if="g.write">{{ businessWriteLabel }}</span
+              <span>{{ tr('查看') }}</span><span v-if="g.write">{{ businessWriteLabel }}</span
               ><span v-if="g.registerDevices">{{ deviceManagementLabel }}</span
-              ><span v-if="g.diagnose">命令诊断</span>
+              ><span v-if="g.diagnose">{{ tr('命令诊断') }}</span>
             </div>
           </td>
           <td>
             <button class="row-action" @click="emit('select', t)">
-              进入工作台 <ArrowRight aria-hidden="true" />
+              {{ tr('进入工作台') }} <ArrowRight aria-hidden="true" />
             </button>
           </td>
         </tr>

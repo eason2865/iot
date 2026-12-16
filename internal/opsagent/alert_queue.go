@@ -250,7 +250,7 @@ func (s *Server) processAlert(parent context.Context) (bool, error) {
 			return true, nil
 		}
 	}
-	report := alertReport{EventID: id, Alert: event, Summary: alertRules[event.Rule].title, Analysis: analysis.notification(event)}
+	report := alertReport{EventID: id, Alert: event, Summary: alertTitle(event.Rule, english(ctx)), Analysis: analysis.notification(event)}
 	for _, channel := range pending {
 		if err := q.outputs.send(ctx, s, channel, report); err != nil {
 			if ctx.Err() != nil {

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"time"
 
+	"iot/internal/kafkaclient"
+
 	"github.com/segmentio/kafka-go"
 )
 
@@ -178,6 +180,9 @@ func ensureKafkaTopics(ctx context.Context, brokers []string, cfg KafkaTopicConf
 		return nil
 	}
 
+	if kafkaclient.ExternalTopics() {
+		return verifyExternalTopics(ctx, &kafka.Client{Addr: kafka.TCP(brokers...), Transport: kafkaclient.Transport()}, configs)
+	}
 	controller, err := discoverKafkaController(ctx, brokers)
 	if err != nil {
 		return err
@@ -198,7 +203,7 @@ func ensureKafkaTopics(ctx context.Context, brokers []string, cfg KafkaTopicConf
 // kafka.Conn protocol methods lack context parameters. Bound both I/O and
 // explicit cancellation, including a caller that cancels before its deadline.
 func dialKafkaSetup(ctx context.Context, address string) (*kafka.Conn, func(), error) {
-	conn, err := kafka.DialContext(ctx, "tcp", address)
+	conn, err := kafkaclient.Dialer().DialContext(ctx, "tcp", address)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -218,7 +223,7 @@ func dialKafkaSetup(ctx context.Context, address string) (*kafka.Conn, func(), e
 // partition count or replication factor cannot be fixed safely here, so it is
 // returned as an error until an operator changes the assignment.
 func reconcileKafkaTopics(ctx context.Context, addr net.Addr, desired []kafka.TopicConfig) error {
-	return reconcileKafkaTopicsWithClient(ctx, &kafka.Client{Addr: addr}, desired)
+	return reconcileKafkaTopicsWithClient(ctx, &kafka.Client{Transport: kafkaclient.Transport(), Addr: addr}, desired)
 }
 
 func reconcileKafkaTopicsWithClient(ctx context.Context, client *kafka.Client, desired []kafka.TopicConfig) error {
@@ -401,4 +406,41 @@ func discoverKafkaController(ctx context.Context, brokers []string) (kafka.Broke
 		failures = append(failures, fmt.Errorf("bootstrap %s: %w", address, err))
 	}
 	return kafka.Broker{}, errors.Join(failures...)
+}
+
+// External clusters may not expose a controller or permit config APIs.
+// Verify assignments without assuming the provider's replica policy.
+func verifyExternalTopics(ctx context.Context, c *kafka.Client, configs []kafka.TopicConfig) error {
+	names := make([]string, 0, len(configs))
+	for _, cfg := range configs {
+		names = append(names, cfg.Topic)
+	}
+	res, err := c.Metadata(ctx, &kafka.MetadataRequest{Topics: names})
+	if err != nil {
+		return err
+	}
+	for _, cfg := range configs {
+		found := false
+		for _, topic := range res.Topics {
+			if topic.Name != cfg.Topic {
+				continue
+			}
+			found = true
+			if topic.Error != nil {
+				return fmt.Errorf("external topic %s: %w", topic.Name, topic.Error)
+			}
+			if len(topic.Partitions) != cfg.NumPartitions {
+				return fmt.Errorf("%w: external topic %s has %d partitions, expected %d", errKafkaConfiguration, topic.Name, len(topic.Partitions), cfg.NumPartitions)
+			}
+			for _, p := range topic.Partitions {
+				if p.Error != nil {
+					return p.Error
+				}
+			}
+		}
+		if !found {
+			return fmt.Errorf("external topic %s unavailable", cfg.Topic)
+		}
+	}
+	return nil
 }

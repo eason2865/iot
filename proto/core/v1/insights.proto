@@ -27,11 +27,12 @@ message StorageSettings {
   double charge_efficiency = 10;
   double discharge_efficiency = 11;
   repeated double hourly_prices = 12;
+  string currency = 13;
 }
 message InsightProfile {
   int32 revision = 1;
   int32 interval_minutes = 2;
-  int32 utc_offset_minutes = 3;
+  string time_zone = 3;
   string provider = 4;
   StorageSettings storage = 5;
 }
@@ -76,17 +77,18 @@ message InsightReview {
   double plan_cost = 4;
   double fixed_cost = 5;
 }
-message ScenarioQuestion { InsightKey key = 1; string id = 2; string question = 3; }
+message ScenarioQuestion { InsightKey key = 1; string id = 2; string question = 3; string language = 4; }
 message ScenarioSuggestion { string explanation = 1; Scenario scenario = 2; }
 
 message VehicleReportRequest {
   string tenant = 1;
   string device = 2;
   string date = 3;
-  int32 utc_offset_minutes = 4;
+  string time_zone = 4;
   optional double reserve_pct = 5;
   optional double planned_km = 6;
   string question = 7;
+  string language = 8;
 }
 message VehicleMetricSummary {
   int32 samples = 1;

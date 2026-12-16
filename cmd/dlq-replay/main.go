@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"iot/internal/kafkaclient"
+
 	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
@@ -39,7 +41,10 @@ func main() {
 }
 
 func run() error {
-	brokers := flag.String("brokers", "localhost:9092", "comma-separated Kafka brokers")
+	if err := kafkaclient.Validate(); err != nil {
+		return err
+	}
+	brokers := flag.String("brokers", runtimeconfig.EnvOrDefault("KAFKA_BROKERS", "localhost:9092"), "comma-separated Kafka brokers")
 	dlqTopic := flag.String("topic", "iot.dlq", "dead-letter topic")
 	limit := flag.Int("limit", 100, "maximum records to replay")
 	stage := flag.String("stage", "", "only replay records from this stage; empty replays all stages. Known stages: "+strings.Join(contracts.DeadLetterStages(), ", "))
@@ -54,6 +59,7 @@ func run() error {
 	}
 
 	reader := kafka.NewReader(kafka.ReaderConfig{
+		Dialer:      kafkaclient.Dialer(),
 		Brokers:     runtimeconfig.SplitCSV(*brokers),
 		Topic:       *dlqTopic,
 		GroupID:     groupID,

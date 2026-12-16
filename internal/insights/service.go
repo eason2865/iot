@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+
 	"iot/internal/contracts"
 	"iot/internal/platform"
 	"iot/internal/productmodel"
@@ -75,7 +76,7 @@ func (s *Service) GetProfile(ctx context.Context, k *pb.InsightKey) (*pb.Insight
 		return nil, dbErr(err)
 	}
 	if p == nil {
-		p = &pb.InsightProfile{IntervalMinutes: 15, UtcOffsetMinutes: 480, Provider: "local"}
+		p = &pb.InsightProfile{IntervalMinutes: 15, TimeZone: "UTC", Provider: "local"}
 	}
 	recent, err := s.repo.InsightRecent(ctx, k)
 	if err != nil {
@@ -112,8 +113,11 @@ func (s *Service) bindings(ctx context.Context, k *pb.InsightKey, p *pb.InsightP
 }
 func (s *Service) SaveProfile(ctx context.Context, in *pb.SaveInsightProfile) (*pb.InsightProfile, error) {
 	p := in.Profile
-	if p == nil || p.Revision < 0 || p.Revision == math.MaxInt32 || (p.IntervalMinutes != 15 && p.IntervalMinutes != 30 && p.IntervalMinutes != 60) || p.UtcOffsetMinutes < -720 || p.UtcOffsetMinutes > 840 || (p.Provider != "local" && p.Provider != "external") {
+	if p == nil || p.Revision < 0 || p.Revision == math.MaxInt32 || (p.IntervalMinutes != 15 && p.IntervalMinutes != 30 && p.IntervalMinutes != 60) || (p.Provider != "local" && p.Provider != "external") {
 		return nil, bad("预测设置无效")
+	}
+	if _, err := siteLocation(p.TimeZone); err != nil {
+		return nil, err
 	}
 	if p.Provider == "external" && s.providers.forecast.URL == "" {
 		return nil, bad("管理员尚未配置时序模型 API")
@@ -197,22 +201,29 @@ func (s *Service) CreateRun(ctx context.Context, in *pb.InsightRunRequest) (*pb.
 	if !validScenario(p.Storage, in.Scenario) {
 		return nil, bad("场景约束超出电池范围")
 	}
-	loc := time.FixedZone("site", int(p.UtcOffsetMinutes)*60)
-	start, err := time.ParseInLocation(time.DateOnly, in.Date, loc)
+	start, end, err := siteDay(in.Date, p.TimeZone)
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now()
-	if err != nil || start.After(now.In(loc).AddDate(0, 0, 1)) {
+	if in.Date > calendarDate(now.In(start.Location())).AddDate(0, 0, 1).Format(time.DateOnly) {
 		return nil, bad("目标日期最晚为站点明天")
 	}
 	known := now
 	if start.Before(known) {
 		known = start
 	}
-	history, err := s.series(ctx, k, p, start.AddDate(0, 0, -historyDays), start, known)
+	stepDuration := time.Duration(p.IntervalMinutes) * time.Minute
+	from := dayStart(calendarDate(start).AddDate(0, 0, -historyDays), start.Location())
+	if end.Sub(start)%stepDuration != 0 || start.Sub(from)%stepDuration != 0 {
+		return nil, bad("时区变化与采样周期不匹配，请使用 15 分钟")
+	}
+	history, err := s.series(ctx, k, p, from, start, known)
 	if err != nil {
 		return nil, err
 	}
-	n := 1440 / int(p.IntervalMinutes)
-	values, baseline, err := predict(history, start, n)
+	n := int(end.Sub(start) / stepDuration)
+	values, baseline, err := predict(history, from, start, stepDuration, n)
 	if err != nil {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
@@ -232,7 +243,7 @@ func (s *Service) CreateRun(ctx context.Context, in *pb.InsightRunRequest) (*pb.
 		if !valid(v, -1e15, 1e15) || p.Storage == nil && !field.Contains(v) {
 			return nil, bad("预测超出测点范围")
 		}
-		if p.Storage != nil && in.Scenario.ShutdownHour != nil && i*int(p.IntervalMinutes)/60 >= int(*in.Scenario.ShutdownHour) {
+		if p.Storage != nil && in.Scenario.ShutdownHour != nil && slotHour(start, i, int(p.IntervalMinutes)) >= int(*in.Scenario.ShutdownHour) {
 			values[i] = 0
 		}
 	}
@@ -242,13 +253,13 @@ func (s *Service) CreateRun(ctx context.Context, in *pb.InsightRunRequest) (*pb.
 			st.ReservePct = *in.Scenario.ReservePct
 		}
 		step := int(p.IntervalMinutes)
-		run.PowerKw, run.SocPct = schedule(values, st, step)
+		run.PowerKw, run.SocPct = schedule(values, st, step, start)
 		flat := make([]float64, n)
 		for i := range flat {
 			flat[i] = st.DischargeKw
 		}
-		run.FixedPowerKw, _ = schedule(flat, st, step)
-		run.EstimatedGain = bill(values, run.FixedPowerKw, st, step) - bill(values, run.PowerKw, st, step)
+		run.FixedPowerKw, _ = schedule(flat, st, step, start)
+		run.EstimatedGain = bill(values, run.FixedPowerKw, st, step, start) - bill(values, run.PowerKw, st, step, start)
 	}
 	if err = s.repo.SaveInsightRun(ctx, k, run); err != nil {
 		return nil, dbErr(err)
@@ -278,7 +289,12 @@ func (s *Service) ReviewRun(ctx context.Context, in *pb.ReadInsightRun) (*pb.Ins
 	if err != nil {
 		return nil, dbErr(err)
 	}
-	end := start.Add(24 * time.Hour)
+	loc, err := siteLocation(run.Profile.TimeZone)
+	if err != nil {
+		return nil, err
+	}
+	start = start.In(loc)
+	end := start.Add(time.Duration(len(run.Forecast)) * time.Duration(run.Profile.IntervalMinutes) * time.Minute)
 	if time.Now().Before(end) {
 		return nil, status.Error(codes.FailedPrecondition, "目标日尚未结束")
 	}
@@ -296,8 +312,8 @@ func (s *Service) ReviewRun(ctx context.Context, in *pb.ReadInsightRun) (*pb.Ins
 		out.BaselineMae += math.Abs(*v-run.BaselineForecast[i]) / float64(len(series))
 	}
 	if st := run.Profile.Storage; st != nil {
-		out.PlanCost = bill(out.Actual, run.PowerKw, st, int(run.Profile.IntervalMinutes))
-		out.FixedCost = bill(out.Actual, run.FixedPowerKw, st, int(run.Profile.IntervalMinutes))
+		out.PlanCost = bill(out.Actual, run.PowerKw, st, int(run.Profile.IntervalMinutes), start)
+		out.FixedCost = bill(out.Actual, run.FixedPowerKw, st, int(run.Profile.IntervalMinutes), start)
 	}
 	return out, nil
 }
@@ -313,7 +329,7 @@ func (s *Service) SuggestScenario(ctx context.Context, in *pb.ScenarioQuestion) 
 		return nil, err
 	}
 
-	suggestion, err := s.providers.suggest(ctx, run, in.Question)
+	suggestion, err := s.providers.suggest(ctx, run, in.Question, in.Language)
 	if err != nil || !validScenario(run.Profile.Storage, suggestion.GetScenario()) {
 		return nil, status.Error(codes.Unavailable, "模型返回的建议无效")
 	}

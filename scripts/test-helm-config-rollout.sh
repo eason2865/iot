@@ -96,3 +96,15 @@ if helm template iot charts/iot "${storage[@]}" --set archive.bucket=customer-fi
   echo "Archive and firmware buckets must differ" >&2
   exit 1
 fi
+
+regional=(-f charts/iot/values-production.yaml -f charts/iot/values-regional.yaml)
+helm lint charts/iot "${regional[@]}"
+manifest=$(helm template iot charts/iot "${regional[@]}" --set console.podLogs=true,archive.enabled=true,alertAssistant.enabled=true)
+for setting in 'KAFKA_TLS: "true"' 'KAFKA_TOPIC_MODE: "external"' 'KAFKA_SASL_MECHANISM: "MSK_IAM"' \
+  'serviceAccountName: "iot-gateway"' 'serviceAccountName: "iot-archive"' 'path: /console' 'secretName: "console-tls"'; do
+  grep -Fq "$setting" <<< "$manifest" || { echo "Missing regional setting: $setting" >&2; exit 1; }
+done
+if helm template iot charts/iot "${regional[@]}" --set kafka.tls=false >/dev/null 2>&1; then
+  echo "Insecure Kafka SASL settings accepted" >&2
+  exit 1
+fi

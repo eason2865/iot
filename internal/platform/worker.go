@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"iot/internal/kafkaclient"
 	"iot/internal/telemetry"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -140,6 +141,7 @@ func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine *TDengineWriter, me
 				startOffset = kafka.FirstOffset
 			}
 			w.telemetryReader = kafka.NewReader(kafka.ReaderConfig{
+				Dialer:        kafkaclient.Dialer(),
 				Brokers:       cfg.KafkaBrokers,
 				Topic:         telemetryTopic,
 				GroupID:       groupID + "-telemetry",
@@ -149,6 +151,7 @@ func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine *TDengineWriter, me
 				QueueCapacity: 8,
 			})
 			w.commandReader = kafka.NewReader(kafka.ReaderConfig{
+				Dialer:        kafkaclient.Dialer(),
 				Brokers:       cfg.KafkaBrokers,
 				Topic:         commandTopic,
 				GroupID:       groupID + "-command",

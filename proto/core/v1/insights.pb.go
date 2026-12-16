@@ -96,6 +96,7 @@ type StorageSettings struct {
 	ChargeEfficiency    float64   `protobuf:"fixed64,10,opt,name=charge_efficiency,json=chargeEfficiency,proto3" json:"charge_efficiency,omitempty"`
 	DischargeEfficiency float64   `protobuf:"fixed64,11,opt,name=discharge_efficiency,json=dischargeEfficiency,proto3" json:"discharge_efficiency,omitempty"`
 	HourlyPrices        []float64 `protobuf:"fixed64,12,rep,packed,name=hourly_prices,json=hourlyPrices,proto3" json:"hourly_prices,omitempty"`
+	Currency            string    `protobuf:"bytes,13,opt,name=currency,proto3" json:"currency,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -214,15 +215,22 @@ func (x *StorageSettings) GetHourlyPrices() []float64 {
 	return nil
 }
 
+func (x *StorageSettings) GetCurrency() string {
+	if x != nil {
+		return x.Currency
+	}
+	return ""
+}
+
 type InsightProfile struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	Revision         int32                  `protobuf:"varint,1,opt,name=revision,proto3" json:"revision,omitempty"`
-	IntervalMinutes  int32                  `protobuf:"varint,2,opt,name=interval_minutes,json=intervalMinutes,proto3" json:"interval_minutes,omitempty"`
-	UtcOffsetMinutes int32                  `protobuf:"varint,3,opt,name=utc_offset_minutes,json=utcOffsetMinutes,proto3" json:"utc_offset_minutes,omitempty"`
-	Provider         string                 `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
-	Storage          *StorageSettings       `protobuf:"bytes,5,opt,name=storage,proto3" json:"storage,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Revision        int32                  `protobuf:"varint,1,opt,name=revision,proto3" json:"revision,omitempty"`
+	IntervalMinutes int32                  `protobuf:"varint,2,opt,name=interval_minutes,json=intervalMinutes,proto3" json:"interval_minutes,omitempty"`
+	TimeZone        string                 `protobuf:"bytes,3,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`
+	Provider        string                 `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
+	Storage         *StorageSettings       `protobuf:"bytes,5,opt,name=storage,proto3" json:"storage,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *InsightProfile) Reset() {
@@ -269,11 +277,11 @@ func (x *InsightProfile) GetIntervalMinutes() int32 {
 	return 0
 }
 
-func (x *InsightProfile) GetUtcOffsetMinutes() int32 {
+func (x *InsightProfile) GetTimeZone() string {
 	if x != nil {
-		return x.UtcOffsetMinutes
+		return x.TimeZone
 	}
-	return 0
+	return ""
 }
 
 func (x *InsightProfile) GetProvider() string {
@@ -863,6 +871,7 @@ type ScenarioQuestion struct {
 	Key           *InsightKey            `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	Question      string                 `protobuf:"bytes,3,opt,name=question,proto3" json:"question,omitempty"`
+	Language      string                 `protobuf:"bytes,4,opt,name=language,proto3" json:"language,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -914,6 +923,13 @@ func (x *ScenarioQuestion) GetId() string {
 func (x *ScenarioQuestion) GetQuestion() string {
 	if x != nil {
 		return x.Question
+	}
+	return ""
+}
+
+func (x *ScenarioQuestion) GetLanguage() string {
+	if x != nil {
+		return x.Language
 	}
 	return ""
 }
@@ -971,16 +987,17 @@ func (x *ScenarioSuggestion) GetScenario() *Scenario {
 }
 
 type VehicleReportRequest struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	Tenant           string                 `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
-	Device           string                 `protobuf:"bytes,2,opt,name=device,proto3" json:"device,omitempty"`
-	Date             string                 `protobuf:"bytes,3,opt,name=date,proto3" json:"date,omitempty"`
-	UtcOffsetMinutes int32                  `protobuf:"varint,4,opt,name=utc_offset_minutes,json=utcOffsetMinutes,proto3" json:"utc_offset_minutes,omitempty"`
-	ReservePct       *float64               `protobuf:"fixed64,5,opt,name=reserve_pct,json=reservePct,proto3,oneof" json:"reserve_pct,omitempty"`
-	PlannedKm        *float64               `protobuf:"fixed64,6,opt,name=planned_km,json=plannedKm,proto3,oneof" json:"planned_km,omitempty"`
-	Question         string                 `protobuf:"bytes,7,opt,name=question,proto3" json:"question,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Tenant        string                 `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	Device        string                 `protobuf:"bytes,2,opt,name=device,proto3" json:"device,omitempty"`
+	Date          string                 `protobuf:"bytes,3,opt,name=date,proto3" json:"date,omitempty"`
+	TimeZone      string                 `protobuf:"bytes,4,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`
+	ReservePct    *float64               `protobuf:"fixed64,5,opt,name=reserve_pct,json=reservePct,proto3,oneof" json:"reserve_pct,omitempty"`
+	PlannedKm     *float64               `protobuf:"fixed64,6,opt,name=planned_km,json=plannedKm,proto3,oneof" json:"planned_km,omitempty"`
+	Question      string                 `protobuf:"bytes,7,opt,name=question,proto3" json:"question,omitempty"`
+	Language      string                 `protobuf:"bytes,8,opt,name=language,proto3" json:"language,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *VehicleReportRequest) Reset() {
@@ -1034,11 +1051,11 @@ func (x *VehicleReportRequest) GetDate() string {
 	return ""
 }
 
-func (x *VehicleReportRequest) GetUtcOffsetMinutes() int32 {
+func (x *VehicleReportRequest) GetTimeZone() string {
 	if x != nil {
-		return x.UtcOffsetMinutes
+		return x.TimeZone
 	}
-	return 0
+	return ""
 }
 
 func (x *VehicleReportRequest) GetReservePct() float64 {
@@ -1058,6 +1075,13 @@ func (x *VehicleReportRequest) GetPlannedKm() float64 {
 func (x *VehicleReportRequest) GetQuestion() string {
 	if x != nil {
 		return x.Question
+	}
+	return ""
+}
+
+func (x *VehicleReportRequest) GetLanguage() string {
+	if x != nil {
+		return x.Language
 	}
 	return ""
 }
@@ -1531,7 +1555,7 @@ const file_proto_core_v1_insights_proto_rawDesc = "" +
 	"InsightKey\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12\x16\n" +
 	"\x06device\x18\x02 \x01(\tR\x06device\x12\x16\n" +
-	"\x06metric\x18\x03 \x01(\tR\x06metric\"\xdc\x03\n" +
+	"\x06metric\x18\x03 \x01(\tR\x06metric\"\xf8\x03\n" +
 	"\x0fStorageSettings\x12%\n" +
 	"\x0ebattery_device\x18\x01 \x01(\tR\rbatteryDevice\x120\n" +
 	"\x14battery_power_metric\x18\x02 \x01(\tR\x12batteryPowerMetric\x12-\n" +
@@ -1547,11 +1571,12 @@ const file_proto_core_v1_insights_proto_rawDesc = "" +
 	"\x11charge_efficiency\x18\n" +
 	" \x01(\x01R\x10chargeEfficiency\x121\n" +
 	"\x14discharge_efficiency\x18\v \x01(\x01R\x13dischargeEfficiency\x12#\n" +
-	"\rhourly_prices\x18\f \x03(\x01R\fhourlyPrices\"\xd5\x01\n" +
+	"\rhourly_prices\x18\f \x03(\x01R\fhourlyPrices\x12\x1a\n" +
+	"\bcurrency\x18\r \x01(\tR\bcurrency\"\xc4\x01\n" +
 	"\x0eInsightProfile\x12\x1a\n" +
 	"\brevision\x18\x01 \x01(\x05R\brevision\x12)\n" +
-	"\x10interval_minutes\x18\x02 \x01(\x05R\x0fintervalMinutes\x12,\n" +
-	"\x12utc_offset_minutes\x18\x03 \x01(\x05R\x10utcOffsetMinutes\x12\x1a\n" +
+	"\x10interval_minutes\x18\x02 \x01(\x05R\x0fintervalMinutes\x12\x1b\n" +
+	"\ttime_zone\x18\x03 \x01(\tR\btimeZone\x12\x1a\n" +
 	"\bprovider\x18\x04 \x01(\tR\bprovider\x122\n" +
 	"\astorage\x18\x05 \x01(\v2\x18.core.v1.StorageSettingsR\astorage\"n\n" +
 	"\x12SaveInsightProfile\x12%\n" +
@@ -1603,24 +1628,26 @@ const file_proto_core_v1_insights_proto_rawDesc = "" +
 	"\fbaseline_mae\x18\x03 \x01(\x01R\vbaselineMae\x12\x1b\n" +
 	"\tplan_cost\x18\x04 \x01(\x01R\bplanCost\x12\x1d\n" +
 	"\n" +
-	"fixed_cost\x18\x05 \x01(\x01R\tfixedCost\"e\n" +
+	"fixed_cost\x18\x05 \x01(\x01R\tfixedCost\"\x81\x01\n" +
 	"\x10ScenarioQuestion\x12%\n" +
 	"\x03key\x18\x01 \x01(\v2\x13.core.v1.InsightKeyR\x03key\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1a\n" +
-	"\bquestion\x18\x03 \x01(\tR\bquestion\"e\n" +
+	"\bquestion\x18\x03 \x01(\tR\bquestion\x12\x1a\n" +
+	"\blanguage\x18\x04 \x01(\tR\blanguage\"e\n" +
 	"\x12ScenarioSuggestion\x12 \n" +
 	"\vexplanation\x18\x01 \x01(\tR\vexplanation\x12-\n" +
-	"\bscenario\x18\x02 \x01(\v2\x11.core.v1.ScenarioR\bscenario\"\x8d\x02\n" +
+	"\bscenario\x18\x02 \x01(\v2\x11.core.v1.ScenarioR\bscenario\"\x98\x02\n" +
 	"\x14VehicleReportRequest\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12\x16\n" +
 	"\x06device\x18\x02 \x01(\tR\x06device\x12\x12\n" +
-	"\x04date\x18\x03 \x01(\tR\x04date\x12,\n" +
-	"\x12utc_offset_minutes\x18\x04 \x01(\x05R\x10utcOffsetMinutes\x12$\n" +
+	"\x04date\x18\x03 \x01(\tR\x04date\x12\x1b\n" +
+	"\ttime_zone\x18\x04 \x01(\tR\btimeZone\x12$\n" +
 	"\vreserve_pct\x18\x05 \x01(\x01H\x00R\n" +
 	"reservePct\x88\x01\x01\x12\"\n" +
 	"\n" +
 	"planned_km\x18\x06 \x01(\x01H\x01R\tplannedKm\x88\x01\x01\x12\x1a\n" +
-	"\bquestion\x18\a \x01(\tR\bquestionB\x0e\n" +
+	"\bquestion\x18\a \x01(\tR\bquestion\x12\x1a\n" +
+	"\blanguage\x18\b \x01(\tR\blanguageB\x0e\n" +
 	"\f_reserve_pctB\r\n" +
 	"\v_planned_km\"\xac\x01\n" +
 	"\x14VehicleMetricSummary\x12\x18\n" +

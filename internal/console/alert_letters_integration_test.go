@@ -12,6 +12,7 @@ import (
 	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
+	"iot/internal/kafkaclient"
 	"iot/internal/kafkatest"
 	"iot/internal/platform"
 	"iot/internal/runtimeconfig"
@@ -25,7 +26,7 @@ func TestDeadLetterScanHandlesOutOfOrderTimes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
 	b := letterBroker{brokers: brokers, topic: fmt.Sprintf("iot-window-%d", time.Now().UnixNano()), telemetry: "telemetry", commands: "commands"}
-	client := &kafka.Client{Addr: kafka.TCP(brokers...)}
+	client := &kafka.Client{Transport: kafkaclient.Transport(), Addr: kafka.TCP(brokers...)}
 	created, err := client.CreateTopics(ctx, &kafka.CreateTopicsRequest{Topics: []kafka.TopicConfig{{Topic: b.topic, NumPartitions: 1, ReplicationFactor: 1}}})
 	if err != nil {
 		t.Fatal(err)

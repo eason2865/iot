@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { locale, tr } from "../../i18n.ts";
 import { ref, watch } from "vue";
 import {
   actions,
@@ -66,28 +67,28 @@ defineExpose({ refreshDisabled: busy });
 </script>
 <template>
   <form class="filterbar lookup" @submit.prevent="search()">
-    <label>操作人<input v-model="form.actor" placeholder="完整账号" /></label
-    ><label>租户<input v-model="form.tenant" placeholder="租户 ID" /></label
+    <label>{{ tr('操作人') }}<input v-model="form.actor" :placeholder="tr('完整账号')" /></label
+    ><label>{{ tr('租户') }}<input v-model="form.tenant" :placeholder="tr('租户 ID')" /></label
     ><label
-      >操作对象<input v-model="form.target" placeholder="设备、账号或命令 ID"
+      >{{ tr('操作对象') }}<input v-model="form.target" :placeholder="tr('设备、账号或命令 ID')"
     /></label>
     <label
-      >操作<select v-model="form.action" aria-label="操作">
-        <option value="">全部操作</option>
+      >{{ tr('操作') }}<select v-model="form.action" :aria-label="tr('操作')">
+        <option value="">{{ tr('全部操作') }}</option>
         <option v-for="(label, key) in actions" :key="key" :value="key">
           {{ label }}
         </option>
       </select></label
     >
     <label
-      >结果<select v-model="form.outcome">
-        <option value="">全部结果</option>
-        <option value="success">成功</option>
-        <option value="failed">失败</option>
-        <option value="unknown">待确认</option>
+      >{{ tr('结果') }}<select v-model="form.outcome">
+        <option value="">{{ tr('全部结果') }}</option>
+        <option value="success">{{ tr('成功') }}</option>
+        <option value="failed">{{ tr('失败') }}</option>
+        <option value="unknown">{{ tr('待确认') }}</option>
       </select></label
     >
-    <button class="primary">查询</button
+    <button class="primary">{{ tr('查询') }}</button
     ><button
       type="button"
       @click="
@@ -95,7 +96,7 @@ defineExpose({ refreshDisabled: busy });
         search();
       "
     >
-      清空
+      {{ tr('清空') }}
     </button>
   </form>
   <p v-if="error" role="alert">{{ error }}</p>
@@ -103,18 +104,18 @@ defineExpose({ refreshDisabled: busy });
     <table>
       <thead>
         <tr>
-          <th>时间</th>
-          <th>操作人</th>
-          <th>操作</th>
-          <th>租户</th>
-          <th>对象 / 命令 ID</th>
-          <th>结果</th>
+          <th>{{ tr('时间') }}</th>
+          <th>{{ tr('操作人') }}</th>
+          <th>{{ tr('操作') }}</th>
+          <th>{{ tr('租户') }}</th>
+          <th>{{ tr('对象 / 命令 ID') }}</th>
+          <th>{{ tr('结果') }}</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="e in events" :key="e.id">
           <td>
-            {{ new Date(e.at).toLocaleString("zh-CN", { hour12: false }) }}
+            {{ new Date(e.at).toLocaleString(locale, { hour12: false }) }}
           </td>
           <td>{{ e.actor }}</td>
           <td>
@@ -130,15 +131,15 @@ defineExpose({ refreshDisabled: busy });
             <span
               class="pill"
               :data-state="!e.status ? '' : e.status < 300 ? 'acked' : 'failed'"
-              >{{ !e.status ? "待确认" : e.status < 300 ? "成功" : "失败" }}
+              >{{ !e.status ? tr('待确认') : e.status < 300 ? tr('成功') : tr('失败') }}
               {{ e.status || "" }}</span
             >
           </td>
         </tr>
       </tbody>
     </table>
-    <p v-if="busy" class="empty">正在读取审计记录…</p>
-    <p v-else-if="!events.length && !error" class="empty">暂无匹配的操作记录</p>
-    <button v-if="cursor" :disabled="busy" @click="load(true)">加载更多</button>
+    <p v-if="busy" class="empty">{{ tr('正在读取审计记录…') }}</p>
+    <p v-else-if="!events.length && !error" class="empty">{{ tr('暂无匹配的操作记录') }}</p>
+    <button v-if="cursor" :disabled="busy" @click="load(true)">{{ tr('加载更多') }}</button>
   </section>
 </template>

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"time"
 
+	"iot/internal/kafkaclient"
+
 	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
@@ -23,7 +25,7 @@ func deadLetterTopicConfig(cfg KafkaTopicConfig) KafkaTopicConfig {
 }
 
 func newDeadLetterWriter(brokers []string, topic string) *kafka.Writer {
-	return &kafka.Writer{Addr: kafka.TCP(brokers...), Topic: topic, Balancer: &kafka.Hash{}, RequiredAcks: kafka.RequireAll,
+	return &kafka.Writer{Transport: kafkaclient.Transport(), Addr: kafka.TCP(brokers...), Topic: topic, Balancer: &kafka.Hash{}, RequiredAcks: kafka.RequireAll,
 		BatchSize: 1, BatchBytes: deadLetterBatchBytes, AllowAutoTopicCreation: false}
 }
 

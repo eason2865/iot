@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from "../../i18n.ts";
 import { onMounted, ref } from "vue";
 const props = defineProps<{
   save: (input: {
@@ -27,7 +28,7 @@ async function submit() {
     });
     secret.value = "";
   } catch (e) {
-    error.value = e instanceof Error ? e.message : "注册失败";
+    error.value = e instanceof Error ? e.message : tr('注册失败');
   } finally {
     busy.value = false;
   }
@@ -42,17 +43,17 @@ async function submit() {
     @close="emit('close')"
   >
     <form @submit.prevent="submit">
-      <h2 id="register-title">注册设备</h2>
+      <h2 id="register-title">{{ tr('注册设备') }}</h2>
       <label
-        >设备 ID<input
+        >{{ tr('设备 ID') }}<input
           v-model.trim="deviceId"
           required
           autofocus
           maxlength="64"
       /></label>
-      <label>产品 ID<input v-model.trim="productId" required /></label>
+      <label>{{ tr('产品 ID') }}<input v-model.trim="productId" required /></label>
       <label
-        >设备密钥（16～72 个 UTF-8 字节）<input
+        >{{ tr('设备密钥（16～72 个 UTF-8 字节）') }}<input
           v-model="secret"
           type="password"
           required
@@ -61,9 +62,9 @@ async function submit() {
       <p v-if="error" role="alert">{{ error }}</p>
       <div class="form-actions">
         <button type="button" :disabled="busy" @click="modal?.close()">
-          取消</button
+          {{ tr('取消') }}</button
         ><button class="primary" :disabled="busy">
-          {{ busy ? "正在注册…" : "确认注册" }}
+          {{ busy ? tr('正在注册…') : tr('确认注册') }}
         </button>
       </div>
     </form>

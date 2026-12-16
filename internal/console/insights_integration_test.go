@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
+
 	"iot/internal/platform"
 	"iot/internal/productmodel"
 	pb "iot/proto/core/v1"
@@ -95,7 +96,7 @@ func TestInsightWorkspace(t *testing.T) {
 		return w.Body.Bytes()
 	}
 	const root = "t/fleet/devices/meter/insights/"
-	const local = `{"intervalMinutes":15,"utcOffsetMinutes":0,"provider":"local"}`
+	const local = `{"intervalMinutes":15,"timeZone":"UTC","provider":"local"}`
 	call("GET", root+"temperatureC", "", 200)
 	call("PUT", root+"temperatureC", local, 403)
 	grants["t"] = Grant{Write: true}
@@ -108,8 +109,8 @@ func TestInsightWorkspace(t *testing.T) {
 			prices[i] = 1.2
 		}
 	}
-	s := &pb.StorageSettings{BatteryDevice: "bat", BatteryPowerMetric: "activePowerKw", CapacityKwh: 100, InitialPct: 50, ReservePct: 20, MaxPct: 90, ChargeKw: 40, DischargeKw: 40, ChargeEfficiency: .95, DischargeEfficiency: .95, HourlyPrices: prices}
-	profile, _ := protojson.Marshal(&pb.InsightProfile{IntervalMinutes: 15, Provider: "external", Storage: s})
+	s := &pb.StorageSettings{Currency: "USD", BatteryDevice: "bat", BatteryPowerMetric: "activePowerKw", CapacityKwh: 100, InitialPct: 50, ReservePct: 20, MaxPct: 90, ChargeKw: 40, DischargeKw: 40, ChargeEfficiency: .95, DischargeEfficiency: .95, HourlyPrices: prices}
+	profile, _ := protojson.Marshal(&pb.InsightProfile{TimeZone: "UTC", IntervalMinutes: 15, Provider: "external", Storage: s})
 	call("PUT", root+"importKw", string(profile), 200)
 	for _, metric := range []string{"temperatureC", "importKw"} {
 		id := uuid.NewString()

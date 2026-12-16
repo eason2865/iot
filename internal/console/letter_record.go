@@ -80,7 +80,7 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 	rec := recoveryRecord{letterView: letterView{
 		Ref:   letterRef{Cluster: cluster, Topic: b.topic, Partition: msg.Partition, Offset: msg.Offset, Digest: hex.EncodeToString(hash[:])},
 		Stage: item.Stage, Reason: diagnosticReason(item.Error), At: at, WrittenAt: msg.Time,
-		Impact: "需在来源处修正消息。", SourcePartition: item.SourcePartition, SourceOffset: item.SourceOffset,
+		Impact: s.text("需在来源处修正消息。", "Correct the message at its source."), SourcePartition: item.SourcePartition, SourceOffset: item.SourceOffset,
 	}}
 	value, err := base64.StdEncoding.DecodeString(item.ValueBase64)
 	if err != nil {
@@ -120,7 +120,7 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 		// Unattributable malformed Kafka records expose only platform coordinates to
 		// platform-alert operators. No payload, source key or free-form error is exposed.
 		if envErr != nil || !contracts.IsValidTenantID(env.TenantID) {
-			rec.Impact = "无法识别租户，仅显示平台元数据。"
+			rec.Impact = s.text("无法识别租户，仅显示平台元数据。", "Unknown tenant. Only platform metadata is visible.")
 			return rec, true
 		}
 		if env.TenantID != tenant || !contracts.IsValidTopicPart(env.DeviceID) {
@@ -139,15 +139,15 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 	case item.Quarantined():
 		rec.quarantineID = item.QuarantineID(env)
 		rec.Reason = item.Error
-		rec.Impact = "时序写入已隔离。修复原因后解除该收件记录的隔离，由 Worker 补写。"
+		rec.Impact = s.text("时序写入已隔离。修复原因后解除该收件记录的隔离，由 Worker 补写。", "Time-series write quarantined. Fix the cause and release the receipt for worker recovery.")
 	case command.NoticeConsumed(item.Stage):
-		rec.Impact = "仅供诊断。该通知已领取，命令调度器会按有效期和重试规则处理。"
+		rec.Impact = s.text("仅供诊断。该通知已领取，命令调度器会按有效期和重试规则处理。", "For diagnosis only. The dispatcher handles expiry and retries for this claimed command.")
 	case rec.ack != nil:
-		rec.Impact = "按原设备回执更新命令结果。"
+		rec.Impact = s.text("按原设备回执更新命令结果。", "Update the command result from the original device acknowledgement.")
 	case rec.topic == b.commands:
-		rec.Impact = "重新投递命令通知，Worker 核对持久化状态后可能向设备下发。"
+		rec.Impact = s.text("重新投递命令通知，Worker 核对持久化状态后可能向设备下发。", "Requeue the command notice. The worker may deliver it after checking stored state.")
 	case rec.topic == b.telemetry:
-		rec.Impact = "将这条遥测重新投递至 " + b.telemetry + "，由 Worker 处理。"
+		rec.Impact = s.text("将这条遥测重新投递至 "+b.telemetry+"，由 Worker 处理。", "Resubmit telemetry to "+b.telemetry+" for worker processing.")
 	}
 	rec.Replayable = rec.ack != nil || rec.topic != ""
 	return rec, true

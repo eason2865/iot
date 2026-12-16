@@ -4,13 +4,14 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"time"
+
 	"iot/internal/contracts"
 	"iot/internal/fleetwire"
 	"iot/internal/managementwire"
 	"iot/internal/productmodel"
 	pb "iot/proto/core/v1"
-	"net/http"
-	"time"
 )
 
 func newAlertAction(r *http.Request, kind string) alertAction {
@@ -62,11 +63,11 @@ func (g *gateway) listDeviceCommands(w http.ResponseWriter, r *http.Request, dev
 		return
 	}
 	if len(model.Commands) == 0 {
-		reply(w, map[string]any{"observed": true, "answer": "该设备绑定的物模型尚未声明指令。"})
+		reply(w, map[string]any{"observed": true, "answer": localized(r, "该设备绑定的物模型尚未声明指令。", "The bound model declares no commands.")})
 		return
 	}
 	defs, _ := json.Marshal(model.Commands)
-	reply(w, map[string]any{"observed": true, "answer": fmt.Sprintf("设备 %s · %s v%d 支持的指令及参数：\n%s", a.Device, a.Product, a.Version, defs)})
+	reply(w, map[string]any{"observed": true, "answer": fmt.Sprintf(localized(r, "设备 %s · %s v%d 支持的指令及参数：\n%s", "Device %s · %s v%d commands and parameters:\n%s"), a.Device, a.Product, a.Version, defs)})
 }
 func (g *gateway) commandPayload(w http.ResponseWriter, r *http.Request, a *alertAction) ([]byte, bool) {
 	model, ok := g.deviceCommandModel(w, r, a)
@@ -101,7 +102,7 @@ func (g *gateway) previewDeviceCommand(w http.ResponseWriter, r *http.Request, t
 	if !ok {
 		return
 	}
-	g.replyPreview(w, r, a, "command", "请核对即将发送到设备的指令和参数。", string(payload))
+	g.replyPreview(w, r, a, "command", localized(r, "请核对即将发送到设备的指令和参数。", "Review the command and parameters before sending."), string(payload))
 }
 
 func (g *gateway) confirmDeviceCommand(w http.ResponseWriter, r *http.Request, a alertAction) {

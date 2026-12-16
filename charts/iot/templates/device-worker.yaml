@@ -32,6 +32,9 @@ spec:
       labels:
         app: device-worker
     spec:
+      {{- with index .Values.serviceAccounts "device-worker" }}
+      serviceAccountName: {{ . | quote }}
+      {{- end }}
       {{- include "iot.topologySpread" (dict "root" . "app" "device-worker") | nindent 6 }}
       securityContext:
         runAsNonRoot: true

@@ -1,16 +1,17 @@
+import { tr } from "../../i18n.ts";
 export const otaStates: Record<string, string> = {
-  running: "发布中",
-  paused: "已暂停",
-  cancelled: "已取消",
-  completed: "全部成功",
-  completed_with_failures: "结束（含失败）",
-  queued: "等待批次",
-  ready: "等待领取",
-  downloading: "下载中",
-  installing: "安装 / 重启中",
-  succeeded: "成功",
-  failed: "失败",
-  expired: "超时",
+  running: tr('发布中'),
+  paused: tr('已暂停'),
+  cancelled: tr('已取消'),
+  completed: tr('全部成功'),
+  completed_with_failures: tr('结束（含失败）'),
+  queued: tr('等待批次'),
+  ready: tr('等待领取'),
+  downloading: tr('下载中'),
+  installing: tr('安装 / 重启中'),
+  succeeded: tr('成功'),
+  failed: tr('失败'),
+  expired: tr('超时'),
 };
 
 export type Firmware = {

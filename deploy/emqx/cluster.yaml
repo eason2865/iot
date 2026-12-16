@@ -138,7 +138,7 @@ spec:
           memory: 2Gi
   listenersServiceTemplate:
     spec:
-      type: LoadBalancer
+      type: ClusterIP
   dashboardServiceTemplate:
     spec:
-      type: LoadBalancer
+      type: ClusterIP

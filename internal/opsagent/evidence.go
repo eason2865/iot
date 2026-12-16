@@ -204,6 +204,9 @@ func (s *Server) modelSummary(ctx context.Context, instructions string, input an
 	if s.languageModel.URL == "" {
 		return "disabled", ""
 	}
+	if english(ctx) {
+		instructions = strings.ReplaceAll(instructions, "用中文", "用英文") + " Respond in English only."
+	}
 	evidence, _ := json.Marshal(input)
 	return s.complete(ctx, []chatTurn{{"system", instructions}, {"user", string(evidence)}}, false)
 }

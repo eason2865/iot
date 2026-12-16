@@ -1,3 +1,4 @@
+import { tr } from "../../i18n.ts";
 import { computed, ref, shallowRef, type Ref } from "vue";
 import type { Request } from "../../request";
 import { useCursorPage } from "./cursorPage";
@@ -19,9 +20,9 @@ type Target = { device: string; batch: number; status: string; detail: string };
 type Detail = { rollout: Job; targets: Target[] };
 
 const confirmations = {
-  pause: "暂停领取新任务？",
-  resume: "确认已检查失败原因，继续发布？",
-  cancel: "取消未领取的升级？已领取的设备将继续上报结果。",
+  pause: tr('暂停领取新任务？'),
+  resume: tr('确认已检查失败原因，继续发布？'),
+  cancel: tr('取消未领取的升级？已领取的设备将继续上报结果。'),
 };
 
 export function useRollout(
@@ -90,7 +91,7 @@ export function useRollout(
     await finishReads(loadJobs(), open(id));
   }
   async function create() {
-    if (!picked.value || !devices.value.length) throw Error("请选择固件及兼容设备");
+    if (!picked.value || !devices.value.length) throw Error(tr('请选择固件及兼容设备'));
     const spec = {
       firmwareId: selection.value,
       devices: devices.value,
@@ -100,13 +101,13 @@ export function useRollout(
     };
     if (
       !confirm(
-        "为所选 " + devices.value.length + " 台设备分批发布固件 " + picked.value.version + "？",
+        tr('为所选 ') + devices.value.length + tr(' 台设备分批发布固件 ') + picked.value.version + "？",
       )
     )
       return;
     const { id } = await submit(spec);
     devices.value = [];
-    notice.value = "发布任务已创建";
+    notice.value = tr('发布任务已创建');
     await finishReads(open(id), loadJobs());
   }
   async function control(action: keyof typeof confirmations) {

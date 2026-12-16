@@ -32,6 +32,9 @@ spec:
       labels:
         app: telemetry-ingestor
     spec:
+      {{- with index .Values.serviceAccounts "telemetry-ingestor" }}
+      serviceAccountName: {{ . | quote }}
+      {{- end }}
       {{- include "iot.topologySpread" (dict "root" . "app" "telemetry-ingestor") | nindent 6 }}
       securityContext:
         runAsNonRoot: true

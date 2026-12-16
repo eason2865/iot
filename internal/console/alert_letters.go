@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"iot/internal/kafkaclient"
 	"iot/internal/runtimeconfig"
 
 	"github.com/segmentio/kafka-go"
@@ -27,7 +28,7 @@ func newLetterBroker() *letterBroker {
 var errLetterMissing = errors.New("selected dead letter is unavailable")
 
 func (b *letterBroker) partitions(ctx context.Context) (string, []kafka.Partition, error) {
-	c := kafka.Client{Addr: kafka.TCP(b.brokers...)}
+	c := kafka.Client{Transport: kafkaclient.Transport(), Addr: kafka.TCP(b.brokers...)}
 	res, err := c.Metadata(ctx, &kafka.MetadataRequest{Topics: []string{b.topic}})
 	if err != nil {
 		return "", nil, err
@@ -44,7 +45,7 @@ func (b *letterBroker) connect(ctx context.Context, p kafka.Partition) (*kafka.C
 		return nil, p.Error
 	}
 	p.Topic = b.topic
-	conn, err := kafka.DefaultDialer.DialPartition(ctx, "tcp", b.brokers[0], p)
+	conn, err := kafkaclient.Dialer().DialPartition(ctx, "tcp", b.brokers[0], p)
 	if err == nil {
 		deadline := time.Now().Add(8 * time.Second)
 		if d, ok := ctx.Deadline(); ok && d.Before(deadline) {

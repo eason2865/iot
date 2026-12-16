@@ -40,7 +40,20 @@ resources:
       cpu: 500m
       memory: 256Mi
 
+serviceAccounts: {}
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecret: ""
+  annotations: {}
+
 kafka:
+  tls: false
+  topicMode: manage
+  sasl: ""
+  awsRegion: ""
+  existingSecret: ""
   # Production requires replicationFactor >= 3 and minInsyncReplicas >= 2.
   # Replication factor applies only to newly created topics; managed dynamic
   # config entries (min.insync.replicas and retention.ms) are reconciled at
@@ -92,6 +105,7 @@ grpcTLS:
 # DSNs (postgres/tdengine) are intentionally absent here: they carry
 # credentials and must come from the Secret referenced by security.existingSecret.
 externalDependencies:
+  emqxNamespace: emqx
   hostGatewayIP: 192.168.65.254
   kafkaBrokers: 192.168.65.254:29092
   emqxUrl: tcp://emqx-listeners.emqx.svc.cluster.local:1883
@@ -116,6 +130,7 @@ autoscaling:
     memoryPercent: 80
 
 archive:
+  auth: static
   enabled: false
   bucket: iot-telemetry-archive
   schedule: "*/15 * * * *"
@@ -141,6 +156,7 @@ postgres:
 
 # Opt in after provisioning tenant credentials in a dedicated Secret.
 alertAssistant:
+  language: zh-CN
   enabled: false
   alerts:
     enabled: false
@@ -154,6 +170,7 @@ alertAssistant:
     limits: {cpu: 250m, memory: 128Mi}
 
 ota:
+  auth: static
   bucket: iot-firmware
   signingKeys: {} # tenant ID → product ID → Base64 Ed25519 public key
   downloadOrigin: "" # Enable S3 read-back verification even without browser uploads

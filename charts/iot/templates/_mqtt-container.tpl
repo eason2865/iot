@@ -14,6 +14,7 @@
     - configMapRef:
         name: iot-common-config
   env:
+    {{- include "iot.kafkaSecrets" .root | nindent 4 }}
     {{- include "iot.postgresPool" . | nindent 4 }}
     {{- $keys := list "POSTGRES_DSN" "EMQX_PASSWORD" }}
     {{- if eq .name "device-worker" }}

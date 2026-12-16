@@ -124,7 +124,7 @@ func (s *Server) Handler() http.Handler {
 			mux.HandleFunc("POST /api/v1/alerts/{id}/messages", s.authorizeAlerts(s.answerAlert))
 		}
 	}
-	return mux
+	return withLanguage(mux)
 }
 
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
@@ -186,6 +186,17 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 			out.Finding = "投递结果未知。平台已分配投递租约，未记录 MQTT 发布确认。请核对设备实际状态和迟到回执。"
 		case "ack_deadline_elapsed":
 			out.Finding = "平台已记录 MQTT 发布确认，未在回执期限内收到设备结果。请检查设备执行记录和迟到回执。"
+		}
+	}
+	if english(r.Context()) {
+		out.Finding = englishFindings[out.Command.Status]
+		if out.Command.Status == contracts.CommandStatusTimeout {
+			switch out.Command.TimeoutReason {
+			case "delivery_unknown":
+				out.Finding = "Delivery unknown. A lease was acquired but there is no MQTT confirmation. Check the device and late responses."
+			case "ack_deadline_elapsed":
+				out.Finding = "MQTT publication confirmed. No device result before the deadline. Check execution and late responses."
+			}
 		}
 	}
 	if out.Finding == "" {

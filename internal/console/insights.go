@@ -3,9 +3,11 @@ package console
 import (
 	"context"
 	"net/http"
+
 	"time"
 
 	"github.com/zeromicro/go-zero/zrpc"
+
 	pb "iot/proto/core/v1"
 )
 
@@ -22,6 +24,7 @@ func (g *gateway) registerInsights() {
 		if !protoBody(w, r, in) {
 			return nil
 		}
+		in.Language = consoleLanguage(r)
 		in.Tenant = r.PathValue("tenant")
 		in.Device = r.PathValue("device")
 		return in
@@ -80,7 +83,7 @@ func (g *gateway) registerInsights() {
 		if !decodeTenantRequest(w, r, &in) {
 			return
 		}
-		out, err := g.insights.SuggestScenario(r.Context(), &pb.ScenarioQuestion{Key: insightKey(r), Id: r.PathValue("id"), Question: in.Question}, zrpc.WithCallTimeout(45*time.Second))
+		out, err := g.insights.SuggestScenario(r.Context(), &pb.ScenarioQuestion{Key: insightKey(r), Id: r.PathValue("id"), Question: in.Question, Language: consoleLanguage(r)}, zrpc.WithCallTimeout(45*time.Second))
 		protoResult(w, out, err)
 	}, 50*time.Second)
 }

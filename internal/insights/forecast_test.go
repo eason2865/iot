@@ -1,10 +1,12 @@
 package insights
 
 import (
-	pb "iot/proto/core/v1"
 	"math"
 	"math/rand"
 	"testing"
+	"time"
+
+	pb "iot/proto/core/v1"
 )
 
 func TestStorageScheduleConservesEnergyAndKeepsReserve(t *testing.T) {
@@ -21,7 +23,7 @@ func TestStorageScheduleConservesEnergyAndKeepsReserve(t *testing.T) {
 			load[i] = 0
 		}
 	}
-	power, soc := schedule(load, settings, 15)
+	power, soc := schedule(load, settings, 15, time.Time{})
 	energy := settings.InitialPct
 	for i, p := range power {
 		if p > load[i]+1e-8 || p > settings.DischargeKw+1e-8 || -p > settings.ChargeKw+1e-8 {
@@ -36,7 +38,7 @@ func TestStorageScheduleConservesEnergyAndKeepsReserve(t *testing.T) {
 			t.Fatal("state of charge", i, soc[i], energy)
 		}
 	}
-	if math.Abs(energy-settings.InitialPct) > 1e-8 || bill(load, power, settings, 15) >= bill(load, make([]float64, 96), settings, 15) {
+	if math.Abs(energy-settings.InitialPct) > 1e-8 || bill(load, power, settings, 15, time.Time{}) >= bill(load, make([]float64, 96), settings, 15, time.Time{}) {
 		t.Fatal("no savings or unequal final balance")
 	}
 }
@@ -48,8 +50,8 @@ func TestLowPowerStorageUsesTariffWindow(t *testing.T) {
 		load[i] = 5
 		settings.HourlyPrices[i/4] = 1
 	}
-	power, soc := schedule(load, settings, 15)
-	if cost := bill(load, power, settings, 15); math.Abs(cost) > 1e-8 || math.Abs(soc[95]-50) > 1e-8 {
+	power, soc := schedule(load, settings, 15, time.Time{})
+	if cost := bill(load, power, settings, 15, time.Time{}); math.Abs(cost) > 1e-8 || math.Abs(soc[95]-50) > 1e-8 {
 		t.Fatalf("purchase cost=%v, terminal SOC=%v", cost, soc[95])
 	}
 	for i, value := range power {
@@ -102,7 +104,7 @@ func TestStorageCostAgainstSmallBatteryOracle(t *testing.T) {
 			}
 			return best
 		}
-		power, soc := schedule(load, s, 60)
+		power, soc := schedule(load, s, 60, time.Time{})
 		energy := 2.0
 		for i, p := range power {
 			if p > min(max(0, load[i]), s.DischargeKw)+1e-8 || -p > s.ChargeKw+1e-8 {
@@ -117,7 +119,7 @@ func TestStorageCostAgainstSmallBatteryOracle(t *testing.T) {
 				t.Fatalf("case %d slot %d: SOC %v", scenario, i, soc[i])
 			}
 		}
-		if got, want := bill(load, power, s, 60), cheapest(0, 2); math.Abs(energy-2) > 1e-8 || math.Abs(got-want) > 1e-8 {
+		if got, want := bill(load, power, s, 60, time.Time{}), cheapest(0, 2); math.Abs(energy-2) > 1e-8 || math.Abs(got-want) > 1e-8 {
 			t.Fatalf("case %d: cost %v, want %v; terminal energy %v", scenario, got, want, energy)
 		}
 	}

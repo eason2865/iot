@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { tr } from "../../i18n.ts";
 import { computed, ref, watch } from "vue";
 import { Command as CommandIcon, Plus, Search } from "@lucide/vue";
 import DeviceFirmware from "../fleet/DeviceFirmware.vue";
 import DeviceAccess from "./DeviceAccess.vue";
 import { canEditAccess, type AccessProfile } from "./accessProfile";
-import { modelVersionPath } from "../fleet/modelCatalog";
+import { displayModel, modelVersionPath } from "../fleet/modelCatalog";
 import type { Device as FleetDevice, Model } from "../fleet/types";
 import RegisterDevice from "./RegisterDevice.vue";
 import CommandTable from "../commands/CommandTable.vue";
@@ -138,7 +139,7 @@ function loadBoundModel() {
     const model = bound.modelVersion > 0
       ? await props.api<Model>(fleet + modelVersionPath(bound.productId, bound.modelVersion), { signal })
       : undefined;
-    if (current()) boundModel.value = model;
+    if (current()) boundModel.value = model && displayModel(model);
   });
 }
 watch(() => props.refreshKey, loadBoundModel, { immediate: true });
@@ -165,7 +166,7 @@ async function send() {
   return submit(async current => {
     const data = JSON.parse(payload.value);
     if (!data || Array.isArray(data) || typeof data !== "object")
-      throw Error("请输入 JSON 对象");
+      throw Error(tr('请输入 JSON 对象'));
     const target = props.base + "/devices/" + encodeURIComponent(props.id) + "/commands";
     // Parsing checks the outer shape only. The server must see every key and
     // the original numeric literals, including integers beyond JS precision.
@@ -192,20 +193,20 @@ watch(
 </script>
 <template>
   <div class="heading">
-    <h1>{{ id ? "设备详情" : "设备管理" }}</h1>
+    <h1>{{ id ? tr('设备详情') : tr('设备管理') }}</h1>
     <button
       v-if="!id && grant.registerDevices"
       class="primary"
       @click="registering = true"
     >
-      <Plus />注册设备
+      <Plus />{{ tr('注册设备') }}
     </button>
     <button
       v-if="device && grant.write && lifecycle !== 'retired'"
       class="primary"
       @click="editing = !editing"
     >
-      <CommandIcon />下发命令
+      <CommandIcon />{{ tr('下发命令') }}
     </button>
   </div>
   <RegisterDevice
@@ -213,7 +214,7 @@ watch(
     :save="registerDevice"
     @close="registering = false"
   />
-  <p v-if="statusError" class="error" role="alert">{{ statusError }} <button @click="loadStatus">重试设备状态</button></p>
+  <p v-if="statusError" class="error" role="alert">{{ statusError }} <button @click="loadStatus">{{ tr('重试设备状态') }}</button></p>
   <p v-if="error" class="error" role="alert">{{ error }}</p>
   <form
     v-if="!id"
@@ -222,43 +223,43 @@ watch(
   >
     <input
       v-model.trim="lookup"
-      placeholder="输入完整设备 ID"
-      aria-label="设备 ID"
+      :placeholder="tr('输入完整设备 ID')"
+      :aria-label="tr('设备 ID')"
       required
-    /><button><Search />打开设备</button>
+    /><button><Search />{{ tr('打开设备') }}</button>
   </form>
   <section v-if="device">
     <div class="deviceHead">
       <h2>{{ device.deviceId }}</h2>
-      <span class="pill">{{ statusError ? "状态未知" : health?.online ? "在线" : "离线" }}</span>
+      <span class="pill">{{ statusError ? tr('状态未知') : health?.online ? tr('在线') : tr('离线') }}</span>
     </div>
     <dl>
-      <dt>产品 ID</dt>
+      <dt>{{ tr('产品 ID') }}</dt>
       <dd>{{ device.productId }}</dd>
-      <dt>最近上报</dt>
+      <dt>{{ tr('最近上报') }}</dt>
       <dd>{{ stamp(health?.lastSeenAt) }}</dd>
     </dl>
-    <button v-if="fleetEnabled" @click="emit('navigate', 'fleet', device.deviceId)">测点历史与影子</button>
-    <p v-if="modelError" role="alert">读取设备物模型失败：{{ modelError }} <button @click="loadBoundModel">重试</button></p>
+    <button v-if="fleetEnabled" @click="emit('navigate', 'fleet', device.deviceId)">{{ tr('测点历史与影子') }}</button>
+    <p v-if="modelError" role="alert">{{ tr('读取设备物模型失败：') }}{{ modelError }} <button @click="loadBoundModel">{{ tr('重试') }}</button></p>
     <DeviceFirmware v-if="!modelError && boundModel?.supportsOta" :api="api" :tenant="tenant" :device="id" :refresh-key="refreshKey" />
     <details v-if="accessEnabled && (profile || (!loadingModel && !modelError))" @toggle="event => { if ((event.target as HTMLDetailsElement).open) accessProfile(); }">
-      <summary>接入配置</summary>
+      <summary>{{ tr('接入配置') }}</summary>
       <p v-if="accessError" role="alert">{{ accessError }}</p>
-      <p v-if="lifecycle === 'retired'">设备已退役，接入配置只读。</p>
+      <p v-if="lifecycle === 'retired'">{{ tr('设备已退役，接入配置只读。') }}</p>
       <DeviceAccess v-if="profile" :profile="profile" :metrics="boundModel?.metrics" :editable="canEditAccess(grant.registerDevices, lifecycle)" :busy="loadingAccess || loadingModel || !!modelError" @save="accessProfile" @reload="accessProfile()" />
     </details>
     <form v-if="editing && lifecycle !== 'retired'" class="compose" @submit.prevent="send">
       <p v-if="sendError" class="error" role="alert">{{ sendError }}</p>
       <label
-        >发给 {{ device.deviceId }} 的命令载荷<textarea
+        >{{ tr('发给') }} {{ device.deviceId }} {{ tr('的命令载荷') }}<textarea
           v-model="payload"
           :disabled="sending"
           rows="4"
           required
         ></textarea></label
       >
-      <label>下发有效期（秒）<input v-model.number="ttlSeconds" :disabled="sending" type="number" min="1" max="86400" required /></label>
-      <button class="primary" :disabled="sending || busy">确认下发</button>
+      <label>{{ tr('下发有效期（秒）') }}<input v-model.number="ttlSeconds" :disabled="sending" type="number" min="1" max="86400" required /></label>
+      <button class="primary" :disabled="sending || busy">{{ tr('确认下发') }}</button>
     </form>
     <div class="tabs">
       <button
@@ -266,13 +267,13 @@ watch(
         @click="switchTab('telemetry')"
         :disabled="sending"
       >
-        遥测记录</button
+        {{ tr('遥测记录') }}</button
       ><button
         :aria-pressed="tab === 'commands'"
         @click="switchTab('commands')"
         :disabled="sending"
       >
-        设备命令
+        {{ tr('设备命令') }}
       </button>
     </div>
   </section>
@@ -280,9 +281,9 @@ watch(
     <table v-if="!id">
       <thead>
         <tr>
-          <th>设备 ID</th>
-          <th>产品 ID</th>
-          <th>注册时间</th>
+          <th>{{ tr('设备 ID') }}</th>
+          <th>{{ tr('产品 ID') }}</th>
+          <th>{{ tr('注册时间') }}</th>
         </tr>
       </thead>
       <tbody>
@@ -300,16 +301,16 @@ watch(
     <table v-else-if="id && tab === 'telemetry'">
       <thead>
         <tr>
-          <th>上报时间</th>
-          <th>接入方式</th>
-          <th>类型</th>
-          <th>载荷</th>
+          <th>{{ tr('上报时间') }}</th>
+          <th>{{ tr('接入方式') }}</th>
+          <th>{{ tr('类型') }}</th>
+          <th>{{ tr('载荷') }}</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="s in telemetry" :key="s.msgId">
           <td>{{ stamp(s.ts) }}</td>
-          <td>{{ s.backfill ? "历史补传" : "实时上报" }}</td>
+          <td>{{ s.backfill ? tr('历史补传') : tr('实时上报') }}</td>
           <td>{{ s.type }}</td>
           <td>
             <code>{{ formatPayload(s.payload) }}</code>
@@ -332,9 +333,9 @@ watch(
       "
       class="empty"
     >
-      暂无记录
+      {{ tr('暂无记录') }}
     </div>
-    <button v-if="next" :disabled="busy || sending" @click="load('more')">加载更多</button>
+    <button v-if="next" :disabled="busy || sending" @click="load('more')">{{ tr('加载更多') }}</button>
   </section>
-  <p v-if="busy" role="status">正在读取…</p>
+  <p v-if="busy" role="status">{{ tr('正在读取…') }}</p>
 </template>

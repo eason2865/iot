@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { locale, tr } from "../../i18n.ts";
 import { computed } from "vue";
 import type { CommandTrace } from "../../workspace";
 
@@ -8,52 +9,52 @@ const stages = computed(() => props.trace.stages ?? []);
 const longest = computed(() => Math.max(0, ...stages.value.map((stage) => stage.durationMs)));
 const countLongest = computed(() => stages.value.filter((stage) => stage.durationMs === longest.value).length);
 const stateLabels: Record<string, string> = {
-  ok: "已获取采样",
-  partial: "观测不完整",
-  no_data: "观测不完整 · 暂无采样",
-  unavailable: "追踪服务不可用",
-  disabled: "追踪未启用",
+  ok: tr('已获取采样'),
+  partial: tr('观测不完整'),
+  no_data: tr('观测不完整 · 暂无采样'),
+  unavailable: tr('追踪服务不可用'),
+  disabled: tr('追踪未启用'),
 };
 const stageLabels: Record<string, string> = {
-  "command.create": "创建命令",
-  "command.dispatch": "派发命令",
-  "command.kafka.publish": "发布到 Kafka",
-  "command.kafka.consume": "消费 Kafka 命令",
-  "command.mqtt.publish": "向 MQTT 发布命令",
-  "command.ack": "处理设备回执",
-  "command.expired": "下发有效期已过",
-  "command.timeout": "记录命令超时",
-  "command.requeued": "重新排队",
-  "command.failed": "记录失败",
+  "command.create": tr('创建命令'),
+  "command.dispatch": tr('派发命令'),
+  "command.kafka.publish": tr('发布到 Kafka'),
+  "command.kafka.consume": tr('消费 Kafka 命令'),
+  "command.mqtt.publish": tr('向 MQTT 发布命令'),
+  "command.ack": tr('处理设备回执'),
+  "command.expired": tr('下发有效期已过'),
+  "command.timeout": tr('记录命令超时'),
+  "command.requeued": tr('重新排队'),
+  "command.failed": tr('记录失败'),
 };
-const timestamp = new Intl.DateTimeFormat("zh-CN", {
+const timestamp = new Intl.DateTimeFormat(locale, {
   year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit",
   minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, hour12: false,
 });
-const duration = new Intl.NumberFormat("zh-CN", { maximumSignificantDigits: 4 });
+const duration = new Intl.NumberFormat(locale, { maximumSignificantDigits: 4 });
 </script>
 
 <template>
   <div class="command-timeline">
     <div class="trace-heading">
-      <h3>命令时间线</h3>
+      <h3>{{ tr('命令时间线') }}</h3>
       <span class="trace-state" :data-state="trace.state">{{ stateLabels[trace.state] || trace.state }}</span>
     </div>
-    <ol v-if="stages.length" aria-label="按开始时间排列的已观测阶段">
+    <ol v-if="stages.length" :aria-label="tr('按开始时间排列的已观测阶段')">
       <li v-for="(stage, index) in stages" :key="index" :class="{ latest: index === stages.length - 1 }">
         <div class="trace-stage">
           <strong>{{ stageLabels[stage.name] || stage.name }}</strong>
-          <span v-if="index === stages.length - 1" class="trace-tag">最后观测</span>
-          <span v-if="stage.status === 'error'" class="trace-error">阶段报错</span>
+          <span v-if="index === stages.length - 1" class="trace-tag">{{ tr('最后观测') }}</span>
+          <span v-if="stage.status === 'error'" class="trace-error">{{ tr('阶段报错') }}</span>
         </div>
         <div class="trace-latency">
           <span>{{ duration.format(stage.durationMs) }} ms</span>
-          <small v-if="longest > 0 && stage.durationMs === longest">{{ countLongest > 1 ? "并列最长" : "耗时最长" }}</small>
+          <small v-if="longest > 0 && stage.durationMs === longest">{{ countLongest > 1 ? tr('并列最长') : tr('耗时最长') }}</small>
         </div>
         <div class="trace-meta"><code>{{ stage.name }}</code><time :datetime="stage.start">{{ timestamp.format(new Date(stage.start)) }}</time></div>
       </li>
     </ol>
-    <p v-else>本次诊断没有可展示的阶段，命令结果见上方诊断结论。</p>
+    <p v-else>{{ tr('本次诊断没有可展示的阶段，命令结果见上方诊断结论。') }}</p>
   </div>
 </template>
 

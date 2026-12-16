@@ -1,3 +1,4 @@
+import { tr } from "../../i18n.ts";
 // Snapshot a JSON draft before the first await. A lost response must not
 // allocate a new version or rollout ID when the same draft is submitted again.
 export function createSubmission<Draft, Body>(
@@ -7,7 +8,7 @@ export function createSubmission<Draft, Body>(
   let pending: { fingerprint: string; body: Body } | undefined;
   let busy = false;
   return async (draft: Draft) => {
-    if (busy) throw Error("上一项操作尚未完成，请稍后重试");
+    if (busy) throw Error(tr('上一项操作尚未完成，请稍后重试'));
     busy = true;
     try {
       const fingerprint = JSON.stringify(draft);

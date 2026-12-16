@@ -1063,3 +1063,7 @@ input, textarea, select { accent-color: var(--accent); }
   text-align: start;
   font-size: 21px;
 }
+
+.language { margin: 8px 12px; font-size: .85rem; }
+:lang(en) .nav-group button { line-height: 1.25; white-space: normal; text-align: left; }
+:lang(en) .flow-node { overflow-wrap: anywhere; }

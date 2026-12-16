@@ -117,7 +117,7 @@ func (h *consumptionHistory) observe(s platform.VehicleSample) {
 	h.pairOdo = *s.Odometer
 	h.pairSOC = *s.SOC
 }
-func (h consumptionHistory) estimate(km, reserve float64, now time.Time) *pb.VehicleChargeEstimate {
+func (h consumptionHistory) estimate(km, reserve float64, now time.Time, lang reportLanguage) *pb.VehicleChargeEstimate {
 	e := &pb.VehicleChargeEstimate{PlannedKm: km, HistoryKm: h.km}
 	if !h.lastSOC.at.IsZero() {
 		e.StartingSoc = &h.lastSOC.value
@@ -125,9 +125,9 @@ func (h consumptionHistory) estimate(km, reserve float64, now time.Time) *pb.Veh
 	}
 	switch {
 	case e.StartingSoc == nil || now.Sub(h.lastSOC.at) > vehicleContinuity:
-		e.Reason = "缺少最近 15 分钟的电量读数"
+		e.Reason = lang.text("缺少最近 15 分钟的电量读数", "No charge reading in the last 15 minutes")
 	case h.km < 10 || h.drop < 1:
-		e.Reason = "近 7 天有效行驶里程不足 10 km 或累计耗电不足 1 个百分点"
+		e.Reason = lang.text("近 7 天有效行驶里程不足 10 km 或累计耗电不足 1 个百分点", "Less than 10 km or one percentage point of charge use over the last 7 days")
 	default:
 		finish := math.Max(0, h.lastSOC.value-km*h.drop/h.km)
 		e.FinishPct = &finish
@@ -137,7 +137,7 @@ func (h consumptionHistory) estimate(km, reserve float64, now time.Time) *pb.Veh
 }
 
 func (s *Service) VehicleReport(ctx context.Context, in *pb.VehicleReportRequest) (*pb.VehicleReportResult, error) {
-	if contracts.ValidateDeviceIdentity(in.Tenant, in.Device) != nil || in.UtcOffsetMinutes < -720 || in.UtcOffsetMinutes > 840 {
+	if contracts.ValidateDeviceIdentity(in.Tenant, in.Device) != nil {
 		return nil, bad("车辆或时区无效")
 	}
 	reserve := 20.
@@ -148,12 +148,14 @@ func (s *Service) VehicleReport(ctx context.Context, in *pb.VehicleReportRequest
 		return nil, bad("备用电量或计划里程无效")
 	}
 	now := time.Now().UTC()
-	zone := time.FixedZone("vehicle", int(in.UtcOffsetMinutes)*60)
-	from, err := time.ParseInLocation(time.DateOnly, in.Date, zone)
-	if err != nil || from.After(now) {
+	from, to, err := siteDay(in.Date, in.TimeZone)
+	if err != nil {
+		return nil, err
+	}
+	if from.After(now) {
 		return nil, bad("请选择今天或过去的日期")
 	}
-	to := from.Add(24 * time.Hour)
+
 	if to.After(now) {
 		to = now
 	}
@@ -211,7 +213,7 @@ func (s *Service) VehicleReport(ctx context.Context, in *pb.VehicleReportRequest
 				return nil, dbErr(err)
 			}
 		}
-		r.Estimate = h.estimate(*in.PlannedKm, reserve, now)
+		r.Estimate = h.estimate(*in.PlannedKm, reserve, now, reportLanguage(in.Language))
 	}
 	return r, nil
 }
@@ -231,7 +233,7 @@ func (s *Service) VehicleQuestion(ctx context.Context, in *pb.VehicleReportReque
 	if err != nil {
 		return nil, dbErr(err)
 	}
-	data, err := json.Marshal(map[string]any{"question": in.Question, "evidence": json.RawMessage(raw), "utcOffsetMinutes": in.UtcOffsetMinutes})
+	data, err := json.Marshal(map[string]any{"question": in.Question, "evidence": json.RawMessage(raw), "timeZone": in.TimeZone})
 	if err != nil {
 		return nil, dbErr(err)
 	}
@@ -239,5 +241,5 @@ func (s *Service) VehicleQuestion(ctx context.Context, in *pb.VehicleReportReque
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, "语言模型未能返回车辆分析")
 	}
-	return &pb.VehicleAnswer{Evidence: evidence, Answer: renderVehicleAnswer(evidence, in.UtcOffsetMinutes, selection)}, nil
+	return &pb.VehicleAnswer{Evidence: evidence, Answer: renderVehicleAnswer(evidence, in.TimeZone, selection, in.Language)}, nil
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { locale, tr } from "../../i18n.ts";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useCursorPage } from "./cursorPage";
 import { Archive, Activity, BellRing, Cpu, Download, Layers3 } from "@lucide/vue";
@@ -70,9 +71,9 @@ const otaPanel = ref<InstanceType<typeof OTAWorkspace>>();
 const visitedAlarms = ref(false);
 const sites = ref<Site[]>([]);
 const confirm = (text: string) => globalThis.confirm(text);
-const labels: Record<string, string> = { active: "启用", disabled: "停用", retired: "退役" };
+const labels: Record<string, string> = { active: tr('启用'), disabled: tr('停用'), retired: tr('退役') };
 const date = (value?: string) =>
-  value ? new Date(value).toLocaleString("zh-CN", { hour12: false }) : "—";
+  value ? new Date(value).toLocaleString(locale, { hour12: false }) : "—";
 const modelLabel = (id: string, version?: number) => modelLabelFor(models.value, id, version);
 const alarmsBusy = computed(() => alarmPanel.value?.refreshDisabled);
 defineExpose({
@@ -121,7 +122,7 @@ async function loadSites(more = false) {
 async function publishModel(model: Omit<Model, "version">) {
   const version = await publish(model);
   inspectedModel.value = undefined;
-  message.value = "物模型已发布 · v" + version;
+  message.value = tr('物模型已发布 · v') + version;
   await refreshModels();
 }
 onMounted(() => {
@@ -162,45 +163,45 @@ async function openAlarmHistory(alarm: Alarm) {
       :disabled="busy"
       @click="run(() => openTab('devices'))"
     >
-      <Cpu />设备与影子
+      <Cpu />{{ tr('设备与影子') }}
     </button>
     <button :aria-pressed="tab === 'models'" :disabled="busy" @click="run(() => openTab('models'))">
-      <Layers3 />产品物模型
+      <Layers3 />{{ tr('产品物模型') }}
     </button>
     <button :aria-pressed="tab === 'alarms'" :disabled="busy" @click="run(() => openTab('alarms'))">
-      <BellRing />设备告警
+      <BellRing />{{ tr('设备告警') }}
     </button>
     <button :aria-pressed="tab === 'ota'" :disabled="busy" @click="run(() => openTab('ota'))">
-      <Download />OTA 固件升级
+      <Download />{{ tr('OTA 固件升级') }}
     </button>
     <button :aria-pressed="tab === 'archives'" :disabled="busy" @click="run(() => openTab('archives'))">
-      <Archive />遥测归档
+      <Archive />{{ tr('遥测归档') }}
     </button>
     <button :aria-pressed="tab === 'sites'" :disabled="busy" @click="run(() => openTab('sites'))">
-      <Activity />能源站点
+      <Activity />{{ tr('能源站点') }}
     </button>
   </div>
   <p v-if="failure" role="alert" class="error">{{ failure }}</p>
   <p v-if="message" role="status">{{ message }}</p>
 
   <section v-if="tab === 'archives'">
-    <h2>已核验的遥测归档</h2>
-    <p v-if="!archives.length && !busy && !failure">当前租户暂无归档记录</p>
+    <h2>{{ tr('已核验的遥测归档') }}</h2>
+    <p v-if="!archives.length && !busy && !failure">{{ tr('当前租户暂无归档记录') }}</p>
     <div v-if="archives.length" style="overflow-x: auto">
       <table>
-        <thead><tr><th>收件时间范围</th><th>样本数</th><th>压缩大小</th><th>核验时间</th><th>对象路径</th></tr></thead>
+        <thead><tr><th>{{ tr('收件时间范围') }}</th><th>{{ tr('样本数') }}</th><th>{{ tr('压缩大小') }}</th><th>{{ tr('核验时间') }}</th><th>{{ tr('对象路径') }}</th></tr></thead>
         <tbody>
           <tr v-for="row in archives" :key="row.key">
-            <td>{{ new Date(row.firstAt).toLocaleString() }} – {{ new Date(row.lastAt).toLocaleString() }}</td>
-            <td>{{ Number(row.samples).toLocaleString() }}</td>
+            <td>{{ new Date(row.firstAt).toLocaleString(locale) }} – {{ new Date(row.lastAt).toLocaleString(locale) }}</td>
+            <td>{{ Number(row.samples).toLocaleString(locale) }}</td>
             <td>{{ (Number(row.bytes) / 1024).toFixed(1) }} KiB</td>
-            <td>{{ new Date(row.verifiedAt).toLocaleString() }}</td>
+            <td>{{ new Date(row.verifiedAt).toLocaleString(locale) }}</td>
             <td><code style="overflow-wrap: anywhere">{{ row.key }}</code></td>
           </tr>
         </tbody>
       </table>
     </div>
-    <button v-if="nextArchive" :disabled="busy" @click="run(() => loadArchives(true))">加载更多</button>
+    <button v-if="nextArchive" :disabled="busy" @click="run(() => loadArchives(true))">{{ tr('加载更多') }}</button>
   </section>
   <OTAWorkspace
     ref="otaPanel"
@@ -241,14 +242,14 @@ async function openAlarmHistory(alarm: Alarm) {
 
   <div v-show="tab === 'devices'">
     <form class="filterbar lookup" @submit.prevent="run(applyDeviceFilters)">
-      <label>站点<input v-model="site" placeholder="完整站点 ID" /></label>
+      <label>{{ tr('站点') }}<input v-model="site" :placeholder="tr('完整站点 ID')" /></label>
       <label
-        >产品<input v-model.trim="product" list="fleet-product-ids" placeholder="全部或完整产品 ID"
+        >{{ tr('产品') }}<input v-model.trim="product" list="fleet-product-ids" :placeholder="tr('全部或完整产品 ID')"
       /></label>
       <datalist id="fleet-product-ids">
         <option v-for="[id, label] in productOptions" :key="id" :value="id">{{ label }}</option>
       </datalist>
-      <button :disabled="busy">筛选</button>
+      <button :disabled="busy">{{ tr('筛选') }}</button>
     </form>
     <form
       v-if="grant.registerDevices"
@@ -256,25 +257,25 @@ async function openAlarmHistory(alarm: Alarm) {
       @submit.prevent="run(importDevices)"
     >
       <label
-        >批量导入 CSV<input
+        >{{ tr('批量导入 CSV') }}<input
           ref="csvInput"
           type="file"
           :disabled="busy"
           accept=".csv,text/csv"
           @change="csv = ($event.target as HTMLInputElement).files?.[0]"
       /></label>
-      <button :disabled="busy || !csv">导入</button>
-      <small class="muted">表头 deviceId,productId,siteId,secret · 每次最多 20 台</small>
+      <button :disabled="busy || !csv">{{ tr('导入') }}</button>
+      <small class="muted">{{ tr('表头 deviceId,productId,siteId,secret · 每次最多 20 台') }}</small>
     </form>
     <section class="grid">
       <table v-if="devices.length">
         <thead>
           <tr>
-            <th>设备</th>
-            <th>产品</th>
-            <th>站点</th>
-            <th>状态</th>
-            <th>最近上报</th>
+            <th>{{ tr('设备') }}</th>
+            <th>{{ tr('产品') }}</th>
+            <th>{{ tr('站点') }}</th>
+            <th>{{ tr('状态') }}</th>
+            <th>{{ tr('最近上报') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -289,14 +290,14 @@ async function openAlarmHistory(alarm: Alarm) {
               }}<span v-if="d.modelVersion"> · v{{ d.modelVersion }}</span>
             </td>
             <td>{{ d.siteId || "—" }}</td>
-            <td>{{ labels[d.lifecycle] }}{{ d.revoked ? " · 凭据已吊销" : "" }}</td>
+            <td>{{ labels[d.lifecycle] }}{{ d.revoked ? tr(' · 凭据已吊销') : "" }}</td>
             <td>{{ date(d.lastSeenAt) }}</td>
           </tr>
         </tbody>
       </table>
-      <p v-else class="empty">暂无匹配的设备</p>
+      <p v-else class="empty">{{ tr('暂无匹配的设备') }}</p>
       <button v-if="hasNext" :disabled="busy" @click="run(() => loadDevices(true))">
-        加载更多
+        {{ tr('加载更多') }}
       </button>
     </section>
 
@@ -315,15 +316,15 @@ async function openAlarmHistory(alarm: Alarm) {
         v-if="grant.registerDevices && selected.lifecycle && selected.lifecycle !== 'retired'"
       >
         <p v-if="siteConflict" role="status">
-          设备台账已更新，当前站点为 {{ selected.siteId || "未分配" }}。草稿仍基于旧版本。
-          <button :disabled="busy" @click="resetSite">放弃草稿，使用最新台账</button>
+          {{ tr('设备台账已更新，当前站点为') }} {{ selected.siteId || tr('未分配') }}{{ tr('。草稿仍基于旧版本。') }}
+          <button :disabled="busy" @click="resetSite">{{ tr('放弃草稿，使用最新台账') }}</button>
         </p>
         <form
           class="filterbar lookup"
           @submit.prevent="run(() => updateDevice({ siteId: siteEdit.trim() }))"
         >
-          <label>所属站点<input v-model="siteEdit" :disabled="busy" maxlength="64" /></label
-          ><button :disabled="busy">保存站点</button>
+          <label>{{ tr('所属站点') }}<input v-model="siteEdit" :disabled="busy" maxlength="64" /></label
+          ><button :disabled="busy">{{ tr('保存站点') }}</button>
           <button
             type="button"
             :disabled="busy"
@@ -335,42 +336,42 @@ async function openAlarmHistory(alarm: Alarm) {
               )
             "
           >
-            {{ selected.lifecycle === "active" ? "停用" : "启用" }}
+            {{ selected.lifecycle === "active" ? tr('停用') : tr('启用') }}
           </button>
           <button
             type="button"
             :disabled="busy"
             @click="
-              confirm('确认退役此设备？退役后无法恢复。') &&
+              confirm(tr('确认退役此设备？退役后无法恢复。')) &&
               run(() => updateDevice({ lifecycle: 'retired' }))
             "
           >
-            退役
+            {{ tr('退役') }}
           </button>
         </form>
         <p v-if="secretConflict" role="status">
-          设备台账已更新，密钥草稿仍基于旧版本。
-          <button :disabled="busy" @click="resetSecret">放弃密钥草稿</button>
+          {{ tr('设备台账已更新，密钥草稿仍基于旧版本。') }}
+          <button :disabled="busy" @click="resetSecret">{{ tr('放弃密钥草稿') }}</button>
         </p>
         <form
           class="filterbar lookup"
           @submit.prevent="run(() => updateDevice({ secret: nextSecret }))"
         >
           <label
-            >新设备密钥（16～72 个 UTF-8 字节）<input
+            >{{ tr('新设备密钥（16～72 个 UTF-8 字节）') }}<input
               v-model="nextSecret"
               :disabled="busy"
               type="password"
               required
               autocomplete="new-password"
           /></label>
-          <button :disabled="busy || !nextSecret">轮换密钥</button>
+          <button :disabled="busy || !nextSecret">{{ tr('轮换密钥') }}</button>
           <button
             type="button"
             :disabled="busy || selected.revoked"
-            @click="confirm('确认吊销此设备的凭据？') && run(() => updateDevice({ revoke: true }))"
+            @click="confirm(tr('确认吊销此设备的凭据？')) && run(() => updateDevice({ revoke: true }))"
           >
-            吊销凭据
+            {{ tr('吊销凭据') }}
           </button>
         </form>
       </template>

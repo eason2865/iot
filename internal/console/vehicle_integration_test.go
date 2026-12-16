@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
+
 	"iot/internal/contracts"
 	"iot/internal/platform"
 	"iot/internal/productmodel"
@@ -112,7 +113,7 @@ func TestVehicleAssistant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := &pb.VehicleReportRequest{Date: date, UtcOffsetMinutes: 480, PlannedKm: new(float64(100)), Question: "行驶了多远？", Device: "van"}
+	in := &pb.VehicleReportRequest{Date: date, TimeZone: "Asia/Shanghai", PlannedKm: new(float64(100)), Question: "行驶了多远？", Device: "van"}
 	read := func(device string) *pb.VehicleReportResult {
 		t.Helper()
 		out := new(pb.VehicleReportResult)
@@ -165,7 +166,7 @@ func TestVehicleReportUsesBoundModelForDayAndEstimate(t *testing.T) {
 	start := now.AddDate(0, 0, -2).Truncate(24 * time.Hour)
 	read := func(id string) *pb.VehicleReportResult {
 		t.Helper()
-		out, err := client.VehicleReport(ctx, &pb.VehicleReportRequest{Tenant: "t", Device: id, Date: start.Format(time.DateOnly), PlannedKm: new(float64(100))})
+		out, err := client.VehicleReport(ctx, &pb.VehicleReportRequest{TimeZone: "UTC", Tenant: "t", Device: id, Date: start.Format(time.DateOnly), PlannedKm: new(float64(100))})
 		if err != nil {
 			t.Fatal(id, err)
 		}

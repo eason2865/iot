@@ -1,4 +1,5 @@
 export type StorageSettings = {
+  currency: string;
   batteryDevice: string;
   batteryPowerMetric: string;
   dischargeNegative: boolean;
@@ -15,7 +16,7 @@ export type StorageSettings = {
 export type Profile = {
   revision: number;
   intervalMinutes: number;
-  utcOffsetMinutes: number;
+  timeZone: string;
   provider: string;
   storage?: StorageSettings;
 };
@@ -48,8 +49,9 @@ export type Review = {
   planCost: number;
   fixedCost: number;
 };
-export function newStorage(): StorageSettings {
+export function newStorage(currency = "USD"): StorageSettings {
   return {
+    currency,
     batteryDevice: "",
     batteryPowerMetric: "",
     dischargeNegative: false,
@@ -66,16 +68,20 @@ export function newStorage(): StorageSettings {
     ),
   };
 }
-export function siteDay(offset: number, days: number) {
-  return new Date(Date.now() + offset * 60000 + days * 86400000)
-    .toISOString()
-    .slice(0, 10);
+export const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+export const zones = [...new Set(["UTC",browserZone,...Intl.supportedValuesOf("timeZone")])];
+export function siteDay(timeZone: string, days: number) {
+  const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone }).format(new Date());
+  const day = new Date(localDate + "T00:00:00Z");
+  day.setUTCDate(day.getUTCDate() + days);
+  return day.toISOString().slice(0, 10);
 }
-export function slotLabel(slot: number, minutes: number) {
-  const elapsed = slot * minutes;
-  return (
-    String(Math.floor(elapsed / 60)).padStart(2, "0") +
-    ":" +
-    String(elapsed % 60).padStart(2, "0")
-  );
+export function slotTime(run: Run, slot: number) {
+  return Date.parse(run.start) + slot * run.profile.intervalMinutes * 60_000;
+}
+export function slotLabel(slot: number, run: Run) {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: run.profile.timeZone, hour: "2-digit", minute: "2-digit",
+    timeZoneName: "shortOffset",
+  }).format(slotTime(run, slot));
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from "../../i18n.ts";
 import { onUnmounted, ref, watch } from "vue";
 import { commandLabel, type CommandRecord } from "../../workspace";
 import type { Request } from "../../request";
@@ -36,7 +37,7 @@ async function refresh(polls = 0) {
     if (p.kind === "command") {
       const cmd = await props.api<CommandRecord>(`/tenants/${encodeURIComponent(p.tenant)}/commands/${encodeURIComponent(commandId)}`, { signal });
       if (signal.aborted) return;
-      message.value = `命令 ${cmd.id} · ${commandLabel(cmd)}${cmd.result?.errorCode ? " · " + cmd.result.errorCode : ""}`;
+      message.value = `${tr("命令")} ${cmd.id} · ${commandLabel(cmd)}${cmd.result?.errorCode ? " · " + cmd.result.errorCode : ""}`;
       if (polls > 0 && !["acked","failed","timeout","expired"].includes(cmd.status))
         timer = setTimeout(() => void refresh(polls - 1), 5000);
       return;
@@ -46,15 +47,15 @@ async function refresh(polls = 0) {
     }>(`/tenants/${encodeURIComponent(p.tenant)}/fleet/devices/${encodeURIComponent(p.device)}/shadow`, { signal });
     if (signal.aborted) return;
     if (shadow.version !== version || shadow.desired.reportIntervalSeconds !== p.seconds) {
-      message.value = "期望配置已变更，请重新查询设备。";
+      message.value = tr('期望配置已变更，请重新查询设备。');
     } else if (shadow.inSync) {
-      message.value = `设备已上报并同步为 ${p.seconds} 秒。`;
+      message.value = `${tr("设备已上报并同步为")} ${p.seconds} ${tr("秒")}`;
     } else {
-      message.value = "平台已保存，等待设备上报。";
+      message.value = tr('平台已保存，等待设备上报。');
       if (polls > 0) timer = setTimeout(() => void refresh(polls - 1), 5000);
     }
   } catch (e) {
-    if (!signal.aborted) message.value = e instanceof Error ? e.message : "无法读取同步状态";
+    if (!signal.aborted) message.value = e instanceof Error ? e.message : tr('无法读取同步状态');
   }
 }
 async function confirm() {
@@ -62,7 +63,7 @@ async function confirm() {
   const p = props.preview;
   if (Date.now() >= p.expires * 1000) {
     state.value = "cancelled";
-    message.value = "确认已过期，请重新提出修改。";
+    message.value = tr('确认已过期，请重新提出修改。');
     return;
   }
   busy.value = true;
@@ -75,26 +76,26 @@ async function confirm() {
     commandId = result.id ?? "";
     version = result.version;
     state.value = "accepted";
-    if (p.kind === "replay") { message.value = result.message ?? "请核对重放记录"; return; }
-    message.value = "平台已受理，正在核对设备状态。";
+    if (p.kind === "replay") { message.value = result.message ?? tr('请核对重放记录'); return; }
+    message.value = tr('平台已受理，正在核对设备状态。');
     await refresh(12);
   } catch (e) {
-    message.value = e instanceof Error ? e.message : "确认失败，请核对操作状态";
+    message.value = e instanceof Error ? e.message : tr('确认失败，请核对操作状态');
   } finally { busy.value = false; }
 }
 </script>
 
 <template>
-  <section class="interval-action" aria-label="操作确认">
-    <strong>{{ preview.kind === "command" ? "下发设备指令" : preview.kind === "replay" ? "重放所选死信" : "修改采样周期 · " + preview.seconds + " 秒" }}</strong>
+  <section class="interval-action" :aria-label="tr('操作确认')">
+    <strong>{{ preview.kind === "command" ? tr('下发设备指令') : preview.kind === "replay" ? tr('重放所选死信') : tr('修改采样周期 · ') + preview.seconds + tr(' 秒') }}</strong>
     <code v-if="preview.detail">{{ preview.detail }}</code>
     <div>{{ preview.tenant }} / {{ preview.device }}</div>
     <div v-if="state === 'preview'" class="actions">
-      <button type="button" class="primary" :disabled="busy" @click="confirm">确认执行</button>
-      <button type="button" :disabled="busy" @click="state = 'cancelled'; message = '已取消'">取消</button>
+      <button type="button" class="primary" :disabled="busy" @click="confirm">{{ tr('确认执行') }}</button>
+      <button type="button" :disabled="busy" @click="state = 'cancelled'; message = tr('已取消')">{{ tr('取消') }}</button>
     </div>
     <div v-if="message" role="status">{{ message }}</div>
-    <button v-if="state === 'accepted' && preview.kind !== 'replay'" type="button" @click="refresh()">刷新执行状态</button>
+    <button v-if="state === 'accepted' && preview.kind !== 'replay'" type="button" @click="refresh()">{{ tr('刷新执行状态') }}</button>
   </section>
 </template>
 

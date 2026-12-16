@@ -18,6 +18,9 @@ spec:
       activeDeadlineSeconds: 3600
       template:
         spec:
+          {{- with index .Values.serviceAccounts "telemetry-archive" }}
+          serviceAccountName: {{ . | quote }}
+          {{- end }}
           restartPolicy: Never
           securityContext:
             runAsUser: 65534
@@ -30,6 +33,8 @@ spec:
               command: ["/usr/local/bin/telemetry-archive"]
               args: ["-ship", "-raw-days={{ $a.rawDays }}", "-receipt-days={{ $a.receiptDays }}", "-batches={{ $a.batches }}"]
               env:
+                - name: S3_AUTH
+                  value: {{ $a.auth | quote }}
                 - name: S3_ARCHIVE_BUCKET
                   value: {{ required "set archive.bucket" $a.bucket | quote }}
               envFrom:

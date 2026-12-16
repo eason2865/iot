@@ -1,3 +1,12 @@
+{{- $k := .Values.kafka -}}
+{{- if not (has $k.topicMode (list "manage" "external")) }}{{ fail "invalid kafka.topicMode" }}{{ end -}}
+{{- if not (has $k.sasl (list "" "PLAIN" "SCRAM-SHA-256" "SCRAM-SHA-512" "MSK_IAM")) }}{{ fail "invalid kafka.sasl" }}{{ end -}}
+{{- if and $k.sasl (not $k.tls) }}{{ fail "Kafka SASL requires TLS" }}{{ end -}}
+{{- if and (eq $k.sasl "MSK_IAM") (not $k.awsRegion) }}{{ fail "MSK_IAM requires kafka.awsRegion" }}{{ end -}}
+{{- if and $k.sasl (ne $k.sasl "MSK_IAM") (not $k.existingSecret) }}{{ fail "set kafka.existingSecret" }}{{ end -}}
+{{- range $auth := list .Values.ota.auth .Values.archive.auth }}
+{{- if not (has $auth (list "static" "aws")) }}{{ fail "ota.auth and archive.auth must be static or aws" }}{{ end -}}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -12,6 +21,10 @@ data:
   OTEL_SAMPLER: {{ .Values.tracing.sampler | quote }}
   OTEL_HTTP_SECURE: {{ .Values.tracing.httpSecure | quote }}
   POSTGRES_AUTO_MIGRATE: {{ .Values.postgres.autoMigrate | quote }}
+  KAFKA_TLS: {{ $k.tls | quote }}
+  KAFKA_TOPIC_MODE: {{ $k.topicMode | quote }}
+  KAFKA_SASL_MECHANISM: {{ $k.sasl | quote }}
+  KAFKA_AWS_REGION: {{ $k.awsRegion | quote }}
   KAFKA_BROKERS: {{ .Values.externalDependencies.kafkaBrokers | quote }}
   EMQX_URL: {{ .Values.externalDependencies.emqxUrl | quote }}
   IOT_CORE_ENDPOINTS: iot-core:9001

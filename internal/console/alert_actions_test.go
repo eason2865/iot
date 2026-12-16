@@ -135,7 +135,7 @@ func TestAlertDraftUsesAgentContract(t *testing.T) {
 			}))
 			defer agent.Close()
 			g := gateway{config: config{AlertToken: "alert-only"}, client: agent.Client(), agent: agent.URL}
-			draft, code, err := g.askAlert(t.Context(), id, strings.NewReader("{}"))
+			draft, code, err := g.askAlert(t.Context(), "zh-CN", id, strings.NewReader("{}"))
 			if code != tc.want || (err == nil) != (code == 200) {
 				t.Fatalf("status=%d err=%v", code, err)
 			}

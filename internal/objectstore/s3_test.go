@@ -112,3 +112,22 @@ func TestBucketConfiguration(t *testing.T) {
 		t.Fatal("incorrect bucket or signing region")
 	}
 }
+
+func TestAWSIdentitySignsUpload(t *testing.T) {
+	for k, v := range map[string]string{"S3_AUTH": "aws", "S3_ACCESS_KEY": "", "S3_SECRET_KEY": "", "S3_SESSION_TOKEN": "", "S3_REGION": "eu-west-1", "S3_ENDPOINT": "https://s3.eu-west-1.amazonaws.com", "S3_FIRMWARE_BUCKET": "iot-test-firmware", "AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test", "AWS_SESSION_TOKEN": "ephemeral"} {
+		t.Setenv(k, v)
+	}
+	store, err := OpenFirmware()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := store.PresignFirmware(t.Context(), "https://s3.eu-west-1.amazonaws.com", "t/p/h/v/f.bin", strings.Repeat("ab", 32), 16)
+	u, _ := url.Parse(raw)
+	if err != nil || u.Query().Get("X-Amz-Security-Token") != "ephemeral" {
+		t.Fatal("missing AWS session token", err)
+	}
+	t.Setenv("S3_ACCESS_KEY", "ambiguous")
+	if _, err := OpenFirmware(); err == nil {
+		t.Fatal("accepted mixed credentials")
+	}
+}

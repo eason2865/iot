@@ -1,3 +1,4 @@
+import { tr } from "../../i18n.ts";
 import { ref } from "vue";
 import type { Request } from "../../request";
 import { usePageRequest } from "../../usePageRequest";
@@ -34,17 +35,17 @@ export function useDeviceShadow(api: Request, request: Request, tenant: string, 
     const current = guard();
     await api(accessPath, "PUT", profile);
     if (current()) await loadDeviceConfig();
-    return "接入配置已保存";
+    return tr('接入配置已保存');
   }
   async function saveShadow() {
-    if (!shadowBase.value) throw Error("请先读取设备影子");
+    if (!shadowBase.value) throw Error(tr('请先读取设备影子'));
     await request(shadowPath, "PUT", {
       version: shadowBase.value.version,
       settings: { reportIntervalSeconds: desiredSeconds.value },
     });
     shadow.value = await request<Shadow>(shadowPath);
     useLatestShadow();
-    return shadow.value.inSync ? "设备已同步" : "期望配置已保存，等待设备回报";
+    return shadow.value.inSync ? tr('设备已同步') : tr('期望配置已保存，等待设备回报');
   }
   return {
     access,

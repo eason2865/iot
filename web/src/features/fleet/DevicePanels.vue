@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from "../../i18n.ts";
 import { computed, watch } from "vue";
 import { Activity, Download } from "@lucide/vue";
 import { canEditAccess } from "../devices/accessProfile";
@@ -63,13 +64,13 @@ watch(
 </script>
 
 <template>
-  <p v-if="loadingConfig" role="status">正在读取接入配置…</p>
+  <p v-if="loadingConfig" role="status">{{ tr('正在读取接入配置…') }}</p>
   <p v-if="configError" role="alert" class="error">
-    接入配置加载失败：{{ configError }}
-    <button :disabled="busy || loadingConfig" @click="loadDeviceConfig()">重试接入配置</button>
+    {{ tr('接入配置加载失败：') }}{{ configError }}
+    <button :disabled="busy || loadingConfig" @click="loadDeviceConfig()">{{ tr('重试接入配置') }}</button>
   </p>
   <div v-show="!configError">
-    <p v-if="selected.lifecycle === 'retired'">设备已退役，接入配置只读。</p>
+    <p v-if="selected.lifecycle === 'retired'">{{ tr('设备已退役，接入配置只读。') }}</p>
     <DeviceAccess
       v-if="access"
       @reload="loadDeviceConfig()"
@@ -81,20 +82,20 @@ watch(
       :busy="busy || loadingConfig"
       @save="(profile) => save(() => saveAccess(profile))"
     />
-    <h3 v-if="shadow">设备影子</h3>
+    <h3 v-if="shadow">{{ tr('设备影子') }}</h3>
     <dl v-if="shadow">
-      <dt>期望配置</dt>
+      <dt>{{ tr('期望配置') }}</dt>
       <dd>
-        v{{ shadow.version }} · {{ shadow.desired.reportIntervalSeconds ?? "未配置"
-        }}{{ shadow.desired.reportIntervalSeconds ? " 秒" : "" }}
+        v{{ shadow.version }} · {{ shadow.desired.reportIntervalSeconds ?? tr('未配置')
+        }}{{ shadow.desired.reportIntervalSeconds ? tr(' 秒') : "" }}
       </dd>
-      <dt>设备回报</dt>
+      <dt>{{ tr('设备回报') }}</dt>
       <dd>
-        v{{ shadow.reportedVersion }} · {{ shadow.reported.reportIntervalSeconds ?? "暂无"
-        }}{{ shadow.reported.reportIntervalSeconds ? " 秒" : "" }}
+        v{{ shadow.reportedVersion }} · {{ shadow.reported.reportIntervalSeconds ?? tr('暂无')
+        }}{{ shadow.reported.reportIntervalSeconds ? tr(' 秒') : "" }}
       </dd>
-      <dt>同步状态</dt>
-      <dd>{{ shadow.inSync ? "已同步" : shadow.version ? "待同步" : "未配置" }}</dd>
+      <dt>{{ tr('同步状态') }}</dt>
+      <dd>{{ shadow.inSync ? tr('已同步') : shadow.version ? tr('待同步') : tr('未配置') }}</dd>
     </dl>
     <form
       v-if="
@@ -107,7 +108,7 @@ watch(
       @submit.prevent="save(saveShadow)"
     >
       <label
-        >上报周期（秒）<input
+        >{{ tr('上报周期（秒）') }}<input
           v-model.number="desiredSeconds"
           :disabled="busy || loadingConfig"
           type="number"
@@ -115,14 +116,14 @@ watch(
           max="3600"
           required
       /></label>
-      <button :disabled="busy || loadingConfig">保存期望配置</button>
+      <button :disabled="busy || loadingConfig">{{ tr('保存期望配置') }}</button>
       <button
         v-if="shadowBase && shadowBase.version !== shadow.version"
         type="button"
         :disabled="busy || loadingConfig"
         @click="useLatestShadow"
       >
-        使用最新期望配置
+        {{ tr('使用最新期望配置') }}
       </button>
     </form>
   </div>
@@ -135,7 +136,7 @@ watch(
       :metrics="deviceModel.metrics"
       :writable="!!grant.write"
     />
-    <h3><Activity aria-hidden="true" /> 测点历史</h3>
+    <h3><Activity aria-hidden="true" /> {{ tr('测点历史') }}</h3>
     <form
       class="filterbar lookup"
       @submit.prevent="
@@ -144,35 +145,35 @@ watch(
       "
     >
       <label
-        >测点<select v-model="metric">
+        >{{ tr('测点') }}<select v-model="metric">
           <option v-for="m in deviceModel.metrics" :key="m.key" :value="m.key">
             {{ m.label }}
           </option>
         </select></label
       >
       <label
-        >范围<select v-model.number="interval">
-          <option :value="1">最近 1 小时</option>
-          <option :value="24">最近 24 小时</option>
-          <option :value="168">最近 7 天</option>
+        >{{ tr('范围') }}<select v-model.number="interval">
+          <option :value="1">{{ tr('最近 1 小时') }}</option>
+          <option :value="24">{{ tr('最近 24 小时') }}</option>
+          <option :value="168">{{ tr('最近 7 天') }}</option>
         </select></label
       >
-      <button :disabled="busy">查询</button>
+      <button :disabled="busy">{{ tr('查询') }}</button>
       <a
         v-if="history"
         class="button-link"
         :href="'/console/api' + root + history.url + '&format=csv'"
-        ><Download />导出 CSV</a
+        ><Download />{{ tr('导出 CSV') }}</a
       >
     </form>
-    <p v-if="loadingHistory" role="status">正在读取测点历史…</p>
+    <p v-if="loadingHistory" role="status">{{ tr('正在读取测点历史…') }}</p>
     <p v-if="historyError" role="alert" class="error">
-      测点历史加载失败：{{ historyError }}
-      <button :disabled="busy" @click="readHistory()">重试历史查询</button>
+      {{ tr('测点历史加载失败：') }}{{ historyError }}
+      <button :disabled="busy" @click="readHistory()">{{ tr('重试历史查询') }}</button>
     </p>
     <p v-if="history" class="muted">
-      {{ history.metric.label }} · {{ history.metric.unit
-      }}<span v-if="alarmFocus !== undefined"> · 告警前后 15 分钟</span>
+      {{ deviceModel.metrics.find(m => m.key === history?.metric.key)?.label ?? history.metric.label }} · {{ history.metric.unit
+      }}<span v-if="alarmFocus !== undefined"> {{ tr('· 告警前后 15 分钟') }}</span>
     </p>
     <MeasurementHistory
       v-if="history"

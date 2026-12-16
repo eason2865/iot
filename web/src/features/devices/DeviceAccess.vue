@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from "../../i18n.ts";
 import { computed, ref, watch } from "vue";
 import type { AccessProfile, RegisterMapping } from "./accessProfile";
 
@@ -32,7 +33,7 @@ watch(() => props.profile, profile => {
   if (!dirty.value || matches) reset(profile);
 }, { immediate: true });
 function reload() {
-  if (!globalThis.confirm("放弃当前编辑并读取已保存的配置？")) return;
+  if (!globalThis.confirm(tr('放弃当前编辑并读取已保存的配置？'))) return;
   reset(props.profile);
   emit("reload");
 }
@@ -52,32 +53,32 @@ function save() {
 </script>
 
 <template>
-  <h3>设备接入</h3>
+  <h3>{{ tr('设备接入') }}</h3>
   <form @input="dirty = true" @change="dirty = true" class="access-profile" @submit.prevent="save">
     <fieldset :disabled="!editable || busy">
       <div class="filterbar lookup">
-        <label>现场协议
+        <label>{{ tr('现场协议') }}
           <select v-model="protocol" @change="selectProtocol">
             <option value="mqtt">MQTT</option>
-            <option  value="modbus-tcp">Modbus TCP · 只读采集</option>
+            <option  value="modbus-tcp">{{ tr('Modbus TCP · 只读采集') }}</option>
           </select>
         </label>
-        <label v-if="protocol === 'modbus-tcp'">单元 ID<input v-model.number="unit" type="number" min="1" max="247" required></label>
+        <label v-if="protocol === 'modbus-tcp'">{{ tr('单元 ID') }}<input v-model.number="unit" type="number" min="1" max="247" required></label>
       </div>
       <template v-if="protocol === 'modbus-tcp'">
         <div v-for="(row, i) in registers" :key="i" class="filterbar lookup">
-          <label>测点<input v-if="!metrics" v-model.trim="row.metric" maxlength="64" required><select v-else v-model="row.metric"><option v-for="metric in metrics" :key="metric.key" :value="metric.key"
+          <label>{{ tr('测点') }}<input v-if="!metrics" v-model.trim="row.metric" maxlength="64" required><select v-else v-model="row.metric"><option v-for="metric in metrics" :key="metric.key" :value="metric.key"
             :disabled="row.metric !== metric.key && registers.some(r => r.metric === metric.key)">{{ metric.label }} ({{ metric.unit }})</option></select></label>
-          <label>寄存器<select v-model="row.table"><option value="holding">保持寄存器</option><option value="input">输入寄存器</option></select></label>
-          <label>地址（从 0 起）<input v-model.number="row.address" type="number" min="0" max="65535" required></label>
-          <label>编码<select v-model="row.encoding"><option>uint16</option><option>int16</option></select></label>
-          <label>倍率<input v-model.number="row.scale" type="number" step="any" required></label>
-          <button v-if="editable" type="button" @click="dirty = true; registers.splice(i, 1)">移除</button>
+          <label>{{ tr('寄存器') }}<select v-model="row.table"><option value="holding">{{ tr('保持寄存器') }}</option><option value="input">{{ tr('输入寄存器') }}</option></select></label>
+          <label>{{ tr('地址（从 0 起）') }}<input v-model.number="row.address" type="number" min="0" max="65535" required></label>
+          <label>{{ tr('编码') }}<select v-model="row.encoding"><option>uint16</option><option>int16</option></select></label>
+          <label>{{ tr('倍率') }}<input v-model.number="row.scale" type="number" step="any" required></label>
+          <button v-if="editable" type="button" @click="dirty = true; registers.splice(i, 1)">{{ tr('移除') }}</button>
         </div>
-        <button v-if="editable && registers.length < 64 && (!metrics || available.length)" type="button" @click="dirty = true; addRegister()">添加测点</button>
+        <button v-if="editable && registers.length < 64 && (!metrics || available.length)" type="button" @click="dirty = true; addRegister()">{{ tr('添加测点') }}</button>
       </template>
-      <button v-if="editable" :disabled="protocol === 'modbus-tcp' && (!registers.length || registers.some(r => !r.scale))">保存接入配置</button>
-      <button v-if="dirty" type="button" @click="reload">重新读取配置</button>
+      <button v-if="editable" :disabled="protocol === 'modbus-tcp' && (!registers.length || registers.some(r => !r.scale))">{{ tr('保存接入配置') }}</button>
+      <button v-if="dirty" type="button" @click="reload">{{ tr('重新读取配置') }}</button>
     </fieldset>
   </form>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { locale, tr } from "../../i18n.ts";
 import { Activity, ArrowUpRight, RadioTower } from "@lucide/vue";
 import { serviceNames, targetState, type Monitoring } from "../../workspace";
 defineProps<{
@@ -14,12 +15,12 @@ defineEmits<{ open: [] }>();
     <div class="panel-heading">
       <div class="panel-title">
         <Activity />
-        <h2>服务抓取状态</h2>
+        <h2>{{ tr('服务抓取状态') }}</h2>
       </div>
       <button
         v-if="compact"
         class="icon-button"
-        aria-label="查看平台监控"
+        :aria-label="tr('查看平台监控')"
         @click="$emit('open')"
       >
         <ArrowUpRight />
@@ -30,7 +31,7 @@ defineEmits<{ open: [] }>();
         :href="grafanaURL"
         target="_blank"
         rel="noopener noreferrer"
-        >打开 Grafana <ArrowUpRight
+        >{{ tr('打开 Grafana') }} <ArrowUpRight
       /></a>
     </div>
     <div class="monitor-source">
@@ -38,9 +39,9 @@ defineEmits<{ open: [] }>();
       <span v-if="data"
         >·
         {{
-          new Date(data.at).toLocaleTimeString("zh-CN", { hour12: false })
+          new Date(data.at).toLocaleTimeString(locale, { hour12: false })
         }}
-        采样</span
+        {{ tr('采样') }}</span
       >
     </div>
     <p v-if="error" role="status">{{ error }}</p>
@@ -61,7 +62,7 @@ defineEmits<{ open: [] }>();
       </div>
     </div>
     <div v-if="!compact" class="caption">
-      <RadioTower /> 数值为成功抓取目标数 / 已发现目标数。
+      <RadioTower /> {{ tr('数值为成功抓取目标数 / 已发现目标数。') }}
     </div>
   </section>
 </template>

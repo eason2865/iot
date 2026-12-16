@@ -1,3 +1,4 @@
+import { tr } from "../../i18n.ts";
 import { computed, ref, type Ref } from "vue";
 import type { Request } from "../../request";
 import type { Alarm, Device, Model } from "./types";
@@ -94,7 +95,7 @@ export function useDeviceSelection(
     selected.value = updated;
     site.sync(updated.siteId, updated.revision, retired || "siteId" in change, revision);
     secret.sync("", updated.revision, retired || "secret" in change || "revoke" in change, revision);
-    message.value = "设备已更新";
+    message.value = tr('设备已更新');
     await finishReads(refreshDevice(), loadDevices());
   }
   return {

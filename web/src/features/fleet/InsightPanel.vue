@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { locale, tr } from "../../i18n.ts";
 import { computed, ref, watch } from "vue";
 import { useWorkspaceActions } from "./workspaceActions";
 import type { Request } from "../../request";
@@ -8,7 +9,7 @@ import StorageSettings from "./StorageSettings.vue";
 import {
   newStorage,
   siteDay,
-  slotLabel,
+  slotLabel, slotTime, zones, browserZone,
   type InsightWorkspace,
   type Profile,
   type Review,
@@ -38,7 +39,10 @@ const dirty = computed(
     JSON.stringify(workspace.value?.profile) !== JSON.stringify(profile.value),
 );
 const format = (v: number) =>
-  v.toLocaleString("zh-CN", { maximumFractionDigits: 3 });
+  v.toLocaleString(locale, { maximumFractionDigits: 3 });
+function money(value:number) {
+  return new Intl.NumberFormat(locale, { style: "currency", currencyDisplay:"code", currency:result.value!.profile.storage!.currency }).format(value);
+}
 function clearRun() {
   result.value = undefined;
   review.value = undefined;
@@ -56,10 +60,11 @@ function acceptProfile(latest: Profile) {
     selected.value = "";
   }
   profile.value = JSON.parse(JSON.stringify(latest)) as Profile;
-  if (!target.value) target.value = siteDay(latest.utcOffsetMinutes, 1);
+  if (!target.value) target.value = siteDay(latest.timeZone, 1);
 }
 async function load() {
   const latest = await request<InsightWorkspace>("");
+  if (!latest.profile.revision) latest.profile.timeZone = browserZone;
   const keepDraft = dirty.value;
   workspace.value = latest;
   if (!keepDraft) acceptProfile(latest.profile);
@@ -119,7 +124,7 @@ const windows = computed(() => {
     [];
   run.powerKw.forEach((kw, slot) => {
     if (Math.abs(kw) < 1e-8) return;
-    const mode = kw > 0 ? "放电" : "充电";
+    const mode = kw > 0 ? tr('放电') : tr('充电');
     const energy = (Math.abs(kw) * minutes) / 60;
     const previous = spans[spans.length - 1];
     if (previous?.end === slot && previous.mode === mode) {
@@ -160,62 +165,58 @@ const paths = computed(() => {
       }
     "
   >
-    <summary>测点预测 · {{ metric.label }}</summary>
+    <summary>{{ tr('测点预测 ·') }} {{ metric.label }}</summary>
     <p v-if="error" role="alert">
-      {{ error }} <button v-if="!workspace" @click="act(load)">重试</button>
+      {{ error }} <button v-if="!workspace" @click="act(load)">{{ tr('重试') }}</button>
     </p>
     <template v-if="profile && workspace">
-      <button type="button" :disabled="busy" @click="act(load)">重新读取预测配置</button>
+      <button type="button" :disabled="busy" @click="act(load)">{{ tr('重新读取预测配置') }}</button>
       <div v-if="conflict" role="status">
-        草稿基于 v{{ profile.revision }}，当前配置 v{{ workspace.profile.revision }}。
+        {{ tr('草稿基于 v') }}{{ profile.revision }}{{ tr('，当前配置 v') }}{{ workspace.profile.revision }}。
         <details>
-          <summary>对比配置</summary>
-          <h4>当前配置</h4><pre>{{ JSON.stringify(workspace.profile, null, 2) }}</pre>
-          <h4>我的草稿</h4><pre>{{ JSON.stringify(profile, null, 2) }}</pre>
+          <summary>{{ tr('对比配置') }}</summary>
+          <h4>{{ tr('当前配置') }}</h4><pre>{{ JSON.stringify(workspace.profile, null, 2) }}</pre>
+          <h4>{{ tr('我的草稿') }}</h4><pre>{{ JSON.stringify(profile, null, 2) }}</pre>
         </details>
-        <button :disabled="busy" @click="acceptProfile(workspace.profile)">放弃草稿，使用最新预测配置</button>
+        <button :disabled="busy" @click="acceptProfile(workspace.profile)">{{ tr('放弃草稿，使用最新预测配置') }}</button>
       </div>
       <form @submit.prevent="act(save)">
         <fieldset :disabled="busy || !grant.write">
-          <legend>预测配置</legend>
+          <legend>{{ tr('预测配置') }}</legend>
           <div class="filterbar">
             <label
-              >预测方法<select v-model="profile.provider">
-                <option value="local">本地同类日预测</option>
+              >{{ tr('预测方法') }}<select v-model="profile.provider">
+                <option value="local">{{ tr('本地同类日预测') }}</option>
                 <option value="external" :disabled="!workspace.externalEnabled">
-                  外部时序模型
+                  {{ tr('外部时序模型') }}
                 </option>
               </select></label
             >
             <label
-              >时段长度<select v-model.number="profile.intervalMinutes">
+              >{{ tr('时段长度') }}<select v-model.number="profile.intervalMinutes">
                 <option v-for="n in [15, 30, 60]" :key="n" :value="n">
-                  {{ n }} 分钟
+                  {{ n }} {{ tr('分钟') }}
                 </option>
               </select></label
             >
             <label
-              >站点 UTC 偏移（分钟）<input
-                v-model.number="profile.utcOffsetMinutes"
-                type="number"
-                min="-720"
-                max="840"
-                required
-            /></label>
+              >{{ tr('站点时区') }}<select v-model="profile.timeZone" required>
+                <option v-for="zone in new Set([profile.timeZone,...zones])" :key="zone">{{ zone }}</option>
+              </select></label>
             <label v-if="metric.unit === 'kW'"
               ><input
                 type="checkbox"
                 :checked="!!profile.storage"
                 @change="
-                  profile.storage = profile.storage ? undefined : newStorage()
+                  profile.storage = profile.storage ? undefined : newStorage(locale === 'en' ? 'USD' : 'CNY')
                 "
               />
-              启用储能计划</label
+              {{ tr('启用储能计划') }}</label
             >
           </div>
           <StorageSettings v-if="profile.storage" v-model="profile.storage" />
           <button v-if="grant.write" :disabled="conflict || (!dirty && !!profile.revision)">
-            保存配置
+            {{ tr('保存配置') }}
           </button>
         </fieldset>
       </form>
@@ -225,21 +226,21 @@ const paths = computed(() => {
         @submit.prevent="act(generate)"
       >
         <label
-          >站点目标日期<input
+          >{{ tr('站点目标日期') }}<input
             type="date"
             v-model="target"
-            :max="siteDay(profile.utcOffsetMinutes, 1)"
+            :max="siteDay(profile.timeZone, 1)"
             required
         /></label>
         <template v-if="profile.storage">
           <label
-            >备用电量覆盖 (%)<input
+            >{{ tr('备用电量覆盖 (%)') }}<input
               type="number"
               min="0"
               :max="profile.storage.initialPct"
               step="any"
               :value="scenario.reservePct"
-              placeholder="沿用配置"
+              :placeholder="tr('沿用配置')"
               @input="
                 scenario.reservePct =
                   ($event.target as HTMLInputElement).value === ''
@@ -248,54 +249,53 @@ const paths = computed(() => {
               "
           /></label>
           <label
-            >停产后负荷按零估算<select v-model="scenario.shutdownHour">
-              <option :value="undefined">全天正常运行</option>
+            >{{ tr('停产后负荷按零估算') }}<select v-model="scenario.shutdownHour">
+              <option :value="undefined">{{ tr('全天正常运行') }}</option>
               <option v-for="h in 24" :key="h" :value="h - 1">
-                {{ h - 1 }} 时起
+                {{ h - 1 }} {{ tr('时起') }}
               </option>
             </select></label
           > </template
         ><button class="primary" :disabled="busy || dirty">
-          生成{{ profile.storage ? "储能建议" : "预测" }}
+          {{ tr('生成') }}{{ profile.storage ? tr('储能建议') : tr('预测') }}
         </button>
       </form>
       <label v-if="workspace.recent.length"
-        >最近记录
+        >{{ tr('最近记录') }}
         <select v-model="selected" :disabled="busy" @change="act(openRun)">
-          <option value="">选择记录</option>
+          <option value="">{{ tr('选择记录') }}</option>
           <option v-for="r in workspace.recent" :key="r.id" :value="r.id">
-            {{ r.date }} · {{ new Date(r.createdAt).toLocaleString() }}
+            {{ r.date }} · {{ new Date(r.createdAt).toLocaleString(locale) }}
           </option>
         </select></label
       >
       <template v-if="result">
-        <h3>{{ result.summary.date }} · {{ metric.label }}预测</h3>
+        <h3>{{ result.summary.date }} · {{ metric.label }}{{ tr('预测') }}</h3>
         <p class="muted">
-          {{ result.model }} · {{ result.profile.intervalMinutes }} 分钟 · 配置
-          v{{ result.profile.revision }} · {{ result.unit }}
+          {{ result.model }} · {{ result.profile.intervalMinutes }} {{ tr('分钟 · 配置 v') }}{{ result.profile.revision }} · {{ result.unit }}
         </p>
         <p v-if="result.profile.storage">
-          相对固定峰谷计划预计增益
-          <strong>¥{{ format(result.estimatedGain) }}</strong>
+          {{ tr('相对固定峰谷计划预计增益') }}
+          <strong>{{ money(result.estimatedGain) }}</strong>
         </p>
         <div v-if="result.profile.storage" class="plan-windows">
           <span v-for="span in windows" :key="span.start"
             ><b>{{ span.mode }}</b>
-            {{ slotLabel(span.start, result.profile.intervalMinutes) }}–{{
-              slotLabel(span.end, result.profile.intervalMinutes)
+            {{ slotLabel(span.start, result) }}–{{
+              slotLabel(span.end, result)
             }}
             · {{ format(span.energy) }} kWh</span
           >
-          <span v-if="!windows.length">建议全天待机</span>
+          <span v-if="!windows.length">{{ tr('建议全天待机') }}</span>
         </div>
         <div class="legend">
-          <span>预测</span><span>{{ review ? "实测" : "基线预测" }}</span>
+          <span>{{ tr('预测') }}</span><span>{{ review ? tr('实测') : tr('基线预测') }}</span>
         </div>
         <svg
           viewBox="0 0 720 136"
           class="curve"
           role="img"
-          :aria-label="metric.label + '预测对比曲线'"
+          :aria-label="metric.label + tr('预测对比曲线')"
         >
           <polyline
             v-for="(points, i) in paths"
@@ -305,43 +305,43 @@ const paths = computed(() => {
           />
         </svg>
         <div class="axis">
-          <span>00:00</span><span>12:00</span><span>24:00</span>
+          <span v-for="i in [0, Math.floor(result.forecast.length / 2), result.forecast.length]" :key="i">{{ slotLabel(i, result) }}</span>
         </div>
         <button
-          :disabled="busy || Date.now() < Date.parse(result.start) + 86400000"
+          :disabled="busy || Date.now() < slotTime(result,result.forecast.length)"
           @click="act(evaluate)"
         >
-          按目标日实测复盘
+          {{ tr('按目标日实测复盘') }}
         </button>
         <p v-if="review">
-          平均绝对误差 {{ format(review.mae) }} {{ result.unit }}，基线
+          {{ tr('平均绝对误差') }} {{ format(review.mae) }} {{ result.unit }}{{ tr('，基线') }}
           {{ format(review.baselineMae) }} {{ result.unit
           }}<template v-if="result.profile.storage">
-            · 计划电费 ¥{{ format(review.planCost) }}，固定峰谷 ¥{{
-              format(review.fixedCost)
-            }}，节省 ¥{{ format(review.fixedCost - review.planCost) }}</template
+            {{ tr('· 计划电费') }} {{ money(review.planCost) }}{{ tr('，固定峰谷') }} {{
+              money(review.fixedCost)
+            }}{{ tr('，节省') }} {{ money(review.fixedCost - review.planCost) }}</template
           >
         </p>
         <details>
-          <summary>分时预测与计划</summary>
+          <summary>{{ tr('分时预测与计划') }}</summary>
           <div class="scroll">
             <table>
               <thead>
                 <tr>
-                  <th>当地时间</th>
-                  <th>预测 {{ result.unit }}</th>
-                  <th>基线</th>
-                  <th v-if="review">实测</th>
+                  <th>{{ tr('当地时间') }}</th>
+                  <th>{{ tr('预测') }} {{ result.unit }}</th>
+                  <th>{{ tr('基线') }}</th>
+                  <th v-if="review">{{ tr('实测') }}</th>
                   <template v-if="result.profile.storage"
-                    ><th>建议 kW（正放负充）</th>
-                    <th>固定计划 kW</th>
-                    <th>期末电量 %</th></template
+                    ><th>{{ tr('建议 kW（正放负充）') }}</th>
+                    <th>{{ tr('固定计划 kW') }}</th>
+                    <th>{{ tr('期末电量 %') }}</th></template
                   >
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="(v, i) in result.forecast" :key="i">
-                  <td>{{ slotLabel(i, result.profile.intervalMinutes) }}</td>
+                  <td>{{ slotLabel(i, result) }}</td>
                   <td>{{ format(v) }}</td>
                   <td>{{ format(result.baselineForecast[i]) }}</td>
                   <td v-if="review">{{ format(review.actual[i]) }}</td>
@@ -361,12 +361,12 @@ const paths = computed(() => {
           @submit.prevent="act(ask)"
         >
           <label
-            >询问 AI 助手<input
+            >{{ tr('询问 AI 助手') }}<input
               v-model="question"
               maxlength="500"
               required
-              placeholder="解释这份预测或建议" /></label
-          ><button :disabled="busy">提问</button>
+              :placeholder="tr('解释这份预测或建议')" /></label
+          ><button :disabled="busy">{{ tr('提问') }}</button>
         </form>
         <div v-if="suggestion">
           <p>{{ suggestion.explanation }}</p>
@@ -376,11 +376,11 @@ const paths = computed(() => {
               suggestion.scenario.shutdownHour !== undefined
             "
             ><p>
-              建议调整：<span
+              {{ tr('建议调整：') }}<span
                 v-if="suggestion.scenario.reservePct !== undefined"
-                >备用电量 {{ suggestion.scenario.reservePct }}% </span
+                >{{ tr('备用电量') }} {{ suggestion.scenario.reservePct }}% </span
               ><span v-if="suggestion.scenario.shutdownHour !== undefined"
-                >从 {{ suggestion.scenario.shutdownHour }} 时起停产</span
+                >{{ tr('从') }} {{ suggestion.scenario.shutdownHour }} {{ tr('时起停产') }}</span
               >
             </p>
             <button
@@ -394,7 +394,7 @@ const paths = computed(() => {
                 act(generate);
               "
             >
-              按建议重新计算
+              {{ tr('按建议重新计算') }}
             </button></template
           >
         </div>

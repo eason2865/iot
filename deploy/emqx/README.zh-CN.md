@@ -18,7 +18,7 @@ kubectl apply -f deploy/emqx/cluster.yaml
 kubectl wait --for=condition=Ready emqx/emqx -n emqx --timeout=10m
 ```
 
-生产环境将 `emqx-listeners` 配置到内部或公网 L4 LoadBalancer，并在公网接入前为 MQTT TLS 监听器挂载证书 Secret。Dashboard 保持私网访问，通过受控入口或临时 `kubectl port-forward` 暴露，不能直接公网开放。
+生产清单中监听器和 Dashboard 均为 ClusterIP。为 MQTT TLS 监听器配置匹配域名的证书，通过独立的 TCP 负载均衡仅开放 8883，Dashboard 保持私网访问。确认 [EMQX 授权](https://docs.emqx.com/en/emqx/latest/get-started/deploy/license.html)覆盖集群使用。鉴权回调默认指向 `iot` 命名空间，更换命名空间时同步调整回调 URL，并将 `externalDependencies.emqxNamespace` 设为 Broker 所在命名空间。
 
 ## 本地模式
 

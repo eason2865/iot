@@ -120,6 +120,23 @@
 - 每个 Worker 每 5 秒最多扫描 10 批离线设备，每批 100 台。Webhook 最多并发 4 个请求，同一告警按事件顺序投递。时序补偿领取至少两分钟前的未写记录，每页最多 128 条且载荷合计不超过 8 MiB。成功后间隔 100 毫秒继续领取，空闲或暂时失败后等待 30 秒。连续补写时，每推进 8 页或满 30 秒，在下一页领取前回查一次队首，以接管已到期的租约。
 - 通过 `postgres.pools.<服务名>` 设置 `maxOpen`、`maxIdle` 和 `lifetime`，对应 `POSTGRES_MAX_OPEN_CONNS`、`POSTGRES_MAX_IDLE_CONNS` 和 `POSTGRES_CONN_MAX_LIFETIME`。默认空闲上限为 5 与最大连接数的较小值，连接寿命 30 分钟。生产 HPA 上限下，三个业务库客户端最多合计 180 条连接。启用控制台库和单副本 Agent 队列时可另占 72 和 5 条。按实际 PostgreSQL 实例合计，并为滚动发布、迁移和管理连接预留空间。
 
+## 区域部署
+
+各区域分别部署数据库、消息系统、对象存储、凭据、监控和模型服务。[区域示例](../charts/iot/values-regional.yaml)使用 `eu-west-1`。在本地 `region.yaml` 中填写实际镜像、域名、TLS Secret、服务账号和桶名。安装前按以下顺序渲染。
+
+```sh
+helm template iot charts/iot -n iot \
+  -f charts/iot/values-production.yaml \
+  -f charts/iot/values-regional.yaml \
+  -f region.yaml
+```
+
+1. 按下节初始化数据库和 gRPC 证书。为 `iot-console` Secret 提供 `CONSOLE_CONFIG` 和 `CONSOLE_DB_DSN`。示例 Ingress 只路由 `/console`，需配置匹配控制器的入口类型、HTTPS 证书及跳转规则。设备 API 和 [MQTT TLS](../deploy/emqx/README.zh-CN.md) 单独配置。PostgreSQL 和 EMQX 的等待地址与端口须与服务实际连接地址一致。
+2. 设置 `kafka.topicMode=external` 时，先创建 `iot.telemetry`、`iot.command` 和 `iot.dlq`，应用只检查元数据和分区数。示例使用 6 分区、3 副本、最小同步副本数 2。两个业务主题的消息上限至少为 1 MiB，死信主题至少为 2 MiB，另需配置死信留存期。默认模式 `manage` 需要主题管理权限。
+3. 启用 `kafka.tls=true`。接入 [MSK IAM](https://docs.aws.amazon.com/msk/latest/developerguide/configure-clients-for-iam-access-control.html) 时，设置 `kafka.sasl=MSK_IAM`、实际区域 `kafka.awsRegion` 和 IAM 接入地址。使用 PLAIN、SCRAM-SHA-256 或 SCRAM-SHA-512 时，在 `kafka.existingSecret` 中提供 `KAFKA_USERNAME` 和 `KAFKA_PASSWORD`。私有 CA 证书链放入 `KAFKA_CA_PEM`。运行 `dlq-replay` 时按 [.env.example](../.env.example) 设置相同认证参数。
+4. 预先创建清单引用的服务账号，例如绑定 [EKS IAM 角色](https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html)。按服务授予 Kafka 主题和消费组权限。启用固件或归档时，`ota.auth=aws` 和 `archive.auth=aws` 分别使用 AWS SDK 凭据链，须提供 HTTPS 的 `S3_ENDPOINT` 和明确的 `S3_REGION`，移除静态 S3 密钥。网关和归档任务分别授权访问各自的桶。两项功能按需开启。
+5. 启用 Agent 时可用 `alertAssistant.language=en`（`OPS_LANGUAGE=en`）生成英文后台报告。接入客户数据前核对模型、日志和通知的目标区域。上线前在目标区域验证登录、MQTT 命令回执、Kafka 恢复、签名固件读取和归档恢复。
+
 ## 生产配置与数据库发布
 
 Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭据，Core 读取 TDengine 测点，Worker 另读 TDengine 及可选的租户告警 Webhook 配置。gRPC 两端各自只挂载 CA、本端证书和私钥。
@@ -163,7 +180,7 @@ Worker 将永久拒绝的记录单独计入 `iot_backlog_records{queue="tdengine
 
 `telemetry_records` 按 UTC 收件月份分区，`telemetry_receipts` 独立去重，`telemetry_minutes` 支持滚动总览。初始化会预建到未来第三个月，未覆盖的时间进入默认分区。未启用归档时，每月执行 `SELECT prepare_telemetry_months();`。错过维护的月份若已有数据进入默认分区，则保留原位。原文自动清理默认关闭。
 
-启用 `archive.enabled` 前，创建独立的私有桶，将 `archive.bucket`（`S3_ARCHIVE_BUCKET`）设为实际桶名，并与 `ota.bucket`（`S3_FIRMWARE_BUCKET`）区分。归档目录按对象键定位文件。更换归档桶前按原键复制并校验已有对象，恢复工具也要使用对应的桶名。在 `archive.existingSecret` 指向的 Secret 中提供 `POSTGRES_DSN`、`S3_ENDPOINT`、`S3_REGION`、`S3_ACCESS_KEY` 和 `S3_SECRET_KEY`。归档账号需要业务库分区维护与归档读写权限、桶内条件创建和读取权限。禁止覆盖、删除，桶的生命周期按业务恢复期设置。默认每 15 分钟运行一次，每轮最多 100 批，每批最多一万条，按租户和 UTC 收件日分组。
+启用 `archive.enabled` 前，创建独立的私有桶，将 `archive.bucket`（`S3_ARCHIVE_BUCKET`）设为实际桶名，并与 `ota.bucket`（`S3_FIRMWARE_BUCKET`）区分。归档目录按对象键定位文件。更换归档桶前按原键复制并校验已有对象，恢复工具也要使用对应的桶名。在 `archive.existingSecret` 指向的 Secret 中提供 `POSTGRES_DSN`、`S3_ENDPOINT`、`S3_REGION`。仅在 `archive.auth=static` 时添加 `S3_ACCESS_KEY` 和 `S3_SECRET_KEY`，临时凭据另需 `S3_SESSION_TOKEN`。归档账号需要业务库分区维护与归档读写权限、桶内条件创建和读取权限。禁止覆盖、删除，桶的生命周期按业务恢复期设置。默认每 15 分钟运行一次，每轮最多 100 批，每批最多一万条，按租户和 UTC 收件日分组。
 
 `-ship` 会清理已核验的在线原文。默认保留 30 天原文、90 天去重回执，按收件时间计算。回执保留期应覆盖最长断网和重放窗口，期满后不能保证旧消息去重。已隔离、未完成或仍被补偿任务占用的记录不会清理。上传后回读并核对字节数和 SHA-256，随后在同一事务登记目录、标记回执并删除对应原文。失败重试复用同内容对象。跨越已归档区间又有待写数据时，历史查询会报错，避免提供部分结果。
 

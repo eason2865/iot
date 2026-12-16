@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"iot/internal/kafkaclient"
+
 	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
@@ -33,6 +35,9 @@ type runtimeResources struct {
 }
 
 func Run(serviceName string) error {
+	if err := kafkaclient.Validate(); err != nil {
+		return err
+	}
 	observability.ConfigureStdLogger(serviceName)
 	observability.StartTracing(serviceName)
 	defer observability.StopTracing()

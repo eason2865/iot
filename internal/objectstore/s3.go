@@ -18,7 +18,8 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
@@ -30,7 +31,7 @@ var bucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 type Store struct {
 	bucket string
 	client *s3.Client
-	creds  aws.Credentials
+	creds  aws.CredentialsProvider
 	region string
 }
 
@@ -50,15 +51,34 @@ func open(variable string) (*Store, error) {
 	endpoint := os.Getenv("S3_ENDPOINT")
 	u, err := url.Parse(endpoint)
 	creds := aws.Credentials{AccessKeyID: os.Getenv("S3_ACCESS_KEY"), SecretAccessKey: os.Getenv("S3_SECRET_KEY"), SessionToken: os.Getenv("S3_SESSION_TOKEN")}
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || !creds.HasKeys() || (u.Scheme != "https" && !(u.Scheme == "http" && os.Getenv("S3_ALLOW_HTTP") == "true")) {
-		return nil, errors.New("invalid S3 endpoint or missing credentials")
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" || (u.Scheme != "https" && !(u.Scheme == "http" && os.Getenv("S3_ALLOW_HTTP") == "true")) {
+		return nil, errors.New("invalid S3 endpoint")
 	}
 	region := os.Getenv("S3_REGION")
 	if region == "" {
 		region = "us-east-1"
 	}
-	client := s3.New(s3.Options{BaseEndpoint: &endpoint, UsePathStyle: true, Region: region, Credentials: credentials.NewStaticCredentialsProvider(creds.AccessKeyID, creds.SecretAccessKey, creds.SessionToken), RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired})
-	return &Store{bucket: bucket, client: client, creds: creds, region: region}, nil
+	var provider aws.CredentialsProvider
+	switch os.Getenv("S3_AUTH") {
+	case "", "static":
+		if !creds.HasKeys() {
+			return nil, errors.New("missing S3 credentials")
+		}
+		provider = credentials.NewStaticCredentialsProvider(creds.AccessKeyID, creds.SecretAccessKey, creds.SessionToken)
+	case "aws":
+		if creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.SessionToken != "" || u.Scheme != "https" || os.Getenv("S3_REGION") == "" {
+			return nil, errors.New("S3_AUTH=aws requires HTTPS, explicit S3_REGION and no static S3 keys")
+		}
+		cfg, err := config.LoadDefaultConfig(context.Background(), config.WithRegion(region))
+		if err != nil {
+			return nil, err
+		}
+		provider = cfg.Credentials
+	default:
+		return nil, errors.New("invalid S3_AUTH")
+	}
+	client := s3.New(s3.Options{BaseEndpoint: &endpoint, UsePathStyle: true, Region: region, Credentials: provider, RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired})
+	return &Store{bucket: bucket, client: client, creds: provider, region: region}, nil
 }
 
 // Bootstrap is for the disposable local deployment only.
@@ -82,7 +102,11 @@ func (s *Store) PresignFirmware(ctx context.Context, origin, key, hash string, s
 	r.ContentLength = size
 	r.Header.Set("If-None-Match", "*")
 	r.Header.Set("X-Amz-Checksum-Sha256", base64.StdEncoding.EncodeToString(digest))
-	target, _, err := v4.NewSigner().PresignHTTP(ctx, s.creds, r, "UNSIGNED-PAYLOAD", "s3", s.region, time.Now(), func(o *v4.SignerOptions) { o.DisableHeaderHoisting = true; o.DisableURIPathEscaping = true })
+	creds, err := s.creds.Retrieve(ctx)
+	if err != nil {
+		return "", err
+	}
+	target, _, err := v4.NewSigner().PresignHTTP(ctx, creds, r, "UNSIGNED-PAYLOAD", "s3", s.region, time.Now(), func(o *v4.SignerOptions) { o.DisableHeaderHoisting = true; o.DisableURIPathEscaping = true })
 	return target, err
 }
 

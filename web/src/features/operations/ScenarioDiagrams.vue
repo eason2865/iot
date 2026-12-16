@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { tr } from "../../i18n.ts";
 import {
   Activity, ArrowRight, BellRing, Cable, ChartNoAxesCombined, CheckCheck,
   Cpu, Database, Expand, FileChartColumn, GitBranch, Layers3, Network,
@@ -105,30 +106,30 @@ function nextHop() {
 <template>
   <div class="scenario-entry">
     <button type="button" class="row-action" aria-haspopup="dialog" @click="openDiagram">
-      <Network aria-hidden="true" />查看场景链路图<Expand aria-hidden="true" />
+      <Network aria-hidden="true" />{{ tr('查看场景链路图') }}<Expand aria-hidden="true" />
     </button>
   </div>
   <dialog ref="dialog" class="scenario-dialog" :aria-labelledby="titleId" @close="opened = false">
     <div class="scenario-heading">
       <span class="diagram-symbol" aria-hidden="true"><Workflow /></span>
-      <h2 :id="titleId">场景链路图</h2>
-      <button type="button" class="icon-button" aria-label="关闭链路图" @click="dialog?.close()"><X /></button>
+      <h2 :id="titleId">{{ tr('场景链路图') }}</h2>
+      <button type="button" class="icon-button" :aria-label="tr('关闭链路图')" @click="dialog?.close()"><X /></button>
     </div>
     <div class="diagram-body">
-      <div class="scenario-switch" role="group" aria-label="选择链路场景">
+      <div class="scenario-switch" role="group" :aria-label="tr('选择链路场景')">
         <button v-for="(_, name) in diagrams" :key="name" type="button"
           :aria-pressed="active === name" @click="selectScenario(name)">
-          <component :is="scenarioIcons[name]" aria-hidden="true" />{{ name }}
+          <component :is="scenarioIcons[name]" aria-hidden="true" />{{ tr(name) }}
         </button>
       </div>
-      <figure :key="active" :aria-label="active + '架构示意'">
+      <figure :key="active" :aria-label="tr(active) + ' ' + tr('架构示意')">
         <div v-for="(lane, laneIndex) in lanes" :key="lane.title" class="flow-lane">
-          <h3><component :is="laneIcons[lane.title]" aria-hidden="true" />{{ lane.title }}</h3>
+          <h3><component :is="laneIcons[lane.title]" aria-hidden="true" />{{ tr(lane.title) }}</h3>
           <ol>
             <li v-for="([name, detail], index) in lane.steps" :key="name">
               <div class="flow-node" :data-kind="nodes[name][1]">
                 <span class="node-symbol"><component :is="nodes[name][0]" aria-hidden="true" /></span>
-                <strong>{{ name }}</strong><small>{{ detail }}</small>
+                <strong>{{ tr(name) }}</strong><small>{{ tr(detail) }}</small>
               </div>
               <span v-if="index < lane.steps.length - 1" class="wire" aria-hidden="true">
                 <ArrowRight />
@@ -138,7 +139,7 @@ function nextHop() {
             </li>
           </ol>
         </div>
-        <figcaption>流转演示 · 实时抓取状态见平台监控</figcaption>
+        <figcaption>{{ tr('流转演示 · 实时抓取状态见平台监控') }}</figcaption>
       </figure>
     </div>
   </dialog>

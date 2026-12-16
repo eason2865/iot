@@ -18,7 +18,7 @@ kubectl apply -f deploy/emqx/cluster.yaml
 kubectl wait --for=condition=Ready emqx/emqx -n emqx --timeout=10m
 ```
 
-In production, point `emqx-listeners` at an internal or public L4 LoadBalancer, and mount a certificate Secret for the MQTT TLS listener before exposing it publicly. Keep the Dashboard on the private network — expose it through a controlled entrypoint or a temporary `kubectl port-forward`; never open it directly to the public internet.
+The production manifest keeps the listener and Dashboard Services private (ClusterIP). Configure the MQTT TLS listener with a certificate for the broker DNS name. Expose only port 8883 through a dedicated TCP load balancer and keep the Dashboard private. The [EMQX license](https://docs.emqx.com/en/emqx/latest/get-started/deploy/license.html) must cover clustered use. The callback URL assumes Core runs in the `iot` namespace. Update that URL if the release moves and set `externalDependencies.emqxNamespace` to the broker namespace.
 
 ## Local Mode
 

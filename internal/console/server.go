@@ -347,6 +347,7 @@ func (g *gateway) diagnoseCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+g.Tenants[tenant].Operator)
+	req.Header.Set("Accept-Language", consoleLanguage(r))
 	req.Header.Set("Content-Type", "application/json")
 	g.forwardAgent(w, req)
 }
@@ -370,6 +371,7 @@ func (g *gateway) platformOps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Header.Set("Authorization", "Bearer "+g.AlertToken)
+	req.Header.Set("Accept-Language", consoleLanguage(r))
 	req.Header.Set("Content-Type", "application/json")
 	g.forwardAgent(w, req)
 }

@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -27,7 +29,7 @@ func TestLocalS3(t *testing.T) {
 		t.Skip("requires isolated make ota-local")
 	}
 	ctx := t.Context()
-	s, err := Open()
+	s, err := OpenFirmware()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +64,7 @@ func TestLocalS3(t *testing.T) {
 			t.Fatal(i, res.StatusCode, string(b))
 		}
 	}
-	if err = s.Verify(ctx, Firmware, key, hash, int64(len(data))); err != nil {
+	if err = s.Verify(ctx, key, hash, int64(len(data))); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := http.NewRequest("GET", os.Getenv("OTA_DOWNLOAD_ORIGIN")+"/firmware/"+key, nil)
@@ -75,5 +77,38 @@ func TestLocalS3(t *testing.T) {
 	b, _ := io.ReadAll(res.Body)
 	if res.StatusCode != 206 || string(b) != "st i" {
 		t.Fatal(res.StatusCode, string(b))
+	}
+}
+
+func TestBucketConfiguration(t *testing.T) {
+	t.Setenv("S3_ENDPOINT", "https://objects.example")
+	t.Setenv("S3_ACCESS_KEY", "test")
+	t.Setenv("S3_SECRET_KEY", "test")
+	t.Setenv("S3_REGION", "cn-northwest-1")
+	t.Setenv("S3_SESSION_TOKEN", "")
+	t.Setenv("S3_ARCHIVE_BUCKET", "test-cn-archive")
+	for _, invalid := range []string{"", "aa", "a/b", "a..b", "x?y", "127.0.0.1", "test-cn-archive"} {
+		t.Setenv("S3_FIRMWARE_BUCKET", invalid)
+		if _, err := OpenFirmware(); err == nil {
+			t.Fatalf("accepted firmware bucket %q", invalid)
+		}
+	}
+	t.Setenv("S3_FIRMWARE_BUCKET", "")
+	if s, err := OpenArchive(); err != nil || s.bucket != "test-cn-archive" {
+		t.Fatalf("archive must work without a firmware bucket: %v", err)
+	}
+	t.Setenv("S3_FIRMWARE_BUCKET", "test-cn-firmware")
+	t.Setenv("S3_ARCHIVE_BUCKET", "")
+	s, err := OpenFirmware()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := s.PresignFirmware(t.Context(), "https://upload.example", "t/p/h/v/f.bin", fmt.Sprintf("%x", sha256.Sum256([]byte("x"))), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Path != "/test-cn-firmware/t/p/h/v/f.bin" || !strings.HasSuffix(u.Query().Get("X-Amz-Credential"), "/cn-northwest-1/s3/aws4_request") {
+		t.Fatal("incorrect bucket or signing region")
 	}
 }

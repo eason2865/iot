@@ -164,7 +164,7 @@
 <text x="135.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">Build and sign</text>
 <path d="M255 80h21m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
 <rect x="283" y="45" width="235" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
-<text x="400.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">S3 · iot-firmware</text>
+<text x="400.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">S3 firmware bucket</text>
 <text x="400.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">Immutable firmware objects</text>
 <path d="M520 80h21m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
 <rect x="548" y="45" width="235" height="68" rx="9" fill="#183338" stroke="#397a7d"/>

@@ -28,7 +28,7 @@ func TestVerifiedArchiveRetainsOnlyReceipt(t *testing.T) {
 	}
 	ctx := t.Context()
 	s := isolatedPostgresStore(t)
-	sink, err := objectstore.Open()
+	sink, err := objectstore.OpenArchive()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestHistorySurvivesVerifiedRawEviction(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	w := shortRetentionWriter(t)
 	s.AttachHistory(w)
-	sink, err := objectstore.Open()
+	sink, err := objectstore.OpenArchive()
 	if err != nil {
 		t.Fatal(err)
 	}

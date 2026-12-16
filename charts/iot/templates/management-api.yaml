@@ -85,7 +85,12 @@ spec:
                 name: iot-common-config
           env:
             {{- include "iot.postgresPool" (dict "root" . "name" "management-api") | nindent 12 }}
-            {{- if .Values.ota.uploadOrigin }}
+            {{- if or .Values.ota.downloadOrigin .Values.ota.uploadOrigin }}
+            {{- if and .Values.archive.enabled (eq .Values.ota.bucket .Values.archive.bucket) }}
+            {{- fail "ota.bucket and archive.bucket must be distinct" }}
+            {{- end }}
+            - name: S3_FIRMWARE_BUCKET
+              value: {{ required "set ota.bucket" .Values.ota.bucket | quote }}
             - name: OTA_DOWNLOAD_ORIGIN
               value: {{ required "set ota.downloadOrigin" .Values.ota.downloadOrigin | quote }}
             - name: OTA_SIGNING_KEYS

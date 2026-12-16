@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,16 +25,28 @@ import (
 	"github.com/aws/smithy-go"
 )
 
-const Firmware = "iot-firmware"
-const Archives = "iot-telemetry-archive"
+var bucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 
 type Store struct {
+	bucket string
 	client *s3.Client
 	creds  aws.Credentials
 	region string
 }
 
-func Open() (*Store, error) {
+func OpenFirmware() (*Store, error) { return open("S3_FIRMWARE_BUCKET") }
+func OpenArchive() (*Store, error)  { return open("S3_ARCHIVE_BUCKET") }
+
+// Each process needs only its own bucket and credentials. Bucket names also
+// appear in signed URL paths and the local reverse proxy configuration.
+func open(variable string) (*Store, error) {
+	bucket := os.Getenv(variable)
+	if !bucketName.MatchString(bucket) || strings.Contains(bucket, "..") || net.ParseIP(bucket) != nil {
+		return nil, fmt.Errorf("missing or invalid %s", variable)
+	}
+	if os.Getenv("S3_FIRMWARE_BUCKET") == os.Getenv("S3_ARCHIVE_BUCKET") {
+		return nil, errors.New("firmware and telemetry archives require separate buckets")
+	}
 	endpoint := os.Getenv("S3_ENDPOINT")
 	u, err := url.Parse(endpoint)
 	creds := aws.Credentials{AccessKeyID: os.Getenv("S3_ACCESS_KEY"), SecretAccessKey: os.Getenv("S3_SECRET_KEY"), SessionToken: os.Getenv("S3_SESSION_TOKEN")}
@@ -45,20 +58,16 @@ func Open() (*Store, error) {
 		region = "us-east-1"
 	}
 	client := s3.New(s3.Options{BaseEndpoint: &endpoint, UsePathStyle: true, Region: region, Credentials: credentials.NewStaticCredentialsProvider(creds.AccessKeyID, creds.SecretAccessKey, creds.SessionToken), RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired})
-	return &Store{client, creds, region}, nil
+	return &Store{bucket: bucket, client: client, creds: creds, region: region}, nil
 }
 
 // Bootstrap is for the disposable local deployment only.
 func (s *Store) Bootstrap(ctx context.Context) error {
-	for _, bucket := range []string{Firmware, Archives} {
-		if _, err := s.client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: &bucket}); err == nil {
-			continue
-		}
-		if _, err := s.client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: &bucket}); err != nil {
-			return err
-		}
+	if _, err := s.client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: &s.bucket}); err == nil {
+		return nil
 	}
-	return nil
+	_, err := s.client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: &s.bucket})
+	return err
 }
 
 func (s *Store) PresignFirmware(ctx context.Context, origin, key, hash string, size int64) (string, error) {
@@ -66,7 +75,7 @@ func (s *Store) PresignFirmware(ctx context.Context, origin, key, hash string, s
 	if err != nil || len(digest) != 32 || size < 1 {
 		return "", errors.New("invalid firmware digest or length")
 	}
-	r, err := http.NewRequestWithContext(ctx, "PUT", origin+"/"+Firmware+"/"+key+"?X-Amz-Expires=600", nil)
+	r, err := http.NewRequestWithContext(ctx, "PUT", origin+"/"+s.bucket+"/"+key+"?X-Amz-Expires=600", nil)
 	if err != nil {
 		return "", err
 	}
@@ -78,8 +87,8 @@ func (s *Store) PresignFirmware(ctx context.Context, origin, key, hash string, s
 }
 
 // Check the bytes returned by the storage service, never trust a client-provided ETag.
-func (s *Store) Verify(ctx context.Context, bucket, key, hash string, size int64) error {
-	obj, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &bucket, Key: &key})
+func (s *Store) Verify(ctx context.Context, key, hash string, size int64) error {
+	obj, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &key})
 	if err != nil {
 		return err
 	}
@@ -99,16 +108,16 @@ func (s *Store) Archive(ctx context.Context, key string, f *os.File, hash string
 	if _, err := f.Seek(0, 0); err != nil {
 		return err
 	}
-	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(Archives), Key: &key, Body: f, ContentLength: &size, IfNoneMatch: aws.String("*"), ContentType: aws.String("application/gzip")})
+	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{Bucket: &s.bucket, Key: &key, Body: f, ContentLength: &size, IfNoneMatch: aws.String("*"), ContentType: aws.String("application/gzip")})
 	var api smithy.APIError
 	if err != nil && (!errors.As(err, &api) || api.ErrorCode() != "PreconditionFailed") {
 		return err
 	}
-	return s.Verify(ctx, Archives, key, hash, size)
+	return s.Verify(ctx, key, hash, size)
 }
 
 func (s *Store) Restore(ctx context.Context, key string, out io.Writer) error {
-	obj, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(Archives), Key: &key})
+	obj, err := s.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.bucket, Key: &key})
 	if err != nil {
 		return err
 	}
@@ -134,7 +143,7 @@ func (s *Store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	in := &s3.GetObjectInput{Bucket: aws.String(Firmware), Key: &key}
+	in := &s3.GetObjectInput{Bucket: &s.bucket, Key: &key}
 	if v := r.Header.Get("Range"); v != "" {
 		in.Range = &v
 	}

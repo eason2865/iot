@@ -33,13 +33,23 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 1 && args[0] == "serve-local" {
-		store, err := objectstore.Open()
+		if os.Getenv("S3_FIRMWARE_BUCKET") == "firmware" {
+			return errors.New("local firmware bucket conflicts with the /firmware/ download route")
+		}
+		store, err := objectstore.OpenFirmware()
+		if err != nil {
+			return err
+		}
+		archive, err := objectstore.OpenArchive()
 		if err != nil {
 			return err
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err = store.Bootstrap(ctx); err != nil {
+			return err
+		}
+		if err = archive.Bootstrap(ctx); err != nil {
 			return err
 		}
 		srv := http.Server{Addr: ":8080", Handler: store, ReadHeaderTimeout: 5 * time.Second}

@@ -77,3 +77,22 @@ helm template iot charts/iot -f charts/iot/values-production.yaml \
     job = docs.find { |d| d["kind"] == "CronJob" }
     abort "Archive secret not isolated" unless job.dig("spec","jobTemplate","spec","template","spec","containers",0,"envFrom",0,"secretRef","name") == "iot-archive"
   '
+
+# Firmware verification can run without issuing presigned upload URLs.
+storage=(--set archive.enabled=true,archive.bucket=customer-archive
+         --set ota.bucket=customer-firmware,ota.downloadOrigin=https://firmware.example,ota.signingKeys.t.p=test)
+helm template iot charts/iot "${storage[@]}" |
+  ruby -ryaml -e '
+    docs = YAML.load_stream(STDIN.read).compact
+    api = docs.find { |d| d["kind"] == "Deployment" && d.dig("metadata","name") == "management-api" }
+    job = docs.find { |d| d["kind"] == "CronJob" && d.dig("metadata","name") == "telemetry-archive" }
+    env = api.dig("spec","template","spec","containers",0,"env").to_h { |e| [e["name"],e["value"]] }
+    archive = job.dig("spec","jobTemplate","spec","template","spec","containers",0,"env").to_h { |e| [e["name"],e["value"]] }
+    abort "Expected verification only" unless env["OTA_UPLOAD_ORIGIN"] == "" && env["OTA_DOWNLOAD_ORIGIN"] == "https://firmware.example"
+    abort "Wrong firmware bucket" unless env["S3_FIRMWARE_BUCKET"] == "customer-firmware"
+    abort "Wrong archive bucket" unless archive["S3_ARCHIVE_BUCKET"] == "customer-archive"
+  '
+if helm template iot charts/iot "${storage[@]}" --set archive.bucket=customer-firmware >/dev/null 2>&1; then
+  echo "Archive and firmware buckets must differ" >&2
+  exit 1
+fi

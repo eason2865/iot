@@ -14,7 +14,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -88,20 +87,8 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 	g := &gateway{Router: router, db: db, mux: http.NewServeMux(), agent: strings.TrimRight(agent, "/"), client: &http.Client{Timeout: agentRequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if raw != "" {
 		var err error
-		g.uploadOrigin, err = otaUploadOrigin(os.Getenv("OTA_UPLOAD_ORIGIN"))
-		if err != nil {
+		if err = g.configureFirmwareStorage(); err != nil {
 			return nil, err
-		}
-		if g.uploadOrigin != "" {
-			if g.downloadOrigin, err = otaUploadOrigin(os.Getenv("OTA_DOWNLOAD_ORIGIN")); err != nil || g.downloadOrigin == "" {
-				return nil, errors.New("OTA_DOWNLOAD_ORIGIN must be an HTTPS origin")
-			}
-			if g.objects, err = objectstore.Open(); err != nil {
-				return nil, err
-			}
-			if err = json.Unmarshal([]byte(os.Getenv("OTA_SIGNING_KEYS")), &g.firmwareKeys); err != nil {
-				return nil, errors.New("missing firmware verification keys")
-			}
 		}
 		g.logs, err = newPodLogs()
 		if err != nil {

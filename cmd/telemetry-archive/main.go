@@ -46,7 +46,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *ship || *restore != "" {
-		store, err := objectstore.Open()
+		store, err := objectstore.OpenArchive()
 		if err != nil {
 			log.Fatal(err)
 		}

@@ -14,7 +14,7 @@
 
 ## 本地 S3 固件仓库
 
-执行 `make ota-local` 启动 SeaweedFS 和 HTTPS 代理。脚本使用 Docker Compose、Go 和 OpenSSL 生成本地凭据与测试 CA，复用 `monitoring/ota/local/` 和持久卷。`make ota-local-stop` 停容器并保留数据。私有桶 `iot-firmware` 存放固件，`iot-telemetry-archive` 单独存放归档。
+执行 `make ota-local` 启动 SeaweedFS 和 HTTPS 代理。脚本使用 Docker Compose、Go 和 OpenSSL 生成本地凭据与测试 CA，复用 `monitoring/ota/local/` 和持久卷。`make ota-local-stop` 停容器并保留数据。首次启动默认创建固件桶 `iot-firmware` 和归档桶 `iot-telemetry-archive`。如需自定义，先运行 `scripts/prepare-local-ota.sh`，在 `monitoring/ota/local/s3.env` 中分别设置 `S3_FIRMWARE_BUCKET` 和 `S3_ARCHIVE_BUCKET`，再运行 `make ota-local`。已有的 `s3.env` 需要补齐这两个变量。本地代理的 `/firmware/` 路径用于下载，固件桶不能命名为 `firmware`。
 
 在宿主机启动管理网关前执行以下命令，并按下一节为网关和 Core 配置相同的 `OTA_SIGNING_KEYS`。浏览器和模拟终端需要信任 `monitoring/ota/local/ca.pem`。下载链接示例为 `https://localhost:18443/firmware/depot/connected-vehicle/TBOX-A/1.1/gateway.bin`。本地代理仅绑定回环，接受 GET、HEAD 和 Range，不能直接作为生产下载入口。
 
@@ -24,7 +24,24 @@ set -a
 set +a
 ```
 
-生产环境配置 `ota.uploadOrigin`、`ota.downloadOrigin` 两个 HTTPS 源和 `ota.existingSecret`。Secret 包含 `S3_ENDPOINT`、`S3_REGION`、`S3_ACCESS_KEY`、`S3_SECRET_KEY`，指向支持路径式访问的 S3 服务。上传代理须保留签名中的 Host、路径、查询串和请求头。只给网关固件桶的读取与条件创建权限，禁止覆盖和删除，下载入口单独验证终端身份。归档使用独立凭据。
+## 生产环境的 S3 配置
+
+提前创建两个私有桶，按环境和用途分别授权。部署时配置 `ota.bucket`（`S3_FIRMWARE_BUCKET`）和 `archive.bucket`（`S3_ARCHIVE_BUCKET`）。直接运行时只需给进程提供它使用的桶名。归档使用独立凭据，见[生产部署](production-deployment.zh-CN.md)。
+
+| 固件发布方式 | Helm 配置 | 网关所需权限 |
+| --- | --- | --- |
+| 发布系统先用 SDK 上传，控制台只登记签名清单 | 设置 `ota.downloadOrigin`，留空 `ota.uploadOrigin` | 读取固件对象 |
+| 控制台同时上传固件和登记清单 | 设置 `ota.downloadOrigin` 和 `ota.uploadOrigin` | 读取固件对象、仅在对象不存在时创建 |
+
+两种方式都要配置 `ota.signingKeys` 和 `ota.existingSecret`。Secret 包含 `S3_ENDPOINT`、`S3_REGION`、`S3_ACCESS_KEY`、`S3_SECRET_KEY`，指向支持路径式访问的 S3 服务。下载源使用稳定的 HTTPS 地址，下载入口单独验证终端身份。浏览器上传代理须保留签名中的 Host、路径、查询串和请求头。
+
+例如，清单 URL 为 `https://firmware.example.org/firmware/depot/connected-vehicle/TBOX-A/1.1/gateway.bin` 时，发布系统将文件写入固件桶，键为 `depot/connected-vehicle/TBOX-A/1.1/gateway.bin`。网关按此键回读并核对大小与 SHA-256，校验失败时拒绝登记。两个源都留空时，平台只验证清单，不从 S3 回读固件。
+
+### Amazon S3 中国区
+
+北京（`cn-north-1`）和宁夏（`cn-northwest-1`）使用对应区域的 S3 端点和签名区域。共享命名空间的通用桶名须在 `aws-cn` 分区内跨账号、跨区域唯一，建议加入客户、环境和随机后缀。[通用存储桶命名规则](https://docs.amazonaws.cn/AmazonS3/latest/userguide/bucketnamingrules.html)
+
+AWS 中国区要求资源所有者具备有效 ICP 许可才能使用预签名 URL。未确认前，留空 `ota.uploadOrigin`，由发布系统通过带 SigV4 授权头的 SDK 请求上传。网关不开放预签名接口，登记时仍按下载源配置回读固件。遥测归档使用服务端 SDK 签名请求。对外下载服务还需单独核实适用要求。[AWS 中国区 S3 功能差异](https://docs.amazonaws.cn/en_us/aws/latest/userguide/s3.html)
 
 ## 准备固件
 

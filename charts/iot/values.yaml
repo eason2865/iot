@@ -117,6 +117,7 @@ autoscaling:
 
 archive:
   enabled: false
+  bucket: iot-telemetry-archive
   schedule: "*/15 * * * *"
   existingSecret: iot-archive
   rawDays: 30
@@ -153,8 +154,9 @@ alertAssistant:
     limits: {cpu: 250m, memory: 128Mi}
 
 ota:
+  bucket: iot-firmware
   signingKeys: {} # tenant ID → product ID → Base64 Ed25519 public key
-  downloadOrigin: ""
+  downloadOrigin: "" # Enable S3 read-back verification even without browser uploads
   existingSecret: iot-firmware-s3
   uploadOrigin: "" # Optional S3-compatible HTTPS origin for browser uploads
 

@@ -29,6 +29,9 @@ spec:
               image: {{ include "iot.appImage" . | quote }}
               command: ["/usr/local/bin/telemetry-archive"]
               args: ["-ship", "-raw-days={{ $a.rawDays }}", "-receipt-days={{ $a.receiptDays }}", "-batches={{ $a.batches }}"]
+              env:
+                - name: S3_ARCHIVE_BUCKET
+                  value: {{ required "set archive.bucket" $a.bucket | quote }}
               envFrom:
                 - secretRef:
                     name: {{ $a.existingSecret | quote }}

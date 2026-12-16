@@ -3,9 +3,11 @@ package console
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"time"
 
@@ -21,16 +23,45 @@ const rolloutRequestLimit = 192 << 10
 
 var uploadHost = regexp.MustCompile(`^[a-zA-Z0-9.-]+(:[0-9]{1,5})?$`)
 
-func otaUploadOrigin(raw string) (string, error) {
+// An external publisher can upload via authenticated SDK calls. The gateway
+// still verifies the stored bytes even when browser uploads are disabled.
+func (g *gateway) configureFirmwareStorage() error {
+	var err error
+	g.uploadOrigin, err = otaOrigin("OTA_UPLOAD_ORIGIN")
+	if err != nil {
+		return err
+	}
+	g.downloadOrigin, err = otaOrigin("OTA_DOWNLOAD_ORIGIN")
+	if err != nil {
+		return err
+	}
+	if g.downloadOrigin == "" {
+		if g.uploadOrigin != "" {
+			return errors.New("OTA_UPLOAD_ORIGIN requires OTA_DOWNLOAD_ORIGIN")
+		}
+		return nil
+	}
+	if g.objects, err = objectstore.OpenFirmware(); err != nil {
+		return err
+	}
+	if err = json.Unmarshal([]byte(os.Getenv("OTA_SIGNING_KEYS")), &g.firmwareKeys); err != nil || len(g.firmwareKeys) == 0 {
+		return errors.New("missing firmware verification keys")
+	}
+	return nil
+}
+
+func otaOrigin(variable string) (string, error) {
+	raw := os.Getenv(variable)
 	if raw == "" {
 		return "", nil
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || !uploadHost.MatchString(u.Host) || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return "", errors.New("OTA_UPLOAD_ORIGIN must be an HTTPS origin")
+		return "", errors.New(variable + " must be an HTTPS origin")
 	}
 	return "https://" + u.Host, nil
 }
+
 func otaList[T proto.Message](fn func(context.Context, *pb.OTAListRequest, ...grpc.CallOption) (T, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		out, err := fn(r.Context(), &pb.OTAListRequest{Tenant: r.PathValue("tenant"), After: r.URL.Query().Get("after")})
@@ -47,7 +78,7 @@ func (g *gateway) registerOTA() {
 	g.fleetRoute("GET", "/ota/firmware", "", read, otaList(g.ota.ListFirmware))
 	g.fleetRoute("GET", "/ota/inventory", "", read, otaList(g.ota.ListInventory))
 	g.fleetRoute("GET", "/ota/jobs", "", read, otaList(g.ota.ListRollouts))
-	if g.objects != nil {
+	if g.uploadOrigin != "" {
 		g.fleetRoute("POST", "/ota/uploads", "ota.firmware.upload", release, func(w http.ResponseWriter, r *http.Request) {
 			f := new(pb.Firmware)
 			if !protoBody(w, r, f) {
@@ -74,7 +105,7 @@ func (g *gateway) registerOTA() {
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), 4*time.Minute)
 			defer cancel()
-			if err := g.objects.Verify(ctx, objectstore.Firmware, key, f.Sha256, f.Size); err != nil {
+			if err := g.objects.Verify(ctx, key, f.Sha256, f.Size); err != nil {
 				http.Error(w, "固件不存在或内容校验失败", http.StatusUnprocessableEntity)
 				return
 			}

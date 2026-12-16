@@ -9,7 +9,7 @@ server {
         proxy_pass http://reader:8080;
         proxy_buffering off;
     }
-    location /iot-firmware/ {
+    location /${S3_FIRMWARE_BUCKET}/ {
         if ($request_method !~ ^(OPTIONS|PUT)$) { return 405; }
         add_header Access-Control-Allow-Origin "*" always;
         add_header Access-Control-Allow-Methods "PUT" always;

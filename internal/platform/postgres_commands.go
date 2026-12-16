@@ -15,7 +15,6 @@ import (
 
 	"iot/internal/command"
 	"iot/internal/contracts"
-	"iot/internal/ota"
 )
 
 // CreateCommandWithKey atomically reuses a tenant-scoped request key. A changed
@@ -202,34 +201,6 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 		span.SetStatus(codes.Error, "device reported failure")
 	}
 	return cmd, nil
-}
-
-func (s *PostgresStore) ClaimCommandsForDispatchContext(ctx context.Context, limit int, lease time.Duration) ([]Command, error) {
-	ctx, cancel := postgresOperationContext(ctx)
-	defer cancel()
-	if limit < 1 {
-		return nil, nil
-	}
-	started := time.Now()
-	rows, err := s.db.QueryContext(ctx, `WITH blockers AS NOT MATERIALIZED (
-  SELECT tenant_id,device_id,created_at,id FROM commands c WHERE `+command.DispatchBlockerSQL+` AND `+ota.DispatchAllowedSQL+`
-), claimed AS (
-  SELECT id FROM commands c WHERE `+command.DispatchCandidateSQL+` AND `+ota.DispatchAllowedSQL+`
-    AND NOT EXISTS (
-      SELECT 1 FROM blockers prior
-      WHERE (prior.tenant_id,prior.device_id)=(c.tenant_id,c.device_id)
-        AND (prior.created_at,prior.id)<(c.created_at,c.id)
-    )
-  ORDER BY created_at, id FOR UPDATE OF c SKIP LOCKED LIMIT $1
-) UPDATE commands c SET dispatch_attempts = c.dispatch_attempts + 1, dispatch_lease_until = NOW() + $2::interval, updated_at = NOW()
-FROM claimed WHERE c.id = claimed.id
-RETURNING `+command.Columns, limit, lease.String(), maxDispatchAttempts)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	commands, err := command.Dispatched(rows, started)
-	return commands, err
 }
 
 func (s *PostgresStore) MarkCommandPublishedContext(ctx context.Context, id string, attempt int) error {

@@ -112,6 +112,8 @@
 
 在 [Pipeline 看板](../monitoring/grafana/dashboards/iot-pipeline.json) 同时查看积压量、最老记录年龄、Kafka 消费组滞后、设备在线率、连接等待，以及从命令创建到首次设备结果的 P95/P99。延迟统计包含迟到结果，不包含无回执命令。在线率分母是拥有凭据的活跃设备，分子取五分钟内在线的设备。各副本先分别计算在线率，看板按数据库快照时间选择最新成功样本。活跃设备为零时不显示比率。共享积压量按副本取最大值。采集失败时检查采集状态，缺少样本不能按零积压处理。
 
+生产配置的 HPA 按 CPU 扩缩容。Kafka 消费滞后持续增长时，先核对可用分区数和数据库连接余量，再对比扩容前后的处理速率。若消费滞后已下降，但 `iot_backlog_oldest_seconds{queue="tdengine"}` 仍在增长，检查 TDengine 写入和 PostgreSQL 回写错误。用 `sum by (kind) (rate(iot_device_worker_total{kind=~"telemetry|telemetry_compensate",result="ok"}[5m]))` 分别观察实时处理与补写速率。
+
 - 从 [Grafana 告警目录](../monitoring/grafana/alerts) 导入规则并配置通知策略。默认下发等待、离线扫描滞后超过 60 秒，时序写入、Webhook 等待超过 300 秒，有时序隔离记录或通知重试耗尽或 Kafka 单个消费组主题积压超过 10000 条，持续一分钟触发。按业务时效和现场吞吐调整。
 - 每个 Worker 每 5 秒最多扫描 10 批离线设备，每批 100 台。Webhook 最多并发 4 个请求，同一告警按事件顺序投递。时序补偿领取至少两分钟前的未写记录，每页最多 128 条且载荷合计不超过 8 MiB。成功后间隔 100 毫秒继续领取，空闲或暂时失败后等待 30 秒。连续补写时，每推进 8 页或满 30 秒，在下一页领取前回查一次队首，以接管已到期的租约。
 - 通过 `postgres.pools.<服务名>` 设置 `maxOpen`、`maxIdle` 和 `lifetime`，对应 `POSTGRES_MAX_OPEN_CONNS`、`POSTGRES_MAX_IDLE_CONNS` 和 `POSTGRES_CONN_MAX_LIFETIME`。默认空闲上限为 5 与最大连接数的较小值，连接寿命 30 分钟。生产 HPA 上限下，三个业务库客户端最多合计 180 条连接。启用控制台库和单副本 Agent 队列时可另占 72 和 5 条。按实际 PostgreSQL 实例合计，并为滚动发布、迁移和管理连接预留空间。
@@ -172,7 +174,7 @@ shasum -a 256 demo-20261201.jsonl.gz
 
 核对解压行数与 `exported`、压缩文件摘要与 `sha256`。`skipped` 表示窗口内尚未完成写入的记录，包含隔离记录。补写完成或有延迟收件时，用新文件名重导该窗口，按租户、设备和消息 ID 核对。恢复演练先导入隔离环境，抽查测点和时间范围。归档只保存遥测，不包含台账、告警或去重所需的全部状态，仍需整库备份。
 
-租户总览、设备历史曲线与 CSV 均读取 PostgreSQL。以目标设备数、实际采样率和留存天数准备数据，在持续写入时并发查询总览、长时间窗曲线并导出 CSV。对照既有 216 万行基线，核实实际写入速率、各项 P95 及表和索引增长是否符合部署目标。[混合负载测试步骤](../CONTRIBUTING.md#console-and-database-regression-tests)
+租户总览、设备历史曲线、CSV、预测取数和车辆分析均读取 PostgreSQL。以目标设备数、实际采样率和留存天数准备数据，在持续写入时并发查询总览、长时间窗曲线并导出 CSV。对照既有 216 万行基线，核实实际写入速率、各项 P95 及表和索引增长是否符合部署目标。[混合负载测试步骤](../CONTRIBUTING.md#console-and-database-regression-tests)
 
 使用仅具备业务读写权限的账号实际重放 `command.ack` 时，需同时注入
 `POSTGRES_AUTO_MIGRATE=false` 和 `POSTGRES_DSN`；CLI 为兼容本地环境默认开启迁移。

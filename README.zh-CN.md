@@ -67,6 +67,7 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 | 检查网关就绪状态 | `curl -fsS http://127.0.0.1:18080/readyz` |
 | 登录控制台 | 配置人员账号后打开 `http://127.0.0.1:18080/console/` |
 | 生成遥测和命令记录 | 按[监控与模拟器说明](docs/local-development.zh-CN.md#监控与模拟器)启动 `demo` |
+| [压测指南](docs/load-testing.md) | 万设备混合负载、重连、PostgreSQL 基准与 5.0 实测数据 |
 | 验证端到端链路 | 按[全链路验证步骤](docs/local-development.zh-CN.md#全链路验证)核对遥测、命令回执和故障恢复 |
 | 运行开发检查 | `make fmt-check`、`make test` 和 `make build` |
 

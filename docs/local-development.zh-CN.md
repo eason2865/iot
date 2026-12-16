@@ -99,14 +99,7 @@ AI 告警助手需单独联调。用 Grafana 测试规则触发并恢复一次�
 
 ## 容量测试
 
-先用 `make image` 构建镜像。`scripts/test-capacity.sh` 在隔离的 Compose 项目中创建五个租户，建立真实 MQTT 连接，核对 PostgreSQL 收件、TDengine 测点和命令回执，结束后清理容器及数据卷。默认分阶段加压，`-mixed` 同时运行三种负载，可选 10 秒至 24 小时。下例为一万连接，合计每秒 100 条遥测、20 条命令和 1 个并发状态查询客户端。
-
-```sh
-CAPACITY_PARTITIONS=6 CAPACITY_WORKERS=2 scripts/test-capacity.sh \
-  -devices=10000 -mixed=1h -telemetry=100 -commands=20 -api=1 -reconnect
-```
-
-每个窗口最多发送 30 秒，停下来核对后再继续。`active_s` 统计计划发送时长，`wall_s` 包含核对时间。达不到目标速率、遥测或命令完成 P95 超过 2 秒、状态读取 P95 超过 1 秒都会终止混合测试。与[数据库基准](../CONTRIBUTING.md#console-and-database-regression-tests)分开运行，避免争用资源。
+测试场景、运行参数、指标解释及万设备实测数据见[压测指南](load-testing.md)。脚本会创建独立的 Compose 环境，无需启动本地 Kubernetes。请将设备全链路压测与 PostgreSQL 混合基准分开运行。
 
 ## 死信重放
 

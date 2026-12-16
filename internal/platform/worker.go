@@ -141,10 +141,17 @@ func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine *TDengineWriter, me
 				startOffset = kafka.FirstOffset
 			}
 			w.telemetryReader = kafka.NewReader(kafka.ReaderConfig{
-				Dialer:        kafkaclient.Dialer(),
-				Brokers:       cfg.KafkaBrokers,
-				Topic:         telemetryTopic,
-				GroupID:       groupID + "-telemetry",
+				Dialer:  kafkaclient.Dialer(),
+				Brokers: cfg.KafkaBrokers,
+				Topic:   telemetryTopic,
+				GroupID: groupID + "-telemetry",
+				// Batch only completed offsets. The reader retries failed commits
+				// and flushes on shutdown. A crash can replay the unflushed tail,
+				// which is deduplicated against the durable telemetry receipts.
+				CommitInterval: 50 * time.Millisecond,
+				ErrorLogger: kafka.LoggerFunc(func(format string, args ...any) {
+					log.Printf("telemetry Kafka reader: "+format, args...)
+				}),
 				StartOffset:   startOffset,
 				MinBytes:      1,
 				MaxBytes:      10e6,
@@ -343,9 +350,9 @@ func (w *Worker) CheckReady(context.Context) error {
 	return nil
 }
 
-// A partition always maps to one serial lane. Commit remains synchronous in
-// the handler, so an error cannot commit past an unfinished record. Small
-// queues bound retained payloads and apply backpressure to FetchMessage.
+// A partition always maps to one serial lane. Handlers submit offsets only
+// after processing, so a failed record blocks later offsets in its partition
+// even when the reader batches commits. Keep retained payloads bounded.
 func (w *Worker) consume(ctx context.Context, reader *kafka.Reader, kind string, handle func(context.Context, kafka.Message) error) error {
 	return consumePartitions(ctx, func(ctx context.Context) (kafka.Message, error) {
 		for {

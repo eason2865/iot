@@ -327,3 +327,54 @@ func TestDisabledIngressNeverEntersRecovery(t *testing.T) {
 		}
 	}
 }
+
+// An earlier completed record may be checkpointed, but a failed DLQ publish
+// must keep its own offset and everything behind it available after restart.
+func TestTelemetryCheckpointStopsAtFailedRecord(t *testing.T) {
+	brokers, topic := regressionKafkaTopic(t)
+	_, commands := regressionKafkaTopic(t)
+	_, dlq := regressionKafkaTopic(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	w := NewWorker(WorkerConfig{KafkaBrokers: brokers, KafkaGroupID: topic, TelemetryTopic: topic, CommandTopic: commands, DLQTopic: dlq}, nil, nil, nil)
+	defer w.acks.cancel()
+	defer w.dlqWriter.Close()
+	if err := w.prepareConsumers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer w.commandReader.Close()
+	defer w.telemetryReader.Close()
+	cfg := w.telemetryReader.Config()
+	if cfg.CommitInterval <= 0 || cfg.CommitInterval > time.Second || w.commandReader.Config().CommitInterval != 0 {
+		t.Fatal("expected short interval checkpoints for telemetry only")
+	}
+	client := &kafka.Client{Addr: kafka.TCP(brokers...)}
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		_, _ = client.DeleteGroups(cleanup, &kafka.DeleteGroupsRequest{GroupIDs: []string{cfg.GroupID}})
+	}()
+	// Without a DLQ writer the malformed second record cannot be acknowledged.
+	w.dlqWriter = nil
+	now := time.Now().UTC()
+	rec := telemetry.Record{MsgID: "first", TenantID: "t", DeviceID: "d", Ts: now.UnixMilli(), Type: "temp", Version: "v1", Payload: []byte("{}"), ReceivedAt: now}
+	value, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := NewBusinessKafkaWriter(brokers, topic)
+	defer writer.Close()
+	if err := writer.WriteMessages(ctx, kafka.Message{Value: value}, kafka.Message{Value: []byte("{")}, kafka.Message{Value: value}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.consumeTelemetry(ctx); err == nil || ctx.Err() != nil {
+		t.Fatalf("expected DLQ failure: %v", err)
+	}
+	if err := w.telemetryReader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	lag, err := consumerLag(ctx, client, cfg)
+	if err != nil || lag != 2 {
+		t.Fatalf("expected two uncommitted messages, lag=%d err=%v", lag, err)
+	}
+}

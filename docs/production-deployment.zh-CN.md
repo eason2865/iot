@@ -83,6 +83,7 @@
 - Kafka 尚未就绪时，Core 仍可提供设备鉴权和基于 PostgreSQL 的接口。新命令在有效期内等待派发，REST 遥测已收件但发布失败时返回可重试的服务错误。
 - PostgreSQL 和 EMQX 可用时，Kafka 中断期间接入服务仍将有效 MQTT 遥测写入收件表，Worker 根据收件记录补写 TDengine。此时重启 Worker 也能接收已发命令的设备回执。Kafka 启动期间若 PostgreSQL 写入超时，接入服务会重试未确认的遥测。Kafka 恢复后仅派发仍在有效期内的命令。接入服务将格式错误或设备标识不匹配的 MQTT 消息写入 PostgreSQL 后确认收件。Kafka 恢复后，任一接入副本都可接手并投递到 `iot.dlq`，投递语义为至少一次。
 - TDengine 尚未就绪时，Worker 可下发命令、处理回执、检查离线告警和投递 Webhook。已收件遥测在 PostgreSQL 中等待补写，时序表结构验证通过后恢复写入。EMQX 不可用期间重启 Worker，离线设备扫描和通知入队仍会运行。只要 PostgreSQL 和 TDengine 可用，已收件遥测也能完成时序补写。Kafka 可用时，遥测消费和积压监控会独立启动。命令投递需等待 MQTT 连接和回执订阅就绪。
+- Worker 按分区顺序处理遥测，每 50 毫秒合并提交已处理的 Kafka 位点。命令仍逐条同步提交。位点提交前若进程退出，已完成的遥测可能被再次消费。排查时按租户、设备和消息 ID 核对收件记录，重复的死信按来源主题、分区和位点识别。
 - 需要重放的解码、存储和投递错误记录会写入 `iot.dlq`，成功后才提交原消费位点。人工检查 `stage/error` 后使用 `dlq-replay --limit N` 重放，工具会输出永久不可重放记录的死信分区、位点和原因，并推进重放消费组。`command.topic`、`command.encode` 和 `command.mqtt` 发生在投递准入后，原派发序号已用完，仅供诊断。重放工具会跳过这些记录，符合条件的重试由调度器重新派发。找不到命令、尚无投递尝试或与已存结果冲突的 ACK 会被跳过，已有结果保留。暂时性存储或发布故障会保留位点，`-dry-run` 保留所有位点。
 - 租户和命令列表使用 keyset cursor 分页，单页上限 100；禁止在 REST 层一次性拉取全表。
 - Worker 把消息摘要写入 `telemetry_v2`，把绑定物模型中通过校验的数值测点写入 `telemetry_v2_points`。每个租户、设备和测点使用单独子表，时间戳和消息 ID 构成复合键。摘要按 PostgreSQL 的 `payload::text` 字节计算。Core 使用只读的 `TDENGINE_READ_DSN` 查询曲线、CSV、预测和车辆日报。确认 TDengine 的 KEEP、备份和可恢复范围覆盖业务查询期。

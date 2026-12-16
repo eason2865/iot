@@ -28,6 +28,7 @@ type meter struct {
 }
 
 type fleet struct {
+	broker                     string
 	pg, td                     *sql.DB
 	meters                     []*meter
 	http                       *http.Client
@@ -74,7 +75,9 @@ func (f *fleet) connect(i int) error {
 	command, _ := contracts.BuildCommandTopic(m.tenant, m.id)
 	ack, _ := contracts.BuildAckTopic(m.tenant, m.id)
 	username, _ := contracts.BuildDeviceUsername(m.tenant, m.id)
-	opts := mqtt.NewClientOptions().AddBroker("tcp://emqx:1883").SetClientID("load-" + m.id).
+	// Paho checks idle connections every 5s. Send a heartbeat before the
+	// local EMQX 30s check even if a poll just missed the idle threshold.
+	opts := mqtt.NewClientOptions().SetKeepAlive(23 * time.Second).AddBroker(f.broker).SetClientID("load-" + m.id).
 		SetUsername(username).SetPassword(secret).SetAutoReconnect(false).SetOrderMatters(false).
 		SetConnectTimeout(8 * time.Second).SetWriteTimeout(5 * time.Second)
 	// Do not reconnect or retry here. Keep unexpected disconnects visible
@@ -89,7 +92,7 @@ func (f *fleet) connect(i int) error {
 	if err := wait(m.client.Connect()); err != nil {
 		return fmt.Errorf("%s connect: %w", m.id, err)
 	}
-	return wait(m.client.Subscribe(command, 1, func(c mqtt.Client, msg mqtt.Message) {
+	token := m.client.Subscribe(command, 1, func(c mqtt.Client, msg mqtt.Message) {
 		var cmd struct{ ID, TenantID, DeviceID string }
 		if json.Unmarshal(msg.Payload(), &cmd) != nil || cmd.ID == "" || cmd.TenantID != m.tenant || cmd.DeviceID != m.id {
 			f.failures.Add(1)
@@ -102,7 +105,15 @@ func (f *fleet) connect(i int) error {
 		if wait(c.Publish(ack, 1, false, b)) != nil {
 			f.failures.Add(1)
 		}
-	}))
+	})
+	if err := wait(token); err != nil {
+		return fmt.Errorf("%s subscribe: %w", m.id, err)
+	}
+	sub, ok := token.(*mqtt.SubscribeToken)
+	if !ok || sub.Result()[command] != 1 {
+		return fmt.Errorf("%s: MQTT broker did not grant QoS 1 for commands", m.id)
+	}
+	return nil
 }
 
 func (f *fleet) disconnect() {
@@ -116,21 +127,59 @@ func (f *fleet) disconnect() {
 	_ = group.Wait()
 }
 
+func (f *fleet) reconnect(ctx context.Context, parallel int) error {
+	f.disconnect()
+	fmt.Println("reconnect")
+	start := time.Now()
+	clear(f.meters)
+	if err := f.connectMissing(ctx, 0, parallel); err != nil {
+		return err
+	}
+	// During a long ramp, early sessions can drop after SUBACK. Repair only
+	// these once. Never retry a refused dial, subscription or business write.
+	first := f.live()
+	if first < len(f.meters) {
+		fmt.Printf("reconnect first_pass=%d missing=%d\n", first, len(f.meters)-first)
+		if err := f.connectMissing(ctx, 0, parallel); err != nil {
+			return err
+		}
+	}
+	return f.checkConnections(start, len(f.meters), parallel)
+}
+
 func (f *fleet) attach(ctx context.Context, target, parallel int) error {
 	start := time.Now()
 	prev := len(f.meters)
 	f.meters = append(f.meters, make([]*meter, target-prev)...)
-	group, ctx := errgroup.WithContext(ctx)
-	group.SetLimit(parallel)
-	for i := prev; i < target && ctx.Err() == nil; i++ {
-		group.Go(func() error { return f.connect(i) })
-	}
-	err := group.Wait()
-	live := f.live()
-	fmt.Printf("connections target=%d online=%d added=%d parallel=%d seconds=%.2f\n", target, live, target-prev, parallel, time.Since(start).Seconds())
-	if err != nil {
+	if err := f.connectMissing(ctx, prev, parallel); err != nil {
 		return err
 	}
+	return f.checkConnections(start, target-prev, parallel)
+}
+
+func (f *fleet) connectMissing(ctx context.Context, from, parallel int) error {
+	group, run := errgroup.WithContext(ctx)
+	group.SetLimit(parallel)
+	for i := from; i < len(f.meters) && run.Err() == nil; i++ {
+		if m := f.meters[i]; m != nil && m.client.IsConnectionOpen() {
+			continue
+		}
+		group.Go(func() error {
+			if run.Err() != nil {
+				return run.Err()
+			}
+			return f.connect(i)
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func (f *fleet) checkConnections(start time.Time, added, parallel int) error {
+	live, target := f.live(), len(f.meters)
+	fmt.Printf("connections target=%d online=%d added=%d parallel=%d seconds=%.2f\n", target, live, added, parallel, time.Since(start).Seconds())
 	if live != target {
 		for _, m := range f.meters {
 			if m != nil && !m.client.IsConnectionOpen() {

@@ -1,7 +1,7 @@
 # Apply after values-production.yaml. Replace example hosts, image, IAM
 # service accounts and TLS references with resources in the same region.
 images:
-  app: registry.example.com/iot/app:6.4
+  app: registry.example.com/iot/app:6.5
 serviceAccounts:
   management-api: iot-gateway
   iot-core: iot-core

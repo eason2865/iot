@@ -67,7 +67,7 @@ func run() error {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.MaxIdleConnsPerHost = 1000
 	tr.MaxIdleConns = 1000
-	f := fleet{pg: pg, td: td, http: &http.Client{Timeout: 6 * time.Second, Transport: tr}}
+	f := fleet{broker: "tcp://emqx:1883", pg: pg, td: td, http: &http.Client{Timeout: 6 * time.Second, Transport: tr}}
 	defer f.http.CloseIdleConnections()
 	defer f.disconnect()
 	if err = f.seed(ctx, *n); err != nil {
@@ -130,10 +130,7 @@ func run() error {
 		}
 	}
 	if *reconnect {
-		f.disconnect()
-		f.meters = nil
-		fmt.Println("reconnect")
-		if err = f.attach(ctx, *n, 32); err != nil {
+		if err = f.reconnect(ctx, 32); err != nil {
 			return err
 		}
 	}

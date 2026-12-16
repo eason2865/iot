@@ -143,6 +143,51 @@ for (const [browser, site, tomorrow] of [
   });
 }
 
+test.describe("site midnight while the forecast stays open", () => {
+  // The operator is still on Dec 16 when the Shanghai site crosses midnight.
+  test.use({ timezoneId: "America/Los_Angeles" });
+  const before = new Date("2026-12-16T15:59:00Z");
+  const after = new Date("2026-12-16T16:01:00Z");
+
+  test("the default and maximum roll forward and the request uses the new site day", async ({ page }) => {
+    await page.clock.install({ time: before });
+    await openForecast(page, "2026-12-18", 1);
+    const target = page.getByLabel("站点目标日期");
+    await expect(target).toHaveValue("2026-12-17");
+    await page.clock.fastForward(120_000);
+    await expect(target).toHaveValue("2026-12-18");
+    await expect(target).toHaveAttribute("max", "2026-12-18");
+    await page.getByRole("button", { name: "生成预测" }).click();
+    await expect(page.getByRole("heading", { name: "2026-12-18 · 车速预测" })).toBeVisible();
+  });
+
+  test("focus catches up after sleep without changing an explicit date", async ({ page }) => {
+    await page.clock.install({ time: before });
+    await openForecast(page, "2026-12-14", 1);
+    const target = page.getByLabel("站点目标日期");
+    await expect(target).toHaveValue("2026-12-17");
+    await page.clock.setSystemTime(after);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(target).toHaveValue("2026-12-18");
+    await target.fill("2026-12-14");
+    await page.clock.setSystemTime(new Date("2026-12-17T16:01:00Z"));
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(target).toHaveAttribute("max", "2026-12-19");
+    await expect(target).toHaveValue("2026-12-14");
+    await page.getByRole("button", { name: "生成预测" }).click();
+    await expect(page.getByRole("heading", { name: "2026-12-14 · 车速预测" })).toBeVisible();
+  });
+
+  test("a delayed timer cannot submit yesterday's default", async ({ page }) => {
+    await page.clock.install({ time: before });
+    await openForecast(page, "2026-12-18", 1);
+    await expect(page.getByLabel("站点目标日期")).toHaveValue("2026-12-17");
+    await page.clock.setSystemTime(after);
+    await page.getByRole("button", { name: "生成预测" }).click();
+    await expect(page.getByRole("heading", { name: "2026-12-18 · 车速预测" })).toBeVisible();
+  });
+});
+
 test("editing a saved site zone follows the default until a date is chosen explicitly", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-12-16T04:00:00Z"));
   await openForecast(page, "2026-12-14", 1);

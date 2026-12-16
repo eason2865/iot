@@ -153,6 +153,8 @@ helm template iot charts/iot -n iot \
 
 The EKS example uses the [AWS Load Balancer Controller](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/annotations/) to create an internal ALB with a single HTTPS listener on port 443. Install the controller and provision a regional ACM certificate matching `ingress.host` for [certificate discovery](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/cert_discovery/). IP targets require connectivity from the ALB to pods on port 8080. Check target health at `/readyz` before pointing private DNS at the ALB.
 
+Firmware registration can remain silent while the gateway verifies the object. The regional [ALB idle timeout](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-load-balancer-attributes.html) is 310 seconds, allowing for the gateway’s 300-second write deadline. The HTTPRoute sets both request and backend request timeouts to 310 seconds. Use Gateway API v1.2.0 or later with a controller that supports [route timeouts](https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#timeouts-optional). Check any intermediate proxy timeouts as well.
+
 On self-managed Kubernetes, the following overlay binds to an existing Envoy Gateway HTTPS listener. Install the Gateway API and controller first. Configure the listener hostname, certificate and allowed namespaces on the Gateway. The chart creates only an [HTTPRoute](https://gateway-api.sigs.k8s.io/guides/user-guides/http-routing/). Verify that `Accepted` and `ResolvedRefs` are true. Route MQTT through a dedicated TCP load balancer and serve firmware from a separate HTTPS origin or CDN.
 
 ```yaml

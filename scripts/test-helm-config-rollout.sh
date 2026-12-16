@@ -114,6 +114,8 @@ ruby -ryaml -rjson -e '
   ingress = docs.find { |d| d["kind"] == "Ingress" }
   spec = ingress.fetch("spec")
   annotations = ingress.dig("metadata", "annotations")
+  attributes = annotations.fetch("alb.ingress.kubernetes.io/load-balancer-attributes").split(",").to_h { |pair| pair.strip.split("=", 2) }
+  abort "ALB can cut off OTA registration" unless Integer(attributes.fetch("idle_timeout.timeout_seconds")) > 300
   paths = spec.fetch("rules").flat_map { |r| r.dig("http","paths") }
   abort "Expected private HTTPS ALB" unless spec["ingressClassName"] == "alb" &&
     annotations["alb.ingress.kubernetes.io/scheme"] == "internal" &&
@@ -141,6 +143,8 @@ helm template iot charts/iot -f charts/iot/values-production.yaml "${gateway[@]}
   docs = YAML.load_stream(STDIN.read).compact
   abort "Unexpected ingress" if docs.any? { |d| d["kind"] == "Ingress" }
   route = docs.find { |d| d["kind"] == "HTTPRoute" }.fetch("spec")
+  timeouts = route.dig("rules",0,"timeouts")
+  abort "HTTPRoute can cut off OTA registration" unless timeouts == {"request"=>"310s","backendRequest"=>"310s"}
   abort "Wrong Gateway API target" unless route["parentRefs"] == [{"name"=>"edge","namespace"=>"infra","sectionName"=>"https"}] &&
     route["hostnames"] == ["console.example.com"] &&
     route.dig("rules",0,"matches",0,"path") == {"type"=>"PathPrefix","value"=>"/console"} &&

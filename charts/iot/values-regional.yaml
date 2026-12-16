@@ -1,7 +1,7 @@
 # Apply after values-production.yaml. Replace example hosts, image, IAM
 # service accounts and TLS references with resources in the same region.
 images:
-  app: registry.example.com/iot/app:6.1
+  app: registry.example.com/iot/app:6.2
 serviceAccounts:
   management-api: iot-gateway
   iot-core: iot-core
@@ -33,7 +33,8 @@ ingress:
     alb.ingress.kubernetes.io/target-type: ip
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
     alb.ingress.kubernetes.io/healthcheck-path: /readyz
-    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=90
+    # OTA registration can be silent during S3 verification. Allow the full 300s write deadline.
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=310
 archive:
   auth: aws
 ota:

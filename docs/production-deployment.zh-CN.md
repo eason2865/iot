@@ -141,6 +141,8 @@ helm template iot charts/iot -n iot \
 
 EKS 示例使用 [AWS Load Balancer Controller](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/annotations/) 创建内网 ALB，仅监听 HTTPS 443。预先安装控制器，为 `ingress.host` 准备同区域 ACM 证书，由控制器[按域名发现证书](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/cert_discovery/)。使用 IP 目标模式时，负载均衡必须能访问 Pod 的 8080 端口。确认 `/readyz` 健康后，将内网 DNS 指向 ALB。
 
+固件登记可能长时间没有响应数据。区域示例将 [ALB 空闲超时](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-load-balancer-attributes.html)设为 310 秒，覆盖网关 300 秒的写入期限。自建集群的 HTTPRoute 将请求和后端请求超时均设为 310 秒，需要 Gateway API v1.2.0 或更高版本以及支持[路由超时](https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#timeouts-optional)的控制器。额外的反向代理也需核对超时设置。
+
 自建 Kubernetes 可以复用 Envoy Gateway 的 HTTPS 监听器。在生产配置上叠加以下设置。先安装 Gateway API 和控制器，在 Gateway 上配置域名、证书及允许接入的命名空间。Chart 仅创建 [HTTPRoute](https://gateway-api.sigs.k8s.io/guides/user-guides/http-routing/)，确认路由的 `Accepted` 和 `ResolvedRefs` 为真。MQTT 用独立的 TCP 负载均衡，固件下载使用独立的 HTTPS 源站或 CDN。
 
 ```yaml

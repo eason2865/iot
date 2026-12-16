@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { locale, tr } from "../../i18n.ts";
 import { computed, ref, watch } from "vue";
+import { useForecastDate } from "./useForecastDate";
 import { useWorkspaceActions } from "./workspaceActions";
 import type { Request } from "../../request";
 import type { Grant } from "../../workspace";
@@ -8,7 +9,6 @@ import type { Metric } from "./types";
 import StorageSettings from "./StorageSettings.vue";
 import {
   newStorage,
-  siteDay,
   slotLabel, slotTime, zones, browserZone,
   type InsightWorkspace,
   type Profile,
@@ -29,12 +29,7 @@ const workspace = ref<InsightWorkspace>(),
   result = ref<Run>(),
   review = ref<Review>();
 const { request, busy, failure: error, run: act } = useWorkspaceActions(props.api, props.base);
-// Keep a user-selected calendar date separate from the site-relative default.
-const selectedDate = ref<string>();
-const target = computed({
-  get: () => selectedDate.value ?? siteDay(profile.value?.timeZone ?? browserZone, 1),
-  set: (date: string) => { selectedDate.value = date; },
-});
+const { target, tomorrow, submissionDate } = useForecastDate(() => profile.value?.timeZone);
 const question = ref(""),
   selected = ref("");
 const suggestion = ref<{ explanation: string; scenario: Scenario }>(),
@@ -86,7 +81,7 @@ async function save() {
 let pending: { body: string; id: string } | undefined;
 async function generate() {
   const input = {
-    date: target.value,
+    date: submissionDate(),
     revision: profile.value!.revision,
     scenario: profile.value!.storage ? { ...scenario.value } : {},
   };
@@ -233,7 +228,7 @@ const paths = computed(() => {
           >{{ tr('站点目标日期') }}<input
             type="date"
             v-model="target"
-            :max="siteDay(profile.timeZone, 1)"
+            :max="tomorrow"
             required
         /></label>
         <template v-if="profile.storage">

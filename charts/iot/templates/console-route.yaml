@@ -18,6 +18,10 @@ spec:
         - path:
             type: PathPrefix
             value: /console
+      # Leave time for the gateway to return the result of OTA verification.
+      timeouts:
+        request: 310s
+        backendRequest: 310s
       backendRefs:
         - name: management-api
           port: 8080

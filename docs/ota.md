@@ -35,6 +35,8 @@ set +a
 
 两种方式都要配置 `ota.signingKeys` 和 `ota.existingSecret`。Secret 中用 `S3_ENDPOINT`、`S3_REGION` 指向支持路径式访问的 S3 服务。`ota.auth=static` 时提供 `S3_ACCESS_KEY`、`S3_SECRET_KEY`，临时凭据还需 `S3_SESSION_TOKEN`。使用 AWS 工作负载身份时设置 `ota.auth=aws`（进程变量 `S3_AUTH=aws`），指定 HTTPS 端点和区域，移除静态密钥，向管理网关的 ServiceAccount 授予固件读取和所需的上传权限。下载源使用稳定的 HTTPS 地址，下载入口单独验证终端身份。浏览器上传代理须保留签名中的 Host、路径、查询串和请求头。
 
+登记最大 4 GiB 的固件时，网关从 S3 流式回读并计算 SHA-256，校验限时 240 秒，HTTP 响应写入期限为 300 秒。校验期间浏览器可能收不到任何字节。请为控制台入口和中间代理预留至少 310 秒，单独核对上传源的大小和超时限制。若 S3 回读本身超过 240 秒，需先排查对象存储吞吐和网络延迟。
+
 例如，清单 URL 为 `https://firmware.example.org/firmware/depot/connected-vehicle/TBOX-A/1.1/gateway.bin` 时，发布系统将文件写入固件桶，键为 `depot/connected-vehicle/TBOX-A/1.1/gateway.bin`。网关按此键回读并核对大小与 SHA-256，校验失败时拒绝登记。两个源都留空时，平台只验证清单，不从 S3 回读固件。
 
 ### Amazon S3 中国区

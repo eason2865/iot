@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"flag"
 	"fmt"
 	"net/http/httptest"
 	"net/url"
@@ -18,11 +19,15 @@ import (
 	pb "iot/proto/core/v1"
 )
 
-const capacityDevices = 50
+var fleetDevices = flag.Int("fleet-devices", 50, "devices in the 30-day PostgreSQL benchmark (1..1200)")
+
 const perDevice = 30 * 24 * 60
 
-func seedCapacityBenchmark(b *testing.B) (*platform.PostgresStore, *sql.DB, time.Time, time.Time) {
+func seedCapacityBenchmark(b *testing.B, capacityDevices int) (*platform.PostgresStore, *sql.DB, time.Time, time.Time) {
 	b.Helper()
+	if capacityDevices < 1 || capacityDevices > 1200 {
+		b.Fatal("fleet-devices must be in 1..1200")
+	}
 	db, dsn := isolatedConsoleDB(b)
 	store, err := platform.OpenPostgresStore(dsn, time.Minute, true)
 	if err != nil {
@@ -61,7 +66,8 @@ func seedCapacityBenchmark(b *testing.B) (*platform.PostgresStore, *sql.DB, time
 }
 
 func BenchmarkFleetHistory30Days(b *testing.B) {
-	store, _, from, to := seedCapacityBenchmark(b)
+	capacityDevices := *fleetDevices
+	store, _, from, to := seedCapacityBenchmark(b, capacityDevices)
 	ctx := b.Context()
 	for _, clock := range []string{"event", "received"} {
 		b.Run(clock, func(b *testing.B) {
@@ -82,10 +88,11 @@ func BenchmarkFleetHistory30Days(b *testing.B) {
 	}
 }
 
-// Each round overlaps the three independent reads. A separate producer admits a
+// Each round overlaps four independent reads. A separate producer admits a
 // sample on each tick and checks visibility by identity from a second connection.
 func BenchmarkFleetMixedLoad(b *testing.B) {
-	store, db, _, _ := seedCapacityBenchmark(b)
+	capacityDevices := *fleetDevices
+	store, db, _, _ := seedCapacityBenchmark(b, capacityDevices)
 	conn := testCoreConnection(b, store)
 	g := gateway{fleet: pb.NewFleetServiceClient(conn), core: pb.NewCoreServiceClient(conn)}
 	size := func() (table, indexes int64) {
@@ -114,10 +121,10 @@ func BenchmarkFleetMixedLoad(b *testing.B) {
 		}
 		return nil
 	}
-	measure := func(samples *[]time.Duration, work func() error) error {
+	measure := func(name string, samples *[]time.Duration, work func() error) error {
 		start := time.Now()
 		if err := work(); err != nil {
-			return err
+			return fmt.Errorf("%s after %s: %w", name, time.Since(start), err)
 		}
 		*samples = append(*samples, time.Since(start))
 		return nil
@@ -151,21 +158,21 @@ func BenchmarkFleetMixedLoad(b *testing.B) {
 			}
 		}
 	})
-	for i := 0; i < b.N; i++ {
+	for i := 0; b.Loop(); i++ {
 		var round errgroup.Group
 		round.Go(func() error {
-			return measure(&overview, func() error {
+			return measure("overview", &overview, func() error {
 				o, err := g.core.GetTenantOverview(ctx, &pb.TenantOverviewRequest{TenantId: "t"})
-				if err == nil && o.GetDeviceCount() != capacityDevices {
+				if err == nil && o.GetDeviceCount() != int64(capacityDevices) {
 					return fmt.Errorf("unexpected device count %d", o.GetDeviceCount())
 				}
 				return err
 			})
 		})
-		round.Go(func() error { return measure(&chart, func() error { return readHistory(i, "") }) })
-		round.Go(func() error { return measure(&csv, func() error { return readHistory(i, "csv") }) })
+		round.Go(func() error { return measure("chart", &chart, func() error { return readHistory(i, "") }) })
+		round.Go(func() error { return measure("csv", &csv, func() error { return readHistory(i, "csv") }) })
 		round.Go(func() error {
-			return measure(&forecast, func() error {
+			return measure("forecast", &forecast, func() error {
 				end := time.Now().UTC()
 				_, err := store.InsightSeries(ctx, &pb.InsightKey{Tenant: "t", Device: fmt.Sprintf("battery-%d", i%capacityDevices+1), Metric: "soc"}, end.Add(-31*24*time.Hour), end, end, time.Hour)
 				return err
@@ -173,8 +180,10 @@ func BenchmarkFleetMixedLoad(b *testing.B) {
 		})
 		if err := round.Wait(); err != nil {
 			stop()
-			_ = writer.Wait()
-			b.Fatal(err)
+			if writeErr := writer.Wait(); writeErr != nil {
+				b.Errorf("producer: %v", writeErr)
+			}
+			b.Fatalf("round %d: %v", i+1, err)
 		}
 	}
 	stop()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -143,4 +144,38 @@ func TestSlowPublishDoesNotBlockOtherDevices(t *testing.T) {
 	expect(create("other").ID)
 	close(release)
 	expect(next.ID)
+}
+
+func TestDispatchPollOnlyAfterIdleOrUnsuccessfulBatch(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			store := &stubDispatchStore{commands: []Command{{ID: "a"}, {ID: "b"}, {ID: "c"}}}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			start := time.Now()
+			var thirdAt time.Duration
+			d := NewCommandDispatcher(store, dispatchPublisher{publish: func(_ context.Context, cmd Command) error {
+				if cmd.ID == "c" {
+					thirdAt = time.Since(start)
+				}
+				if cmd.ID == "a" && failed {
+					return context.DeadlineExceeded
+				}
+				return nil
+			}}, time.Minute)
+			d.batchSize, d.concurrency = 2, 1
+			done := make(chan struct{})
+			go func() { d.dispatch(ctx, true); close(done) }()
+			if failed {
+				time.Sleep(d.pollEvery)
+			}
+			synctest.Wait()
+			cancel()
+			<-done
+			// Three commands and one empty read. No sleep between successful batches.
+			if (thirdAt >= d.pollEvery) != failed || store.claims != 4 || len(store.commands) != 0 {
+				t.Fatalf("failed=%v: elapsed=%s claims=%d remaining=%d", failed, time.Since(start), store.claims, len(store.commands))
+			}
+		})
+	}
 }

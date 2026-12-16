@@ -97,6 +97,22 @@ These tests cover device receipts and model rejections, multi-tenant traffic, TD
 
 Verify the AI Alert Assistant separately. Fire and resolve a Grafana test rule, then check the service and time window in the conversation. For a confirmed device command, match the command ID to the simulated device's ACK. For a single dead letter, correct the underlying failure, confirm the same record twice and verify one downstream result. [Alert conversation and permissions](console.md#ai-告警助手)
 
+## Capacity testing
+
+Build a local image with `make image`, or set `APP_IMAGE` to one already built. Start small on a machine with spare CPU, memory and disk. Each invocation creates its own Compose network and databases, prints the measurements and removes the stack and volumes on exit.
+
+```sh
+scripts/test-capacity.sh
+CAPACITY_PARTITIONS=6 CAPACITY_WORKERS=2 scripts/test-capacity.sh \
+  -devices=1000 -seconds=10 -telemetry=500 -commands=200 -api=50 -reconnect
+```
+
+The generator seeds identities for five tenants in PostgreSQL and authenticates a separate MQTT client for each device. Registration time is excluded. Use `-sweep` to verify a reading from every device at up to 100 messages/s. The optional reconnect phase disconnects the fleet and reconnects with at most 32 attempts in flight.
+
+Telemetry, commands and concurrent status reads run in separate steps. Their flags set maximum messages/s, commands/s and simultaneous readers. Zero disables a phase. Warmup samples are separate. The generator verifies telemetry IDs in both stores and matches command IDs to committed ACKs. Completion latency runs from the client send to the PostgreSQL commit of the TDengine completion marker or successful command result. The test database enables `track_commit_timestamp` for this measurement.
+
+A missed offered rate or completion P95 above 2 seconds stops that ramp. The status read cutoff is 1 second. These are test guardrails. Check the final verified counts, Kafka lag, oldest pending records and container statistics alongside latency. Compare Worker counts on identical hardware with a fixed partition count (one to six). Run [database benchmarks](../CONTRIBUTING.md#console-and-database-regression-tests) separately to avoid contention.
+
 ## Dead-letter replay
 
 1. Identify the failing stage from the alert. Inspect records with `-dry-run`, which leaves the Kafka consumer offsets untouched.

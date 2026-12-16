@@ -1,0 +1,19 @@
+# Only the disposable load-test database needs completion commit timestamps.
+x-topic: &topic
+  KAFKA_TOPIC_PARTITIONS: "${CAPACITY_PARTITIONS:-1}"
+
+services:
+  iot-core:
+    environment: *topic
+  telemetry-ingestor:
+    environment: *topic
+  device-worker:
+    environment: *topic
+  postgres:
+    command: ["postgres", "-c", "track_commit_timestamp=on"]
+  tests:
+    mem_limit: 2g
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536

@@ -109,21 +109,14 @@ func (d *CommandDispatcher) dispatch(ctx context.Context, continuous bool) {
 			ticker := time.NewTicker(d.pollEvery)
 			defer ticker.Stop()
 			for ctx.Err() == nil {
-				for i := lane; i < d.batchSize && ctx.Err() == nil; i += width {
-					commands, err := d.store.ClaimCommandsForDispatchContext(ctx, 1, d.lease)
-					if err != nil {
-						if ctx.Err() == nil {
-							log.Printf("command dispatch claim error: %v", err)
-						}
-						break
-					}
-					if len(commands) == 0 {
-						break
-					}
-					d.dispatchClaimed(ctx, commands[0])
-				}
+				full := d.publishBatch(ctx, lane, width)
 				if !continuous {
 					return
+				}
+				// A full, successful batch indicates more work may be ready.
+				// Keep the same number of lanes and never preclaim leases.
+				if full {
+					continue
 				}
 				select {
 				case <-ctx.Done():
@@ -136,7 +129,27 @@ func (d *CommandDispatcher) dispatch(ctx context.Context, continuous bool) {
 	lanes.Wait()
 }
 
-func (d *CommandDispatcher) dispatchClaimed(ctx context.Context, cmd Command) {
+func (d *CommandDispatcher) publishBatch(ctx context.Context, lane, width int) bool {
+	successful := true
+	for i := lane; i < d.batchSize && ctx.Err() == nil; i += width {
+		commands, err := d.store.ClaimCommandsForDispatchContext(ctx, 1, d.lease)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("command dispatch claim error: %v", err)
+			}
+			return false
+		}
+		if len(commands) == 0 {
+			return false
+		}
+		if !d.dispatchClaimed(ctx, commands[0]) {
+			successful = false
+		}
+	}
+	return successful
+}
+
+func (d *CommandDispatcher) dispatchClaimed(ctx context.Context, cmd Command) bool {
 	ctx, span := startCommandSpan(withCommandParent(ctx, cmd.TraceParent), "command.dispatch", cmd.ID, trace.SpanKindInternal)
 	span.SetAttributes(attribute.Int("iot.command.attempt", cmd.DispatchAttempts))
 	commandElapsed(span, "iot.command.age_at_dispatch_ms", cmd.CreatedAt, cmd.UpdatedAt)
@@ -146,7 +159,7 @@ func (d *CommandDispatcher) dispatchClaimed(ctx context.Context, cmd Command) {
 	if !cmd.PublishUntil.IsZero() {
 		budget = min(budget, time.Until(cmd.PublishUntil))
 		if budget <= 0 {
-			return
+			return false
 		}
 	}
 	publishCtx, cancel := context.WithTimeout(ctx, budget)
@@ -158,9 +171,10 @@ func (d *CommandDispatcher) dispatchClaimed(ctx context.Context, cmd Command) {
 		if retryErr := d.store.RescheduleCommandContext(ctx, cmd.ID, cmd.DispatchAttempts, backoff); retryErr != nil {
 			log.Printf("command reschedule error: id=%s err=%v", cmd.ID, retryErr)
 		}
-		return
+		return false
 	}
 	if err = d.store.MarkCommandPublishedContext(ctx, cmd.ID, cmd.DispatchAttempts); err != nil {
 		log.Printf("command mark published error: id=%s err=%v", cmd.ID, err)
 	}
+	return err == nil
 }

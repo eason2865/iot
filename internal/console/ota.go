@@ -2,14 +2,18 @@ package console
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
+	"iot/internal/objectstore"
+	"iot/internal/ota"
 	pb "iot/proto/core/v1"
 )
 
@@ -43,14 +47,41 @@ func (g *gateway) registerOTA() {
 	g.fleetRoute("GET", "/ota/firmware", "", read, otaList(g.ota.ListFirmware))
 	g.fleetRoute("GET", "/ota/inventory", "", read, otaList(g.ota.ListInventory))
 	g.fleetRoute("GET", "/ota/jobs", "", read, otaList(g.ota.ListRollouts))
-	g.fleetRoute("POST", "/ota/firmware", "ota.firmware.publish", release, func(w http.ResponseWriter, r *http.Request) {
+	if g.objects != nil {
+		g.fleetRoute("POST", "/ota/uploads", "ota.firmware.upload", release, func(w http.ResponseWriter, r *http.Request) {
+			f := new(pb.Firmware)
+			if !protoBody(w, r, f) {
+				return
+			}
+			key, ok := g.firmwareKey(w, r.PathValue("tenant"), f)
+			if !ok {
+				return
+			}
+			target, err := g.objects.PresignFirmware(r.Context(), g.uploadOrigin, key, f.Sha256, f.Size)
+			w.Header().Set("Cache-Control", "no-store")
+			tenantResult(w, map[string]string{"url": target}, err)
+		})
+	}
+	g.tenantRoute("POST", fleetPrefix+"/ota/firmware", "ota.firmware.publish", release, func(w http.ResponseWriter, r *http.Request) {
 		f := new(pb.Firmware)
 		if !protoBody(w, r, f) {
 			return
 		}
+		if g.objects != nil {
+			key, ok := g.firmwareKey(w, r.PathValue("tenant"), f)
+			if !ok {
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 4*time.Minute)
+			defer cancel()
+			if err := g.objects.Verify(ctx, objectstore.Firmware, key, f.Sha256, f.Size); err != nil {
+				http.Error(w, "固件不存在或内容校验失败", http.StatusUnprocessableEntity)
+				return
+			}
+		}
 		_, err := g.ota.PublishFirmware(r.Context(), &pb.PublishFirmwareRequest{Tenant: r.PathValue("tenant"), Firmware: f})
 		protoResult(w, nil, err)
-	})
+	}, 5*time.Minute)
 	g.fleetRoute("POST", "/ota/jobs", "ota.rollout.create", release, func(w http.ResponseWriter, r *http.Request) {
 		in := new(pb.CreateRolloutRequest)
 		// Up to 500 IDs of 64 bytes, each byte potentially escaped as \uXXXX.
@@ -107,4 +138,14 @@ func (g *gateway) registerOTADevices() {
 		_, err := g.ota.ReportOTA(r.Context(), in)
 		protoResult(w, nil, err)
 	})
+}
+
+func (g *gateway) firmwareKey(w http.ResponseWriter, tenant string, f *pb.Firmware) (string, bool) {
+	pub := g.firmwareKeys[tenant][f.Product]
+	key, err := objectstore.ImageKey(g.downloadOrigin, tenant, f.Product, f.Hardware, f.Version, f.Url)
+	if err != nil || len(pub) != ed25519.PublicKeySize || ota.VerifyManifest(tenant, f, pub) != nil {
+		invalidTenantRequest(w)
+		return "", false
+	}
+	return key, true
 }

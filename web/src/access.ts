@@ -22,6 +22,7 @@ export const actions: Record<string, string> = {
   "fleet.webhook.retry": "补发告警通知",
   "fleet.alarm.confirm": "确认设备告警",
   "fleet.alarm.analysis": "分析设备告警",
+  "ota.firmware.upload": "申请固件上传地址",
   "ota.firmware.publish": "登记签名固件",
   "ota.rollout.create": "创建固件发布任务",
   "ota.rollout.control": "变更固件发布状态",

@@ -1,22 +1,19 @@
 #!/bin/sh
-# Prepare credentials and a local test CA for the optional Artifactory stack.
+# Prepare credentials and a local test CA for the optional S3 stack.
 set -eu
 umask 077
 cd "$(dirname "$0")/../monitoring/ota"
 mkdir -p local
 cd local
-if [ ! -e compose.env ]; then
+if [ ! -e s3.env ]; then
   {
-    printf 'JF_DB_PASSWORD=%s\n' "$(openssl rand -hex 24)"
-    printf 'JF_ADMIN_PASSWORD=OtA-%s\n' "$(openssl rand -hex 24)"
-    printf 'JF_READER_PASSWORD=OtA-%s\n' "$(openssl rand -hex 24)"
-    printf 'JF_PUBLISHER_PASSWORD=OtA-%s\n' "$(openssl rand -hex 24)"
-  } > compose.env.tmp
-  mv compose.env.tmp compose.env
+    printf 'S3_ACCESS_KEY=iot-%s\n' "$(openssl rand -hex 10)"
+    printf 'S3_SECRET_KEY=%s\n' "$(openssl rand -hex 32)"
+    printf 'S3_ENDPOINT=http://127.0.0.1:18333\nS3_ALLOW_HTTP=true\n'
+    printf 'OTA_UPLOAD_ORIGIN=https://localhost:18443\nOTA_DOWNLOAD_ORIGIN=https://localhost:18443\n'
+  } > s3.env.tmp
+  mv s3.env.tmp s3.env
 fi
-. ./compose.env
-reader_auth=$(printf 'ota-reader:%s' "$JF_READER_PASSWORD" | openssl base64 -A)
-printf 'proxy_set_header Authorization "Basic %s";\n' "$reader_auth" > reader.conf
 if [ ! -e ca.pem ] || ! openssl x509 -checkend 604800 -noout -in ca.pem >/dev/null; then
   openssl req -x509 -newkey rsa:3072 -nodes -days 365 -subj '/CN=Local IoT OTA CA' \
     -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' \

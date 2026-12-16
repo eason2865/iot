@@ -46,7 +46,7 @@ The deploy script pins the current kubectl context. Set `IOT_KUBE_CONTEXT` to se
 
 ## Local firmware repository
 
-From the repository root, prepare local credentials and start the Artifactory OSS repository with its read-only HTTPS download endpoint. Use the same Compose project and PostgreSQL credentials as the local stack. On first startup, configure the publisher as described in the [firmware repository guide](ota.md#本地-jfrog-固件仓库).
+Start SeaweedFS and the local HTTPS proxy. See [local S3 storage](ota.md#本地-s3-固件仓库) for credentials, test CA and endpoints.
 
 ```sh
 make ota-local
@@ -109,7 +109,14 @@ CAPACITY_PARTITIONS=6 CAPACITY_WORKERS=2 scripts/test-capacity.sh \
 
 The generator seeds identities for five tenants in PostgreSQL and authenticates a separate MQTT client for each device. Registration time is excluded. Use `-sweep` to verify a reading from every device at up to 100 messages/s. The optional reconnect phase disconnects the fleet and reconnects with at most 32 attempts in flight.
 
-Telemetry, commands and concurrent status reads run in separate steps. Their flags set maximum messages/s, commands/s and simultaneous readers. Zero disables a phase. Warmup samples are separate. The generator verifies telemetry IDs in both stores and matches command IDs to committed ACKs. Completion latency runs from the client send to the PostgreSQL commit of the TDengine completion marker or successful command result. The test database enables `track_commit_timestamp` for this measurement.
+For simultaneous traffic, add `-mixed=1h` (10 seconds to 24 hours). This runs all three phases at fixed rates for up to 30 seconds per window and verifies each window before continuing. Report both active and wall time. For example:
+
+```sh
+CAPACITY_PARTITIONS=6 CAPACITY_WORKERS=2 scripts/test-capacity.sh \
+  -devices=10000 -mixed=1h -telemetry=100 -commands=20 -api=1 -reconnect
+```
+
+By default telemetry, commands and concurrent status reads run in separate steps. Their flags set maximum messages/s, commands/s and simultaneous readers. Zero disables a phase. Warmup samples are separate. The generator verifies telemetry IDs in both stores and matches command IDs to committed ACKs. Completion latency runs from the client send to the PostgreSQL commit of the TDengine completion marker or successful command result. The test database enables `track_commit_timestamp` for this measurement.
 
 A missed offered rate or completion P95 above 2 seconds stops that ramp. The status read cutoff is 1 second. These are test guardrails. Check the final verified counts, Kafka lag, oldest pending records and container statistics alongside latency. Compare Worker counts on identical hardware with a fixed partition count (one to six). Run [database benchmarks](../CONTRIBUTING.md#console-and-database-regression-tests) separately to avoid contention.
 

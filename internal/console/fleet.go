@@ -33,6 +33,10 @@ func (g *gateway) registerFleet() {
 	write := func(grant Grant) bool { return grant.Write }
 	diagnose := func(grant Grant) bool { return grant.Diagnose }
 
+	g.fleetRoute("GET", "/archives", "", read, func(w http.ResponseWriter, r *http.Request) {
+		out, err := g.fleet.ListTelemetryArchives(r.Context(), &corev1.ArchiveRequest{Tenant: r.PathValue("tenant"), After: r.URL.Query().Get("after")})
+		protoResult(w, out, err)
+	})
 	g.fleetRoute("GET", "/models", "", read, g.fleetModels)
 	g.fleetRoute("GET", "/models/{product}/versions/{version}", "", read, g.getFleetModel)
 	g.fleetRoute("POST", "/models", "fleet.model.publish", manage, g.publishFleetModel)

@@ -1,0 +1,47 @@
+{{- $a := .Values.archive -}}
+{{- if $a.enabled }}
+{{- if or (lt (int $a.rawDays) 7) (le (int $a.receiptDays) (int $a.rawDays)) (lt (int $a.batches) 1) }}
+{{- fail "archive requires receiptDays > rawDays >= 7 and positive batches" }}
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: telemetry-archive
+spec:
+  schedule: {{ $a.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 3600
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsUser: 65534
+            runAsNonRoot: true
+            fsGroup: 65534
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: archive
+              image: {{ include "iot.appImage" . | quote }}
+              command: ["/usr/local/bin/telemetry-archive"]
+              args: ["-ship", "-raw-days={{ $a.rawDays }}", "-receipt-days={{ $a.receiptDays }}", "-batches={{ $a.batches }}"]
+              envFrom:
+                - secretRef:
+                    name: {{ $a.existingSecret | quote }}
+              resources:
+                requests: {cpu: 100m, memory: 128Mi}
+                limits: {cpu: "1", memory: 512Mi}
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 128Mi}
+{{- end }}

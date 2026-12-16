@@ -59,6 +59,7 @@ services:
     command: /usr/local/bin/iot-core
     environment:
       <<: *env
+      TDENGINE_READ_DSN: root:taosdata@http(tdengine:6041)/iot
       EMQX_INTERNAL_PASSWORD: release-mqtt
       IOT_CORE_MQTT_AUTH_TOKEN: release-callback
 

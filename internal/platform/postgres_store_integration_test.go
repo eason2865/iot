@@ -425,7 +425,7 @@ func TestPostgresStartupCanSkipDDL(t *testing.T) {
 func TestTenantOverviewWindow(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
-	start := time.Date(2026, 11, 30, 1, 37, 0, 0, time.UTC)
+	start := time.Date(2026, 11, 30, 1, 37, 23, 0, time.UTC)
 	for i, offset := range []time.Duration{-time.Microsecond, 0, time.Hour, 24*time.Hour - time.Microsecond, 24 * time.Hour} {
 		_, err := s.db.ExecContext(ctx, `INSERT INTO telemetry_records(msg_id,tenant_id,device_id,ts,type,version,received_at) VALUES ($1,'t','d',1,'t','1',$2)`, fmt.Sprint(i), start.Add(offset))
 		if err != nil {

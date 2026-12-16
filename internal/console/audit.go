@@ -73,7 +73,7 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 		if action == "account.update" {
 			target = r.PathValue("user")
 		}
-		if action == "device.register" || action == "account.create" || action == "fleet.model.publish" || action == "ota.rollout.create" || action == "ota.firmware.publish" {
+		if action == "device.register" || action == "account.create" || action == "fleet.model.publish" || action == "ota.rollout.create" || action == "ota.firmware.publish" || action == "ota.firmware.upload" {
 			limit := int64(1 << 20)
 			if action != "device.register" {
 				limit = 64 << 10
@@ -94,7 +94,7 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 				switch action {
 				case "device.register":
 					target = ids.DeviceID
-				case "ota.firmware.publish":
+				case "ota.firmware.publish", "ota.firmware.upload":
 					target = ids.Product
 				case "fleet.model.publish", "ota.rollout.create":
 					target = ids.ProductID

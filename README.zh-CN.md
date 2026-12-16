@@ -22,7 +22,7 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 
 使用内置 `connected-vehicle` 注册车载终端后，可以在设备详情查看当日里程、车速、电量、油量与告警。车辆助手复用共享语言模型回答单车数据问题。告警可按配置通过签名 Webhook 发送。[车辆助手使用说明](docs/console.md#车辆助手)
 
-产品物模型可启用 OTA，车联网与储能内置模型默认支持。平台按硬件与固件版本匹配设备，分批升级，达到失败阈值自动暂停。[OTA 固件升级与设备接入](docs/ota.md) 本地可选用 Docker 版 JFrog 存放固件。[本地启动步骤](docs/local-development.zh-CN.md#本地固件仓库)
+产品物模型可启用 OTA，车联网与储能内置模型默认支持。平台按硬件与固件版本匹配设备，分批升级，达到失败阈值自动暂停。[OTA 固件升级与设备接入](docs/ota.md) 本地可用 SeaweedFS 分桶存放固件和遥测归档。[本地启动步骤](docs/local-development.zh-CN.md#本地固件仓库)
 
 ## 控制台
 
@@ -37,7 +37,7 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 ![IoT 平台的服务部署总图，展示现场设备、应用服务、消息与存储组件和可观测系统](docs/images/architecture.zh-CN.svg)
 
 - **管理与控制。** `management-api` 提供 Vue 控制台和 REST API，通过 gRPC 调用 `iot-core`，处理租户、设备和命令创建等操作。
-- **设备数据。** `telemetry-ingestor` 从 EMQX 接收 MQTT 遥测。`device-worker` 消费 Kafka 事件，写入 TDengine，并处理 MQTT 命令及回执。PostgreSQL 保存业务状态、遥测收件记录和用于数值历史查询的原始载荷。
+- **设备数据。** `telemetry-ingestor` 从 EMQX 接收 MQTT 遥测。`device-worker` 消费 Kafka 事件，写入 TDengine，并处理 MQTT 命令及回执。PostgreSQL 按收件月份分区，独立保存去重回执和分钟计数。Core 从 TDengine 读取物模型测点，用于曲线、CSV、预测和车辆日报。可选 S3 归档在回读校验通过后清理在线原文。
 - **运维诊断。** 可选的 `ops-agent` 经网关读取命令状态，从 Prometheus 和 Tempo 获取指标与链路证据。模型可自部署或使用云端服务，通过兼容 Chat Completions 的 API 接入。
 
 业务库和可选的控制台库可以共用一个 PostgreSQL 实例，各自使用独立数据库和账号。

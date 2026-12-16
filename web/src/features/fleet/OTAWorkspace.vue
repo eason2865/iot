@@ -30,7 +30,7 @@ const {
   busy: firmwareBusy, run: manageFirmware, failure: firmwareError, message: firmwareNotice,
 } = useAction(signal);
 const { busy: inventoryBusy, run: readInventory, failure: inventoryError } = useAction(signal);
-const { releases, nextFirmware, loadFirmware, file, imageFile, uploadUrl, upload, publish } =
+const { releases, nextFirmware, loadFirmware, file, imageFile, upload, publish } =
   useFirmwareUpload(request, props.uploadOrigin, signal, firmwareNotice);
 const {
   jobs,
@@ -92,13 +92,6 @@ watch(() => props.refreshKey, refresh);
             :disabled="firmwareBusy"
             required
             @change="imageFile = ($event.target as HTMLInputElement).files?.[0]" /></label
-        ><label
-          >对象存储预签名 PUT 地址<input
-            v-model.trim="uploadUrl"
-            :disabled="firmwareBusy"
-            type="url"
-            required
-            autocomplete="off" /></label
       ></template>
       <button :disabled="firmwareBusy || !file">
         {{ upload ? "上传并登记" : "验签并登记" }}

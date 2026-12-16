@@ -15,6 +15,17 @@ type VehicleSample struct {
 }
 
 func (s *PostgresStore) ReadVehicleSamples(ctx context.Context, tenant, device string, from, to time.Time, fields []string, visit func(VehicleSample)) error {
+	ready, err := s.historyReady(ctx, tenant, device, from, to)
+	if err != nil {
+		return err
+	}
+	if ready {
+		started := false
+		err = s.history.vehicle(ctx, tenant, device, from, to, fields, func(v VehicleSample) { started = true; visit(v) })
+		if err == nil || started {
+			return err
+		}
+	}
 	// Extra JSONB numbers may exceed float8. Guard each conversion even when
 	// the same payload also contains a requested measurement.
 	rows, err := s.db.QueryContext(ctx, `SELECT ts,
@@ -62,7 +73,7 @@ func (s *PostgresStore) ReadVehicleSamples(ctx context.Context, tenant, device s
 	if !sample.At.IsZero() {
 		visit(sample)
 	}
-	return nil
+	return s.checkRawCoverage(ctx, tenant, from, to, false)
 }
 
 func (s *PostgresStore) VehicleAlarmWindow(ctx context.Context, tenant, device string, from, to time.Time) ([]*pb.VehicleAlarmEvent, bool, error) {

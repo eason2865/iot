@@ -145,6 +145,7 @@ kubectl -n "$NAMESPACE" create secret generic iot-runtime-secrets \
   --from-literal=EMQX_INTERNAL_PASSWORD="$EMQX_INTERNAL_PASSWORD" \
   --from-literal=IOT_CORE_MQTT_AUTH_TOKEN="$IOT_CORE_MQTT_AUTH_TOKEN" \
   --from-literal=POSTGRES_DSN="$POSTGRES_DSN" \
+  --from-literal=TDENGINE_READ_DSN="${IOT_TDENGINE_READ_DSN:-$TDENGINE_DSN}" \
   --from-literal=TDENGINE_DSN="$TDENGINE_DSN" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 # EMQX runs in its own namespace and cannot read secrets across namespaces, so

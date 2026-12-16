@@ -75,7 +75,7 @@ security:
   # Supply real values from an external secret manager in production. The local
   # deployment script creates this Kubernetes Secret for integration tests.
   # Required keys: MANAGEMENT_API_TOKEN, EMQX_PASSWORD, EMQX_INTERNAL_PASSWORD,
-  # IOT_CORE_MQTT_AUTH_TOKEN, POSTGRES_DSN, TDENGINE_DSN.
+  # IOT_CORE_MQTT_AUTH_TOKEN, POSTGRES_DSN, TDENGINE_DSN, TDENGINE_READ_DSN.
   existingSecret: iot-runtime-secrets
 
 # Mutual TLS for the iot-core gRPC channel (port 9001). When enabled, iot-core
@@ -107,6 +107,21 @@ autoscaling:
   minReplicas: 2
   maxReplicas: 6
   targetCPUUtilizationPercentage: 70
+  worker:
+    keda: false
+    prometheus: ""
+    lagPerReplica: 500
+    pendingPerReplica: 2000
+    ageSeconds: 180
+    memoryPercent: 80
+
+archive:
+  enabled: false
+  schedule: "*/15 * * * *"
+  existingSecret: iot-archive
+  rawDays: 30
+  receiptDays: 90
+  batches: 100
 
 # Spread across available nodes/zones; ScheduleAnyway supports small clusters.
 topologySpread:
@@ -139,6 +154,8 @@ alertAssistant:
 
 ota:
   signingKeys: {} # tenant ID → product ID → Base64 Ed25519 public key
+  downloadOrigin: ""
+  existingSecret: iot-firmware-s3
   uploadOrigin: "" # Optional S3-compatible HTTPS origin for browser uploads
 
 console:

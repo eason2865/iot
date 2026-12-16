@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc"
 
 	"iot/internal/contracts"
+	"iot/internal/objectstore"
 	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
@@ -60,8 +61,11 @@ type config struct {
 	Tenants    map[string]credential `json:"tenants"`
 }
 type gateway struct {
-	uploadOrigin string
-	ota          corev1.OTAServiceClient
+	objects        *objectstore.Store
+	downloadOrigin string
+	firmwareKeys   map[string]map[string][]byte
+	uploadOrigin   string
+	ota            corev1.OTAServiceClient
 	httpx.Router
 	config
 	db        *sql.DB
@@ -87,6 +91,17 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 		g.uploadOrigin, err = otaUploadOrigin(os.Getenv("OTA_UPLOAD_ORIGIN"))
 		if err != nil {
 			return nil, err
+		}
+		if g.uploadOrigin != "" {
+			if g.downloadOrigin, err = otaUploadOrigin(os.Getenv("OTA_DOWNLOAD_ORIGIN")); err != nil || g.downloadOrigin == "" {
+				return nil, errors.New("OTA_DOWNLOAD_ORIGIN must be an HTTPS origin")
+			}
+			if g.objects, err = objectstore.Open(); err != nil {
+				return nil, err
+			}
+			if err = json.Unmarshal([]byte(os.Getenv("OTA_SIGNING_KEYS")), &g.firmwareKeys); err != nil {
+				return nil, errors.New("missing firmware verification keys")
+			}
 		}
 		g.logs, err = newPodLogs()
 		if err != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"iot/internal/contracts"
 )
@@ -19,11 +20,21 @@ type rowQuerier interface {
 
 func ReadReceipt(ctx context.Context, query rowQuerier, rec Record) (Record, error) {
 	var stored Record
-	var payload []byte
-	if err := query.QueryRowContext(ctx, `SELECT msg_id, tenant_id, device_id, ts, type, version, payload, received_at, backfill, activation_version, tdengine_written, COALESCE(tdengine_rejection,''), tdengine_dlq_sent
+	var payload, points []byte
+	if err := query.QueryRowContext(ctx, `SELECT msg_id, tenant_id, device_id, ts, type, version, payload, received_at, backfill, activation_version, tdengine_written, COALESCE(tdengine_rejection,''), tdengine_dlq_sent, model_version, measurements,id
 			FROM telemetry_records WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
 		rec.MsgID, rec.TenantID, rec.DeviceID).
-		Scan(&stored.MsgID, &stored.TenantID, &stored.DeviceID, &stored.Ts, &stored.Type, &stored.Version, &payload, &stored.ReceivedAt, &stored.Backfill, &stored.ActivationVersion, &stored.TDengineWritten, &stored.Rejection, &stored.DeadLetterSent); err != nil {
+		Scan(&stored.MsgID, &stored.TenantID, &stored.DeviceID, &stored.Ts, &stored.Type, &stored.Version, &payload, &stored.ReceivedAt, &stored.Backfill, &stored.ActivationVersion, &stored.TDengineWritten, &stored.Rejection, &stored.DeadLetterSent, &stored.ModelVersion, &points, &stored.ReceiptID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			var at time.Time
+			err = query.QueryRowContext(ctx, `SELECT received_at FROM telemetry_receipts WHERE tenant_id=$1 AND device_id=$2 AND msg_id=$3 AND archived_at IS NOT NULL`, rec.TenantID, rec.DeviceID, rec.MsgID).Scan(&at)
+			if err == nil {
+				return Record{TenantID: rec.TenantID, DeviceID: rec.DeviceID, MsgID: rec.MsgID, ReceivedAt: at, SinkState: SinkState{TDengineWritten: true}}, nil
+			}
+		}
+		return Record{}, err
+	}
+	if err := json.Unmarshal(points, &stored.Measurements); err != nil {
 		return Record{}, err
 	}
 	stored.Payload = json.RawMessage(payload)
@@ -41,15 +52,18 @@ func InsertReceipt(ctx context.Context, tx *sql.Tx, rec Record) (Record, error) 
 		return Record{}, err
 	}
 	rec.Payload = normalized
-	res, err := tx.ExecContext(ctx, `INSERT INTO telemetry_records (msg_id, tenant_id, device_id, ts, type, version, payload, received_at,backfill,activation_version)
-		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10 WHERE NOT EXISTS (SELECT 1 FROM telemetry_rejections WHERE tenant_id=$2 AND device_id=$3 AND msg_id=$1)
-		ON CONFLICT (msg_id, tenant_id, device_id) DO NOTHING`,
-		rec.MsgID, rec.TenantID, rec.DeviceID, rec.Ts, rec.Type, rec.Version, normalized, rec.ReceivedAt, rec.Backfill, rec.ActivationVersion)
+	points, err := json.Marshal(rec.Measurements)
 	if err != nil {
 		return Record{}, err
 	}
-	inserted, _ := res.RowsAffected()
-	if inserted == 0 {
+	err = tx.QueryRowContext(ctx, `INSERT INTO telemetry_records (msg_id, tenant_id, device_id, ts, type, version, payload, received_at,backfill,activation_version,model_version,measurements)
+		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12 WHERE NOT EXISTS (SELECT 1 FROM telemetry_rejections WHERE tenant_id=$2 AND device_id=$3 AND msg_id=$1)
+		AND NOT EXISTS (SELECT 1 FROM telemetry_receipts WHERE tenant_id=$2 AND device_id=$3 AND msg_id=$1) RETURNING id`,
+		rec.MsgID, rec.TenantID, rec.DeviceID, rec.Ts, rec.Type, rec.Version, normalized, rec.ReceivedAt, rec.Backfill, rec.ActivationVersion, rec.ModelVersion, points).Scan(&rec.ReceiptID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return Record{}, err
+	}
+	if errors.Is(err, sql.ErrNoRows) {
 		stored, err := ReadReceipt(ctx, tx, rec)
 		if errors.Is(err, sql.ErrNoRows) {
 			return Record{}, ErrRejected

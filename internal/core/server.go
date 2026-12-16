@@ -45,6 +45,14 @@ func Run() error {
 		return err
 	}
 	defer store.Close()
+	if dsn := os.Getenv("TDENGINE_READ_DSN"); dsn != "" {
+		history, err := platform.OpenTDengineWriter(platform.TDengineConfig{DSN: dsn, Database: os.Getenv("TDENGINE_DATABASE"), Table: os.Getenv("TDENGINE_TABLE")}, nil)
+		if err != nil {
+			return err
+		}
+		defer history.Close()
+		store.AttachHistory(history)
+	}
 	store.AttachMetrics(metrics)
 	go store.MonitorBacklog(ctx)
 	publisher, err := platform.NewPendingKafkaPublisher(bootstrap.KafkaPublisherConfig(), metrics)

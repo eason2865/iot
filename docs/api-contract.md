@@ -284,4 +284,8 @@ POST to `/questions` with the same body and a `question` of 1–500 characters t
 
 See the [OTA API and device integration guide](ota.md) for signed firmware releases, batched jobs, progress and reboot verification. Set `supportsOta` to true when publishing a custom model version to enable upgrades for devices registered against it. The field defaults to false. Release signing keys are scoped to tenant and product.
 
-The optional local file endpoint is independent of the management API. It accepts HTTPS GET/HEAD under `/firmware/{tenant}/{product}/{hardware}/{version}/{filename}.bin` and supports byte ranges. The signed URL identifies the exact binary. [Local repository](ota.md#本地-jfrog-固件仓库)
+With S3 uploads enabled, POST the signed manifest to `/console/api/tenants/{tenant}/fleet/ota/uploads`. Use the returned URL for a single conditional PUT within ten minutes and register the release after upload. The gateway verifies length and SHA-256 against the signed manifest. Do not store or log the upload URL.
+
+GET `/console/api/tenants/{tenant}/fleet/archives` lists verified archive objects for the current tenant. It returns metadata only. Object downloads require separate storage access.
+
+The optional local file endpoint is independent of the management API. It accepts HTTPS GET/HEAD under `/firmware/{tenant}/{product}/{hardware}/{version}/{filename}.bin` and supports byte ranges. The signed URL identifies the exact binary. [Local repository](ota.md#本地-s3-固件仓库)

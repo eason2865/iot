@@ -80,6 +80,7 @@ func (s *PostgresStore) persistSample(ctx context.Context, rec telemetry.Record)
 	}
 	// Persist the admission decision so incident queries see only live inputs.
 	rec.Backfill = !rec.AppliesToLiveState(d.activationVersion)
+	rec.ModelVersion, rec.Measurements = d.version, measurements
 	stored, err := telemetry.InsertReceipt(ctx, tx, rec)
 	if err != nil {
 		return stored, err

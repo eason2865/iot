@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/segmentio/kafka-go"
+
 	"iot/internal/contracts"
 	"iot/internal/runtimeconfig"
 )
@@ -305,5 +307,42 @@ func TestHandleAckMessageRejectsUnattemptedDeliveryOnce(t *testing.T) {
 	got, _ := base.GetCommand(cmd.ID)
 	if store.calls != 1 || msg.acks.Load() != 1 || got.Result != nil || got.Status != cmd.Status {
 		t.Fatalf("calls=%d PUBACKs=%d command=%+v", store.calls, msg.acks.Load(), got)
+	}
+}
+
+func TestPartitionConsumptionPreservesOrderWithoutBlockingOtherPartitions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	unblock := make(chan struct{})
+	msgs := []kafka.Message{{Partition: 0, Offset: 1}, {Partition: 0, Offset: 2}, {Partition: 1, Offset: 3}}
+	var offsets []int64
+	err := consumePartitions(ctx, func(ctx context.Context) (kafka.Message, error) {
+		if len(msgs) == 0 {
+			<-ctx.Done()
+			return kafka.Message{}, ctx.Err()
+		}
+		m := msgs[0]
+		msgs = msgs[1:]
+		return m, nil
+	}, func(ctx context.Context, m kafka.Message) error {
+		if m.Partition == 1 {
+			close(unblock)
+			return nil
+		}
+		if m.Offset == 1 {
+			select {
+			case <-unblock:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		offsets = append(offsets, m.Offset)
+		if m.Offset == 2 {
+			cancel()
+		}
+		return nil
+	})
+	if err != nil || !reflect.DeepEqual(offsets, []int64{1, 2}) {
+		t.Fatalf("offsets=%v err=%v", offsets, err)
 	}
 }

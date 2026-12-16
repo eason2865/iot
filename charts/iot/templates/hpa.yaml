@@ -1,5 +1,6 @@
 {{- if .Values.autoscaling.enabled }}
 {{- range $name := list "management-api" "iot-core" "telemetry-ingestor" "device-worker" }}
+{{- if not (and (eq $name "device-worker") $.Values.autoscaling.worker.keda) }}
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -21,5 +22,6 @@ spec:
         target:
           type: Utilization
           averageUtilization: {{ $.Values.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}
 {{- end }}
 {{- end }}

@@ -46,7 +46,7 @@
 
 ## 本地固件仓库
 
-从仓库根目录运行以下命令，启动独立元数据库、JFrog Artifactory OSS 和只读 HTTPS 下载入口。首次启动还需按[固件仓库指南](ota.md#本地-jfrog-固件仓库)设置发布权限。已有 PostgreSQL 实例时，使用它的 Compose 项目和数据库凭据。
+启动独立的 SeaweedFS 和本地 HTTPS 代理。凭据、测试 CA 和访问地址见[本地 S3 固件仓库](ota.md#本地-s3-固件仓库)。
 
 ```sh
 make ota-local
@@ -96,6 +96,17 @@ IOT_E2E=1 IOT_E2E_LOAD=1 go test -count=1 -v -run '^TestE2E' ./internal/platform
 这些用例覆盖设备回执与物模型拒绝、多租户造流、TDengine 积压补写和批量死信重放。大载荷补写用例会向业务库写入 500 条样本，载荷合计 375 MiB。若就绪检查通过，但命令 POST 在本地端口转发上出现 EOF 或超时，可通过临时 NodePort 访问管理网关，将 `IOT_E2E_API_URL` 改为测试机可达的入口。若前面还有 HTTP 代理，可关闭上下游连接复用后重试。测试完移除临时入口。
 
 AI 告警助手需单独联调。用 Grafana 测试规则触发并恢复一次告警，在会话中核对服务和时间窗口。验证设备指令时，确认后按命令 ID 核对模拟设备的 ACK；验证单条死信重放时，先修复原因，再重复确认同一记录，核对下游只处理一次。[告警会话操作与权限](console.md#ai-告警助手)
+
+## 容量测试
+
+先用 `make image` 构建镜像。`scripts/test-capacity.sh` 在隔离的 Compose 项目中创建五个租户，建立真实 MQTT 连接，核对 PostgreSQL 收件、TDengine 测点和命令回执，结束后清理容器及数据卷。默认分阶段加压，`-mixed` 同时运行三种负载，可选 10 秒至 24 小时。下例为一万连接，合计每秒 100 条遥测、20 条命令和 1 个并发状态查询客户端。
+
+```sh
+CAPACITY_PARTITIONS=6 CAPACITY_WORKERS=2 scripts/test-capacity.sh \
+  -devices=10000 -mixed=1h -telemetry=100 -commands=20 -api=1 -reconnect
+```
+
+每个窗口最多发送 30 秒，停下来核对后再继续。`active_s` 统计计划发送时长，`wall_s` 包含核对时间。达不到目标速率、遥测或命令完成 P95 超过 2 秒、状态读取 P95 超过 1 秒都会终止混合测试。与[数据库基准](../CONTRIBUTING.md#console-and-database-regression-tests)分开运行，避免争用资源。
 
 ## 死信重放
 

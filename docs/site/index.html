@@ -958,7 +958,7 @@
             </div>
             <div class="svc">
               <code>device-worker</code>
-              <p><b>数据处理与下行。</b>消费 Kafka 事件写入 TDengine，处理命令投递与 ACK 更新，并评估离线规则、投递签名告警 Webhook。</p>
+              <p><b>数据处理与下行。</b>消费 Kafka 事件，将物模型测点与消息摘要写入 TDengine，处理命令投递与 ACK 更新，并评估离线规则、投递签名告警 Webhook。</p>
             </div>
             <div class="svc">
               <code>ops-agent</code>
@@ -1186,7 +1186,7 @@
           <div class="checks">
             <div class="check">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
-              <div><b>依赖独立托管。</b>EMQX、Kafka、PostgreSQL、TDengine 与应用分开管理，按需连接外部实例。</div>
+              <div><b>依赖独立托管。</b>PostgreSQL 分区收件，TDengine 提供测点历史，可选 S3 分桶保存遥测归档与固件。</div>
             </div>
             <div class="check">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
@@ -1198,7 +1198,7 @@
             </div>
             <div class="check">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
-              <div><b>可选固件仓库。</b><code>make ota-local</code> 启动本地 Artifactory 与只读下载代理，用于验证签名清单、断点续传与安装回报。</div>
+              <div><b>可选固件仓库。</b><code>make ota-local</code> 启动本地 SeaweedFS 与只读下载代理，用于验证签名清单、断点续传与安装回报。</div>
             </div>
             <div class="check">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
@@ -1264,7 +1264,7 @@
         </details>
         <details>
           <summary>OTA 固件升级如何保证可控？</summary>
-          <p>物模型显式声明 supportsOta 后才会启用升级，平台按硬件与源固件版本匹配设备。发布使用签名清单，按批次推进，失败达到阈值自动暂停；设备通过认证 HTTPS 领取、验签与断点续传，重启后回报实际运行版本。本地可用 <code>make ota-local</code> 启动 Artifactory 仓库验证完整链路。</p>
+          <p>物模型显式声明 supportsOta 后才会启用升级，平台按硬件与源固件版本匹配设备。发布使用签名清单，按批次推进，失败达到阈值自动暂停；设备通过认证 HTTPS 领取、验签与断点续传，重启后回报实际运行版本。本地可用 <code>make ota-local</code> 启动 SeaweedFS 仓库验证完整链路。</p>
         </details>
         <details>
           <summary>可以用于商业项目吗？</summary>

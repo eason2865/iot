@@ -6,7 +6,7 @@ metadata:
     {{- include "iot.labels" . | nindent 4 }}
 data:
   # DSNs contain credentials and live in the Secret (security.existingSecret),
-  # not in this ConfigMap: POSTGRES_DSN, TDENGINE_DSN.
+  # not in this ConfigMap: POSTGRES_DSN, TDENGINE_DSN, TDENGINE_READ_DSN.
   OTEL_BATCHER: {{ .Values.tracing.batcher | quote }}
   OTEL_ENDPOINT: {{ .Values.tracing.endpoint | quote }}
   OTEL_SAMPLER: {{ .Values.tracing.sampler | quote }}

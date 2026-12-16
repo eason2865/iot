@@ -22,7 +22,7 @@ Use it to collect readings from connected equipment, track device health, and se
 
 Register a device with the built-in `connected-vehicle` model to review daily mileage, speed, battery or fuel levels and alarms. Enter the next trip distance to estimate the remaining battery charge. The vehicle assistant uses the shared language model to answer questions about the readings and estimate. [Vehicle report and questions](docs/api-contract.md#vehicle-report-and-questions)
 
-Product models can enable signed firmware updates with hardware matching, staged rollout and failure thresholds. The built-in vehicle and energy-storage models enable OTA by default. [OTA operations](docs/ota.md) A local JFrog Compose profile stores the versioned binaries. [Start the firmware repository](docs/local-development.md#local-firmware-repository)
+Product models can enable signed firmware updates with hardware matching, staged rollout and failure thresholds. The built-in vehicle and energy-storage models enable OTA by default. [OTA operations](docs/ota.md) Local SeaweedFS stores firmware and telemetry archives in separate S3 buckets. [Start the firmware repository](docs/local-development.md#local-firmware-repository)
 
 ## Console
 
@@ -37,7 +37,7 @@ The console at `/console/` combines a tenant overview, device details, command d
 ![IoT Platform service architecture showing field devices, application deployments, middleware, data stores, and observability](docs/images/architecture.svg)
 
 - **Management and device control.** `management-api` serves the Vue console and REST API. It calls `iot-core` over gRPC for tenant and device operations and command creation.
-- **Device data plane.** `telemetry-ingestor` accepts MQTT telemetry from EMQX. `device-worker` consumes Kafka events, writes the TDengine projection, and handles MQTT commands and acknowledgements. PostgreSQL holds business state, the telemetry inbox, and payloads used for numeric history.
+- **Device data plane.** `telemetry-ingestor` accepts MQTT telemetry from EMQX. `device-worker` consumes Kafka events, writes the TDengine projection, and handles MQTT commands and acknowledgements. PostgreSQL partitions raw telemetry by receipt month and keeps deduplication receipts and minute counters. Core reads model measurements from TDengine for charts, CSV, forecasts and vehicle reports. Optional S3 archiving verifies each object before eviction.
 - **Operations.** The optional `ops-agent` reads command state through the gateway and queries Prometheus and Tempo for evidence. It can use a self-hosted or cloud model through a Chat Completions-compatible endpoint.
 
 The [Helm chart](charts/iot) deploys the application services. EMQX, Kafka, PostgreSQL, TDengine, and the observability stack are managed separately. The Modbus collector runs at the device site.

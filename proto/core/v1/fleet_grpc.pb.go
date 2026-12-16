@@ -20,6 +20,7 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	FleetService_ListTelemetryArchives_FullMethodName       = "/core.v1.FleetService/ListTelemetryArchives"
 	FleetService_GetFleetModel_FullMethodName               = "/core.v1.FleetService/GetFleetModel"
 	FleetService_ListFleetModels_FullMethodName             = "/core.v1.FleetService/ListFleetModels"
 	FleetService_PublishFleetModel_FullMethodName           = "/core.v1.FleetService/PublishFleetModel"
@@ -47,6 +48,7 @@ const (
 // FleetService is internal to the platform. The management gateway enforces
 // console grants for product models, fleet operations, and built-in workspaces.
 type FleetServiceClient interface {
+	ListTelemetryArchives(ctx context.Context, in *ArchiveRequest, opts ...grpc.CallOption) (*ArchivePage, error)
 	GetFleetModel(ctx context.Context, in *FleetModelRequest, opts ...grpc.CallOption) (*FleetModel, error)
 	ListFleetModels(ctx context.Context, in *ListFleetModelsRequest, opts ...grpc.CallOption) (*ListFleetModelsResponse, error)
 	PublishFleetModel(ctx context.Context, in *PublishFleetModelRequest, opts ...grpc.CallOption) (*emptypb.Empty, error)
@@ -73,6 +75,16 @@ type fleetServiceClient struct {
 
 func NewFleetServiceClient(cc grpc.ClientConnInterface) FleetServiceClient {
 	return &fleetServiceClient{cc}
+}
+
+func (c *fleetServiceClient) ListTelemetryArchives(ctx context.Context, in *ArchiveRequest, opts ...grpc.CallOption) (*ArchivePage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ArchivePage)
+	err := c.cc.Invoke(ctx, FleetService_ListTelemetryArchives_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *fleetServiceClient) GetFleetModel(ctx context.Context, in *FleetModelRequest, opts ...grpc.CallOption) (*FleetModel, error) {
@@ -262,6 +274,7 @@ func (c *fleetServiceClient) ConfirmFleetAlarm(ctx context.Context, in *ConfirmF
 // FleetService is internal to the platform. The management gateway enforces
 // console grants for product models, fleet operations, and built-in workspaces.
 type FleetServiceServer interface {
+	ListTelemetryArchives(context.Context, *ArchiveRequest) (*ArchivePage, error)
 	GetFleetModel(context.Context, *FleetModelRequest) (*FleetModel, error)
 	ListFleetModels(context.Context, *ListFleetModelsRequest) (*ListFleetModelsResponse, error)
 	PublishFleetModel(context.Context, *PublishFleetModelRequest) (*emptypb.Empty, error)
@@ -290,6 +303,9 @@ type FleetServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedFleetServiceServer struct{}
 
+func (UnimplementedFleetServiceServer) ListTelemetryArchives(context.Context, *ArchiveRequest) (*ArchivePage, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListTelemetryArchives not implemented")
+}
 func (UnimplementedFleetServiceServer) GetFleetModel(context.Context, *FleetModelRequest) (*FleetModel, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetFleetModel not implemented")
 }
@@ -363,6 +379,24 @@ func RegisterFleetServiceServer(s grpc.ServiceRegistrar, srv FleetServiceServer)
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&FleetService_ServiceDesc, srv)
+}
+
+func _FleetService_ListTelemetryArchives_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ArchiveRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FleetServiceServer).ListTelemetryArchives(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: FleetService_ListTelemetryArchives_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FleetServiceServer).ListTelemetryArchives(ctx, req.(*ArchiveRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _FleetService_GetFleetModel_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -696,6 +730,10 @@ var FleetService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "core.v1.FleetService",
 	HandlerType: (*FleetServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "ListTelemetryArchives",
+			Handler:    _FleetService_ListTelemetryArchives_Handler,
+		},
 		{
 			MethodName: "GetFleetModel",
 			Handler:    _FleetService_GetFleetModel_Handler,

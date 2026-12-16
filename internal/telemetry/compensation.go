@@ -95,16 +95,16 @@ func ClaimUnwritten(ctx context.Context, db *sql.DB, minAge time.Duration, after
 		return nil, afterID, nil
 	}
 	query := `WITH candidates AS (
- SELECT id,payload_bytes AS bytes FROM telemetry_records WHERE NOT tdengine_written AND tdengine_rejection IS NULL AND received_at <= statement_timestamp()-$1::interval AND id > $2
+ SELECT received_at,id,payload_bytes AS bytes FROM telemetry_records WHERE NOT tdengine_written AND tdengine_rejection IS NULL AND received_at <= statement_timestamp()-$1::interval AND id > $2
  AND (compensation_until IS NULL OR compensation_until<=statement_timestamp())
  AND (coalesce(cardinality($4::text[]),0)=0 OR tenant_id=ANY($4))
  ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED
  ), budgeted AS (
- SELECT id,sum(bytes) OVER (ORDER BY id) AS total FROM candidates
+ SELECT received_at,id,sum(bytes) OVER (ORDER BY id) AS total FROM candidates
  ), claimed AS (
  UPDATE telemetry_records r SET compensation_until=statement_timestamp()+interval '2 minutes'
- FROM budgeted c WHERE r.id=c.id AND c.total<=$5 RETURNING r.*
- ) SELECT id,msg_id,tenant_id,device_id,ts,type,version,payload,received_at,backfill,activation_version FROM claimed ORDER BY id`
+ FROM budgeted c WHERE (r.received_at,r.id)=(c.received_at,c.id) AND NOT r.tdengine_written AND r.tdengine_rejection IS NULL AND c.total<=$5 RETURNING r.*
+ ) SELECT id,msg_id,tenant_id,device_id,ts,type,version,payload,received_at,backfill,activation_version,model_version,measurements FROM claimed ORDER BY id`
 	args := []any{minAge.String(), afterID, limit, tenantIDs, payloadBudget}
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -115,10 +115,14 @@ func ClaimUnwritten(ctx context.Context, db *sql.DB, minAge time.Duration, after
 	cursor := afterID
 	for rows.Next() {
 		var rec Record
-		var payload []byte
-		if err := rows.Scan(&cursor, &rec.MsgID, &rec.TenantID, &rec.DeviceID, &rec.Ts, &rec.Type, &rec.Version, &payload, &rec.ReceivedAt, &rec.Backfill, &rec.ActivationVersion); err != nil {
+		var payload, points []byte
+		if err := rows.Scan(&cursor, &rec.MsgID, &rec.TenantID, &rec.DeviceID, &rec.Ts, &rec.Type, &rec.Version, &payload, &rec.ReceivedAt, &rec.Backfill, &rec.ActivationVersion, &rec.ModelVersion, &points); err != nil {
 			return nil, afterID, err
 		}
+		if err := json.Unmarshal(points, &rec.Measurements); err != nil {
+			return nil, afterID, err
+		}
+		rec.ReceiptID = cursor
 		rec.Payload = json.RawMessage(payload)
 		out = append(out, rec)
 	}

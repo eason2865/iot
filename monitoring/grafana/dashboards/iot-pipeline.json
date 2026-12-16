@@ -942,6 +942,74 @@
           "range": true
         }
       ]
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "遥测存储 · 在线表与已校验归档",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 82,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (store) (iot_telemetry_storage_bytes)",
+          "legendFormat": "{{store}}",
+          "refId": "A",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "距最近归档时间 · 首次归档前无数据",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 82,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "time() - max(iot_telemetry_archive_timestamp_seconds > 0)",
+          "legendFormat": "距最近归档",
+          "refId": "A",
+          "range": true
+        }
+      ]
     }
   ],
   "refresh": "10s",

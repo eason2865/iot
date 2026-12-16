@@ -640,3 +640,30 @@ test("registry drafts follow only confirmed local changes and retired access is 
   await expect(page.getByText("设备已退役，接入配置只读。")).toBeVisible();
   await expect(page.getByRole("button",{name:"保存接入配置"})).toHaveCount(0);
 });
+
+test("verified telemetry archives retain the tenant cursor and refresh from page one", async ({ page }) => {
+  const firstAt = "2026-12-01T00:00:00Z";
+  const entry = {firstAt, lastAt:firstAt, verifiedAt:firstAt, samples:"51", bytes:"2048"};
+  const key = "field/2026/12/01/abc.jsonl.gz";
+  await page.route("**/console/api/**", async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/session"))
+      return route.fulfill({json:{user:"operator", fleet:true, tenants:{field:{}}}});
+    if (url.pathname.endsWith("/field/fleet/archives")) {
+      const after = url.searchParams.get("after");
+      if (after) expect(after).toBe(key);
+      return route.fulfill({json:after
+        ? {items:[{...entry,key:"field/older.jsonl.gz"}],next:""}
+        : {items:[{...entry,key}],next:key}});
+    }
+    return route.fulfill({json:{items:[],next:""}});
+  });
+  await page.goto("./#/field/fleet?tab=archives");
+  await expect(page.getByText(key)).toBeVisible();
+  await page.getByRole("button",{name:"加载更多",exact:true}).click();
+  await expect(page.getByText("field/older.jsonl.gz")).toBeVisible();
+  await expect(page.getByText(key)).toBeVisible();
+  await page.getByRole("button",{name:"刷新",exact:true}).click();
+  await expect(page.getByText("field/older.jsonl.gz")).toHaveCount(0);
+  await expect(page.getByText(key)).toBeVisible();
+});

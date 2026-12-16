@@ -46,19 +46,21 @@ func seedCapacityBenchmark(b *testing.B, capacityDevices int) (*platform.Postgre
 		b.Fatal(err)
 	}
 	// Insert in time order across devices, as a fleet reporting concurrently would.
-	_, err = db.ExecContext(ctx, `INSERT INTO telemetry_records
+	for first := 0; first < capacityDevices*perDevice; first += 100000 {
+		_, err = db.ExecContext(ctx, `INSERT INTO telemetry_records
 		(tenant_id,device_id,msg_id,ts,type,version,payload,received_at,tdengine_written)
 		SELECT 't', 'battery-' || (n % $1::int + 1), n::text, $3::bigint + (n/$1::int)*60000::bigint, 'telemetry','v1',
 		jsonb_build_object('soc', n % 101, 'activePowerKw', n % 2000), $4::timestamptz + (n/$1::int)*interval '1 minute', true
-		FROM generate_series(0,$2::int-1) n`, capacityDevices, capacityDevices*perDevice, from.UnixMilli(), from)
-	if err != nil {
-		b.Fatal(err)
+		FROM generate_series($5::int,$2::int-1) n`, capacityDevices, min(capacityDevices*perDevice, first+100000), from.UnixMilli(), from, first)
+		if err != nil {
+			b.Fatal(err)
+		}
 	}
-	if _, err = db.ExecContext(ctx, "ANALYZE telemetry_records"); err != nil {
+	if _, err = db.ExecContext(ctx, "ANALYZE telemetry_records; ANALYZE telemetry_minutes"); err != nil {
 		b.Fatal(err)
 	}
 	var disk int64
-	if err := db.QueryRowContext(ctx, "SELECT pg_total_relation_size('telemetry_records')").Scan(&disk); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT sum(pg_total_relation_size(relid))::bigint + pg_total_relation_size('telemetry_receipts') + pg_total_relation_size('telemetry_minutes') FROM pg_partition_tree('telemetry_records') WHERE isleaf").Scan(&disk); err != nil {
 		b.Fatal(err)
 	}
 	b.Logf("%d rows including indexes: %.1f MiB", capacityDevices*perDevice, float64(disk)/(1<<20))
@@ -97,7 +99,7 @@ func BenchmarkFleetMixedLoad(b *testing.B) {
 	g := gateway{fleet: pb.NewFleetServiceClient(conn), core: pb.NewCoreServiceClient(conn)}
 	size := func() (table, indexes int64) {
 		b.Helper()
-		if err := db.QueryRow("SELECT pg_table_size('telemetry_records'),pg_indexes_size('telemetry_records')").Scan(&table, &indexes); err != nil {
+		if err := db.QueryRow("SELECT sum(pg_table_size(relid))::bigint,sum(pg_indexes_size(relid))::bigint FROM (SELECT relid FROM pg_partition_tree('telemetry_records') WHERE isleaf UNION ALL SELECT 'telemetry_receipts'::regclass UNION ALL SELECT 'telemetry_minutes'::regclass) t").Scan(&table, &indexes); err != nil {
 			b.Fatal(err)
 		}
 		return

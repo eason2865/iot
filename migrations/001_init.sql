@@ -54,8 +54,28 @@ CREATE TABLE IF NOT EXISTS device_state (
   PRIMARY KEY (tenant_id, device_id)
 );
 
+-- Identity survives payload removal and is unique across receipt-time partitions.
+CREATE TABLE IF NOT EXISTS telemetry_receipts (
+  tenant_id text NOT NULL, device_id text NOT NULL, msg_id text NOT NULL,
+  received_at timestamptz NOT NULL, archived_at timestamptz,
+  PRIMARY KEY (tenant_id, device_id, msg_id)
+);
+CREATE INDEX IF NOT EXISTS receipt_clock ON telemetry_receipts(tenant_id,received_at);
+CREATE INDEX IF NOT EXISTS receipt_expiry ON telemetry_receipts(received_at) WHERE archived_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS telemetry_minutes (
+  tenant_id text NOT NULL, minute_at timestamptz NOT NULL,
+  shard smallint NOT NULL, samples bigint NOT NULL,
+  PRIMARY KEY (tenant_id, minute_at, shard)
+);
+CREATE TABLE IF NOT EXISTS telemetry_archives (
+  tenant_id text NOT NULL, object_key text NOT NULL, sha256 text NOT NULL,
+  samples bigint NOT NULL, bytes bigint NOT NULL, first_at timestamptz NOT NULL,
+  last_at timestamptz NOT NULL, first_event bigint NOT NULL,last_event bigint NOT NULL, verified_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  PRIMARY KEY (tenant_id, object_key)
+);
+CREATE INDEX IF NOT EXISTS archive_events ON telemetry_archives(tenant_id,last_event,first_event);
 CREATE TABLE IF NOT EXISTS telemetry_records (
-  id BIGSERIAL PRIMARY KEY,
+  id BIGSERIAL,
   msg_id TEXT NOT NULL,
   tenant_id TEXT NOT NULL,
   device_id TEXT NOT NULL,
@@ -71,8 +91,55 @@ CREATE TABLE IF NOT EXISTS telemetry_records (
   tdengine_dlq_sent BOOLEAN NOT NULL DEFAULT FALSE,
   tdengine_rejection TEXT CHECK (tdengine_rejection IS NULL OR (tdengine_rejection IN ('invalid_field','timestamp_range') AND NOT tdengine_written)),
   received_at TIMESTAMPTZ NOT NULL,
-  UNIQUE (msg_id, tenant_id, device_id)
-);
+  model_version integer NOT NULL DEFAULT 0,
+  measurements jsonb NOT NULL DEFAULT '{}',
+  PRIMARY KEY (received_at,id)
+) PARTITION BY RANGE (received_at);
+
+-- Precreate monthly partitions; late, out-of-range receipts remain recoverable.
+CREATE OR REPLACE FUNCTION prepare_telemetry_months() RETURNS void LANGUAGE plpgsql AS $$
+DECLARE
+  m date;
+BEGIN
+  FOR m IN SELECT generate_series(date_trunc('month',now() AT TIME ZONE 'UTC') - interval '1 month',
+             date_trunc('month',now() AT TIME ZONE 'UTC') + interval '3 months',interval '1 month')::date
+  LOOP
+    IF to_regclass('telemetry_records_'||to_char(m,'YYYYMM')) IS NOT NULL THEN
+      CONTINUE;
+    END IF;
+    -- After a missed maintenance window, leave occupied ranges in the default
+    -- partition. Never move or discard rows during startup.
+    IF to_regclass('telemetry_records_overflow') IS NOT NULL THEN
+      IF EXISTS (SELECT 1 FROM telemetry_records_overflow
+                 WHERE received_at>=m::timestamp AT TIME ZONE 'UTC'
+                 AND received_at<(m + interval '1 month') AT TIME ZONE 'UTC') THEN
+        CONTINUE;
+      END IF;
+    END IF;
+    EXECUTE format('CREATE TABLE IF NOT EXISTS %I PARTITION OF telemetry_records FOR VALUES FROM (%L) TO (%L)',
+        'telemetry_records_'||to_char(m,'YYYYMM'), m::timestamp AT TIME ZONE 'UTC', (m + interval '1 month') AT TIME ZONE 'UTC');
+  END LOOP;
+END $$;
+SELECT prepare_telemetry_months();
+CREATE TABLE IF NOT EXISTS telemetry_records_overflow PARTITION OF telemetry_records DEFAULT;
+
+-- Update both indexes in the admission transaction. Shards keep unrelated
+-- writers from contending on a single counter during bursts.
+CREATE OR REPLACE FUNCTION index_telemetry() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO telemetry_receipts(tenant_id,device_id,msg_id,received_at)
+    SELECT tenant_id,device_id,msg_id,received_at FROM accepted;
+  INSERT INTO telemetry_minutes(tenant_id,minute_at,shard,samples)
+    SELECT tenant_id,date_trunc('minute',received_at,'UTC'),(id%8)::smallint,count(*)
+    FROM accepted GROUP BY 1,2,3 ORDER BY 1,2,3
+    ON CONFLICT (tenant_id,minute_at,shard) DO UPDATE SET samples=telemetry_minutes.samples+excluded.samples;
+  RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER telemetry_accepted AFTER INSERT ON telemetry_records
+ REFERENCING NEW TABLE AS accepted FOR EACH STATEMENT EXECUTE FUNCTION index_telemetry();
+CREATE INDEX IF NOT EXISTS telemetry_ready_archive ON telemetry_records(received_at,id) WHERE tdengine_written AND tdengine_rejection IS NULL AND compensation_until IS NULL;
+CREATE INDEX IF NOT EXISTS telemetry_identity ON telemetry_records(tenant_id,device_id,msg_id);
+
 
 CREATE TABLE IF NOT EXISTS telemetry_rejections (
   tenant_id TEXT NOT NULL,
@@ -135,6 +202,7 @@ CREATE INDEX IF NOT EXISTS idx_commands_dispatch_order ON commands(created_at,id
 CREATE INDEX IF NOT EXISTS idx_commands_dispatch ON commands(status, next_dispatch_at);
 CREATE INDEX IF NOT EXISTS idx_telemetry_tenant_device ON telemetry_records(tenant_id, device_id, received_at DESC);
 
+CREATE INDEX IF NOT EXISTS idx_telemetry_pending_device ON telemetry_records(tenant_id,device_id,ts) WHERE NOT tdengine_written;
 CREATE INDEX IF NOT EXISTS idx_telemetry_unwritten ON telemetry_records(id) WHERE NOT tdengine_written AND tdengine_rejection IS NULL;
 CREATE INDEX IF NOT EXISTS idx_telemetry_rejected ON telemetry_records(received_at) WHERE tdengine_rejection IS NOT NULL;
 
@@ -144,7 +212,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_commands_idempotency
 CREATE INDEX IF NOT EXISTS idx_telemetry_event_page ON telemetry_records(tenant_id,device_id,ts DESC,msg_id DESC);
 CREATE INDEX IF NOT EXISTS idx_commands_filter_page ON commands(tenant_id,created_at DESC,id DESC);
 
-CREATE INDEX IF NOT EXISTS idx_telemetry_tenant_received ON telemetry_records(tenant_id, received_at);
 
 -- MQTT acknowledgements can precede Kafka availability once the complete DLQ record is durable.
 CREATE TABLE IF NOT EXISTS mqtt_dead_letter_outbox (

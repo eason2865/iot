@@ -25,6 +25,7 @@ import (
 )
 
 type FleetRepository interface {
+	ListTelemetryArchives(context.Context, string, string) ([]platform.ArchiveEntry, error)
 	ListProductModels(context.Context, string, string, string, int) ([]platform.ModelSummary, error)
 	ProductModel(context.Context, string, string, int) (productmodel.Model, error)
 	PublishProductModel(context.Context, string, productmodel.Model) error
@@ -349,4 +350,23 @@ func (s *FleetService) RetryWebhookDelivery(ctx context.Context, req *corev1.Ret
 		return nil, fleetRPCError(productmodel.ErrInvalidInput)
 	}
 	return &emptypb.Empty{}, fleetRPCError(s.repo.RetryWebhookDelivery(ctx, req.GetTenantId(), req.GetId()))
+}
+
+func (s *FleetService) ListTelemetryArchives(ctx context.Context, req *corev1.ArchiveRequest) (*corev1.ArchivePage, error) {
+	if !contracts.IsValidTenantID(req.Tenant) || len(req.After) > 256 || req.After != "" && !strings.HasPrefix(req.After, req.Tenant+"/") {
+		return nil, status.Error(codes.InvalidArgument, "invalid archive scope")
+	}
+	items, err := s.repo.ListTelemetryArchives(ctx, req.Tenant, req.After)
+	if err != nil {
+		return nil, fleetRPCError(err)
+	}
+	out := &corev1.ArchivePage{}
+	for _, a := range items {
+		if len(out.Items) == 50 {
+			out.Next = out.Items[49].Key
+			break
+		}
+		out.Items = append(out.Items, &corev1.ArchiveEntry{Key: a.Key, Sha256: a.SHA256, Samples: a.Samples, Bytes: a.Bytes, FirstAt: timestamppb.New(a.First), LastAt: timestamppb.New(a.Last), VerifiedAt: timestamppb.New(a.Verified)})
+	}
+	return out, nil
 }

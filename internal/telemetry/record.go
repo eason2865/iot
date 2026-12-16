@@ -10,6 +10,9 @@ import (
 )
 
 type Record struct {
+	ReceiptID    int64              `json:"-"`
+	ModelVersion int                `json:"-"`
+	Measurements map[string]float64 `json:"-"`
 	// Assigned by the ingress database, never supplied by a device envelope.
 	ActivationVersion int64           `json:"activationVersion,omitempty"`
 	Backfill          bool            `json:"backfill,omitempty"`

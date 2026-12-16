@@ -82,7 +82,7 @@ func (f *fleet) verify(ctx context.Context, sent map[string]offer, command bool,
 
 func (f *fleet) verifyTD(ctx context.Context, prefix string, sent map[string]offer) error {
 	// Only internal stage labels are used in this TDengine query.
-	rows, err := f.td.QueryContext(ctx, fmt.Sprintf("SELECT msg_id,tenant_id,device_id FROM telemetry_v2 WHERE msg_id LIKE '%s%%'", prefix))
+	rows, err := f.td.QueryContext(ctx, fmt.Sprintf("SELECT msg_id,tenant_id,device_id FROM telemetry_v2_points WHERE metric='soc' AND reading=50 AND msg_id LIKE '%s%%'", prefix))
 	if err != nil {
 		return err
 	}
@@ -109,9 +109,9 @@ func (f *fleet) verifyTD(ctx context.Context, prefix string, sent map[string]off
 }
 
 type stage struct {
-	label       string
-	command     bool
-	rate, count int
+	label               string
+	command             bool
+	rate, count, offset int
 }
 
 // Pace by scheduled start, with bounded in-flight work. A saturated producer
@@ -149,7 +149,7 @@ func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
 			break
 		}
 		o := &offers[i]
-		o.device = f.meters[i%len(f.meters)]
+		o.device = f.meters[(i+step.offset)%len(f.meters)]
 		o.id = fmt.Sprintf("%s%d", prefix, i)
 		wg.Go(func() {
 			defer func() { <-slots }()

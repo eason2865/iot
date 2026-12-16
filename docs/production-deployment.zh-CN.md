@@ -15,7 +15,7 @@
 
 管理网关同时提供浏览器控制台和业务 REST API。启用持久化人员目录时，为网关配置独立的人员与审计库。它可以和业务库共用一个 PostgreSQL 实例。业务服务的 `POSTGRES_DSN` 与网关的 `CONSOLE_DB_DSN` 可使用同一主机和端口，分别指定库名与运行账号。启用 Grafana 告警分析时，为 ops-agent 配置独立的告警队列库。[系统架构图](images/architecture.zh-CN.svg) · [控制台配置与截图](console.md)
 
-固件发布方将版本化的二进制文件上传到只允许新增版本的制品仓库。Artifactory 元数据库和文件卷一起备份；IoT 业务库保存签名清单与批次。给现场终端提供可达且受信任的 HTTPS 地址并保留 Range。仓库管理、制品发布凭据和签名私钥分别授权。本地下载入口只绑定环回，适用于模拟终端。生产要求逐台授权时需接入设备身份鉴权，并在真实车载或储能终端上验证安装条件、自检和回滚。[固件发布与接入](ota.md)
+固件发布方将版本化的二进制文件上传到只允许新增版本的制品仓库。S3 固件桶和遥测归档桶独立备份；IoT 业务库保存签名清单与批次。给现场终端提供可达且受信任的 HTTPS 地址并保留 Range。仓库管理、制品发布凭据和签名私钥分别授权。本地下载入口只绑定环回，适用于模拟终端。生产要求逐台授权时需接入设备身份鉴权，并在真实车载或储能终端上验证安装条件、自检和回滚。[固件发布与接入](ota.md)
 
 ## 生产与本地映射
 
@@ -27,7 +27,7 @@
 | 业务服务 | Kubernetes 的 `iot` 命名空间 | 同样部署到本地 Kubernetes 的 `iot` 命名空间 |
 | EMQX 长连接 | Kubernetes 的 `emqx` 命名空间，EMQX Operator 管理集群 | 同一 Operator、命名空间、PVC 与 Service DNS；受社区许可限制为单 Core 节点 |
 | PostgreSQL、Kafka、TDengine | 优先托管数据/消息/时序服务 | Docker Compose 容器模拟私网托管端点 |
-| 固件仓库 | CI 上传到版本化仓库，设备从 HTTPS 分发入口下载 | 可选 OTA Compose 配置，Artifactory OSS 与持久卷 |
+| 固件仓库 | CI 上传到版本化仓库，设备从 HTTPS 分发入口下载 | 可选 OTA Compose 配置，SeaweedFS 与持久卷 |
 | 跨集群注册与配置 | 托管注册配置中心，按需启用 | 当前单集群不启用注册中心；跨集群方案确定后再接入 |
 | 指标、看板与告警 | 优先托管可观测服务 | Docker Compose 的 Prometheus 与 Grafana；配置通过 Git/Provisioning 管理 |
 | API 与 MQTT 对外入口 | 托管 L4/L7 负载均衡、网关和 TLS | 管理 API 经 Compose 转发到宿主机 18080；Docker Desktop 通过 EMQX LoadBalancer 暴露 MQTT 1883 |
@@ -51,9 +51,9 @@
 | `telemetry-ingestor` | 校验 MQTT 遥测，写入 PostgreSQL 收件记录并向 Kafka 发布事件 | `iot` | Kubernetes Deployment。通过 EMQX 共享订阅扩容，并为每个 Pod 注入唯一 MQTT Client ID；当前 Chart 默认 2 副本，已具备这两项配置。Chart 已有 PDB、可选 HPA 和拓扑分散，生产应通过 overlay 启用并压测调优。 |
 | `device-worker` | Kafka 消费、状态/时序落库、命令投递、ACK 更新 | `iot` | Kubernetes Deployment。通过 Kafka 分区和消费者组扩容；ACK MQTT 订阅使用共享订阅且 Client ID 由 Pod 名唯一化。当前 Chart 默认 2 副本；Worker 投递前在 PostgreSQL 校验设备下行权限并原子领取投递租约。租约过期后可能再次投递，设备须按命令 ID 去重。进一步扩容前仍需增加 Kafka 分区（`kafka.topicPartitions`，仅在 topic 创建时生效）。 |
 | EMQX | MQTT 接入、会话、订阅和设备长连接 | `emqx` | 独立 EMQX 集群，由 EMQX Operator 管理；至少多节点、反亲和、PDB、滚动升级和 TCP 负载均衡。设备长连接通过 L4 负载均衡进入 EMQX，而不是进入业务 Pod。EMQX 5.9+ 的集群必须配置许可证 Secret。仓库清单见 [`deploy/emqx/cluster.yaml`](../deploy/emqx/cluster.yaml)。 |
-| PostgreSQL | 业务状态、遥测原文与数值曲线查询、设备告警及 Webhook 发件记录 | 独立数据平台 | 优先使用托管高可用 PostgreSQL；自建时使用受支持的 PostgreSQL Operator，配置主备、备份、PITR、监控和定期恢复演练。 |
+| PostgreSQL | 业务状态、在线遥测原文、去重回执、分钟计数、设备告警及 Webhook 发件记录 | 独立数据平台 | 优先使用托管高可用 PostgreSQL；自建时使用受支持的 PostgreSQL Operator，配置主备、备份、PITR、监控和定期恢复演练。 |
 | Kafka | 遥测、命令等异步事件流 | 独立消息平台 | 优先使用托管 Kafka；自建时使用 Kafka Operator，至少 3 broker、跨故障域、副本因子、幂等生产和消费者 lag 监控。业务消费者必须保持幂等。 |
-| TDengine | 按设备写入遥测时间戳、消息标识和载荷摘要 | 独立时序数据平台 | 采用托管服务或独立 TDengine 集群；自建时使用受支持的 Operator/Helm、持久卷、备份、版本固定和恢复演练。不能与 `device-worker` 部署在同一生命周期中。 |
+| TDengine | 按设备写入数值测点和消息摘要 | 独立时序数据平台 | 采用托管服务或独立 TDengine 集群；自建时使用受支持的 Operator/Helm、持久卷、备份、版本固定和恢复演练。不能与 `device-worker` 部署在同一生命周期中。 |
 | Prometheus | 指标抓取、规则评估和短期指标存储 | 托管可观测平台优先 | 优先托管指标服务；需要私有化时在 `observability` 命名空间使用 Prometheus Operator，配置 ServiceMonitor/PodMonitor、持久卷、告警规则与容量保留策略。 |
 | Grafana | 看板、告警规则、联系人和通知策略 | 托管可观测平台优先 | 优先托管看板与告警服务；需要私有化时独立于业务 Release 部署，使用 Provisioning/Git 管理数据源、看板和告警模板。高可用时使用外部共享数据库，不能依赖容器内 SQLite。 |
 | Alertmanager | Prometheus 告警去重、分组、静默和路由 | `observability`，按需 | 当告警规则由 Prometheus 统一评估时部署为高可用集群，并按团队、值班和升级策略路由。当前项目告警由 Grafana Alerting 管理，不应对同一规则同时使用两套通知链路。 |
@@ -85,7 +85,7 @@
 - TDengine 尚未就绪时，Worker 可下发命令、处理回执、检查离线告警和投递 Webhook。已收件遥测在 PostgreSQL 中等待补写，时序表结构验证通过后恢复写入。EMQX 不可用期间重启 Worker，离线设备扫描和通知入队仍会运行。只要 PostgreSQL 和 TDengine 可用，已收件遥测也能完成时序补写。Kafka 可用时，遥测消费和积压监控会独立启动。命令投递需等待 MQTT 连接和回执订阅就绪。
 - 需要重放的解码、存储和投递错误记录会写入 `iot.dlq`，成功后才提交原消费位点。人工检查 `stage/error` 后使用 `dlq-replay --limit N` 重放，工具会输出永久不可重放记录的死信分区、位点和原因，并推进重放消费组。`command.topic`、`command.encode` 和 `command.mqtt` 发生在投递准入后，原派发序号已用完，仅供诊断。重放工具会跳过这些记录，符合条件的重试由调度器重新派发。找不到命令、尚无投递尝试或与已存结果冲突的 ACK 会被跳过，已有结果保留。暂时性存储或发布故障会保留位点，`-dry-run` 保留所有位点。
 - 租户和命令列表使用 keyset cursor 分页，单页上限 100；禁止在 REST 层一次性拉取全表。
-- TDengine 使用 `telemetry_v2` 超级表和每设备子表，`tenant_id/device_id` 为 Tags，保存 `msg_id/type/version/payload_hash/payload_bytes`；完整 payload 的权威副本为 PostgreSQL JSONB，摘要和字节数均按 PostgreSQL 中 `payload::text` 的 UTF-8 字节计算。
+- Worker 把消息摘要写入 `telemetry_v2`，把绑定物模型中通过校验的数值测点写入 `telemetry_v2_points`。每个租户、设备和测点使用单独子表，时间戳和消息 ID 构成复合键。摘要按 PostgreSQL 的 `payload::text` 字节计算。Core 使用只读的 `TDENGINE_READ_DSN` 查询曲线、CSV、预测和车辆日报。确认 TDengine 的 KEEP、备份和可恢复范围覆盖业务查询期。
 - 当前源码和构建基线为 Go `1.27.1`，`go.mod` 固定 `go 1.27.0` 与 `toolchain go1.27.1`；生产镜像构建应在 CI 中安装同一工具链并锁定依赖校验和。
 
 ## 当前 Chart 与生产差异
@@ -114,13 +114,15 @@
 
 生产配置的 HPA 按 CPU 扩缩容。Kafka 消费滞后持续增长时，先核对可用分区数和数据库连接余量，再对比扩容前后的处理速率。若消费滞后已下降，但 `iot_backlog_oldest_seconds{queue="tdengine"}` 仍在增长，检查 TDengine 写入和 PostgreSQL 回写错误。用 `sum by (kind) (rate(iot_device_worker_total{kind=~"telemetry|telemetry_compensate",result="ok"}[5m]))` 分别观察实时处理与补写速率。
 
+已安装 KEDA 和资源指标服务时，可设置 `autoscaling.enabled=true`、`autoscaling.worker.keda=true` 和 `autoscaling.worker.prometheus`。这会替换 Worker 的 CPU HPA。使用只覆盖此部署的 Prometheus 地址。按 Kafka 消费滞后、TDengine 待写量与最老年龄、CPU 和内存扩缩容。副本上限不能超过主题分区数，缩容稳定窗口为 300 秒。
+
 - 从 [Grafana 告警目录](../monitoring/grafana/alerts) 导入规则并配置通知策略。默认下发等待、离线扫描滞后超过 60 秒，时序写入、Webhook 等待超过 300 秒，有时序隔离记录或通知重试耗尽或 Kafka 单个消费组主题积压超过 10000 条，持续一分钟触发。按业务时效和现场吞吐调整。
 - 每个 Worker 每 5 秒最多扫描 10 批离线设备，每批 100 台。Webhook 最多并发 4 个请求，同一告警按事件顺序投递。时序补偿领取至少两分钟前的未写记录，每页最多 128 条且载荷合计不超过 8 MiB。成功后间隔 100 毫秒继续领取，空闲或暂时失败后等待 30 秒。连续补写时，每推进 8 页或满 30 秒，在下一页领取前回查一次队首，以接管已到期的租约。
 - 通过 `postgres.pools.<服务名>` 设置 `maxOpen`、`maxIdle` 和 `lifetime`，对应 `POSTGRES_MAX_OPEN_CONNS`、`POSTGRES_MAX_IDLE_CONNS` 和 `POSTGRES_CONN_MAX_LIFETIME`。默认空闲上限为 5 与最大连接数的较小值，连接寿命 30 分钟。生产 HPA 上限下，三个业务库客户端最多合计 180 条连接。启用控制台库和单副本 Agent 队列时可另占 72 和 5 条。按实际 PostgreSQL 实例合计，并为滚动发布、迁移和管理连接预留空间。
 
 ## 生产配置与数据库发布
 
-Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭据，Worker 另读 TDengine 及可选的租户告警 Webhook 配置。gRPC 两端各自只挂载 CA、本端证书和私钥。
+Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭据，Core 读取 TDengine 测点，Worker 另读 TDengine 及可选的租户告警 Webhook 配置。gRPC 两端各自只挂载 CA、本端证书和私钥。
 
 `deviceWorker.tenantIDs` 可填逗号分隔的租户 ID。Worker 按其范围订阅 MQTT 回执和影子、处理 Kafka 消息、扫描离线规则及清理通知。留空覆盖所有租户。配置告警通知时，`FLEET_WEBHOOK_TENANT` 必须在该 Worker 的处理范围内。
 
@@ -133,7 +135,7 @@ Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭�
 | 确认点 | 能确认什么 | 下一步排查 |
 |---|---|---|
 | 发布端收到 EMQX 的 QoS 1 PUBACK | Broker 已接收该次发布，Modbus 边缘采集器会保留样本，直到设备 API 确认已收件或已永久拒绝。 | 收件表无记录时，先按设备和消息 ID 查 `telemetry_rejections` 中的拒绝原因。两表都无记录时，再查 Broker 会话和订阅、接入服务日志、接入死信。普通设备依赖 Broker 补投时，还需检查会话持久化和消息保留。 |
-| PostgreSQL 的 `telemetry_records` 有对应行 | 平台已持久化样本，历史查询可以读到它。正常接入路径在 inbox 提交或识别到已入库的重复消息后向 Broker 确认。 | 看该行的 `tdengine_written`，再查 Kafka 遥测消费和 Worker 后台补偿。 |
+| PostgreSQL 的 `telemetry_records` 有对应行 | 平台已持久化原文，测点写入进度需另查。正常接入路径在 inbox 提交或识别到已入库的重复消息后向 Broker 确认。 | 看该行的 `tdengine_written`，再查 Kafka 遥测消费和 Worker 后台补偿。 |
 | 对应行的 `tdengine_written=true` | Worker 已完成 TDengine 写入并记录完成标记。 | 若标记持续为 false，同时核对 Worker 写入、标记更新和补偿日志。时序写入成功但回写标记失败时也会出现 false。 |
 
 补偿副本分批领取短租约，Worker 退出后，未完成记录在租约到期后可由其他副本接管。按 `result` 查看 `iot_device_worker_total{kind="telemetry_compensate"}`，可分别统计永久写入拒绝、暂时写入失败、扫描失败和完成标记失败的尝试次数。在业务库执行以下查询可获得已达到补偿年龄的实际积压行数和最老记录年龄。服务恢复后重复查询可观察积压清空所需的时间。
@@ -159,9 +161,20 @@ Worker 将永久拒绝的记录单独计入 `iot_backlog_records{queue="tdengine
 
 每设备子表以原始毫秒时间戳和消息 ID 为复合主键。同毫秒不同消息分别保留，同一消息补写仍只有一行。启动时 Worker 检查超级表的复合主键。全新部署使用空时序库。数值列、数据生命周期与高可用容量按业务规划。
 
-PostgreSQL 收件记录同时承担消息去重、边缘回执和故障恢复。平台默认保留原始记录，不按时间自动删除。归档前先确定在线查询期限、最长离线补传时间和死信重放窗口。保留覆盖这些窗口的收件标识及结果，未完成补写和未处置的隔离记录必须留在在线库中。TDengine 的摘要无法还原原始测点。
+`telemetry_records` 按 UTC 收件月份分区，`telemetry_receipts` 独立去重，`telemetry_minutes` 支持滚动总览。初始化会预建到未来第三个月，未覆盖的时间进入默认分区。未启用归档时，每月执行 `SELECT prepare_telemetry_months();`。错过维护的月份若已有数据进入默认分区，则保留原位。原文自动清理默认关闭。
 
-建议按租户逐日归档已结束的 UTC 时间窗。通过 `POSTGRES_DSN` 提供只读连接，按 `received_at` 取左闭右开区间，每次最多 31 天。输出是压缩的 JSON Lines，每行一条已完成时序写入的收件记录。工具不会覆盖已有文件或删除在线数据。
+启用 `archive.enabled` 前，创建独立的 `iot-telemetry-archive` 私有桶。在 `archive.existingSecret` 指向的 Secret 中提供 `POSTGRES_DSN`、`S3_ENDPOINT`、`S3_REGION`、`S3_ACCESS_KEY` 和 `S3_SECRET_KEY`。归档账号需要业务库分区维护与归档读写权限、桶内条件创建和读取权限。禁止覆盖、删除，桶的生命周期按业务恢复期设置。默认每 15 分钟运行一次，每轮最多 100 批，每批最多一万条，按租户和 UTC 收件日分组。
+
+`-ship` 会清理已核验的在线原文。默认保留 30 天原文、90 天去重回执，按收件时间计算。回执保留期应覆盖最长断网和重放窗口，期满后不能保证旧消息去重。已隔离、未完成或仍被补偿任务占用的记录不会清理。上传后回读并核对字节数和 SHA-256，随后在同一事务登记目录、标记回执并删除对应原文。失败重试复用同内容对象。跨越已归档区间又有待写数据时，历史查询会报错，避免提供部分结果。
+
+```sh
+go run ./cmd/telemetry-archive -ship -raw-days=30 -receipt-days=90 -batches=100
+go run ./cmd/telemetry-archive -restore "$OBJECT_KEY" -tenant demo -out ./restored.jsonl.gz
+```
+
+从「设备工作台 → 遥测归档」复制对象路径。恢复命令校验后生成新文件，生产库保持不变。Grafana 数据链路看板显示在线表、回执和归档字节数以及最近归档时间。
+
+仅需手动导出在线原文时，可按租户选择已结束的 UTC 时间窗。通过 `POSTGRES_DSN` 提供只读连接，按 `received_at` 取左闭右开区间，每次最多 31 天。输出是压缩的 JSON Lines，每行一条已完成时序写入的收件记录。工具不会覆盖已有文件或删除在线数据。
 
 ```sh
 go run ./cmd/telemetry-archive -tenant demo \
@@ -174,7 +187,7 @@ shasum -a 256 demo-20261201.jsonl.gz
 
 核对解压行数与 `exported`、压缩文件摘要与 `sha256`。`skipped` 表示窗口内尚未完成写入的记录，包含隔离记录。补写完成或有延迟收件时，用新文件名重导该窗口，按租户、设备和消息 ID 核对。恢复演练先导入隔离环境，抽查测点和时间范围。归档只保存遥测，不包含台账、告警或去重所需的全部状态，仍需整库备份。
 
-租户总览、设备历史曲线、CSV、预测取数和车辆分析均读取 PostgreSQL。以目标设备数、实际采样率和留存天数准备数据，在持续写入时并发查询总览、长时间窗曲线并导出 CSV。对照既有 216 万行基线，核实实际写入速率、各项 P95 及表和索引增长是否符合部署目标。[混合负载测试步骤](../CONTRIBUTING.md#console-and-database-regression-tests)
+租户总览读取 PostgreSQL 分钟计数和边界分钟的收件记录。测点查询优先读取 TDengine。时序写入积压或查询失败时，只有原文仍覆盖整个查询窗口，才可使用 PostgreSQL。分别测试正常和降级路径。以目标设备数、实际采样率和留存天数准备数据，在持续写入时并发查询总览、长时间窗曲线并导出 CSV。对照既有 216 万行基线，核实实际写入速率、各项 P95 及表和索引增长是否符合部署目标。[混合负载测试步骤](../CONTRIBUTING.md#console-and-database-regression-tests)
 
 使用仅具备业务读写权限的账号实际重放 `command.ack` 时，需同时注入
 `POSTGRES_AUTO_MIGRATE=false` 和 `POSTGRES_DSN`；CLI 为兼容本地环境默认开启迁移。

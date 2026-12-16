@@ -25,6 +25,7 @@ type rowQuerier interface {
 }
 
 type PostgresStore struct {
+	history    *TDengineWriter
 	db         *sql.DB
 	ttl        time.Duration
 	ackTimeout time.Duration

@@ -22,7 +22,7 @@ func TestProductionCredentialProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := map[string][]string{
-		"iot-core":           {"EMQX_INTERNAL_PASSWORD", "IOT_CORE_MQTT_AUTH_TOKEN", "POSTGRES_DSN"},
+		"iot-core":           {"EMQX_INTERNAL_PASSWORD", "IOT_CORE_MQTT_AUTH_TOKEN", "POSTGRES_DSN", "TDENGINE_READ_DSN"},
 		"management-api":     {"MANAGEMENT_API_TOKEN", "MANAGEMENT_API_TOKENS", "MANAGEMENT_COMMAND_READ_TOKENS"},
 		"telemetry-ingestor": {"EMQX_PASSWORD", "POSTGRES_DSN"},
 		"device-worker":      {"EMQX_PASSWORD", "FLEET_WEBHOOK_SECRET", "FLEET_WEBHOOK_TENANT", "FLEET_WEBHOOK_URL", "POSTGRES_DSN", "TDENGINE_DSN"},

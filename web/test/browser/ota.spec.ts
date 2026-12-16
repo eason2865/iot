@@ -13,7 +13,7 @@ test("signed firmware selection separates products and preserves batch order", a
     version: "2",
     size: String(bytes.length),
     sha256,
-    url: "https://artifacts.test/t1.bin",
+    url: "https://artifacts.test/firmware/field/field-gateway/T1/2/t1.bin",
     signature: "fixture",
   };
   const releases = [
@@ -41,7 +41,7 @@ test("signed firmware selection separates products and preserves batch order", a
   let uploaded = false;
   let resumeUpload!: () => void;
   const pendingUpload = new Promise<void>((resolve) => { resumeUpload = resolve; });
-  await page.route("https://artifacts.test/t1.bin?put=yes", async (route) => {
+  await page.route("https://artifacts.test/iot-firmware/field/field-gateway/T1/2/t1.bin?put=yes", async (route) => {
     expect(route.request().method()).toBe("PUT");
     expect(route.request().postDataBuffer()).toEqual(bytes);
     expect(route.request().headers()["if-none-match"]).toBe("*");
@@ -71,6 +71,10 @@ test("signed firmware selection separates products and preserves batch order", a
       return route.fulfill({ json: { items: [{ id: "field-gateway", label: "现场网关", version: 2, supportsOta: true, metricLabels: {} }], hasMore: false } });
     if (path.endsWith("/devices"))
       return route.fulfill({ json: { items: [], next: "" } });
+    if (path.endsWith("/uploads") && req.method() === "POST") {
+      expect(req.postDataJSON()).toEqual(manifest);
+      return route.fulfill({ json: { url: "https://artifacts.test/iot-firmware/field/field-gateway/T1/2/t1.bin?put=yes" } });
+    }
     if (path.endsWith("/firmware") && req.method() === "POST") {
       expect(uploaded).toBe(true);
       expect(req.postDataJSON()).toEqual(manifest);
@@ -132,11 +136,8 @@ test("signed firmware selection separates products and preserves batch order", a
       mimeType: "application/octet-stream",
       buffer: bytes,
     });
-  await page
-    .getByLabel("对象存储预签名 PUT 地址")
-    .fill("https://artifacts.test/t1.bin?put=yes");
   const upload = page.getByRole("button", { name: "上传并登记" });
-  const started = page.waitForRequest("https://artifacts.test/t1.bin?put=yes");
+  const started = page.waitForRequest("https://artifacts.test/iot-firmware/field/field-gateway/T1/2/t1.bin?put=yes");
   await upload.click();
   await started;
   try {

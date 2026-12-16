@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from "vue";
-import { Activity, BellRing, Cpu, Download, Layers3 } from "@lucide/vue";
+import { useCursorPage } from "./cursorPage";
+import { Archive, Activity, BellRing, Cpu, Download, Layers3 } from "@lucide/vue";
 import DevicePanels from "./DevicePanels.vue";
 import DeviceFirmware from "./DeviceFirmware.vue";
 import OTAWorkspace from "./OTAWorkspace.vue";
@@ -26,8 +27,11 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ navigate: [device: string, tab: string] }>();
 const root = "/tenants/" + encodeURIComponent(props.tenant) + "/fleet";
-const tab = ref<"sites" | "models" | "devices" | "alarms" | "ota">("devices");
+const tab = ref<"archives" | "sites" | "models" | "devices" | "alarms" | "ota">("devices");
 const { request, run, busy, failure, message, signal } = useWorkspaceActions(props.api, root);
+const { items: archives, next: nextArchive, load: loadArchives } = useCursorPage<{
+  key: string; samples: string; bytes: string; firstAt: string; lastAt: string; verifiedAt: string;
+}>(request, "/archives");
 const { models, hasMore, definition, ensureModels, loadMore, refreshModels, publish } =
   useModelCatalog(request);
 const {
@@ -78,6 +82,7 @@ defineExpose({
 async function openTab(next: typeof tab.value) {
   tab.value = next;
   emit("navigate", selected.value?.deviceId ?? props.deviceId, next);
+  if (next === "archives") await loadArchives();
   if (next === "models") await ensureModels();
   if (next === "sites") {
     await loadSites();
@@ -125,7 +130,7 @@ onMounted(() => {
   });
   void run(async () => {
     const initial = props.initialTab;
-    await openTab(initial === "sites" || initial === "alarms" || initial === "models" || initial === "ota" ? initial : "devices");
+    await openTab(initial === "archives" || initial === "sites" || initial === "alarms" || initial === "models" || initial === "ota" ? initial : "devices");
   });
 });
 
@@ -168,6 +173,9 @@ async function openAlarmHistory(alarm: Alarm) {
     <button :aria-pressed="tab === 'ota'" :disabled="busy" @click="run(() => openTab('ota'))">
       <Download />OTA 固件升级
     </button>
+    <button :aria-pressed="tab === 'archives'" :disabled="busy" @click="run(() => openTab('archives'))">
+      <Archive />遥测归档
+    </button>
     <button :aria-pressed="tab === 'sites'" :disabled="busy" @click="run(() => openTab('sites'))">
       <Activity />能源站点
     </button>
@@ -175,6 +183,25 @@ async function openAlarmHistory(alarm: Alarm) {
   <p v-if="failure" role="alert" class="error">{{ failure }}</p>
   <p v-if="message" role="status">{{ message }}</p>
 
+  <section v-if="tab === 'archives'">
+    <h2>已核验的遥测归档</h2>
+    <p v-if="!archives.length && !busy && !failure">当前租户暂无归档记录</p>
+    <div v-if="archives.length" style="overflow-x: auto">
+      <table>
+        <thead><tr><th>收件时间范围</th><th>样本数</th><th>压缩大小</th><th>核验时间</th><th>对象路径</th></tr></thead>
+        <tbody>
+          <tr v-for="row in archives" :key="row.key">
+            <td>{{ new Date(row.firstAt).toLocaleString() }} – {{ new Date(row.lastAt).toLocaleString() }}</td>
+            <td>{{ Number(row.samples).toLocaleString() }}</td>
+            <td>{{ (Number(row.bytes) / 1024).toFixed(1) }} KiB</td>
+            <td>{{ new Date(row.verifiedAt).toLocaleString() }}</td>
+            <td><code style="overflow-wrap: anywhere">{{ row.key }}</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <button v-if="nextArchive" :disabled="busy" @click="run(() => loadArchives(true))">加载更多</button>
+  </section>
   <OTAWorkspace
     ref="otaPanel"
     v-if="tab === 'ota'"

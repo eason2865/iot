@@ -6,7 +6,7 @@ Security updates are provided for the latest released version.
 
 | Version | Supported |
 | --- | --- |
-| 4.19 | Yes |
+| 5.0 | Yes |
 
 ## Operations agent credentials
 
@@ -31,4 +31,4 @@ The maintainers will acknowledge the report, assess impact, and coordinate a fix
 
 ## Firmware distribution
 
-The local JFrog admin interface and read-only download listener bind to loopback. Keep generated credentials, CA keys and firmware signing keys private. Give publishers deploy access without delete/overwrite. Device trust is pinned per tenant and product. The terminal checks the signed manifest and image digest before handing the file to the hardware installer. [OTA deployment](docs/ota.md)
+The local S3 API and read-only download listener bind to loopback. Keep generated credentials, CA keys and firmware signing keys private. Give publishers deploy access without delete/overwrite. Device trust is pinned per tenant and product. The terminal checks the signed manifest and image digest before handing the file to the hardware installer. [OTA deployment](docs/ota.md)

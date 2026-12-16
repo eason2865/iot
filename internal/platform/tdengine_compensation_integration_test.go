@@ -243,15 +243,21 @@ func TestTDengineRefusesTableMissingMessageKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Exec("DROP DATABASE " + database)
-	if _, err = db.Exec("CREATE STABLE " + database + ".telemetry_v2 (ts timestamp,msg_id varchar(64)) TAGS(device_id varchar(64))"); err != nil {
-		t.Fatal(err)
-	}
-	w, err := NewTDengineWriter(TDengineConfig{DSN: dsn, Database: database}, nil)
-	if w != nil {
-		w.Close()
-	}
-	if err == nil || !strings.Contains(err.Error(), "requires msg_id COMPOSITE KEY") {
-		t.Fatalf("unexpected schema result: %v", err)
+	for _, table := range []string{"telemetry_v2", "telemetry_v2_points"} {
+		name := database + "." + table
+		if _, err = db.Exec("CREATE STABLE " + name + " (ts timestamp,msg_id varchar(64)) TAGS(device_id varchar(64))"); err != nil {
+			t.Fatal(err)
+		}
+		w, err := NewTDengineWriter(TDengineConfig{DSN: dsn, Database: database}, nil)
+		if w != nil {
+			w.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), name+" requires msg_id COMPOSITE KEY") {
+			t.Fatalf("unexpected schema result for %s: %v", name, err)
+		}
+		if _, err = db.Exec("DROP STABLE " + name); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

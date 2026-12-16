@@ -50,8 +50,8 @@ func (f *fleet) seed(ctx context.Context, n int) error {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `WITH registered AS (
- INSERT INTO devices(tenant_id,device_id,product_id,secret_hash)
- SELECT 'bench-'||(i%5),'meter-'||i,'load',$2 FROM generate_series(0,$1::int-1) i
+ INSERT INTO devices(tenant_id,device_id,product_id,secret_hash,model_version)
+ SELECT 'bench-'||(i%5),'meter-'||i,'energy-storage',$2,1 FROM generate_series(0,$1::int-1) i
  RETURNING tenant_id,device_id)
  INSERT INTO device_state(tenant_id,device_id) SELECT * FROM registered`, n, hash); err != nil {
 		return err
@@ -140,7 +140,7 @@ func (f *fleet) live() int {
 }
 
 func (m *meter) sample(id string) error {
-	b, err := json.Marshal(contracts.Envelope{TenantID: m.tenant, DeviceID: m.id, MsgID: id, Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{"temp":21.5}`)})
+	b, err := json.Marshal(contracts.Envelope{TenantID: m.tenant, DeviceID: m.id, MsgID: id, Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{"soc":50}`)})
 	if err != nil {
 		return err
 	}

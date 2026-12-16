@@ -10,7 +10,7 @@ The fleet workspace offers device shadows, numeric history, and tenant business 
 
 Core also owns the InsightService. The insights package forecasts device-bound numeric measurements and optionally schedules storage. PostgreSQL stores version-checked profiles and immutable run snapshots. The console reads and writes these through tenant-authorized routes. Core and the alert assistant share the languageModel endpoint, model name, and credential. The vehicle assistant in Core uses the same language model for single-vehicle questions. Core computes daily telemetry summaries and an optional trip-end charge estimate from observed energy use per kilometre. The time-series forecast provider is configured separately. See [measurement insights](docs/measurement-insights.md).
 
-Core also coordinates firmware releases for devices whose bound product model declares OTA support. The optional local Artifactory OSS repository keeps binaries on a persistent volume with a dedicated PostgreSQL database. Terminals read binaries through the HTTPS download endpoint. The IoT PostgreSQL database holds immutable signed manifests, rollout batches and per-device results. The existing command dispatcher notifies eligible devices, which claim work over authenticated HTTPS and report the running version after reboot. [OTA integration](docs/ota.md)
+Core also coordinates firmware releases for devices whose bound product model declares OTA support. The optional SeaweedFS stack stores firmware separately from verified telemetry archives. Terminals read binaries through the HTTPS download endpoint. The IoT PostgreSQL database holds immutable signed manifests, rollout batches and per-device results. The existing command dispatcher notifies eligible devices, which claim work over authenticated HTTPS and report the running version after reboot. [OTA integration](docs/ota.md)
 
 ## Domain Terms
 
@@ -42,7 +42,7 @@ Core also coordinates firmware releases for devices whose bound product model de
 - `internal/adminapi`: Management API 的 REST 网关，负责 HTTP 到 IoT Core 的协议转换。
 - `internal/managementwire` 让控制台与管理 API 共用 Core 调用、请求参数和响应格式，各入口独立鉴权。
 - `internal/device` 管理设备凭据和生命周期变更，`internal/command` 管理命令数据库查询、结果映射、状态转换、发布与投递租约、回执落库、到期扫描和投递恢复。
-- `internal/telemetry` 负责遥测校验、收件去重、在线状态与最新测点写入、时序补写任务领取和只读归档导出，`internal/energy` 按当前站点归属汇总能源测点。
+- `internal/telemetry` 负责遥测校验、收件去重、在线状态与最新测点写入、时序补写任务领取和归档校验和留存清理，`internal/energy` 按当前站点归属汇总能源测点。
 - `internal/alarm` 负责阈值和离线告警计算、事件入队，`internal/notification` 负责签名 Webhook 投递。
 - `internal/platform` 协调跨模块 PostgreSQL 事务，连接 MQTT、Kafka 和 TDengine，运行 Worker 并采集指标。
 - `internal/console` provides authenticated console routes and serves the Vue console. Vue pages live under `web/src/features/` by workspace, including devices, commands, fleet operations, access management and platform monitoring.

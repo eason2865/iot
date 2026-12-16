@@ -31,6 +31,7 @@ func TestOfflineBatchesReconnectAndBacklog(t *testing.T) {
 	_, err = s.RecordTelemetryContext(ctx, contracts.Envelope{TenantID: "t", DeviceID: "probe-999", MsgID: "returned", Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: []byte(`{"soc":50}`)})
 	check(err)
 	metrics := newBacklogMetrics(s.metrics)
+	check(metrics.sampleStorage(ctx, s.db))
 	check(metrics.sample(ctx, s))
 	before := httptest.NewRecorder()
 	s.metrics.Handler().ServeHTTP(before, httptest.NewRequest("GET", "/metrics", nil))

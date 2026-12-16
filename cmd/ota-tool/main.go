@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/encoding/protojson"
+	"iot/internal/objectstore"
 	"iot/internal/ota"
 	pb "iot/proto/core/v1"
 )
@@ -31,6 +32,19 @@ func main() {
 	}
 }
 func run(args []string) error {
+	if len(args) == 1 && args[0] == "serve-local" {
+		store, err := objectstore.Open()
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err = store.Bootstrap(ctx); err != nil {
+			return err
+		}
+		srv := http.Server{Addr: ":8080", Handler: store, ReadHeaderTimeout: 5 * time.Second}
+		return srv.ListenAndServe()
+	}
 	if len(args) == 0 {
 		return errors.New("usage: ota-tool sign|public-key|stage [options]")
 	}

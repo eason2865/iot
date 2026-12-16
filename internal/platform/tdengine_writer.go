@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,11 +20,8 @@ import (
 	"iot/internal/telemetry"
 )
 
-// TDengineWriter writes one telemetry record per statement. It deliberately does
-// not buffer records in memory: device-worker commits a Kafka offset only after
-// the write returns, so a background batch would turn "write succeeded" into
-// "enqueued" and open a new data-loss window. Throughput is scaled on the
-// TDengine side (connection pool / server capacity), not by batching here.
+// TDengineWriter synchronously writes one envelope and its model measurements
+// in a multi-table batch before the Worker marks the receipt complete.
 type TDengineWriter struct {
 	db            *sql.DB
 	database      string
@@ -70,6 +69,10 @@ func OpenTDengineWriter(cfg TDengineConfig, metrics *Metrics) (*TDengineWriter, 
 	database := cfg.Database
 	if database == "" {
 		database = "iot"
+	}
+	ident := regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`)
+	if !ident.MatchString(table) || !ident.MatchString(database) {
+		return nil, fmt.Errorf("invalid TDengine database or table name")
 	}
 	db, err := sql.Open("taosRestful", cfg.DSN)
 	if err != nil {
@@ -144,9 +147,28 @@ func (w *TDengineWriter) ensureSchema(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err = w.requireMessageKey(ctx, w.table); err != nil {
+		return err
+	}
+	_, err = w.db.ExecContext(ctx, fmt.Sprintf(`CREATE STABLE IF NOT EXISTS %s.%s_points (
+  ts TIMESTAMP,
+  msg_id VARCHAR(64) COMPOSITE KEY,
+  reading DOUBLE,
+  received_us BIGINT,
+  backfill BOOL,
+  model_version INT,
+  receipt_id BIGINT
+) TAGS (tenant_id VARCHAR(64), device_id VARCHAR(64), metric VARCHAR(64))`, w.database, w.table))
+	if err != nil {
+		return err
+	}
+	return w.requireMessageKey(ctx, w.table+"_points")
+}
+
+func (w *TDengineWriter) requireMessageKey(ctx context.Context, table string) error {
 	// IF NOT EXISTS can reuse a provisioned table. Refuse to mark writes complete
 	// unless message IDs actually participate in the row key.
-	rows, err := w.db.QueryContext(ctx, "DESCRIBE "+w.database+"."+w.table)
+	rows, err := w.db.QueryContext(ctx, "DESCRIBE "+w.database+"."+table)
 	if err != nil {
 		return err
 	}
@@ -165,7 +187,7 @@ func (w *TDengineWriter) ensureSchema(ctx context.Context) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	return fmt.Errorf("TDengine stable %s.%s requires msg_id COMPOSITE KEY", w.database, w.table)
+	return fmt.Errorf("TDengine stable %s.%s requires msg_id COMPOSITE KEY", w.database, table)
 }
 
 func (w *TDengineWriter) WriteTelemetry(rec telemetry.Record) error {
@@ -238,7 +260,21 @@ func (w *TDengineWriter) writeRecord(ctx context.Context, rec telemetry.Record) 
 		rec.Ts, escapeTD(rec.MsgID),
 		escapeTD(rec.Type), escapeTD(rec.Version), hash, len(rec.Payload),
 	)
-	if _, err := w.db.ExecContext(ctx, statement); err != nil {
+	// A single multi-table request includes all validated measurements. Retrying
+	// a partially applied write overwrites the same timestamp + message ID.
+	keys := make([]string, 0, len(rec.Measurements))
+	for k := range rec.Measurements {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var batch strings.Builder
+	batch.WriteString(statement)
+	for _, key := range keys {
+		suffix := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))[:24]
+		fmt.Fprintf(&batch, " %s_%s USING %s_points TAGS ('%s','%s','%s') VALUES (%d,'%s',%.17g,%d,%t,%d,%d)",
+			childTable, suffix, stable, escapeTD(rec.TenantID), escapeTD(rec.DeviceID), escapeTD(key), rec.Ts, escapeTD(rec.MsgID), rec.Measurements[key], rec.ReceivedAt.UnixMicro(), rec.Backfill, rec.ModelVersion, rec.ReceiptID)
+	}
+	if _, err := w.db.ExecContext(ctx, batch.String()); err != nil {
 		if w.metrics != nil {
 			w.metrics.IncTDengineWrite("error")
 		}

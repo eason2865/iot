@@ -16,7 +16,6 @@ export function useFirmwareUpload(
   } = useCursorPage<FirmwareEntry>(request, "firmware");
   const file = ref<File>();
   const imageFile = ref<File>();
-  const uploadUrl = ref("");
   const upload = ref(false);
   async function publish() {
     if (!file.value) return;
@@ -26,7 +25,8 @@ export function useFirmwareUpload(
       const image = imageFile.value;
       if (!image || image.size !== Number(manifest.size) || !/^[0-9a-f]{64}$/.test(manifest.sha256))
         throw Error("固件文件长度或清单摘要无效");
-      const destination = new URL(uploadUrl.value);
+      const ticket = await request<{ url: string }>("uploads", "POST", manifest);
+      const destination = new URL(ticket.url);
       if (
         !uploadOrigin ||
         destination.origin !== new URL(uploadOrigin).origin ||
@@ -54,7 +54,6 @@ export function useFirmwareUpload(
           "固件上传失败（HTTP " + res.status + "）。请核对上传地址、对象是否已存在及校验和。",
         );
       upload.value = false;
-      uploadUrl.value = "";
       imageFile.value = undefined;
     }
     await request("firmware", "POST", manifest);
@@ -62,5 +61,5 @@ export function useFirmwareUpload(
     await loadFirmware();
   }
 
-  return { releases, nextFirmware, loadFirmware, file, imageFile, uploadUrl, upload, publish };
+  return { releases, nextFirmware, loadFirmware, file, imageFile, upload, publish };
 }

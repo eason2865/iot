@@ -25,7 +25,7 @@ func ExportWindow(ctx context.Context, db *sql.DB, tenant string, from, to time.
 	rows, err := db.QueryContext(ctx, `SELECT CASE WHEN tdengine_written AND tdengine_rejection IS NULL AND compensation_until IS NULL
  THEN json_build_object('tenantId',tenant_id,'deviceId',device_id,'msgId',msg_id,
  'ts',ts,'type',type,'version',version,'receivedAt',to_char(received_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
- 'activationVersion',activation_version,'backfill',backfill,'payload',payload)::text END
+ 'modelVersion',model_version,'activationVersion',activation_version,'backfill',backfill,'payload',payload)::text END
  FROM telemetry_records WHERE tenant_id=$1 AND received_at >= $2 AND received_at < $3 ORDER BY received_at,id`, tenant, from, to)
 	if err != nil {
 		return stats, err

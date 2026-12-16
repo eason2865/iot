@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1716" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, PingFang SC, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1892" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, PingFang SC, sans-serif">
   <title id="title">IoT 平台运行链路</title>
-  <desc id="desc">遥测和命令、控制台诊断、Grafana 原始告警、Agent 报告投递和租户设备告警。 包含可选 JFrog 固件仓库、设备 HTTPS 下载和批次结果。</desc>
+  <desc id="desc">遥测和命令、控制台诊断、Grafana 原始告警、Agent 报告投递和租户设备告警。 包含可选 S3 固件仓库、设备 HTTPS 下载和批次结果。</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
       <path d="M0 0L8 4L0 8Z" fill="#6dc5c0"/>
     </marker>
   </defs>
-  <rect width="1280" height="1716" rx="18" fill="#0d1520"/>
+  <rect width="1280" height="1892" rx="18" fill="#0d1520"/>
   <text x="26" y="47" font-size="31" font-weight="700" fill="#f1f6fb">IoT 平台运行链路</text>
   <text x="27" y="70" font-size="15" font-weight="450" fill="#a5b9cd">设备数据、租户管理与运维取证</text>
   <rect x="24" y="88" width="1232" height="208" rx="14" fill="#111d2b" stroke="#2a4255"/>
@@ -28,7 +28,7 @@
   <text x="916.0" y="183" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">消费、持久化与补偿</text>
   <rect x="1027" y="137" width="205" height="70" rx="10" fill="#382f28" stroke="#846445"/>
   <text x="1129.5" y="163" font-size="16" font-weight="650" fill="#f1f6fb" text-anchor="middle">PostgreSQL / TDengine</text>
-  <text x="1129.5" y="183" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">收件状态 / 消息元数据</text>
+  <text x="1129.5" y="183" font-size="12" font-weight="450" fill="#becddd" text-anchor="middle">收件状态 / 物模型测点</text>
   <path d="M219 172 L238 172" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
   <path d="M415 172 L434 172" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
   <path d="M611 172 L630 172" fill="none" stroke="#6dc5c0" stroke-width="1.6" marker-end="url(#arrow)"/>
@@ -170,8 +170,8 @@
 <text x="155.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">构建并签名</text>
 <path d="M295 80h21m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
 <rect x="323" y="45" width="275" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
-<text x="460.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">Artifactory OSS</text>
-<text x="460.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">固件卷 · 独立元数据库</text>
+<text x="460.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">S3 · iot-firmware</text>
+<text x="460.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">签名清单对应的固件对象</text>
 <path d="M600 80h21m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
 <rect x="628" y="45" width="275" height="68" rx="9" fill="#183338" stroke="#397a7d"/>
 <text x="765.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">HTTPS 只读入口</text>
@@ -181,4 +181,23 @@
 <text x="1070.5" y="72" text-anchor="middle" font-size="16" font-weight="650" fill="#f1f6fb">支持 OTA 的终端</text>
 <text x="1070.5" y="95" text-anchor="middle" font-size="13" fill="#becddd">验签与设备自检</text>
 <text x="18" y="145" font-size="14" fill="#cedae7">控制台登记签名清单 → Core 按批次开放 → 设备经管理网关领取、上报 → PostgreSQL 记录逐台结果。</text></g>
+<g transform="translate(24 1714)">
+<rect width="1232" height="158" rx="12" fill="#112337" stroke="#416780"/>
+<text x="18" y="28" font-size="19" font-weight="650" fill="#70dbcb">遥测归档与留存</text>
+<rect x="16" y="43" width="273" height="65" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="152.5" y="69" text-anchor="middle" font-size="16" fill="#f1f6fb">PostgreSQL</text>
+<text x="152.5" y="92" text-anchor="middle" font-size="13" fill="#becddd">月分区 · 已写入时序库</text>
+<path d="M293 76h23m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
+<rect x="321" y="43" width="273" height="65" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="457.5" y="69" text-anchor="middle" font-size="16" fill="#f1f6fb">telemetry-archive</text>
+<text x="457.5" y="92" text-anchor="middle" font-size="13" fill="#becddd">按租户和收件日压缩</text>
+<path d="M598 76h23m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
+<rect x="626" y="43" width="273" height="65" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="762.5" y="69" text-anchor="middle" font-size="16" fill="#f1f6fb">S3</text>
+<text x="762.5" y="92" text-anchor="middle" font-size="13" fill="#becddd">独立归档桶 · JSONL.GZ</text>
+<path d="M903 76h23m-6 -4 6 4 -6 4" fill="none" stroke="#70dbcb" stroke-width="2"/>
+<rect x="931" y="43" width="273" height="65" rx="9" fill="#183338" stroke="#397a7d"/>
+<text x="1067.5" y="69" text-anchor="middle" font-size="16" fill="#f1f6fb">SHA-256</text>
+<text x="1067.5" y="92" text-anchor="middle" font-size="13" fill="#becddd">登记目录与清理原文</text>
+<text x="18" y="136" font-size="14" fill="#cedae7">曲线、预测、日报读取 TDengine 测点。只清理已完成时序写入且归档校验通过的原文，去重回执独立保留。</text></g>
 </svg>

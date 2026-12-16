@@ -40,6 +40,21 @@ func (s *PostgresStore) FleetHistory(ctx context.Context, tenant, device, metric
 	// Round both endpoints up to the clock's representable precision. Rounding
 	// down can include an earlier sample or exclude the final sample.
 	start, end := ceilTime(from, time.Millisecond), ceilTime(to, time.Millisecond)
+	if !received {
+		ready, err := s.historyReady(ctx, tenant, device, start, end)
+		if err != nil {
+			return nil, field, err
+		}
+		if ready {
+			pts, err := s.history.series(ctx, tenant, device, metric, start, end, time.Time{}, width)
+			for i := range pts {
+				pts[i].At = from.Add(pts[i].At.Sub(start)).UTC()
+			}
+			if err == nil {
+				return pts, field, nil
+			}
+		}
+	}
 	var lower, upper any = start.UnixMilli(), end.UnixMilli()
 	clock, stamp := "ts", "to_timestamp(ts::double precision / 1000)"
 	if received {
@@ -64,7 +79,13 @@ func (s *PostgresStore) FleetHistory(ctx context.Context, tenant, device, metric
 		point.At = from.Add(point.At.Sub(start)).UTC()
 		points = append(points, point)
 	}
-	return points, field, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, field, err
+	}
+	if err = s.checkRawCoverage(ctx, tenant, start, end, received); err != nil {
+		return nil, field, err
+	}
+	return points, field, nil
 }
 
 func ceilTime(t time.Time, precision time.Duration) time.Time {

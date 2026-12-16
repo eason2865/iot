@@ -65,3 +65,15 @@ helm template iot charts/iot -f charts/iot/values-production.yaml \
         env["POSTGRES_CONN_MAX_LIFETIME"] == (worker ? "15m" : "30m")
     end
   '
+
+# The Worker must have only one autoscaler. Archiving is opt-in and uses
+# separate credentials, never the firmware upload secret.
+helm template iot charts/iot -f charts/iot/values-production.yaml \
+  --set autoscaling.worker.keda=true,autoscaling.worker.prometheus=http://prometheus:9090,archive.enabled=true |
+  ruby -ryaml -e '
+    docs = YAML.load_stream(STDIN.read).compact
+    scales = docs.select { |d| d.dig("spec", "scaleTargetRef", "name") == "device-worker" }
+    abort "Worker scaling conflict" unless scales.map { |d| d["kind"] } == ["ScaledObject"]
+    job = docs.find { |d| d["kind"] == "CronJob" }
+    abort "Archive secret not isolated" unless job.dig("spec","jobTemplate","spec","template","spec","containers",0,"envFrom",0,"secretRef","name") == "iot-archive"
+  '

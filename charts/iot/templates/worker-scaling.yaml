@@ -1,0 +1,49 @@
+{{- $a := .Values.autoscaling -}}
+{{- $w := $a.worker -}}
+{{- if $w.keda }}
+{{- if or (not $a.enabled) (lt (int $a.minReplicas) 1) (gt (int $a.minReplicas) (int $a.maxReplicas)) (gt (int $a.maxReplicas) (int .Values.kafka.topicPartitions)) }}
+{{- fail "Worker KEDA requires autoscaling.enabled and 1 <= minReplicas <= maxReplicas <= kafka.topicPartitions" }}
+{{- end }}
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: device-worker
+spec:
+  scaleTargetRef:
+    name: device-worker
+  minReplicaCount: {{ $a.minReplicas }}
+  maxReplicaCount: {{ $a.maxReplicas }}
+  pollingInterval: 30
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 300
+  triggers:
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: {{ $a.targetCPUUtilizationPercentage | quote }}
+    - type: memory
+      metricType: Utilization
+      metadata:
+        value: {{ $w.memoryPercent | quote }}
+    - type: prometheus
+      metadata:
+        serverAddress: {{ required "set autoscaling.worker.prometheus" $w.prometheus | quote }}
+        query: 'sum(max by(consumer_group,topic) (iot_kafka_consumer_lag and on(instance,consumer_group,topic) (iot_kafka_lag_sample_up == 1)))'
+        threshold: {{ $w.lagPerReplica | quote }}
+        ignoreNullValues: "false"
+    - type: prometheus
+      metadata:
+        serverAddress: {{ $w.prometheus | quote }}
+        query: 'max(iot_backlog_records{queue="tdengine"})'
+        threshold: {{ $w.pendingPerReplica | quote }}
+        ignoreNullValues: "false"
+    - type: prometheus
+      metadata:
+        serverAddress: {{ $w.prometheus | quote }}
+        query: 'max(iot_backlog_oldest_seconds{queue="tdengine"})'
+        threshold: {{ $w.ageSeconds | quote }}
+        ignoreNullValues: "false"
+{{- end }}

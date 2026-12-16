@@ -140,20 +140,22 @@ func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine *TDengineWriter, me
 				startOffset = kafka.FirstOffset
 			}
 			w.telemetryReader = kafka.NewReader(kafka.ReaderConfig{
-				Brokers:     cfg.KafkaBrokers,
-				Topic:       telemetryTopic,
-				GroupID:     groupID + "-telemetry",
-				StartOffset: startOffset,
-				MinBytes:    1,
-				MaxBytes:    10e6,
+				Brokers:       cfg.KafkaBrokers,
+				Topic:         telemetryTopic,
+				GroupID:       groupID + "-telemetry",
+				StartOffset:   startOffset,
+				MinBytes:      1,
+				MaxBytes:      10e6,
+				QueueCapacity: 8,
 			})
 			w.commandReader = kafka.NewReader(kafka.ReaderConfig{
-				Brokers:     cfg.KafkaBrokers,
-				Topic:       commandTopic,
-				GroupID:     groupID + "-command",
-				StartOffset: startOffset,
-				MinBytes:    1,
-				MaxBytes:    10e6,
+				Brokers:       cfg.KafkaBrokers,
+				Topic:         commandTopic,
+				GroupID:       groupID + "-command",
+				StartOffset:   startOffset,
+				MinBytes:      1,
+				MaxBytes:      10e6,
+				QueueCapacity: 8,
 			})
 			return nil
 		}
@@ -338,27 +340,72 @@ func (w *Worker) CheckReady(context.Context) error {
 	return nil
 }
 
-// consume retries fetch failures. The handler commits only after its own
-// delivery or dead-letter contract has been met.
+// A partition always maps to one serial lane. Commit remains synchronous in
+// the handler, so an error cannot commit past an unfinished record. Small
+// queues bound retained payloads and apply backpressure to FetchMessage.
 func (w *Worker) consume(ctx context.Context, reader *kafka.Reader, kind string, handle func(context.Context, kafka.Message) error) error {
-	for {
-		msg, err := reader.FetchMessage(ctx)
-		if err == nil {
-			if err := handle(ctx, msg); err != nil {
+	return consumePartitions(ctx, func(ctx context.Context) (kafka.Message, error) {
+		for {
+			msg, err := reader.FetchMessage(ctx)
+			if err == nil || ctx.Err() != nil || !isRetriableKafkaError(err) {
+				return msg, err
+			}
+			log.Printf("%s fetch error: %v", kind, err)
+			w.metrics.IncDeviceWorker(kind, "error")
+			sleepBeforeKafkaRetry(ctx)
+		}
+	}, handle)
+}
+
+func consumePartitions(ctx context.Context, fetch func(context.Context) (kafka.Message, error), handle func(context.Context, kafka.Message) error) error {
+	group, run := errgroup.WithContext(ctx)
+	var lanes [4]chan kafka.Message
+	for i := range lanes {
+		lane := make(chan kafka.Message, 2)
+		lanes[i] = lane
+		group.Go(func() error {
+			for {
+				select {
+				case <-run.Done():
+					return nil
+				case msg, ok := <-lane:
+					if !ok || run.Err() != nil {
+						return nil
+					}
+					if err := handle(run, msg); err != nil {
+						return err
+					}
+				}
+			}
+		})
+	}
+	group.Go(func() error {
+		defer func() {
+			for _, lane := range lanes {
+				close(lane)
+			}
+		}()
+		for run.Err() == nil {
+			msg, err := fetch(run)
+			if err != nil {
+				if run.Err() != nil {
+					return nil
+				}
 				return err
 			}
-			continue
+			select {
+			case <-run.Done():
+				return nil
+			case lanes[msg.Partition%len(lanes)] <- msg:
+			}
 		}
-		if errors.Is(err, context.Canceled) {
-			return nil
-		}
-		log.Printf("%s fetch error: %v", kind, err)
-		w.metrics.IncDeviceWorker(kind, "error")
-		if !isRetriableKafkaError(err) {
-			return err
-		}
-		sleepBeforeKafkaRetry(ctx)
+		return nil
+	})
+	err := group.Wait()
+	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+		return nil
 	}
+	return err
 }
 
 // tenantSetHash returns a stable short fingerprint of the tenant allowlist,

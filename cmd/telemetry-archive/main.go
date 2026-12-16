@@ -16,6 +16,7 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"iot/internal/objectstore"
 	"iot/internal/telemetry"
 )
 
@@ -24,13 +25,18 @@ func main() {
 	start := flag.String("from", "", "inclusive receipt time (RFC3339)")
 	end := flag.String("to", "", "exclusive receipt time (RFC3339, max 31 days)")
 	out := flag.String("out", "", "new .jsonl.gz file")
+	ship := flag.Bool("ship", false, "archive completed batches to S3 and evict verified raw payloads")
+	rawDays := flag.Int("raw-days", 30, "online payload days")
+	receiptDays := flag.Int("receipt-days", 90, "deduplication days, longer than maximum replay window")
+	batches := flag.Int("batches", 100, "maximum batches per run")
+	restore := flag.String("restore", "", "download one catalogued object to -out and verify before publishing")
 	flag.Parse()
 	from, err := time.Parse(time.RFC3339, *start)
 	to, endErr := time.Parse(time.RFC3339, *end)
 	dsn := os.Getenv("POSTGRES_DSN")
-	if dsn == "" || *tenant == "" || *out == "" || err != nil || endErr != nil || flag.NArg() != 0 {
+	if dsn == "" || flag.NArg() != 0 || (*ship && (*tenant != "" || *out != "" || *restore != "" || *start != "" || *end != "" || *rawDays < 7 || *receiptDays <= *rawDays || *batches < 1)) || (!*ship && (*tenant == "" || *out == "" || (*restore == "" && (err != nil || endErr != nil)))) {
 		flag.Usage()
-		log.Fatal("POSTGRES_DSN and all four flags are required")
+		log.Fatal("invalid archive options or missing POSTGRES_DSN")
 	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -39,6 +45,34 @@ func main() {
 	defer db.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *ship || *restore != "" {
+		store, err := objectstore.Open()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if *restore != "" {
+			if err = download(ctx, db, store, *tenant, *restore, *out); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
+		if err = telemetry.Maintain(ctx, db, *receiptDays, *batches); err != nil {
+			log.Fatal(err)
+		}
+		for i := 0; i < *batches; i++ {
+			op, cancel := context.WithTimeout(ctx, 3*time.Minute)
+			n, err := telemetry.ArchiveBatch(op, db, store, *rawDays)
+			cancel()
+			if err != nil {
+				log.Fatal(err)
+			}
+			if n == 0 {
+				break
+			}
+			log.Printf("verified and archived %d samples", n)
+		}
+		return
+	}
 	var stats telemetry.ArchiveStats
 	checksum, err := writeArchive(*out, func(w io.Writer) error {
 		var exportErr error
@@ -78,4 +112,28 @@ func writeArchive(dest string, export func(io.Writer) error) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%x", digest.Sum(nil)), nil
+}
+
+func download(ctx context.Context, db *sql.DB, store *objectstore.Store, tenant, key, out string) error {
+	var want string
+	if err := db.QueryRowContext(ctx, "SELECT sha256 FROM telemetry_archives WHERE tenant_id=$1 AND object_key=$2", tenant, key).Scan(&want); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(filepath.Dir(out), ".restore-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	defer temp.Close()
+	sum := sha256.New()
+	if err = store.Restore(ctx, key, io.MultiWriter(temp, sum)); err != nil {
+		return err
+	}
+	if fmt.Sprintf("%x", sum.Sum(nil)) != want {
+		return fmt.Errorf("archive checksum mismatch")
+	}
+	if err = temp.Close(); err != nil {
+		return err
+	}
+	return os.Link(temp.Name(), out)
 }

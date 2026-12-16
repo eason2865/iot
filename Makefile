@@ -45,15 +45,15 @@ image: build
 clean:
 	rm -rf bin coverage.out coverage.html
 
-OTA_COMPOSE = docker compose --env-file monitoring/ota/local/compose.env -f monitoring/docker-compose.yml -f monitoring/ota/compose.yml --profile ota
+OTA_COMPOSE = docker compose -p iot-objects --env-file monitoring/ota/local/s3.env -f monitoring/ota/compose.yml
 
 ota-local:
 	scripts/prepare-local-ota.sh
-	$(OTA_COMPOSE) up -d --wait ota-download
-	python3 scripts/configure-local-ota-repository.py
+	GOOS=linux CGO_ENABLED=0 go build -o monitoring/ota/local/ota-tool ./cmd/ota-tool
+	$(OTA_COMPOSE) up -d --wait
 
 ota-local-stop:
-	$(OTA_COMPOSE) stop ota-download artifactory
+	$(OTA_COMPOSE) stop
 
 helm-local:
 	scripts/helm-deploy-local.sh

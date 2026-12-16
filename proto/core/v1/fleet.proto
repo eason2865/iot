@@ -10,6 +10,7 @@ import "google/protobuf/timestamp.proto";
 // FleetService is internal to the platform. The management gateway enforces
 // console grants for product models, fleet operations, and built-in workspaces.
 service FleetService {
+  rpc ListTelemetryArchives(ArchiveRequest) returns (ArchivePage);
   rpc GetFleetModel(FleetModelRequest) returns (FleetModel);
   rpc ListFleetModels(ListFleetModelsRequest) returns (ListFleetModelsResponse);
   rpc PublishFleetModel(PublishFleetModelRequest) returns (google.protobuf.Empty);
@@ -287,4 +288,24 @@ message ListFailedWebhookDeliveriesResponse {
 message RetryWebhookDeliveryRequest {
   string tenant_id = 1;
   int64 id = 2;
+}
+
+message ArchiveRequest {
+  string tenant = 1;
+  string after = 2;
+}
+
+message ArchivePage {
+  repeated ArchiveEntry items = 1;
+  string next = 2;
+}
+
+message ArchiveEntry {
+  string key = 1;
+  int64 samples = 2;
+  int64 bytes = 3;
+  string sha256 = 4;
+  google.protobuf.Timestamp verified_at = 5;
+  google.protobuf.Timestamp first_at = 6;
+  google.protobuf.Timestamp last_at = 7;
 }

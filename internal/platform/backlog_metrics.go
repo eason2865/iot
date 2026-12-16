@@ -26,20 +26,24 @@ func (s *PostgresStore) AttachMetrics(metrics *Metrics) {
 }
 
 type backlogMetrics struct {
+	storage                       *prometheus.GaugeVec
+	verifiedAt                    prometheus.Gauge
 	size, age                     *prometheus.GaugeVec
 	online, active, up, sampledAt prometheus.Gauge
 }
 
 func newBacklogMetrics(m *Metrics) backlogMetrics {
 	b := backlogMetrics{
-		size:      prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_backlog_records", Help: "Outstanding records per queue (database-wide)."}, []string{"queue"}),
-		age:       prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_backlog_oldest_seconds", Help: "Age of the oldest outstanding record, zero for an empty queue."}, []string{"queue"}),
-		online:    prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_devices_online", Help: "Active devices with a current online state."}),
-		active:    prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_devices_active", Help: "Active devices with credentials."}),
-		sampledAt: prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_backlog_snapshot_timestamp_seconds", Help: "Database time of the latest successful snapshot."}),
-		up:        prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_backlog_sample_up", Help: "Whether the latest PostgreSQL backlog snapshot succeeded."}),
+		storage:    prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_telemetry_storage_bytes", Help: "PostgreSQL raw and receipt table sizes including indexes, or verified compressed archive bytes."}, []string{"store"}),
+		verifiedAt: prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_timestamp_seconds", Help: "Latest catalogued archive timestamp, zero before first export."}),
+		size:       prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_backlog_records", Help: "Outstanding records per queue (database-wide)."}, []string{"queue"}),
+		age:        prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_backlog_oldest_seconds", Help: "Age of the oldest outstanding record, zero for an empty queue."}, []string{"queue"}),
+		online:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_devices_online", Help: "Active devices with a current online state."}),
+		active:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_devices_active", Help: "Active devices with credentials."}),
+		sampledAt:  prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_backlog_snapshot_timestamp_seconds", Help: "Database time of the latest successful snapshot."}),
+		up:         prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_backlog_sample_up", Help: "Whether the latest PostgreSQL backlog snapshot succeeded."}),
 	}
-	m.registry.MustRegister(b.size, b.age, b.online, b.active, b.up, b.sampledAt)
+	m.registry.MustRegister(b.storage, b.verifiedAt, b.size, b.age, b.online, b.active, b.up, b.sampledAt)
 	return b
 }
 
@@ -54,12 +58,33 @@ func (s *PostgresStore) MonitorBacklog(ctx context.Context) {
 		if err != nil && ctx.Err() == nil {
 			log.Printf("backlog snapshot unavailable: %v", err)
 		}
+		op, cancel = postgresOperationContext(ctx)
+		if err := b.sampleStorage(op, s.db); err != nil && ctx.Err() == nil {
+			log.Printf("telemetry storage snapshot unavailable: %v", err)
+		}
+		cancel()
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(30 * time.Second):
 		}
 	}
+}
+
+func (b backlogMetrics) sampleStorage(ctx context.Context, db *sql.DB) error {
+	var raw, receipts, archived, verified float64
+	err := db.QueryRowContext(ctx, `SELECT
+ (SELECT coalesce(sum(pg_total_relation_size(relid)),0) FROM pg_partition_tree('telemetry_records') WHERE isleaf),
+ pg_total_relation_size('telemetry_receipts'),coalesce(sum(bytes),0),coalesce(extract(epoch FROM max(verified_at)),0)
+ FROM telemetry_archives`).Scan(&raw, &receipts, &archived, &verified)
+	if err != nil {
+		return err
+	}
+	b.storage.WithLabelValues("records").Set(raw)
+	b.storage.WithLabelValues("receipts").Set(receipts)
+	b.storage.WithLabelValues("archives").Set(archived)
+	b.verifiedAt.Set(verified)
+	return nil
 }
 
 func (b backlogMetrics) sample(ctx context.Context, s *PostgresStore) (err error) {

@@ -18,7 +18,7 @@ const diagrams = {
     ] },
     { title: "异步写入", steps: [
       ["telemetry-ingestor", "发布遥测事件"], ["Kafka", "iot.telemetry"],
-      ["device-worker", "消费并处理遥测"], ["PostgreSQL / TDengine", "业务记录与时序数据"],
+      ["device-worker", "消费并处理遥测"], ["PostgreSQL / TDengine", "收件状态与物模型测点"],
     ] },
   ],
   下行命令: [
@@ -47,7 +47,7 @@ const diagrams = {
   ],
   "OTA 固件升级": [
     { title: "固件入库", steps: [
-      ["发布方", "按产品和硬件版本上传固件"], ["JFrog Artifactory", "保存不可覆盖的发布版本"],
+      ["发布方", "按产品和硬件版本上传固件"], ["S3 固件存储", "保存不可覆盖的发布版本"],
     ] },
     { title: "分批发布", steps: [
       ["控制台", "登记签名清单并选择设备"], ["iot-core", "检查兼容性并开放当前批次"], ["PostgreSQL", "记录任务与逐台状态"],
@@ -71,7 +71,7 @@ const nodes = {
   "management-api": [Network, "service"], "iot-core": [Cpu, "service"],
   PostgreSQL: [Database, "storage"], "PostgreSQL / TDengine": [Database, "storage"],
   Grafana: [ChartNoAxesCombined, "observe"], "ops-agent": [Workflow, "service"],
-  发布方: [Server, "service"], "JFrog Artifactory": [Database, "storage"], 控制台: [PanelsTopLeft, "service"],
+  发布方: [Server, "service"], "S3 固件存储": [Database, "storage"], 控制台: [PanelsTopLeft, "service"],
   下载入口: [Network, "transport"], 设备端适配器: [Cpu, "device"],
   指标与链路: [Activity, "observe"], 告警报告: [FileChartColumn, "observe"],
   "Grafana 通知渠道": [Send, "channel"], "报告渠道": [PanelsTopLeft, "channel"],

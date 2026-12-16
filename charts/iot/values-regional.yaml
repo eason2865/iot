@@ -1,7 +1,7 @@
 # Apply after values-production.yaml. Replace example hosts, image, IAM
 # service accounts and TLS references with resources in the same region.
 images:
-  app: registry.example.com/iot/app:6.0
+  app: registry.example.com/iot/app:6.1
 serviceAccounts:
   management-api: iot-gateway
   iot-core: iot-core
@@ -26,11 +26,14 @@ console:
 ingress:
   enabled: true
   host: console.example.com
-  className: nginx
-  tlsSecret: console-tls
+  className: alb
+  # AWS Load Balancer Controller discovers the matching ACM certificate by host.
   annotations:
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "90"
+    alb.ingress.kubernetes.io/scheme: internal
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/healthcheck-path: /readyz
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=90
 archive:
   auth: aws
 ota:

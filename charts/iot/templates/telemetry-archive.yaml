@@ -1,5 +1,6 @@
 {{- $a := .Values.archive -}}
 {{- if $a.enabled }}
+{{- if not (kindIs "bool" $a.suspend) }}{{ fail "archive.suspend must be a boolean" }}{{ end }}
 {{- if or (lt (int $a.rawDays) 7) (le (int $a.receiptDays) (int $a.rawDays)) (lt (int $a.batches) 1) }}
 {{- fail "archive requires receiptDays > rawDays >= 7 and positive batches" }}
 {{- end }}
@@ -9,6 +10,8 @@ metadata:
   name: telemetry-archive
 spec:
   schedule: {{ $a.schedule | quote }}
+  suspend: {{ $a.suspend }}
+  startingDeadlineSeconds: 300
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3

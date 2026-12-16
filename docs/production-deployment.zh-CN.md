@@ -131,11 +131,28 @@ helm template iot charts/iot -n iot \
   -f region.yaml
 ```
 
-1. 按下节初始化数据库和 gRPC 证书。为 `iot-console` Secret 提供 `CONSOLE_CONFIG` 和 `CONSOLE_DB_DSN`。示例 Ingress 只路由 `/console`，需配置匹配控制器的入口类型、HTTPS 证书及跳转规则。设备 API 和 [MQTT TLS](../deploy/emqx/README.zh-CN.md) 单独配置。PostgreSQL 和 EMQX 的等待地址与端口须与服务实际连接地址一致。
+1. 按下节初始化数据库和 gRPC 证书。为 `iot-console` Secret 提供 `CONSOLE_CONFIG` 和 `CONSOLE_DB_DSN`。控制台只路由 `/console`。设备 API 和 [MQTT TLS](../deploy/emqx/README.zh-CN.md) 单独配置。PostgreSQL 和 EMQX 的等待地址与端口须与服务实际连接地址一致。
 2. 设置 `kafka.topicMode=external` 时，先创建 `iot.telemetry`、`iot.command` 和 `iot.dlq`，应用只检查元数据和分区数。示例使用 6 分区、3 副本、最小同步副本数 2。两个业务主题的消息上限至少为 1 MiB，死信主题至少为 2 MiB，另需配置死信留存期。默认模式 `manage` 需要主题管理权限。
 3. 启用 `kafka.tls=true`。接入 [MSK IAM](https://docs.aws.amazon.com/msk/latest/developerguide/configure-clients-for-iam-access-control.html) 时，设置 `kafka.sasl=MSK_IAM`、实际区域 `kafka.awsRegion` 和 IAM 接入地址。使用 PLAIN、SCRAM-SHA-256 或 SCRAM-SHA-512 时，在 `kafka.existingSecret` 中提供 `KAFKA_USERNAME` 和 `KAFKA_PASSWORD`。私有 CA 证书链放入 `KAFKA_CA_PEM`。运行 `dlq-replay` 时按 [.env.example](../.env.example) 设置相同认证参数。
-4. 预先创建清单引用的服务账号，例如绑定 [EKS IAM 角色](https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html)。按服务授予 Kafka 主题和消费组权限。启用固件或归档时，`ota.auth=aws` 和 `archive.auth=aws` 分别使用 AWS SDK 凭据链，须提供 HTTPS 的 `S3_ENDPOINT` 和明确的 `S3_REGION`，移除静态 S3 密钥。网关和归档任务分别授权访问各自的桶。两项功能按需开启。
+4. 预先创建清单引用的服务账号，例如绑定 [EKS IAM 角色](https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html)。按服务授予 Kafka 主题和消费组权限。启用固件或归档时，`ota.auth=aws` 和 `archive.auth=aws` 分别使用 AWS SDK 凭据链，须提供 HTTPS 的 `S3_ENDPOINT` 和明确的 `S3_REGION`，移除静态 S3 密钥。网关和归档任务分别授权访问各自的桶。固件按需启用，生产归档任务初始暂停。
 5. 启用 Agent 时可用 `alertAssistant.language=en`（`OPS_LANGUAGE=en`）生成英文后台报告。接入客户数据前核对模型、日志和通知的目标区域。上线前在目标区域验证登录、MQTT 命令回执、Kafka 恢复、签名固件读取和归档恢复。
+
+### 控制台入口
+
+EKS 示例使用 [AWS Load Balancer Controller](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/annotations/) 创建内网 ALB，仅监听 HTTPS 443。预先安装控制器，为 `ingress.host` 准备同区域 ACM 证书，由控制器[按域名发现证书](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/cert_discovery/)。使用 IP 目标模式时，负载均衡必须能访问 Pod 的 8080 端口。确认 `/readyz` 健康后，将内网 DNS 指向 ALB。
+
+自建 Kubernetes 可以复用 Envoy Gateway 的 HTTPS 监听器。在生产配置上叠加以下设置。先安装 Gateway API 和控制器，在 Gateway 上配置域名、证书及允许接入的命名空间。Chart 仅创建 [HTTPRoute](https://gateway-api.sigs.k8s.io/guides/user-guides/http-routing/)，确认路由的 `Accepted` 和 `ResolvedRefs` 为真。MQTT 用独立的 TCP 负载均衡，固件下载使用独立的 HTTPS 源站或 CDN。
+
+```yaml
+ingress:
+  enabled: false
+gateway:
+  enabled: true
+  name: edge
+  namespace: infra
+  sectionName: https
+  host: console.example.com
+```
 
 ## 生产配置与数据库发布
 
@@ -178,14 +195,20 @@ Worker 将永久拒绝的记录单独计入 `iot_backlog_records{queue="tdengine
 
 每设备子表以原始毫秒时间戳和消息 ID 为复合主键。同毫秒不同消息分别保留，同一消息补写仍只有一行。启动时 Worker 检查超级表的复合主键。全新部署使用空时序库。数值列、数据生命周期与高可用容量按业务规划。
 
-`telemetry_records` 按 UTC 收件月份分区，`telemetry_receipts` 独立去重，`telemetry_minutes` 支持滚动总览。初始化会预建到未来第三个月，未覆盖的时间进入默认分区。未启用归档时，每月执行 `SELECT prepare_telemetry_months();`。错过维护的月份若已有数据进入默认分区，则保留原位。原文自动清理默认关闭。
+`telemetry_records` 按 UTC 收件月份分区，`telemetry_receipts` 独立去重，`telemetry_minutes` 支持滚动总览。初始化会预建到未来第三个月，未覆盖的时间进入默认分区。未启用归档或任务暂停时，每月执行 `SELECT prepare_telemetry_months();`。错过维护的月份若已有数据进入默认分区，则保留原位。原文自动清理默认关闭。
 
-启用 `archive.enabled` 前，创建独立的私有桶，将 `archive.bucket`（`S3_ARCHIVE_BUCKET`）设为实际桶名，并与 `ota.bucket`（`S3_FIRMWARE_BUCKET`）区分。归档目录按对象键定位文件。更换归档桶前按原键复制并校验已有对象，恢复工具也要使用对应的桶名。在 `archive.existingSecret` 指向的 Secret 中提供 `POSTGRES_DSN`、`S3_ENDPOINT`、`S3_REGION`。仅在 `archive.auth=static` 时添加 `S3_ACCESS_KEY` 和 `S3_SECRET_KEY`，临时凭据另需 `S3_SESSION_TOKEN`。归档账号需要业务库分区维护与归档读写权限、桶内条件创建和读取权限。禁止覆盖、删除，桶的生命周期按业务恢复期设置。默认每 15 分钟运行一次，每轮最多 100 批，每批最多一万条，按租户和 UTC 收件日分组。
+### 启用遥测归档
+
+本地默认不创建任务。生产和区域配置会创建 `telemetry-archive` CronJob，初始为 `archive.enabled=true`、`archive.suspend=true`。暂停期间不会上传、清理或自动建分区。若已有环境需要保持任务运行，部署前在环境配置中明确设置 `archive.suspend=false`。
+
+创建独立的私有桶，将 `archive.bucket`（`S3_ARCHIVE_BUCKET`）设为实际桶名，并与 `ota.bucket`（`S3_FIRMWARE_BUCKET`）区分。归档目录按对象键定位文件。更换归档桶前按原键复制并校验已有对象，恢复工具也要使用对应的桶名。在 `archive.existingSecret` 指向的 Secret 中提供 `POSTGRES_DSN`、`S3_ENDPOINT`、`S3_REGION`。仅在 `archive.auth=static` 时添加 `S3_ACCESS_KEY` 和 `S3_SECRET_KEY`，临时凭据另需 `S3_SESSION_TOKEN`。归档账号需要业务库分区维护与归档读写权限、桶内条件创建和读取权限。禁止覆盖、删除，桶的生命周期按业务恢复期设置。默认每 15 分钟运行一次，每轮最多 100 批，每批最多一万条，按租户和 UTC 收件日分组。
 
 `-ship` 会清理已核验的在线原文。默认保留 30 天原文、90 天去重回执，按收件时间计算。回执保留期应覆盖最长断网和重放窗口，期满后不能保证旧消息去重。已隔离、未完成或仍被补偿任务占用的记录不会清理。上传后回读并核对字节数和 SHA-256，随后在同一事务登记目录、标记回执并删除对应原文。失败重试复用同内容对象。跨越已归档区间又有待写数据时，历史查询会报错，避免提供部分结果。
 
+先在隔离数据库和测试桶执行以下命令，使用超过原文保留期的已完成记录。从归档目录取得 `OBJECT_KEY`，核对恢复文件的消息 ID、测点值和行数，并确认未完成的样本仍在库内。按实际断网与重放时长设置 `archive.rawDays`（至少 7 天）和 `archive.receiptDays`（大于原文天数）。验证通过后，在环境配置中设置 `archive.suspend=false` 并重新部署，检查首轮任务及归档目录。
+
 ```sh
-go run ./cmd/telemetry-archive -ship -raw-days=30 -receipt-days=90 -batches=100
+go run ./cmd/telemetry-archive -ship -raw-days=30 -receipt-days=90 -batches=1
 go run ./cmd/telemetry-archive -restore "$OBJECT_KEY" -tenant demo -out ./restored.jsonl.gz
 ```
 

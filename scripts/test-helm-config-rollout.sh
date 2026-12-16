@@ -66,15 +66,15 @@ helm template iot charts/iot -f charts/iot/values-production.yaml \
     end
   '
 
-# The Worker must have only one autoscaler. Archiving is opt-in and uses
-# separate credentials, never the firmware upload secret.
+# Production stages an isolated archive job without starting eviction.
 helm template iot charts/iot -f charts/iot/values-production.yaml \
-  --set autoscaling.worker.keda=true,autoscaling.worker.prometheus=http://prometheus:9090,archive.enabled=true |
+  --set autoscaling.worker.keda=true,autoscaling.worker.prometheus=http://prometheus:9090 |
   ruby -ryaml -e '
     docs = YAML.load_stream(STDIN.read).compact
     scales = docs.select { |d| d.dig("spec", "scaleTargetRef", "name") == "device-worker" }
     abort "Worker scaling conflict" unless scales.map { |d| d["kind"] } == ["ScaledObject"]
     job = docs.find { |d| d["kind"] == "CronJob" }
+    abort "Production must stage archiving" unless job && job.dig("spec", "suspend") == true
     abort "Archive secret not isolated" unless job.dig("spec","jobTemplate","spec","template","spec","containers",0,"envFrom",0,"secretRef","name") == "iot-archive"
   '
 
@@ -99,12 +99,54 @@ fi
 
 regional=(-f charts/iot/values-production.yaml -f charts/iot/values-regional.yaml)
 helm lint charts/iot "${regional[@]}"
-manifest=$(helm template iot charts/iot "${regional[@]}" --set console.podLogs=true,archive.enabled=true,alertAssistant.enabled=true)
+manifest=$(helm template iot charts/iot "${regional[@]}" --set console.podLogs=true,alertAssistant.enabled=true)
 for setting in 'KAFKA_TLS: "true"' 'KAFKA_TOPIC_MODE: "external"' 'KAFKA_SASL_MECHANISM: "MSK_IAM"' \
-  'serviceAccountName: "iot-gateway"' 'serviceAccountName: "iot-archive"' 'path: /console' 'secretName: "console-tls"'; do
+  'serviceAccountName: "iot-gateway"' 'serviceAccountName: "iot-archive"' 'path: /console'; do
   grep -Fq "$setting" <<< "$manifest" || { echo "Missing regional setting: $setting" >&2; exit 1; }
 done
 if helm template iot charts/iot "${regional[@]}" --set kafka.tls=false >/dev/null 2>&1; then
   echo "Insecure Kafka SASL settings accepted" >&2
+  exit 1
+fi
+
+ruby -ryaml -rjson -e '
+  docs = YAML.load_stream(STDIN.read).compact
+  ingress = docs.find { |d| d["kind"] == "Ingress" }
+  spec = ingress.fetch("spec")
+  annotations = ingress.dig("metadata", "annotations")
+  paths = spec.fetch("rules").flat_map { |r| r.dig("http","paths") }
+  abort "Expected private HTTPS ALB" unless spec["ingressClassName"] == "alb" &&
+    annotations["alb.ingress.kubernetes.io/scheme"] == "internal" &&
+    annotations["alb.ingress.kubernetes.io/target-type"] == "ip" &&
+    annotations["alb.ingress.kubernetes.io/healthcheck-path"] == "/readyz" &&
+    JSON.parse(annotations["alb.ingress.kubernetes.io/listen-ports"]) == [{"HTTPS"=>443}] &&
+    spec["tls"] == [{"hosts"=>[spec.dig("rules",0,"host")]}] &&
+    paths.map { |p| p["path"] } == ["/console"]
+  job = docs.find { |d| d["kind"] == "CronJob" }
+  container = job.dig("spec","jobTemplate","spec","template","spec","containers",0)
+  abort "Regional archive must start suspended with AWS authentication" unless job.dig("spec","suspend") == true &&
+    container["env"].include?({"name"=>"S3_AUTH", "value"=>"aws"})
+' <<< "$manifest"
+
+helm template iot charts/iot "${regional[@]}" --set archive.suspend=false,archive.rawDays=45,archive.receiptDays=120 \
+  --show-only templates/telemetry-archive.yaml | ruby -ryaml -e '
+    spec = YAML.load(STDIN.read).fetch("spec")
+    args = spec.dig("jobTemplate","spec","template","spec","containers",0,"args")
+    abort "Wrong active retention policy" unless spec["suspend"] == false &&
+      args.include?("-raw-days=45") && args.include?("-receipt-days=120")
+  '
+
+gateway=(--set gateway.enabled=true,gateway.name=edge,gateway.namespace=infra,gateway.sectionName=https,gateway.host=console.example.com)
+helm template iot charts/iot -f charts/iot/values-production.yaml "${gateway[@]}" | ruby -ryaml -e '
+  docs = YAML.load_stream(STDIN.read).compact
+  abort "Unexpected ingress" if docs.any? { |d| d["kind"] == "Ingress" }
+  route = docs.find { |d| d["kind"] == "HTTPRoute" }.fetch("spec")
+  abort "Wrong Gateway API target" unless route["parentRefs"] == [{"name"=>"edge","namespace"=>"infra","sectionName"=>"https"}] &&
+    route["hostnames"] == ["console.example.com"] &&
+    route.dig("rules",0,"matches",0,"path") == {"type"=>"PathPrefix","value"=>"/console"} &&
+    route.dig("rules",0,"backendRefs") == [{"name"=>"management-api","port"=>8080}]
+'
+if helm template iot charts/iot "${regional[@]}" "${gateway[@]}" >/dev/null 2>&1; then
+  echo "Two console entrypoints enabled" >&2
   exit 1
 fi

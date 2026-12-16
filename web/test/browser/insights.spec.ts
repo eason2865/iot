@@ -1,9 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { newStorage, type Profile, type Run } from "../../src/features/fleet/insights";
 
-test("a new vehicle terminal can be configured, forecast and reviewed from its bound model", async ({
-  page,
-}) => {
+async function openForecast(page: Page, expectedDate: string, revision = 0) {
   const field = {
     key: "speedKmh",
     label: "车速",
@@ -25,7 +23,7 @@ test("a new vehicle terminal can be configured, forecast and reviewed from its b
     metrics: [field],
   };
   let profile: Profile = {
-    revision: 0,
+    revision,
     provider: "local",
     intervalMinutes: 15,
     timeZone: "Asia/Shanghai",
@@ -60,7 +58,7 @@ test("a new vehicle terminal can be configured, forecast and reviewed from its b
       return route.fulfill({ json: { metric: field, points: [] } });
     if (path.endsWith("/insights/speedKmh")) {
       if (route.request().method() === "PUT") {
-        profile = { ...route.request().postDataJSON(), revision: 1 };
+        profile = { ...route.request().postDataJSON(), revision: profile.revision + 1 };
         return route.fulfill({ json: profile });
       }
       return route.fulfill({
@@ -74,17 +72,17 @@ test("a new vehicle terminal can be configured, forecast and reviewed from its b
     }
     if (path.endsWith("/runs")) {
       const input = route.request().postDataJSON();
-      expect(input.revision).toBe(1);
+      expect(input.revision).toBe(profile.revision);
       expect(input.scenario).toEqual({});
-      expect(input.date).toBe("2025-05-15");
-      const values = Array.from({ length: 24 }, (_, i) => 5 + i);
+      expect(input.date).toBe(expectedDate);
+      const values = Array.from({ length: 1440 / profile.intervalMinutes }, (_, i) => 5 + i);
       run = {
         summary: {
           date: input.date,
           id: input.id,
           createdAt: new Date().toISOString(),
         },
-        start: "2025-05-15T00:00:00+08:00",
+        start: expectedDate + (profile.timeZone === "America/Los_Angeles" ? "T00:00:00-08:00" : "T00:00:00+08:00"),
         model: "local-daytype-v1",
         profile,
         unit: "km/h",
@@ -119,6 +117,54 @@ test("a new vehicle terminal can be configured, forecast and reviewed from its b
   await page.goto("./#/field/fleet");
   await page.getByRole("button", { name: "terminal-b", exact: true }).click();
   await page.getByText("测点预测 · 车速").click();
+  return () => profile;
+}
+
+for (const [browser, site, tomorrow] of [
+  ["Asia/Shanghai", "America/Los_Angeles", "2026-12-16"],
+  ["America/Los_Angeles", "Asia/Shanghai", "2026-12-17"],
+]) {
+  test.describe(`forecast from ${browser}`, () => {
+    test.use({ timezoneId: browser });
+    test(`a new profile targets tomorrow in ${site}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date("2026-12-16T04:00:00Z"));
+      const saved = await openForecast(page, tomorrow);
+      const zone = page.getByLabel("站点时区");
+      await expect(zone).toHaveValue(browser);
+      await zone.selectOption(site);
+      await page.getByRole("button", { name: "保存配置" }).click();
+      const date = page.getByLabel("站点目标日期");
+      await expect(date).toHaveValue(tomorrow);
+      await expect(date).toHaveAttribute("max", tomorrow);
+      expect(saved().timeZone).toBe(site);
+      await page.getByRole("button", { name: "生成预测" }).click();
+      await expect(page.getByRole("heading", { name: tomorrow + " · 车速预测" })).toBeVisible();
+    });
+  });
+}
+
+test("editing a saved site zone follows the default until a date is chosen explicitly", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-16T04:00:00Z"));
+  await openForecast(page, "2026-12-14", 1);
+  const date = page.getByLabel("站点目标日期");
+  const zone = page.getByLabel("站点时区");
+  await expect(date).toHaveValue("2026-12-17");
+  await zone.selectOption("America/Los_Angeles");
+  await expect(date).toHaveValue("2026-12-16");
+  await page.getByRole("button", { name: "保存配置" }).click();
+  await expect(zone).toBeEnabled();
+  await date.fill("2026-12-14");
+  await zone.selectOption("Asia/Shanghai");
+  await page.getByRole("button", { name: "保存配置" }).click();
+  await expect(date).toHaveValue("2026-12-14");
+  await page.getByRole("button", { name: "生成预测" }).click();
+  await expect(page.getByRole("heading", { name: "2026-12-14 · 车速预测" })).toBeVisible();
+});
+
+test("a new vehicle terminal can be configured, forecast and reviewed from its bound model", async ({
+  page,
+}) => {
+  await openForecast(page, "2025-05-15");
   await page.getByLabel("时段长度").selectOption("60");
   await page.getByRole("button", { name: "保存配置" }).click();
   await page.getByLabel("站点目标日期").fill("2025-05-15");

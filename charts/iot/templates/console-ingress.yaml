@@ -12,7 +12,11 @@ spec:
   ingressClassName: {{ required "set ingress.className" .className | quote }}
   tls:
     - hosts: [{{ required "set ingress.host" .host | quote }}]
+      {{- if ne .className "alb" }}
       secretName: {{ required "set ingress.tlsSecret" .tlsSecret | quote }}
+      {{- else if .tlsSecret }}
+      {{- fail "alb uses ACM certificates, omit ingress.tlsSecret" }}
+      {{- end }}
   rules:
     - host: {{ .host | quote }}
       http:

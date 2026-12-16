@@ -143,11 +143,28 @@ helm template iot charts/iot -n iot \
   -f region.yaml
 ```
 
-1. Follow the database and gRPC bootstrap steps below. Provide `CONSOLE_CONFIG` and `CONSOLE_DB_DSN` in the `iot-console` Secret. The optional Ingress routes only `/console` over the configured TLS host. Match the class and redirect settings to your controller. Provision device APIs and [MQTT TLS](../deploy/emqx/README.md) separately. Align PostgreSQL and EMQX wait hosts and ports with the endpoints used by the services.
+1. Follow the database and gRPC bootstrap steps below. Provide `CONSOLE_CONFIG` and `CONSOLE_DB_DSN` in the `iot-console` Secret. The console route serves only `/console`. Provision device APIs and [MQTT TLS](../deploy/emqx/README.md) separately. Align PostgreSQL and EMQX wait hosts and ports with the endpoints used by the services.
 2. With `kafka.topicMode=external`, provision `iot.telemetry`, `iot.command` and `iot.dlq` first. The application checks metadata and partition count only. Set six partitions, replication factor three and minimum ISR two for this profile. Configure message limits of at least 1 MiB for the business topics and 2 MiB for the DLQ, and define DLQ retention. The default `manage` mode requires topic administration privileges.
 3. Set `kafka.tls=true`. For [MSK IAM](https://docs.aws.amazon.com/msk/latest/developerguide/configure-clients-for-iam-access-control.html) use `kafka.sasl=MSK_IAM`, the actual `kafka.awsRegion` and the IAM bootstrap endpoints. For PLAIN, SCRAM-SHA-256 or SCRAM-SHA-512 set `kafka.existingSecret` with `KAFKA_USERNAME` and `KAFKA_PASSWORD`. Supply a private CA bundle as `KAFKA_CA_PEM` if required. Use the same security settings for `dlq-replay` via the variables in [.env.example](../.env.example).
-4. Create the referenced service accounts separately, for example using [EKS IAM roles](https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html). Grant topic and group access by service. For `ota.auth=aws` or `archive.auth=aws`, provide an HTTPS `S3_ENDPOINT` and explicit `S3_REGION`. The AWS SDK resolves credentials at runtime. Omit static S3 keys and scope the gateway and archive job to their own buckets. Both features remain opt-in.
+4. Create the referenced service accounts separately, for example using [EKS IAM roles](https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html). Grant topic and group access by service. For `ota.auth=aws` or `archive.auth=aws`, provide an HTTPS `S3_ENDPOINT` and explicit `S3_REGION`. The AWS SDK resolves credentials at runtime. Omit static S3 keys and scope the gateway and archive job to their own buckets. Firmware distribution is optional. The production archive job starts suspended.
 5. For English background reports, use `alertAssistant.language=en` (`OPS_LANGUAGE=en`) when enabling the agent. Verify model, log export and notification destinations before routing customer data. Exercise a regional login, MQTT command and acknowledgement, Kafka recovery, signed firmware read and archive restore before rollout.
+
+### Console entrypoint
+
+The EKS example uses the [AWS Load Balancer Controller](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/annotations/) to create an internal ALB with a single HTTPS listener on port 443. Install the controller and provision a regional ACM certificate matching `ingress.host` for [certificate discovery](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/cert_discovery/). IP targets require connectivity from the ALB to pods on port 8080. Check target health at `/readyz` before pointing private DNS at the ALB.
+
+On self-managed Kubernetes, the following overlay binds to an existing Envoy Gateway HTTPS listener. Install the Gateway API and controller first. Configure the listener hostname, certificate and allowed namespaces on the Gateway. The chart creates only an [HTTPRoute](https://gateway-api.sigs.k8s.io/guides/user-guides/http-routing/). Verify that `Accepted` and `ResolvedRefs` are true. Route MQTT through a dedicated TCP load balancer and serve firmware from a separate HTTPS origin or CDN.
+
+```yaml
+ingress:
+  enabled: false
+gateway:
+  enabled: true
+  name: edge
+  namespace: infra
+  sectionName: https
+  host: console.example.com
+```
 
 ## Production overlay and database releases
 
@@ -197,14 +214,20 @@ LIMIT 100;
 
 Workers exclude permanently rejected records from automatic retries and report them in `iot_backlog_records{queue="tdengine_rejected"}`. Check `tdengine_rejection` for `invalid_field` or `timestamp_range`. Redelivery of a quarantined record retries only an outstanding dead letter. A crash between the Kafka acknowledgement and the PostgreSQL marker can still produce duplicate Kafka records. Within a single scan the console groups quarantines by tenant, device, message ID and rejection reason. External consumers can deduplicate by `eventId`. Publish counters still include retries. After fixing the cause, set `tdengine_rejection=NULL` and `tdengine_dlq_sent=false` together only for the affected `tenant_id`, `device_id` and `msg_id`. Verify `tdengine_written` after the next scan.
 
-`telemetry_records` is partitioned by UTC receipt month. `telemetry_receipts` deduplicates messages and `telemetry_minutes` supports the rolling overview. Initialization precreates three months ahead. Run `SELECT prepare_telemetry_months();` monthly when archiving is off. Rows outside prepared months land in the default partition. Occupied ranges stay there after a missed maintenance window.
+`telemetry_records` is partitioned by UTC receipt month. `telemetry_receipts` deduplicates messages and `telemetry_minutes` supports the rolling overview. Initialization precreates three months ahead. Run `SELECT prepare_telemetry_months();` monthly while archiving is disabled or suspended. Rows outside prepared months land in the default partition. Occupied ranges stay there after a missed maintenance window.
 
-Automatic eviction is opt-in. Before enabling `archive.enabled`, provision a private bucket and set `archive.bucket` (`S3_ARCHIVE_BUCKET`). Use a different bucket for `ota.bucket` (`S3_FIRMWARE_BUCKET`). The archive catalog stores object keys. Copy and verify existing objects under the same keys before changing buckets and point the restore tool at the correct bucket. Supply `POSTGRES_DSN`, `S3_ENDPOINT` and `S3_REGION` via `archive.existingSecret`. Only for `archive.auth=static`, add `S3_ACCESS_KEY`, `S3_SECRET_KEY` and, for temporary credentials, `S3_SESSION_TOKEN`. The job needs partition maintenance and archive DML privileges, conditional object creation and read access. Deny overwrite and deletion. Set bucket lifecycle to the recovery horizon. The default schedule runs every 15 minutes with up to 100 batches of 10,000 records each, grouped by tenant and UTC receipt day.
+### Activating telemetry archives
+
+The local defaults omit the job. The production and regional overlays create the `telemetry-archive` CronJob with `archive.enabled=true` and `archive.suspend=true`. No scheduled uploads, eviction or partition maintenance run while suspended. To keep an existing job running, explicitly set `archive.suspend=false` in the environment overlay before deployment.
+
+Provision a private bucket and set `archive.bucket` (`S3_ARCHIVE_BUCKET`). Use a different bucket for `ota.bucket` (`S3_FIRMWARE_BUCKET`). The archive catalog stores object keys. Copy and verify existing objects under the same keys before changing buckets and point the restore tool at the correct bucket. Supply `POSTGRES_DSN`, `S3_ENDPOINT` and `S3_REGION` via `archive.existingSecret`. Only for `archive.auth=static`, add `S3_ACCESS_KEY`, `S3_SECRET_KEY` and, for temporary credentials, `S3_SESSION_TOKEN`. The job needs partition maintenance and archive DML privileges, conditional object creation and read access. Deny overwrite and deletion. Set bucket lifecycle to the recovery horizon. The default schedule runs every 15 minutes with up to 100 batches of 10,000 records each, grouped by tenant and UTC receipt day.
 
 `-ship` removes verified online payloads. Defaults retain raw data for 30 days and receipt IDs for 90 days from receipt. Keep IDs through the maximum offline and replay windows. Older messages can be accepted again after expiry. Pending, leased and quarantined rows stay online. Each upload is read back and checked for size and SHA-256 before one transaction catalogs the object, marks receipts and removes the exact exported rows. Retries can reuse identical objects. Overlaps between pending writes and archived intervals cause an explicit history error.
 
+First use an isolated database and test bucket with completed records older than the raw retention window. Set `OBJECT_KEY` from the archive catalog after shipping. Check message IDs, measurements and row counts in the restored file and verify that pending samples remain online. Set `archive.rawDays` (minimum 7) and `archive.receiptDays` (greater than raw days) for the actual offline and replay horizon. Once verified, set `archive.suspend=false` in the environment overlay, redeploy and check the first run and catalog.
+
 ```sh
-go run ./cmd/telemetry-archive -ship -raw-days=30 -receipt-days=90 -batches=100
+go run ./cmd/telemetry-archive -ship -raw-days=30 -receipt-days=90 -batches=1
 go run ./cmd/telemetry-archive -restore "$OBJECT_KEY" -tenant demo -out ./restored.jsonl.gz
 ```
 

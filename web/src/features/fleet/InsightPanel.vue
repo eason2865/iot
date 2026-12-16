@@ -29,8 +29,13 @@ const workspace = ref<InsightWorkspace>(),
   result = ref<Run>(),
   review = ref<Review>();
 const { request, busy, failure: error, run: act } = useWorkspaceActions(props.api, props.base);
-const target = ref(""),
-  question = ref(""),
+// Keep a user-selected calendar date separate from the site-relative default.
+const selectedDate = ref<string>();
+const target = computed({
+  get: () => selectedDate.value ?? siteDay(profile.value?.timeZone ?? browserZone, 1),
+  set: (date: string) => { selectedDate.value = date; },
+});
+const question = ref(""),
   selected = ref("");
 const suggestion = ref<{ explanation: string; scenario: Scenario }>(),
   scenario = ref<Scenario>({});
@@ -60,7 +65,6 @@ function acceptProfile(latest: Profile) {
     selected.value = "";
   }
   profile.value = JSON.parse(JSON.stringify(latest)) as Profile;
-  if (!target.value) target.value = siteDay(latest.timeZone, 1);
 }
 async function load() {
   const latest = await request<InsightWorkspace>("");

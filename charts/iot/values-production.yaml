@@ -8,6 +8,12 @@ kafka:
   topicReplicationFactor: 3
   topicMinInsyncReplicas: 2
   topicPartitions: 6
+# Stage the job without evicting production data before a restore drill.
+archive:
+  enabled: true
+  suspend: true
+  rawDays: 30
+  receiptDays: 90
 autoscaling:
   enabled: true
   minReplicas: 2

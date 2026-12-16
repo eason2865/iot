@@ -48,6 +48,14 @@ ingress:
   tlsSecret: ""
   annotations: {}
 
+# Alternative to Ingress. Bind the console to a pre-existing HTTPS listener.
+gateway:
+  enabled: false
+  name: ""
+  namespace: ""
+  sectionName: ""
+  host: ""
+
 kafka:
   tls: false
   topicMode: manage
@@ -130,6 +138,7 @@ autoscaling:
     memoryPercent: 80
 
 archive:
+  suspend: false
   auth: static
   enabled: false
   bucket: iot-telemetry-archive

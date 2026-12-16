@@ -82,6 +82,15 @@ func (s *PostgresStore) Close() error {
 // MigrateSchema applies the repository SQL under a database/schema-scoped lock.
 // Multiple replicas cannot race DDL; a failed initialization rolls back as one unit.
 func (s *PostgresStore) MigrateSchema(ctx context.Context) error {
+	return s.applyDDL(ctx, migrations.InitialSQL)
+}
+
+// PrepareTelemetryPartitions never exports data or runs schema initialization.
+func (s *PostgresStore) PrepareTelemetryPartitions(ctx context.Context) error {
+	return s.applyDDL(ctx, "SET LOCAL lock_timeout = '5s'; SELECT prepare_telemetry_months()")
+}
+
+func (s *PostgresStore) applyDDL(ctx context.Context, query string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -90,7 +99,7 @@ func (s *PostgresStore) MigrateSchema(ctx context.Context) error {
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext(current_database()),hashtext(current_schema() || ':iot-schema'))`); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, migrations.InitialSQL); err != nil {
+	if _, err = tx.ExecContext(ctx, query); err != nil {
 		return err
 	}
 	return tx.Commit()

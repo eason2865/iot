@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"log"
 	"os"
 	"os/signal"
@@ -12,6 +13,11 @@ import (
 )
 
 func main() {
+	partitions := flag.Bool("partitions-only", false, "only prepare upcoming telemetry partitions in an initialized database")
+	flag.Parse()
+	if flag.NArg() != 0 {
+		log.Fatal("unexpected migration argument")
+	}
 	dsn := os.Getenv("POSTGRES_DSN")
 	if dsn == "" {
 		log.Fatal("POSTGRES_DSN is required")
@@ -25,6 +31,13 @@ func main() {
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	if *partitions {
+		if err := store.PrepareTelemetryPartitions(ctx); err != nil {
+			log.Fatalf("partition maintenance failed: %v", err)
+		}
+		log.Print("Telemetry partition maintenance complete")
+		return
+	}
 	if err := store.MigrateSchema(ctx); err != nil {
 		log.Fatalf("PostgreSQL migration failed: %v", err)
 	}

@@ -73,9 +73,21 @@ helm template iot charts/iot -f charts/iot/values-production.yaml \
     docs = YAML.load_stream(STDIN.read).compact
     scales = docs.select { |d| d.dig("spec", "scaleTargetRef", "name") == "device-worker" }
     abort "Worker scaling conflict" unless scales.map { |d| d["kind"] } == ["ScaledObject"]
-    job = docs.find { |d| d["kind"] == "CronJob" }
+    job = docs.find { |d| d["kind"] == "CronJob" && d.dig("metadata","name") == "telemetry-archive" }
     abort "Production must stage archiving" unless job && job.dig("spec", "suspend") == true
     abort "Archive secret not isolated" unless job.dig("spec","jobTemplate","spec","template","spec","containers",0,"envFrom",0,"secretRef","name") == "iot-archive"
+  '
+
+# DDL must keep running even when S3 is unavailable or disabled.
+helm template iot charts/iot -f charts/iot/values-production.yaml --set archive.enabled=false |
+  ruby -ryaml -e '
+    jobs = YAML.load_stream(STDIN.read).compact.select { |d| d["kind"] == "CronJob" }
+    abort "Missing independent partition job" unless jobs.size == 1 && jobs[0].dig("metadata","name") == "telemetry-partitions"
+    pod = jobs[0].dig("spec","jobTemplate","spec","template","spec")
+    c = pod.fetch("containers").first
+    abort "DDL job must use only its own database secret" unless !jobs[0].dig("spec","suspend") &&
+      c["args"] == ["-partitions-only"] && !c.key?("envFrom") && c["env"].size == 1 &&
+      c.dig("env",0,"valueFrom","secretKeyRef") == {"key"=>"POSTGRES_DSN","name"=>"iot-partitions"}
   '
 
 # Firmware verification can run without issuing presigned upload URLs.
@@ -124,7 +136,7 @@ ruby -ryaml -rjson -e '
     JSON.parse(annotations["alb.ingress.kubernetes.io/listen-ports"]) == [{"HTTPS"=>443}] &&
     spec["tls"] == [{"hosts"=>[spec.dig("rules",0,"host")]}] &&
     paths.map { |p| p["path"] } == ["/console"]
-  job = docs.find { |d| d["kind"] == "CronJob" }
+  job = docs.find { |d| d["kind"] == "CronJob" && d.dig("metadata","name") == "telemetry-archive" }
   container = job.dig("spec","jobTemplate","spec","template","spec","containers",0)
   abort "Regional archive must start suspended with AWS authentication" unless job.dig("spec","suspend") == true &&
     container["env"].include?({"name"=>"S3_AUTH", "value"=>"aws"})

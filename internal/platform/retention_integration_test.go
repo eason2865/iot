@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"iot/internal/contracts"
 	"iot/internal/objectstore"
 	"iot/internal/telemetry"
+	pb "iot/proto/core/v1"
 )
 
 type failingSink struct{}
@@ -22,17 +24,26 @@ func (failingSink) Archive(context.Context, string, *os.File, string, int64) err
 	return errors.New("object verification failed")
 }
 
-func TestVerifiedArchiveRetainsOnlyReceipt(t *testing.T) {
+func testArchiveStore(t *testing.T) *objectstore.Store {
+	t.Helper()
 	if os.Getenv("IOT_TEST_LOCAL_S3") != "1" {
 		t.Skip("requires isolated S3")
 	}
-	ctx := t.Context()
-	s := isolatedPostgresStore(t)
 	sink, err := objectstore.OpenArchive()
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at,tdengine_written,tdengine_rejection)
+	if err = sink.Bootstrap(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return sink
+}
+
+func TestVerifiedArchiveRetainsOnlyReceipt(t *testing.T) {
+	ctx := t.Context()
+	sink := testArchiveStore(t)
+	s := isolatedPostgresStore(t)
+	_, err := s.db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at,tdengine_written,tdengine_rejection)
  SELECT 't','d',id,1,'telemetry','1','{"soc":50}',now()-interval '40 days',done,reason
  FROM (VALUES ('old',true,NULL),('pending',false,NULL),('bad',false,'invalid_field')) v(id,done,reason)`)
 	if err != nil {
@@ -56,11 +67,24 @@ func TestVerifiedArchiveRetainsOnlyReceipt(t *testing.T) {
 	if err = s.db.QueryRow("SELECT object_key FROM telemetry_archives").Scan(&key); err != nil {
 		t.Fatal(err)
 	}
-	var b bytes.Buffer
-	if err = sink.Restore(ctx, key, &b); err != nil {
+	out := filepath.Join(t.TempDir(), "restored.jsonl.gz")
+	if err = telemetry.RestoreArchive(ctx, s.db, sink, "t", key, out); err != nil {
 		t.Fatal(err)
 	}
-	gz, err := gzip.NewReader(&b)
+	content, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("UPDATE telemetry_archives SET sha256=repeat('0',64)"); err != nil {
+		t.Fatal(err)
+	}
+	if err = telemetry.RestoreArchive(ctx, s.db, sink, "t", key, out+".bad"); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+		t.Fatalf("corrupt digest: %v", err)
+	}
+	if _, err = os.Stat(out + ".bad"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("published unverified download")
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(content))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +102,7 @@ func TestVerifiedArchiveRetainsOnlyReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err = telemetry.Maintain(ctx, s.db, 35, 2); err != nil {
+	if err = telemetry.ExpireReceipts(ctx, s.db, 35, 2); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.db.QueryRow("SELECT count(*) FROM telemetry_receipts").Scan(&left); err != nil || left != 2 {
@@ -87,17 +111,12 @@ func TestVerifiedArchiveRetainsOnlyReceipt(t *testing.T) {
 }
 
 func TestHistorySurvivesVerifiedRawEviction(t *testing.T) {
-	if os.Getenv("IOT_TEST_LOCAL_S3") != "1" {
-		t.Skip("requires isolated S3")
-	}
 	ctx := t.Context()
+	sink := testArchiveStore(t)
 	s := isolatedPostgresStore(t)
 	w := shortRetentionWriter(t)
 	s.AttachHistory(w)
-	sink, err := objectstore.OpenArchive()
-	if err != nil {
-		t.Fatal(err)
-	}
+	var err error
 	if _, err = s.db.Exec("UPDATE devices SET product_id='energy-storage',model_version=1 WHERE tenant_id='t' AND device_id='d'"); err != nil {
 		t.Fatal(err)
 	}
@@ -143,5 +162,116 @@ func TestHistorySurvivesVerifiedRawEviction(t *testing.T) {
 	}
 	if _, _, err = s.FleetHistory(ctx, "t", "d", "soc", start, start.Add(2*time.Minute), false); err == nil {
 		t.Fatal("silent partial history during outage")
+	}
+}
+
+type verifiedSink struct{}
+
+func (verifiedSink) Archive(context.Context, string, *os.File, string, int64) error { return nil }
+
+func TestArchiveCoverageIsDeviceScoped(t *testing.T) {
+	ctx := t.Context()
+	s := isolatedPostgresStore(t)
+	var start time.Time
+	if err := s.db.QueryRow("SELECT date_trunc('day', now(), 'UTC') - interval '40 days'").Scan(&start); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE devices SET product_id='energy-storage', model_version=1"); err != nil {
+		t.Fatal(err)
+	}
+	// One object contains A and a later sample of D. D's pending row overlaps
+	// A on both clocks. B is a backfill and never part of live alarm evidence.
+	_, err := s.db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at,tdengine_written,backfill)
+ SELECT 't',device,msg,$1::bigint+delay_ms,'telemetry','1','{"soc":60,"speedKmh":12}',
+        $2::timestamptz + delay_ms * interval '1 millisecond',done,is_backfill
+ FROM (VALUES ('a','archived',0,true,false),('d','pending',0,false,false),
+              ('d','later',60000,true,false),('b','backfill',0,true,true)) v(device,msg,delay_ms,done,is_backfill)`, start.UnixMilli(), start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = telemetry.ArchiveBatch(ctx, s.db, failingSink{}, 30); err == nil {
+		t.Fatal("archive failure ignored")
+	}
+	end := start.Add(time.Minute)
+	check := func(received bool) {
+		t.Helper()
+		points, _, err := s.FleetHistory(ctx, "t", "d", "soc", start, end, received)
+		if err != nil || len(points) != 1 || points[0].Value != 60 {
+			t.Fatalf("received=%t: points=%v err=%v", received, points, err)
+		}
+	}
+	check(false)
+	if n, err := telemetry.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err != nil || n != 3 {
+		t.Fatal(n, err)
+	}
+	if err := telemetry.ExpireReceipts(ctx, s.db, 35, 1); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	check(true)
+	if err := telemetry.CheckRawCoverage(ctx, s.db, "t", "b", start, end, true); err != nil {
+		t.Fatalf("backfill blocked live evidence: %v", err)
+	}
+	if err := telemetry.CheckRawCoverage(ctx, s.db, "t", "b", start, end, false); err == nil {
+		t.Fatal("backfill missing from event coverage")
+	}
+	if err := telemetry.CheckRawCoverage(ctx, s.db, "other", "a", start, end, false); err != nil {
+		t.Fatalf("other tenant blocked: %v", err)
+	}
+	key := &pb.InsightKey{Tenant: "t", Device: "d", Metric: "soc"}
+	if pts, err := s.InsightSeries(ctx, key, start, end, end, time.Minute); err != nil || len(pts) != 1 || pts[0] == nil || *pts[0] != 60 {
+		t.Fatal(pts, err)
+	}
+	var speed float64
+	if err := s.ReadVehicleSamples(ctx, "t", "d", start, end, []string{"speedKmh"}, func(v VehicleSample) { speed = *v.Speed }); err != nil || speed != 12 {
+		t.Fatal(speed, err)
+	}
+	for _, received := range []bool{true, false} {
+		if pts, _, err := s.FleetHistory(ctx, "t", "d", "soc", start, end.Add(time.Second), received); err == nil || pts != nil {
+			t.Fatalf("partial results returned after receipt expiry: %v", pts)
+		}
+	}
+}
+
+func TestPartitionPreparationAndArchiveMonitoring(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	// Remove an empty future partition. A maintenance run must restore it
+	// without touching an eligible row, even when the S3 job is suspended.
+	var part string
+	if err := s.db.QueryRow(`SELECT 'telemetry_records_'||to_char((now() AT TIME ZONE 'UTC')+interval '2 months','YYYYMM')`).Scan(&part); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("DROP TABLE " + part + `; INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,received_at,tdengine_written)
+ VALUES ('t','d','old',1,'telemetry','1',now()-interval '180 days',true)`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := s.PrepareTelemetryPartitions(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec("SELECT 1 FROM " + part); err != nil {
+		t.Fatal(err)
+	}
+	if err := telemetry.RecordArchiveResult(ctx, s.db, true); err != nil {
+		t.Fatal(err)
+	}
+	paused, err := telemetry.Storage(ctx, s.db, 0)
+	if err != nil || paused.OverflowRows != 1 || paused.OverdueSeconds != 0 || paused.ArchiveFailed != 0 {
+		t.Fatal(paused, err)
+	}
+	active, err := telemetry.Storage(ctx, s.db, 30)
+	if err != nil || active.ArchiveFailed != 1 || active.OverdueSeconds < 149*86400 {
+		t.Fatal(active, err)
+	}
+	if n, err := telemetry.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if err := telemetry.RecordArchiveResult(ctx, s.db, false); err != nil {
+		t.Fatal(err)
+	}
+	clean, err := telemetry.Storage(ctx, s.db, 30)
+	if err != nil || clean.OverflowRows != 0 || clean.ArchiveFailed != 0 || clean.OverdueSeconds != 0 || clean.ArchiveBytes == 0 {
+		t.Fatal(clean, err)
 	}
 }

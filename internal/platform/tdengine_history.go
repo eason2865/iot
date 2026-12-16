@@ -21,25 +21,6 @@ func (s *PostgresStore) historyReady(ctx context.Context, tenant, device string,
 	return !pending, err
 }
 
-// Verify coverage after reading live rows. An eviction committed before our
-// query snapshot is visible here too. Never serve an incomplete fallback.
-func (s *PostgresStore) checkRawCoverage(ctx context.Context, tenant string, from, to time.Time, received bool) error {
-	var archived bool
-	var err error
-	if received {
-		err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM telemetry_archives WHERE tenant_id=$1 AND first_at<$3 AND last_at>=$2)`, tenant, from, to).Scan(&archived)
-	} else {
-		err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM telemetry_archives WHERE tenant_id=$1 AND first_event<$3 AND last_event>=$2)`, tenant, from.UnixMilli(), to.UnixMilli()).Scan(&archived)
-	}
-	if err != nil {
-		return err
-	}
-	if archived {
-		return fmt.Errorf("historical series requires archived samples")
-	}
-	return nil
-}
-
 func (w *TDengineWriter) pointSource(tenant, device string, from, to time.Time) string {
 	return fmt.Sprintf("%s.%s_points WHERE tenant_id='%s' AND device_id='%s' AND ts >= %d AND ts < %d", w.database, w.table, escapeTD(tenant), escapeTD(device), from.UnixMilli(), to.UnixMilli())
 }

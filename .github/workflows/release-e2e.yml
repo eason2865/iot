@@ -24,3 +24,4 @@ jobs:
       - run: npm install --global pnpm@11.25.0
       - run: make image
       - run: scripts/test-release-e2e.sh
+      - run: scripts/test-kafka-auth.sh

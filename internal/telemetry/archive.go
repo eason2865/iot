@@ -2,9 +2,13 @@ package telemetry
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"time"
 
 	"iot/internal/contracts"
@@ -46,4 +50,34 @@ func ExportWindow(ctx context.Context, db *sql.DB, tenant string, from, to time.
 		stats.Exported++
 	}
 	return stats, rows.Err()
+}
+
+type ArchiveSource interface {
+	Restore(context.Context, string, io.Writer) error
+}
+
+// RestoreArchive publishes a new file only after verifying the catalog digest.
+// A failed download must neither expose partial data nor overwrite a prior restore.
+func RestoreArchive(ctx context.Context, db *sql.DB, store ArchiveSource, tenant, key, out string) error {
+	var want string
+	if err := db.QueryRowContext(ctx, "SELECT sha256 FROM telemetry_archives WHERE tenant_id=$1 AND object_key=$2", tenant, key).Scan(&want); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(filepath.Dir(out), ".restore-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	defer temp.Close()
+	sum := sha256.New()
+	if err = store.Restore(ctx, key, io.MultiWriter(temp, sum)); err != nil {
+		return err
+	}
+	if fmt.Sprintf("%x", sum.Sum(nil)) != want {
+		return fmt.Errorf("archive checksum mismatch")
+	}
+	if err = temp.Close(); err != nil {
+		return err
+	}
+	return os.Link(temp.Name(), out)
 }

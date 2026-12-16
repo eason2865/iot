@@ -1,0 +1,86 @@
+{
+  "uid": "iot-storage-growth",
+  "orgID": 1,
+  "folderUID": "efobmswzeefi8d",
+  "ruleGroup": "IoT backlog",
+  "title": "遥测在线存储增长过快",
+  "condition": "C",
+  "data": [
+    {
+      "refId": "A",
+      "relativeTimeRange": {
+        "from": 600,
+        "to": 0
+      },
+      "datasourceUid": "prometheus",
+      "model": {
+        "refId": "A",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "editorMode": "code",
+        "expr": "max(sum by (instance) (delta(iot_telemetry_storage_bytes{job=\"iot-core\",store=~\"records|receipts\"}[1h]))) / 1073741824",
+        "instant": true,
+        "range": false,
+        "intervalMs": 1000,
+        "maxDataPoints": 43200
+      }
+    },
+    {
+      "refId": "C",
+      "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+      },
+      "datasourceUid": "__expr__",
+      "model": {
+        "refId": "C",
+        "datasource": {
+          "type": "__expr__",
+          "uid": "__expr__"
+        },
+        "type": "threshold",
+        "expression": "A",
+        "conditions": [
+          {
+            "type": "query",
+            "query": {
+              "params": [
+                "C"
+              ]
+            },
+            "reducer": {
+              "type": "last",
+              "params": []
+            },
+            "evaluator": {
+              "type": "gt",
+              "params": [
+                10
+              ]
+            },
+            "operator": {
+              "type": "and"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "noDataState": "NoData",
+  "execErrState": "Error",
+  "for": "5m",
+  "annotations": {
+    "__dashboardUid__": "iot-pipeline",
+    "__panelId__": "25",
+    "summary": "遥测在线存储增长过快",
+    "description": "检查写入频率、分区及归档进度，按实际磁盘预算调整阈值。"
+  },
+  "labels": {
+    "rule_uid": "iot-storage-growth",
+    "service": "iot-core",
+    "severity": "warning"
+  },
+  "isPaused": false
+}

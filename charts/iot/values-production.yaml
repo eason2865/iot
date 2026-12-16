@@ -8,6 +8,8 @@ kafka:
   topicReplicationFactor: 3
   topicMinInsyncReplicas: 2
   topicPartitions: 6
+partitions:
+  enabled: true
 # Stage the job without evicting production data before a restore drill.
 archive:
   enabled: true

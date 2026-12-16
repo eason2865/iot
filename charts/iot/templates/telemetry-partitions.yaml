@@ -1,0 +1,43 @@
+{{- if .Values.partitions.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: telemetry-partitions
+spec:
+  schedule: {{ .Values.partitions.schedule | quote }}
+  timeZone: Etc/UTC
+  startingDeadlineSeconds: 3600
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 600
+      template:
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsUser: 65534
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: partitions
+              image: {{ include "iot.appImage" . | quote }}
+              command: ["/usr/local/bin/migrate"]
+              args: ["-partitions-only"]
+              env:
+                - name: POSTGRES_DSN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ required "set partitions.existingSecret" .Values.partitions.existingSecret | quote }}
+                      key: POSTGRES_DSN
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {cpu: 250m, memory: 128Mi}
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities: {drop: ["ALL"]}
+{{- end }}

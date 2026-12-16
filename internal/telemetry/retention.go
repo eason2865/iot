@@ -46,7 +46,7 @@ func ArchiveBatch(ctx context.Context, db *sql.DB, sink ArchiveSink, days int) (
  SELECT r.* FROM budget JOIN telemetry_records r USING(received_at,id)
  WHERE budget.total<=33554432 OR budget.total=r.payload_bytes
  )
- SELECT id,tenant_id,received_at,ts,json_build_object('tenantId',tenant_id,'deviceId',device_id,'msgId',msg_id,
+ SELECT id,tenant_id,received_at,json_build_object('tenantId',tenant_id,'deviceId',device_id,'msgId',msg_id,
  'ts',ts,'type',type,'version',version,'modelVersion',model_version,'measurements',measurements,
  'receivedAt',to_char(received_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
  'activationVersion',activation_version,'backfill',backfill,'payload',payload)::text
@@ -66,18 +66,16 @@ func ArchiveBatch(ctx context.Context, db *sql.DB, sink ArchiveSink, days int) (
 	var tenant string
 	var ids []int64
 	var start, end time.Time
-	var lo, hi, total int64
+	var total int64
 	for rows.Next() {
 		var line []byte
-		var id, ts int64
-		if err = rows.Scan(&id, &tenant, &end, &ts, &line); err != nil {
+		var id int64
+		if err = rows.Scan(&id, &tenant, &end, &line); err != nil {
 			return 0, err
 		}
 		if len(ids) == 0 {
 			start = end
-			lo, hi = ts, ts
 		}
-		lo, hi = min(lo, ts), max(hi, ts)
 		ids = append(ids, id)
 		if _, err = gzipOut.Write(append(line, '\n')); err != nil {
 			return 0, err
@@ -108,8 +106,8 @@ func ArchiveBatch(ctx context.Context, db *sql.DB, sink ArchiveSink, days int) (
 	if err = sink.Archive(ctx, key, f, sum, size); err != nil {
 		return 0, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO telemetry_archives(tenant_id,object_key,sha256,samples,bytes,first_at,last_at,first_event,last_event)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, tenant, key, sum, len(ids), size, start, end, lo, hi)
+	_, err = tx.ExecContext(ctx, `INSERT INTO telemetry_archives(tenant_id,object_key,sha256,samples,bytes,first_at,last_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7)`, tenant, key, sum, len(ids), size, start, end)
 	if err != nil {
 		return 0, err
 	}
@@ -117,7 +115,17 @@ func ArchiveBatch(ctx context.Context, db *sql.DB, sink ArchiveSink, days int) (
 	err = tx.QueryRowContext(ctx, `WITH gone AS (
  DELETE FROM telemetry_records WHERE tenant_id=$1 AND id=ANY($2::bigint[]) AND received_at BETWEEN $3 AND $4
  AND tdengine_written AND tdengine_rejection IS NULL AND compensation_until IS NULL
- RETURNING tenant_id,device_id,msg_id
+ RETURNING tenant_id,device_id,msg_id,ts,received_at,backfill
+ ), stamps AS (
+ SELECT tenant_id,device_id,'event' AS clock,to_timestamp(ts / 1000) + (ts % 1000) * interval '1 millisecond' AS stamp FROM gone
+ UNION ALL
+ SELECT tenant_id,device_id,'received',received_at FROM gone WHERE NOT backfill
+ ), coverage AS (
+ INSERT INTO telemetry_archive_coverage AS c(tenant_id,device_id,clock,utc_day,first_at,last_at)
+ SELECT tenant_id,device_id,clock,(stamp AT TIME ZONE 'UTC')::date,min(stamp),max(stamp)
+ FROM stamps GROUP BY 1,2,3,4 ORDER BY 1,2,3,4
+ ON CONFLICT (tenant_id,device_id,clock,utc_day) DO UPDATE
+ SET first_at=least(c.first_at,excluded.first_at),last_at=greatest(c.last_at,excluded.last_at)
  ), marked AS (
  UPDATE telemetry_receipts a SET archived_at=statement_timestamp() FROM gone g
  WHERE (a.tenant_id,a.device_id,a.msg_id)=(g.tenant_id,g.device_id,g.msg_id) RETURNING 1)
@@ -132,12 +140,9 @@ func ArchiveBatch(ctx context.Context, db *sql.DB, sink ArchiveSink, days int) (
 }
 
 // Expiry applies only to verified archives, never unresolved deliveries.
-func Maintain(ctx context.Context, db *sql.DB, days, batches int) error {
+func ExpireReceipts(ctx context.Context, db *sql.DB, days, batches int) error {
 	if days < 7 || batches < 1 {
 		return errors.New("receipt retention must be at least 7 days")
-	}
-	if _, err := db.ExecContext(ctx, "SELECT prepare_telemetry_months()"); err != nil {
-		return err
 	}
 	if _, err := db.ExecContext(ctx, `DELETE FROM telemetry_minutes WHERE minute_at<statement_timestamp()-make_interval(days=>$1)`, days); err != nil {
 		return err
@@ -151,6 +156,33 @@ func Maintain(ctx context.Context, db *sql.DB, days, batches int) error {
 		if err != nil || n < 10000 {
 			return err
 		}
+	}
+	return nil
+}
+
+// CheckRawCoverage runs after reading the fallback rows. An eviction visible
+// to that read has already committed its coverage in the same transaction.
+// Within one device and UTC day, conservatively reject overlapping ranges.
+func CheckRawCoverage(ctx context.Context, db *sql.DB, tenant, device string, from, to time.Time, received bool) error {
+	clock := "event"
+	if received {
+		clock = "received"
+	} else {
+		from, to = time.UnixMilli(from.UnixMilli()), time.UnixMilli(to.UnixMilli())
+	}
+	if !from.Before(to) {
+		return nil
+	}
+	var archived bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM telemetry_archive_coverage
+ WHERE tenant_id=$1 AND device_id=$2 AND clock=$3
+ AND utc_day BETWEEN ($4::timestamptz AT TIME ZONE 'UTC')::date AND ($5::timestamptz AT TIME ZONE 'UTC')::date
+ AND first_at<$5 AND last_at>=$4)`, tenant, device, clock, from, to).Scan(&archived)
+	if err != nil {
+		return err
+	}
+	if archived {
+		return errors.New("historical series requires archived samples")
 	}
 	return nil
 }

@@ -20,6 +20,7 @@ data:
   OTEL_ENDPOINT: {{ .Values.tracing.endpoint | quote }}
   OTEL_SAMPLER: {{ .Values.tracing.sampler | quote }}
   OTEL_HTTP_SECURE: {{ .Values.tracing.httpSecure | quote }}
+  TELEMETRY_ARCHIVE_RAW_DAYS: {{ ternary .Values.archive.rawDays 0 (and .Values.archive.enabled (not .Values.archive.suspend)) | quote }}
   POSTGRES_AUTO_MIGRATE: {{ .Values.postgres.autoMigrate | quote }}
   KAFKA_TLS: {{ $k.tls | quote }}
   KAFKA_TOPIC_MODE: {{ $k.topicMode | quote }}

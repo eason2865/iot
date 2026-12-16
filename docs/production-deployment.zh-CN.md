@@ -197,15 +197,17 @@ Worker 将永久拒绝的记录单独计入 `iot_backlog_records{queue="tdengine
 
 每设备子表以原始毫秒时间戳和消息 ID 为复合主键。同毫秒不同消息分别保留，同一消息补写仍只有一行。启动时 Worker 检查超级表的复合主键。全新部署使用空时序库。数值列、数据生命周期与高可用容量按业务规划。
 
-`telemetry_records` 按 UTC 收件月份分区，`telemetry_receipts` 独立去重，`telemetry_minutes` 支持滚动总览。初始化会预建到未来第三个月，未覆盖的时间进入默认分区。未启用归档或任务暂停时，每月执行 `SELECT prepare_telemetry_months();`。错过维护的月份若已有数据进入默认分区，则保留原位。原文自动清理默认关闭。
+`telemetry_records` 按 UTC 收件月份分区，`telemetry_receipts` 独立去重，`telemetry_minutes` 支持滚动总览。初始化会预建到未来第三个月，未覆盖的时间进入默认分区。生产配置默认启用独立的 `telemetry-partitions` CronJob，每日 UTC 01:20 执行 `migrate -partitions-only`。部署前创建 `partitions.existingSecret`（默认 `iot-partitions`），只提供有权创建业务库分区的 `POSTGRES_DSN`。该任务无需 S3 权限，也不会删除数据。若由外部系统管理，设置 `partitions.enabled=false` 并至少每月执行一次 `SELECT prepare_telemetry_months();`。错过维护的月份若已有数据进入默认分区，则保留原位。原文自动清理默认关闭。
+
+Core 每 30 秒采集存储指标。先确认 `iot_telemetry_storage_sample_up=1`。默认分区记录数上限显示为 10,001，达到上限表示至少有这么多条。Grafana 默认对分区溢出、归档运行失败、最早可归档样本超出保留期 1 小时、原文和回执表一小时净增超过 10 GiB 告警，持续 5 分钟触发。按现场磁盘预算调整增长阈值。归档暂停时不判断归档超期和失败。归档进程无法连接数据库或被强制终止时可能无法记录结果，仍需检查两个 CronJob 的最近运行状态。
 
 ### 启用遥测归档
 
-本地默认不创建任务。生产和区域配置会创建 `telemetry-archive` CronJob，初始为 `archive.enabled=true`、`archive.suspend=true`。暂停期间不会上传、清理或自动建分区。若已有环境需要保持任务运行，部署前在环境配置中明确设置 `archive.suspend=false`。
+本地默认不创建任务。生产和区域配置会创建 `telemetry-archive` CronJob，初始为 `archive.enabled=true`、`archive.suspend=true`。暂停只影响上传和清理，分区维护继续运行。若已有环境需要保持任务运行，部署前在环境配置中明确设置 `archive.suspend=false`。
 
-创建独立的私有桶，将 `archive.bucket`（`S3_ARCHIVE_BUCKET`）设为实际桶名，并与 `ota.bucket`（`S3_FIRMWARE_BUCKET`）区分。归档目录按对象键定位文件。更换归档桶前按原键复制并校验已有对象，恢复工具也要使用对应的桶名。在 `archive.existingSecret` 指向的 Secret 中提供 `POSTGRES_DSN`、`S3_ENDPOINT`、`S3_REGION`。仅在 `archive.auth=static` 时添加 `S3_ACCESS_KEY` 和 `S3_SECRET_KEY`，临时凭据另需 `S3_SESSION_TOKEN`。归档账号需要业务库分区维护与归档读写权限、桶内条件创建和读取权限。禁止覆盖、删除，桶的生命周期按业务恢复期设置。默认每 15 分钟运行一次，每轮最多 100 批，每批最多一万条，按租户和 UTC 收件日分组。
+创建独立的私有桶，将 `archive.bucket`（`S3_ARCHIVE_BUCKET`）设为实际桶名，并与 `ota.bucket`（`S3_FIRMWARE_BUCKET`）区分。归档目录按对象键定位文件。更换归档桶前按原键复制并校验已有对象，恢复工具也要使用对应的桶名。在 `archive.existingSecret` 指向的 Secret 中提供 `POSTGRES_DSN`、`S3_ENDPOINT`、`S3_REGION`。仅在 `archive.auth=static` 时添加 `S3_ACCESS_KEY` 和 `S3_SECRET_KEY`，临时凭据另需 `S3_SESSION_TOKEN`。归档账号需要业务库归档相关表的读写权限（含 `telemetry_archive_coverage` 和 `telemetry_archive_status`）、桶内条件创建和读取权限。禁止覆盖、删除，桶的生命周期按业务恢复期设置。默认每 15 分钟运行一次，每轮最多 100 批，每批最多一万条，按租户和 UTC 收件日分组。
 
-`-ship` 会清理已核验的在线原文。默认保留 30 天原文、90 天去重回执，按收件时间计算。回执保留期应覆盖最长断网和重放窗口，期满后不能保证旧消息去重。已隔离、未完成或仍被补偿任务占用的记录不会清理。上传后回读并核对字节数和 SHA-256，随后在同一事务登记目录、标记回执并删除对应原文。失败重试复用同内容对象。跨越已归档区间又有待写数据时，历史查询会报错，避免提供部分结果。
+`-ship` 会清理已核验的在线原文。默认保留 30 天原文、90 天去重回执，按收件时间计算。回执保留期应覆盖最长断网和重放窗口，期满后不能保证旧消息去重。已隔离、未完成或仍被补偿任务占用的记录不会清理。上传后回读并核对字节数和 SHA-256，随后在同一事务登记目录、标记回执并删除对应原文。失败重试复用同内容对象。回退到 PostgreSQL 查询时，按租户、设备和时间口径核对原文。每个 UTC 日保留已归档样本的首末时间，即使去重回执到期也会保留。查询与该范围重叠时保守地报错，避免返回残缺数据。按收件时间分析实时告警时排除历史补传。
 
 先在隔离数据库和测试桶执行以下命令，使用超过原文保留期的已完成记录。从归档目录取得 `OBJECT_KEY`，核对恢复文件的消息 ID、测点值和行数，并确认未完成的样本仍在库内。按实际断网与重放时长设置 `archive.rawDays`（至少 7 天）和 `archive.receiptDays`（大于原文天数）。验证通过后，在环境配置中设置 `archive.suspend=false` 并重新部署，检查首轮任务及归档目录。
 

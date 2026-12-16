@@ -1,16 +1,20 @@
 package console
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -89,5 +93,94 @@ func TestFirmwareVerificationWithoutPresignedURLs(t *testing.T) {
 	post("firmware", "sample", http.StatusNoContent)
 	if publisher.calls != 1 {
 		t.Fatalf("published %d times", publisher.calls)
+	}
+}
+
+// Stream the maximum supported image through the disposable S3 service.
+// Use a real HTTP socket so a missing write-deadline extension is observable.
+func TestLargeFirmwareRegistration(t *testing.T) {
+	if os.Getenv("IOT_TEST_LARGE_OTA") != "1" {
+		t.Skip("requires isolated local S3 with 4 GiB free")
+	}
+	const endpoint = "http://127.0.0.1:18333"
+	if os.Getenv("S3_ENDPOINT") != endpoint {
+		t.Fatal("requires the local test bucket")
+	}
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, _ := json.Marshal(map[string]map[string][]byte{"t": {"field-gateway": pub}})
+	t.Setenv("OTA_SIGNING_KEYS", string(keys))
+	publisher := new(firmwarePublisher)
+	g := gateway{mux: http.NewServeMux(), ota: publisher}
+	if err := g.configureFirmwareStorage(); err != nil {
+		t.Fatal(err)
+	}
+	if g.objects == nil {
+		t.Fatal("missing local firmware storage")
+	}
+	g.registerOTA()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
+	defer cancel()
+	const size int64 = 4 << 30
+	file, err := os.CreateTemp(t.TempDir(), "image-*.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err = file.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.New()
+	if _, err = io.Copy(hash, io.NewSectionReader(file, 0, size)); err != nil {
+		t.Fatal(err)
+	}
+	digest := hash.Sum(nil)
+	key := fmt.Sprintf("t/field-gateway/H1/2.0/test-%d.bin", time.Now().UnixNano())
+	f := &pb.Firmware{Product: "field-gateway", Hardware: "H1", FromVersion: "1.0", Version: "2.0", Url: g.downloadOrigin + "/firmware/" + key, Size: size, Sha256: fmt.Sprintf("%x", digest)}
+	addr, err := g.objects.PresignFirmware(ctx, endpoint, key, f.Sha256, size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, addr, io.NewSectionReader(file, 0, size))
+	if err != nil {
+		t.Fatal("invalid local upload URL")
+	}
+	req.ContentLength = size
+	req.Header.Set("If-None-Match", "*")
+	req.Header.Set("X-Amz-Checksum-Sha256", base64.StdEncoding.EncodeToString(digest))
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal("local upload failed")
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatal(res.Status)
+	}
+	actor := person{account: account{Access: Access{Tenants: map[string]Grant{"t": {Write: true, RegisterDevices: true}}}}}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), personKey{}, actor)))
+	}))
+	server.Config.WriteTimeout = 200 * time.Millisecond
+	server.Start()
+	defer server.Close()
+	f.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, ota.SigningBytes("t", f)))
+	data, err := protojson.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err = http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/console/api/tenants/t/fleet/ota/firmware", bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err = server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	server.Close()
+	if res.StatusCode != http.StatusNoContent || publisher.calls != 1 {
+		t.Fatalf("status=%d calls=%d", res.StatusCode, publisher.calls)
 	}
 }

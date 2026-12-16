@@ -137,6 +137,11 @@ autoscaling:
     ageSeconds: 180
     memoryPercent: 80
 
+partitions:
+  enabled: false
+  schedule: "20 1 * * *"
+  existingSecret: iot-partitions
+
 archive:
   suspend: false
   auth: static

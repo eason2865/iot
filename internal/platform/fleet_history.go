@@ -7,6 +7,7 @@ import (
 
 	"iot/internal/contracts"
 	"iot/internal/productmodel"
+	"iot/internal/telemetry"
 )
 
 type FleetPoint struct {
@@ -82,7 +83,7 @@ func (s *PostgresStore) FleetHistory(ctx context.Context, tenant, device, metric
 	if err = rows.Err(); err != nil {
 		return nil, field, err
 	}
-	if err = s.checkRawCoverage(ctx, tenant, start, end, received); err != nil {
+	if err = telemetry.CheckRawCoverage(ctx, s.db, tenant, device, start, end, received); err != nil {
 		return nil, field, err
 	}
 	return points, field, nil

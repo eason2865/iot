@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"sync"
@@ -27,11 +28,11 @@ type meter struct {
 }
 
 type fleet struct {
-	pg, td               *sql.DB
-	meters               []*meter
-	http                 *http.Client
-	deliveries           sync.Map
-	duplicates, failures atomic.Int64
+	pg, td                     *sql.DB
+	meters                     []*meter
+	http                       *http.Client
+	deliveries                 sync.Map
+	duplicates, failures, lost atomic.Int64
 }
 
 // Seed identities only. Connections still go through EMQX and Core authentication.
@@ -76,6 +77,13 @@ func (f *fleet) connect(i int) error {
 	opts := mqtt.NewClientOptions().AddBroker("tcp://emqx:1883").SetClientID("load-" + m.id).
 		SetUsername(username).SetPassword(secret).SetAutoReconnect(false).SetOrderMatters(false).
 		SetConnectTimeout(8 * time.Second).SetWriteTimeout(5 * time.Second)
+	// Do not reconnect or retry here. Keep unexpected disconnects visible
+	// even when a later connection ramp has already replaced this client.
+	opts.SetConnectionLostHandler(func(_ mqtt.Client, err error) {
+		if f.lost.Add(1) <= 10 {
+			log.Printf("connection_lost tenant=%s device=%s error=%v", m.tenant, m.id, err)
+		}
+	})
 	m.client = mqtt.NewClient(opts)
 	f.meters[i] = m
 	if err := wait(m.client.Connect()); err != nil {
@@ -124,7 +132,12 @@ func (f *fleet) attach(ctx context.Context, target, parallel int) error {
 		return err
 	}
 	if live != target {
-		return fmt.Errorf("incomplete connection ramp")
+		for _, m := range f.meters {
+			if m != nil && !m.client.IsConnectionOpen() {
+				return fmt.Errorf("incomplete connection ramp: first offline device=%s lost=%d", m.id, f.lost.Load())
+			}
+		}
+		return fmt.Errorf("incomplete connection ramp: online=%d target=%d", live, target)
 	}
 	return nil
 }

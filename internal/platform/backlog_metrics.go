@@ -12,6 +12,7 @@ import (
 	"iot/internal/alarm"
 	"iot/internal/notification"
 	"iot/internal/ota"
+	"iot/internal/runtimeconfig"
 	"iot/internal/telemetry"
 )
 
@@ -26,24 +27,31 @@ func (s *PostgresStore) AttachMetrics(metrics *Metrics) {
 }
 
 type backlogMetrics struct {
-	storage                       *prometheus.GaugeVec
-	verifiedAt                    prometheus.Gauge
-	size, age                     *prometheus.GaugeVec
-	online, active, up, sampledAt prometheus.Gauge
+	rawDays                                     int
+	overflow, overdue, archiveFailed, storageUp prometheus.Gauge
+	storage                                     *prometheus.GaugeVec
+	verifiedAt                                  prometheus.Gauge
+	size, age                                   *prometheus.GaugeVec
+	online, active, up, sampledAt               prometheus.Gauge
 }
 
 func newBacklogMetrics(m *Metrics) backlogMetrics {
 	b := backlogMetrics{
-		storage:    prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_telemetry_storage_bytes", Help: "PostgreSQL raw and receipt table sizes including indexes, or verified compressed archive bytes."}, []string{"store"}),
-		verifiedAt: prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_timestamp_seconds", Help: "Latest catalogued archive timestamp, zero before first export."}),
-		size:       prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_backlog_records", Help: "Outstanding records per queue (database-wide)."}, []string{"queue"}),
-		age:        prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_backlog_oldest_seconds", Help: "Age of the oldest outstanding record, zero for an empty queue."}, []string{"queue"}),
-		online:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_devices_online", Help: "Active devices with a current online state."}),
-		active:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_devices_active", Help: "Active devices with credentials."}),
-		sampledAt:  prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_backlog_snapshot_timestamp_seconds", Help: "Database time of the latest successful snapshot."}),
-		up:         prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_backlog_sample_up", Help: "Whether the latest PostgreSQL backlog snapshot succeeded."}),
+		rawDays:       runtimeconfig.Int("TELEMETRY_ARCHIVE_RAW_DAYS", 0),
+		overflow:      prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_overflow_records", Help: "Rows in the default receipt partition, capped at 10001."}),
+		overdue:       prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_overdue_seconds", Help: "Age past the raw retention target of the oldest eligible sample, zero when suspended."}),
+		archiveFailed: prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_failed", Help: "Whether the latest completed archive run failed, zero when suspended."}),
+		storageUp:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_storage_sample_up", Help: "Whether the latest storage snapshot succeeded."}),
+		storage:       prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_telemetry_storage_bytes", Help: "PostgreSQL raw and receipt table sizes including indexes, or verified compressed archive bytes."}, []string{"store"}),
+		verifiedAt:    prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_timestamp_seconds", Help: "Latest catalogued archive timestamp, zero before first export."}),
+		size:          prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_backlog_records", Help: "Outstanding records per queue (database-wide)."}, []string{"queue"}),
+		age:           prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_backlog_oldest_seconds", Help: "Age of the oldest outstanding record, zero for an empty queue."}, []string{"queue"}),
+		online:        prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_devices_online", Help: "Active devices with a current online state."}),
+		active:        prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_devices_active", Help: "Active devices with credentials."}),
+		sampledAt:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_backlog_snapshot_timestamp_seconds", Help: "Database time of the latest successful snapshot."}),
+		up:            prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_backlog_sample_up", Help: "Whether the latest PostgreSQL backlog snapshot succeeded."}),
 	}
-	m.registry.MustRegister(b.storage, b.verifiedAt, b.size, b.age, b.online, b.active, b.up, b.sampledAt)
+	m.registry.MustRegister(b.overflow, b.overdue, b.archiveFailed, b.storageUp, b.storage, b.verifiedAt, b.size, b.age, b.online, b.active, b.up, b.sampledAt)
 	return b
 }
 
@@ -72,18 +80,19 @@ func (s *PostgresStore) MonitorBacklog(ctx context.Context) {
 }
 
 func (b backlogMetrics) sampleStorage(ctx context.Context, db *sql.DB) error {
-	var raw, receipts, archived, verified float64
-	err := db.QueryRowContext(ctx, `SELECT
- (SELECT coalesce(sum(pg_total_relation_size(relid)),0) FROM pg_partition_tree('telemetry_records') WHERE isleaf),
- pg_total_relation_size('telemetry_receipts'),coalesce(sum(bytes),0),coalesce(extract(epoch FROM max(verified_at)),0)
- FROM telemetry_archives`).Scan(&raw, &receipts, &archived, &verified)
+	s, err := telemetry.Storage(ctx, db, b.rawDays)
 	if err != nil {
+		b.storageUp.Set(0)
 		return err
 	}
-	b.storage.WithLabelValues("records").Set(raw)
-	b.storage.WithLabelValues("receipts").Set(receipts)
-	b.storage.WithLabelValues("archives").Set(archived)
-	b.verifiedAt.Set(verified)
+	b.storage.WithLabelValues("records").Set(s.RawBytes)
+	b.storage.WithLabelValues("receipts").Set(s.ReceiptBytes)
+	b.storage.WithLabelValues("archives").Set(s.ArchiveBytes)
+	b.verifiedAt.Set(s.VerifiedAt)
+	b.overflow.Set(s.OverflowRows)
+	b.overdue.Set(s.OverdueSeconds)
+	b.archiveFailed.Set(s.ArchiveFailed)
+	b.storageUp.Set(1)
 	return nil
 }
 

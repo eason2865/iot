@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -45,31 +46,23 @@ func main() {
 	defer db.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if *ship || *restore != "" {
+	if *ship {
+		err = shipBatches(ctx, db, *rawDays, *receiptDays, *batches)
+		statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		statusErr := telemetry.RecordArchiveResult(statusCtx, db, err != nil)
+		cancel()
+		if err != nil || statusErr != nil {
+			log.Fatal(errors.Join(err, statusErr))
+		}
+		return
+	}
+	if *restore != "" {
 		store, err := objectstore.OpenArchive()
 		if err != nil {
 			log.Fatal(err)
 		}
-		if *restore != "" {
-			if err = download(ctx, db, store, *tenant, *restore, *out); err != nil {
-				log.Fatal(err)
-			}
-			return
-		}
-		if err = telemetry.Maintain(ctx, db, *receiptDays, *batches); err != nil {
+		if err = telemetry.RestoreArchive(ctx, db, store, *tenant, *restore, *out); err != nil {
 			log.Fatal(err)
-		}
-		for i := 0; i < *batches; i++ {
-			op, cancel := context.WithTimeout(ctx, 3*time.Minute)
-			n, err := telemetry.ArchiveBatch(op, db, store, *rawDays)
-			cancel()
-			if err != nil {
-				log.Fatal(err)
-			}
-			if n == 0 {
-				break
-			}
-			log.Printf("verified and archived %d samples", n)
 		}
 		return
 	}
@@ -83,6 +76,26 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Printf("exported=%d skipped=%d sha256=%s\n", stats.Exported, stats.Skipped, checksum)
+}
+
+func shipBatches(ctx context.Context, db *sql.DB, rawDays, receiptDays, batches int) error {
+	store, err := objectstore.OpenArchive()
+	if err != nil {
+		return err
+	}
+	if err = telemetry.ExpireReceipts(ctx, db, receiptDays, batches); err != nil {
+		return err
+	}
+	for range batches {
+		op, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		n, err := telemetry.ArchiveBatch(op, db, store, rawDays)
+		cancel()
+		if err != nil || n == 0 {
+			return err
+		}
+		log.Printf("verified and archived %d samples", n)
+	}
+	return nil
 }
 
 // Publish only a closed, complete gzip stream. Link refuses to overwrite even
@@ -112,28 +125,4 @@ func writeArchive(dest string, export func(io.Writer) error) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%x", digest.Sum(nil)), nil
-}
-
-func download(ctx context.Context, db *sql.DB, store *objectstore.Store, tenant, key, out string) error {
-	var want string
-	if err := db.QueryRowContext(ctx, "SELECT sha256 FROM telemetry_archives WHERE tenant_id=$1 AND object_key=$2", tenant, key).Scan(&want); err != nil {
-		return err
-	}
-	temp, err := os.CreateTemp(filepath.Dir(out), ".restore-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(temp.Name())
-	defer temp.Close()
-	sum := sha256.New()
-	if err = store.Restore(ctx, key, io.MultiWriter(temp, sum)); err != nil {
-		return err
-	}
-	if fmt.Sprintf("%x", sum.Sum(nil)) != want {
-		return fmt.Errorf("archive checksum mismatch")
-	}
-	if err = temp.Close(); err != nil {
-		return err
-	}
-	return os.Link(temp.Name(), out)
 }

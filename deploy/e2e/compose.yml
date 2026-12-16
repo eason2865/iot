@@ -49,6 +49,17 @@ services:
       timeout: 5s
       retries: 40
 
+  archive-store:
+    image: chrislusf/seaweedfs@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+    environment:
+      AWS_ACCESS_KEY_ID: release-test
+      AWS_SECRET_ACCESS_KEY: release-storage-only
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
   migrate:
     <<: *app
     command: /usr/local/bin/migrate
@@ -106,6 +117,7 @@ services:
 
   tests:
     <<: *app
+    tmpfs: ["/tmp:size=128m"]
     environment:
       <<: *env
       IOT_E2E: "1"

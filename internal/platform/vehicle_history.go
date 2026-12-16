@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"iot/internal/telemetry"
 	pb "iot/proto/core/v1"
 )
 
@@ -73,7 +74,7 @@ func (s *PostgresStore) ReadVehicleSamples(ctx context.Context, tenant, device s
 	if !sample.At.IsZero() {
 		visit(sample)
 	}
-	return s.checkRawCoverage(ctx, tenant, from, to, false)
+	return telemetry.CheckRawCoverage(ctx, s.db, tenant, device, from, to, false)
 }
 
 func (s *PostgresStore) VehicleAlarmWindow(ctx context.Context, tenant, device string, from, to time.Time) ([]*pb.VehicleAlarmEvent, bool, error) {

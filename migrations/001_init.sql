@@ -70,10 +70,23 @@ CREATE TABLE IF NOT EXISTS telemetry_minutes (
 CREATE TABLE IF NOT EXISTS telemetry_archives (
   tenant_id text NOT NULL, object_key text NOT NULL, sha256 text NOT NULL,
   samples bigint NOT NULL, bytes bigint NOT NULL, first_at timestamptz NOT NULL,
-  last_at timestamptz NOT NULL, first_event bigint NOT NULL,last_event bigint NOT NULL, verified_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  last_at timestamptz NOT NULL, verified_at timestamptz NOT NULL DEFAULT statement_timestamp(),
   PRIMARY KEY (tenant_id, object_key)
 );
-CREATE INDEX IF NOT EXISTS archive_events ON telemetry_archives(tenant_id,last_event,first_event);
+CREATE TABLE IF NOT EXISTS telemetry_archive_status (
+  singleton boolean PRIMARY KEY CHECK (singleton),
+  failed boolean NOT NULL,
+  finished_at timestamptz NOT NULL DEFAULT statement_timestamp()
+);
+-- A catalog object can mix devices. Keep bounded, per-device coverage
+-- independently of both object batches and the shorter deduplication window.
+CREATE TABLE IF NOT EXISTS telemetry_archive_coverage (
+  tenant_id text NOT NULL, device_id text NOT NULL,
+  clock text NOT NULL CHECK (clock IN ('event','received')),
+  utc_day date NOT NULL, first_at timestamptz NOT NULL, last_at timestamptz NOT NULL,
+  PRIMARY KEY (tenant_id,device_id,clock,utc_day),
+  CHECK (first_at <= last_at)
+);
 CREATE TABLE IF NOT EXISTS telemetry_records (
   id BIGSERIAL,
   msg_id TEXT NOT NULL,

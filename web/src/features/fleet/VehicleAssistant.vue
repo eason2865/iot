@@ -2,7 +2,8 @@
 import { locale, tr } from "../../i18n.ts";
 import { computed, onMounted, ref, watch } from "vue";
 import type { Request } from "../../request";
-import { siteDay, browserZone, zones } from "./insights";
+import { browserZone, zones } from "./insights";
+import { useSiteDate } from "./useSiteDate";
 import type { Metric } from "./types";
 
 const props = defineProps<{
@@ -50,8 +51,8 @@ type Report = {
   chatEnabled: boolean;
 };
 const timeZone = ref(browserZone);
-const today = () => siteDay(timeZone.value, 0);
-const date = ref(today());
+const { target: date, maxDate: today, submissionDate } = useSiteDate(() => timeZone.value, 0);
+const chatEnabled = ref(false);
 const reserve = ref<number | "">(20),
   planned = ref<number | "">("");
 const report = ref<Report>(),
@@ -86,11 +87,15 @@ const alarmLabel = (a: Alarm) =>
       (a.direction === "above" ? tr('高于 ') : tr('低于 ')) +
       a.threshold +
       (props.metrics.find((m) => m.key === a.metric)?.unit ?? "");
-watch(timeZone, (zone, old) => { if(date.value === siteDay(old,0)) date.value = siteDay(zone,0); });
-watch([timeZone,date, reserve, planned], () => {
+// A day change invalidates the evidence, but a new question can fetch fresh
+// evidence directly. Require a validated report again after trip edits.
+watch([timeZone, reserve, planned], () => {
+  chatEnabled.value = false;
+});
+watch([timeZone, date, reserve, planned], () => {
   report.value = undefined;
   answer.value = error.value = "";
-});
+}, { flush: "sync" });
 watch(question, () => {
   answer.value = "";
 });
@@ -99,29 +104,26 @@ async function load(ask = false) {
   busy.value = true;
   error.value = answer.value = "";
   const body = {
-    date: date.value,
+    date: submissionDate(),
     timeZone: timeZone.value,
     reservePct: reserve.value,
     plannedKm: planned.value === "" ? undefined : planned.value,
   };
   try {
-    if (ask) {
-      const result = await props.api<{ answer: string; evidence: Report }>(
-        props.base + "/questions",
-        "POST",
-        { ...body, question: question.value },
-      );
-      report.value = result.evidence;
-      answer.value = result.answer;
-    } else {
-      report.value = await props.api<Report>(
-        props.base + "/report",
-        "POST",
-        body,
-      );
-    }
+    const result = ask
+      ? await props.api<{ answer: string; evidence: Report }>(
+          props.base + "/questions",
+          "POST",
+          { ...body, question: question.value },
+        )
+      : { evidence: await props.api<Report>(props.base + "/report", "POST", body), answer: "" };
+    // A response for yesterday must not populate today's report.
+    if (body.date !== submissionDate()) return;
+    report.value = result.evidence;
+    chatEnabled.value = result.evidence.chatEnabled;
+    answer.value = result.answer;
   } catch (cause) {
-    error.value = (cause as Error).message;
+    if (body.date === submissionDate()) error.value = (cause as Error).message;
   } finally {
     busy.value = false;
   }
@@ -140,7 +142,7 @@ onMounted(() => load());
           v-model="date"
           type="date"
           required
-          :max="today()"
+          :max="today"
           :disabled="busy"
       /></label>
       <template v-if="hasSoc">
@@ -244,26 +246,26 @@ onMounted(() => load());
           ></small
         >
       </div>
-      <form
-        v-if="report.chatEnabled && writable"
-        class="filterbar lookup"
-        @submit.prevent="load(true)"
-      >
-        <label
-          >{{ tr('向 AI 询问这辆车') }}<input
-            v-model.trim="question"
-            maxlength="500"
-            required
-            :disabled="busy"
-            :placeholder="tr('当天低电量持续了多久？')"
-        /></label>
-        <button :disabled="busy || !question">{{ tr('询问车辆助手') }}</button>
-      </form>
-      <p v-else-if="!report.chatEnabled" class="muted">
+      <p v-if="!chatEnabled" class="muted">
         {{ tr('配置共享语言模型后可使用车辆问答。') }}
       </p>
-      <p v-if="answer" class="answer">{{ answer }}</p>
     </template>
+    <form
+      v-if="chatEnabled && writable && date && date <= today"
+      class="filterbar lookup"
+      @submit.prevent="load(true)"
+    >
+      <label
+        >{{ tr('向 AI 询问这辆车') }}<input
+          v-model.trim="question"
+          maxlength="500"
+          required
+          :disabled="busy"
+          :placeholder="tr('当天低电量持续了多久？')"
+      /></label>
+      <button :disabled="busy || !question">{{ tr('询问车辆助手') }}</button>
+    </form>
+    <p v-if="answer" class="answer">{{ answer }}</p>
   </section>
 </template>
 

@@ -1,8 +1,9 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-test("vehicle report and trip question use the selected device and current inputs", async ({
-  page,
-}, testInfo) => {
+const at = "2025-05-15T15:00:00+08:00";
+
+async function openVehicle(page: Page) {
+  const calls: { path: string; date: string; timeZone: string; plannedKm?: number; question?: string }[] = [];
   const device = {
     deviceId: "EV-017",
     productId: "connected-vehicle",
@@ -28,7 +29,6 @@ test("vehicle report and trip question use the selected device and current input
     label: "车联网终端",
     metrics,
   };
-  const at = "2025-05-15T15:00:00+08:00";
   const report = {
     observedKm: 36,
     odometerResets: 0,
@@ -66,7 +66,6 @@ test("vehicle report and trip question use the selected device and current input
     finishPct: 15,
     belowReserve: true,
   };
-  await page.clock.setFixedTime(new Date(at));
   await page.route("**/console/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     const reply = (json: unknown) => route.fulfill({ json });
@@ -106,15 +105,12 @@ test("vehicle report and trip question use the selected device and current input
       });
     if (path.includes("/EV-017/vehicle/")) {
       const input = route.request().postDataJSON();
-      expect(input.date).toBe("2025-05-15");
-      expect(input.timeZone).toBe("Asia/Shanghai");
+      calls.push({ ...input, path: path.split("/").pop()! });
       const evidence = {
         ...report,
         estimate: input.plannedKm == null ? undefined : estimate,
       };
       if (path.endsWith("/report")) return reply(evidence);
-      expect(input.plannedKm).toBe(100);
-      expect(input.question).toBe("下一趟出发前需要补能吗？");
       return reply({
         evidence,
         answer:
@@ -127,6 +123,14 @@ test("vehicle report and trip question use the selected device and current input
   await page.getByRole("button", { name: device.deviceId }).click();
   const panel = page.getByRole("region", { name: "车辆助手" });
   await expect(panel.getByText("观测里程 36 km")).toBeVisible();
+  return { panel, calls };
+}
+
+test("vehicle report and trip question use the selected device and current inputs", async ({
+  page,
+}, testInfo) => {
+  await page.clock.setFixedTime(new Date(at));
+  const { panel, calls } = await openVehicle(page);
   await expect(panel.getByText("当日无读数")).toBeVisible();
   await panel.getByLabel("下次行程（km）").fill("100");
   await panel.getByRole("button", { name: "查看车辆日报" }).click();
@@ -134,9 +138,79 @@ test("vehicle report and trip question use the selected device and current input
   await panel.getByLabel("向 AI 询问这辆车").fill("下一趟出发前需要补能吗？");
   await panel.getByRole("button", { name: "询问车辆助手" }).click();
   await expect(panel.getByText(/^建议出发前补能。/)).toBeVisible();
+  expect(calls).toHaveLength(3);
+  for (const call of calls) expect(call).toMatchObject({ date: "2025-05-15", timeZone: "Asia/Shanghai" });
+  expect(calls[2]).toMatchObject({ path: "questions", plannedKm: 100, question: "下一趟出发前需要补能吗？" });
   await panel.screenshot({
     path: testInfo.outputPath("vehicle-assistant.png"),
   });
   await panel.getByLabel("下次行程（km）").fill("20");
   await expect(panel.getByText(/^建议出发前补能。/)).toHaveCount(0);
+});
+
+const beforeMidnight = new Date("2025-05-15T23:59:00+08:00");
+const afterMidnight = new Date("2025-05-16T00:01:00+08:00");
+
+test("vehicle report and questions follow the selected zone across midnight", async ({ page }) => {
+  await page.clock.install({ time: beforeMidnight });
+  const { panel, calls } = await openVehicle(page);
+  const date = panel.getByLabel("日报日期");
+  await expect(date).toHaveValue("2025-05-15");
+  await panel.getByLabel("向 AI 询问这辆车").fill("今天行驶了多远？");
+  await page.clock.fastForward(120_000);
+  await expect(date).toHaveValue("2025-05-16");
+  await expect(date).toHaveAttribute("max", "2025-05-16");
+  await expect(panel.getByText("观测里程 36 km")).toHaveCount(0);
+  await expect(panel.getByLabel("向 AI 询问这辆车")).toHaveValue("今天行驶了多远？");
+  await panel.getByRole("button", { name: "查看车辆日报" }).click();
+  await expect(panel.getByText("观测里程 36 km")).toBeVisible();
+  await panel.getByRole("button", { name: "询问车辆助手" }).click();
+  await expect(panel.getByText(/^建议出发前补能。/)).toBeVisible();
+  expect(calls.at(-2)).toMatchObject({ path: "report", date: "2025-05-16" });
+  expect(calls.at(-1)).toMatchObject({ path: "questions", date: "2025-05-16" });
+});
+
+test("vehicle question checks the day even if the midnight timer is delayed", async ({ page }) => {
+  await page.clock.install({ time: beforeMidnight });
+  const { panel, calls } = await openVehicle(page);
+  await panel.getByLabel("向 AI 询问这辆车").fill("今天行驶了多远？");
+  await page.clock.setSystemTime(afterMidnight);
+  await panel.getByRole("button", { name: "询问车辆助手" }).click();
+  await expect(panel.getByText(/^建议出发前补能。/)).toBeVisible();
+  expect(calls.at(-1)).toMatchObject({ path: "questions", date: "2025-05-16" });
+});
+
+test("a manual report date stays fixed when the selected zone catches up after sleep", async ({ page }) => {
+  await page.clock.install({ time: beforeMidnight });
+  const { panel, calls } = await openVehicle(page);
+  const date = panel.getByLabel("日报日期");
+  await date.fill("2025-05-14");
+  await panel.getByLabel("日报时区").selectOption("America/Los_Angeles");
+  await page.clock.setSystemTime(new Date("2025-05-16T00:01:00-07:00"));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(date).toHaveAttribute("max", "2025-05-16");
+  await expect(date).toHaveValue("2025-05-14");
+  await panel.getByRole("button", { name: "查看车辆日报" }).click();
+  await expect(panel.getByText("观测里程 36 km")).toBeVisible();
+  expect(calls.at(-1)).toMatchObject({ path: "report", date: "2025-05-14", timeZone: "America/Los_Angeles" });
+});
+
+test("a question answered after midnight cannot restore yesterday's evidence", async ({ page }) => {
+  await page.clock.install({ time: beforeMidnight });
+  const { panel, calls } = await openVehicle(page);
+  await page.route("**/vehicle/questions", async (route) => {
+    await page.clock.fastForward(120_000);
+    await route.fallback();
+  }, { times: 1 });
+  await panel.getByLabel("向 AI 询问这辆车").fill("今天行驶了多远？");
+  const ask = panel.getByRole("button", { name: "询问车辆助手" });
+  await ask.click();
+  await expect(panel.getByLabel("日报日期")).toHaveValue("2025-05-16");
+  await expect(ask).toBeEnabled();
+  expect(calls.at(-1)).toMatchObject({ path: "questions", date: "2025-05-15" });
+  await expect(panel.getByText("观测里程 36 km")).toHaveCount(0);
+  await expect(panel.getByText(/^建议出发前补能。/)).toHaveCount(0);
+  await ask.click();
+  await expect(panel.getByText(/^建议出发前补能。/)).toBeVisible();
+  expect(calls.at(-1)).toMatchObject({ path: "questions", date: "2025-05-16" });
 });

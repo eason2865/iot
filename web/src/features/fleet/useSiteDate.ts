@@ -3,17 +3,17 @@ import { siteDay } from "./insights";
 
 // Only the default follows the site clock. A chosen date (including a
 // historical run selected for recalculation) stays fixed across day changes.
-export function useForecastDate(zone: () => string | undefined) {
-  const tomorrow = ref("");
+export function useSiteDate(zone: () => string | undefined, offsetDays: 0 | 1) {
+  const maxDate = ref("");
   const selected = ref<string>();
   const target = computed({
-    get: () => selected.value ?? tomorrow.value,
+    get: () => selected.value ?? maxDate.value,
     set: (date: string) => { selected.value = date; },
   });
 
   function refresh() {
     const currentZone = zone();
-    if (currentZone) tomorrow.value = siteDay(currentZone, 1);
+    if (currentZone) maxDate.value = siteDay(currentZone, offsetDays);
   }
 
   watch(zone, (currentZone, _, onCleanup) => {
@@ -41,5 +41,5 @@ export function useForecastDate(zone: () => string | undefined) {
     refresh();
     return target.value;
   }
-  return { target, tomorrow, submissionDate };
+  return { target, maxDate, submissionDate };
 }

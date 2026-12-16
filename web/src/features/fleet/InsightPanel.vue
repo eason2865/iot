@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { locale, tr } from "../../i18n.ts";
 import { computed, ref, watch } from "vue";
-import { useForecastDate } from "./useForecastDate";
+import { useSiteDate } from "./useSiteDate";
 import { useWorkspaceActions } from "./workspaceActions";
 import type { Request } from "../../request";
 import type { Grant } from "../../workspace";
@@ -29,7 +29,7 @@ const workspace = ref<InsightWorkspace>(),
   result = ref<Run>(),
   review = ref<Review>();
 const { request, busy, failure: error, run: act } = useWorkspaceActions(props.api, props.base);
-const { target, tomorrow, submissionDate } = useForecastDate(() => profile.value?.timeZone);
+const { target, maxDate: tomorrow, submissionDate } = useSiteDate(() => profile.value?.timeZone, 1);
 const question = ref(""),
   selected = ref("");
 const suggestion = ref<{ explanation: string; scenario: Scenario }>(),

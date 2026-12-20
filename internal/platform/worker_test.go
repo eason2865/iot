@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/segmentio/kafka-go"
@@ -344,5 +345,47 @@ func TestPartitionConsumptionPreservesOrderWithoutBlockingOtherPartitions(t *tes
 	})
 	if err != nil || !reflect.DeepEqual(offsets, []int64{1, 2}) {
 		t.Fatalf("offsets=%v err=%v", offsets, err)
+	}
+}
+
+type admissionTimeoutStore struct {
+	*memoryStore
+	calls        int
+	beforeReturn func()
+	committed    bool
+}
+
+func (s *admissionTimeoutStore) AdmitCommandDelivery(ctx context.Context, event Command, lease time.Duration) (Command, error) {
+	s.calls++
+	if s.calls == 1 {
+		if s.committed {
+			if _, err := s.memoryStore.AdmitCommandDelivery(ctx, event, lease); err != nil {
+				return Command{}, err
+			}
+		}
+		s.beforeReturn()
+		return Command{}, fmt.Errorf("lookup timeout: %w", context.DeadlineExceeded)
+	}
+	return s.memoryStore.AdmitCommandDelivery(ctx, event, lease)
+}
+
+func TestAdmissionTimeoutRechecksSubscriptionAndSequence(t *testing.T) {
+	for _, committed := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			s := &admissionTimeoutStore{memoryStore: newMemoryStore(), committed: committed}
+			cmd := mustSeedCommand(t, s.memoryStore, "tenant-a", "device-1")
+			w := NewWorker(WorkerConfig{}, s, nil, nil)
+			w.mqtt = commandTraceMQTT{}
+			w.readiness.confirm(w.readiness.reset())
+			s.beforeReturn = func() {
+				g := w.readiness.reset()
+				time.AfterFunc(time.Second, func() { w.readiness.confirm(g) })
+			}
+			start := time.Now()
+			_, deliver, err := w.awaitAdmission(t.Context(), cmd)
+			if err != nil || deliver == committed || s.calls != 2 || time.Since(start) < time.Second {
+				t.Fatalf("committed=%t deliver=%t calls=%d err=%v elapsed=%v", committed, deliver, s.calls, err, time.Since(start))
+			}
+		})
 	}
 }

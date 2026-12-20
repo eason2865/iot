@@ -5,16 +5,20 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 	"iot/internal/contracts"
 	"iot/internal/device"
@@ -28,12 +32,16 @@ type meter struct {
 }
 
 type fleet struct {
+	readInterval               time.Duration
 	broker                     string
 	pg, td                     *sql.DB
 	meters                     []*meter
 	http                       *http.Client
 	deliveries                 sync.Map
 	duplicates, failures, lost atomic.Int64
+	commandRetries             atomic.Int64
+	soak                       bool
+	httpRetries                atomic.Int64
 }
 
 // Seed identities only. Connections still go through EMQX and Core authentication.
@@ -209,6 +217,16 @@ func (m *meter) sample(id string) error {
 	return wait(m.client.Publish(m.telemetry, 1, false, b))
 }
 
+// An exhausted gateway request may already have committed. Keep its key
+// for read-only reconciliation, never resubmit it as a new command.
+type unavailable struct {
+	key string
+	err error
+}
+
+func (e *unavailable) Error() string { return e.err.Error() }
+func (e *unavailable) Unwrap() error { return e.err }
+
 func (f *fleet) request(ctx context.Context, m *meter, command bool) (string, error) {
 	method, path := http.MethodGet, m.path+"/status"
 	var body io.Reader
@@ -223,8 +241,18 @@ func (f *fleet) request(ctx context.Context, m *meter, command bool) (string, er
 	req.Header.Set("Authorization", "Bearer "+os.Getenv("MANAGEMENT_API_TOKEN"))
 	if command {
 		req.Header.Set("Content-Type", "application/json")
+		// net/http can repeat a replayable request on a broken reused connection.
+		// Give each logical command a unique, stable key and count those retries.
+		req.Header.Set("Idempotency-Key", uuid.NewString())
 	}
-	res, err := f.http.Do(req)
+	res, err := f.doRequest(req)
+	if ctx.Err() == nil && retryableResponse(res, err) {
+		if res != nil {
+			res.Body.Close()
+			err = fmt.Errorf("HTTP %d", res.StatusCode)
+		}
+		return "", &unavailable{req.Header.Get("Idempotency-Key"), err}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -250,4 +278,57 @@ func (f *fleet) request(ctx context.Context, m *meter, command bool) (string, er
 		return "", fmt.Errorf("missing command ID")
 	}
 	return out.ID, nil
+}
+
+// Retry only safe reads and keyed commands during a soak. Keep the original
+// request clock and key even if the first response was lost after commit.
+func (f *fleet) doRequest(req *http.Request) (*http.Response, error) {
+	for attempt := 0; ; attempt++ {
+		current := req
+		if req.Method == http.MethodPost {
+			var attempts atomic.Int64
+			trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) {
+				if attempts.Add(1) > 1 {
+					f.commandRetries.Add(1)
+				}
+			}}
+			current = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+		}
+		res, err := f.http.Do(current)
+		if !f.soak || attempt >= 2 || req.Context().Err() != nil || !retryableResponse(res, err) ||
+			req.Method != http.MethodGet && (req.Method != http.MethodPost || req.Header.Get("Idempotency-Key") == "" || req.GetBody == nil) {
+			return res, err
+		}
+		status := 0
+		if res != nil {
+			status = res.StatusCode
+			res.Body.Close()
+		}
+		f.httpRetries.Add(1)
+		log.Printf("http_retry method=%s status=%d err=%v", req.Method, status, err)
+		select {
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		case <-time.After(time.Duration(attempt+1) * 250 * time.Millisecond):
+		}
+		req = req.Clone(req.Context())
+		if req.GetBody != nil {
+			req.Body, err = req.GetBody()
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+}
+
+func retryableResponse(res *http.Response, err error) bool {
+	if err != nil {
+		var network net.Error
+		return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &network) && network.Timeout()
+	}
+	switch res.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
 }

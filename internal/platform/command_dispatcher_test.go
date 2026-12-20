@@ -179,3 +179,23 @@ func TestDispatchPollOnlyAfterIdleOrUnsuccessfulBatch(t *testing.T) {
 		})
 	}
 }
+
+func TestDispatchStaggersIdlePolls(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := &stubDispatchStore{}
+		d := NewCommandDispatcher(store, dispatchPublisher{}, time.Minute)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go d.dispatch(ctx, true)
+		for i := 1; i <= 2*d.concurrency; i++ {
+			synctest.Wait()
+			store.mu.Lock()
+			claims := store.claims
+			store.mu.Unlock()
+			if claims != i {
+				t.Fatalf("poll %d: got %d claims", i, claims)
+			}
+			time.Sleep(d.pollEvery / time.Duration(d.concurrency))
+		}
+	})
+}

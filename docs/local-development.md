@@ -10,6 +10,8 @@ The application expects a database initialized from the current SQL. Set `IOT_PO
 
 Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, Python 3, and the project's [Go toolchain](../go.mod), Node.js 24 and pnpm 11.25.0. The image targets the host CPU by default. Use `make image GOARCH=amd64` or `make image GOARCH=arm64` to target a different CPU. The Compose file expects an external `kind` Docker network and advertises Kafka at `192.168.65.254:29092` for Kubernetes and `localhost:9092` for host clients. If your cluster uses a different Docker gateway, update both the Kafka advertised listener and the deploy script's `DOCKER_GATEWAY_HOST`. An explicit gateway IP maps `host.docker.internal` to that IP in the preflight Pod and the four application Deployments. For a DNS gateway, use its resolvable hostname in the DSN.
 
+Local Kafka stores data in the `iot-kafka-kraft-data` volume. This starts a fresh broker. The former `iot-kafka-data` volume stays untouched. For an existing environment, drain pending work and export any required topics and consumer offsets before switching.
+
 1. Start the data services and build the application image.
 
    ```sh

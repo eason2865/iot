@@ -16,6 +16,12 @@ import (
 
 const defaultPostgresOperationTimeout = 5 * time.Second
 
+// A driver may report context.Canceled when its statement deadline fires.
+// Only retry while the caller still owns the work.
+func operationTimedOut(ctx context.Context, err error) bool {
+	return err != nil && ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled))
+}
+
 func postgresOperationContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, defaultPostgresOperationTimeout)
 }

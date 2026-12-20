@@ -160,10 +160,12 @@ CREATE TABLE IF NOT EXISTS telemetry_rejections (
   msg_id TEXT NOT NULL,
   ts BIGINT NOT NULL,
   received_at TIMESTAMPTZ NOT NULL,
-  payload JSONB NOT NULL,
+  payload JSONB,
   reason TEXT NOT NULL,
   PRIMARY KEY (tenant_id, device_id, msg_id)
 );
+CREATE INDEX IF NOT EXISTS rejection_expiry ON telemetry_rejections(received_at);
+CREATE INDEX IF NOT EXISTS rejection_payload_expiry ON telemetry_rejections(received_at) WHERE payload IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS commands (
   id TEXT PRIMARY KEY,

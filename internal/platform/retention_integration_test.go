@@ -102,7 +102,7 @@ func TestVerifiedArchiveRetainsOnlyReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err = telemetry.ExpireReceipts(ctx, s.db, 35, 2); err != nil {
+	if err = telemetry.ExpireHistory(ctx, s.db, 30, 35, 2); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.db.QueryRow("SELECT count(*) FROM telemetry_receipts").Scan(&left); err != nil || left != 2 {
@@ -204,7 +204,7 @@ func TestArchiveCoverageIsDeviceScoped(t *testing.T) {
 	if n, err := telemetry.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err != nil || n != 3 {
 		t.Fatal(n, err)
 	}
-	if err := telemetry.ExpireReceipts(ctx, s.db, 35, 1); err != nil {
+	if err := telemetry.ExpireHistory(ctx, s.db, 30, 35, 1); err != nil {
 		t.Fatal(err)
 	}
 	check(false)
@@ -273,5 +273,43 @@ func TestPartitionPreparationAndArchiveMonitoring(t *testing.T) {
 	clean, err := telemetry.Storage(ctx, s.db, 30)
 	if err != nil || clean.OverflowRows != 0 || clean.ArchiveFailed != 0 || clean.OverdueSeconds != 0 || clean.ArchiveBytes == 0 {
 		t.Fatal(clean, err)
+	}
+}
+
+func TestRejectionRetentionKeepsDecisionAfterPayloadRemoval(t *testing.T) {
+	ctx, s := t.Context(), isolatedPostgresStore(t)
+	if _, err := s.db.Exec(`INSERT INTO telemetry_rejections(tenant_id,device_id,msg_id,ts,received_at,payload,reason)
+        SELECT 't','d',id,1,statement_timestamp()-make_interval(days=>age),'{"soc":101}','range'
+        FROM (VALUES ('recent',5),('dedup',40),('expired',91)) v(id,age)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := telemetry.ExpireHistory(ctx, s.db, 30, 30, 1); err == nil {
+		t.Fatal("invalid retention allowed")
+	}
+	for range 2 {
+		if err := telemetry.ExpireHistory(ctx, s.db, 30, 90, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var valid bool
+	if err := s.db.QueryRow(`SELECT count(*)=2 AND bool_and((msg_id='recent')=(payload IS NOT NULL))
+        FROM telemetry_rejections`).Scan(&valid); err != nil || !valid {
+		t.Fatal(valid, err)
+	}
+	result, err := s.TelemetryReceipts(ctx, "t", "d", []string{"recent", "dedup", "expired"})
+	if err != nil || len(result.Rejected) != 2 || result.Rejected["dedup"] != "range" || result.Rejected["recent"] != "range" {
+		t.Fatal(result, err)
+	}
+	env := contracts.Envelope{TenantID: "t", DeviceID: "d", MsgID: "dedup", Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: []byte(`{"soc":60}`)}
+	if _, err = s.RecordTelemetryContext(ctx, env); !errors.Is(err, telemetry.ErrRejected) {
+		t.Fatalf("duplicate lost its rejection: %v", err)
+	}
+	env.MsgID = "expired"
+	if _, err = s.RecordTelemetryContext(ctx, env); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := telemetry.Storage(ctx, s.db, 30)
+	if err != nil || snapshot.RejectionBytes <= 0 {
+		t.Fatal(snapshot, err)
 	}
 }

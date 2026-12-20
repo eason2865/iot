@@ -1,24 +1,17 @@
 <script setup lang="ts">
 import { tr,locale,switchLanguage } from "./i18n.ts";
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { ref, watch } from "vue";
 import {
-  Activity,
-  BellRing,
   Blocks,
-  Users,
-  ClipboardList,
   ChevronRight,
-  Cpu,
-  Layers3,
-  LayoutDashboard,
   LogOut,
   Menu,
   Network,
   RefreshCw,
-  Terminal,
   X,
 } from "@lucide/vue";
-import { createConsoleRequest } from "./request";
+import { useConsoleNavigation } from "./useConsoleNavigation";
+import { useConsoleSession } from "./useConsoleSession";
 import OTAWorkspace from "./features/fleet/OTAWorkspace.vue";
 import FleetWorkspace from "./features/fleet/FleetWorkspace.vue";
 import DevicePage from "./features/devices/DevicePage.vue";
@@ -29,213 +22,34 @@ import TenantAccess from "./features/access/TenantAccess.vue";
 import TenantSwitcher from "./TenantSwitcher.vue";
 import PeopleManager from "./features/access/PeopleManager.vue";
 import AuditEvents from "./features/access/AuditEvents.vue";
-import { messageOf as msg, type Grant } from "./workspace";
-type Session = {
-  manageUsers: boolean;
-  audit: boolean;
-  grafanaURL?: string;
-  platformAlerts: boolean;
-  fleet?: boolean;
-  otaUploadOrigin?: string;
-  deviceAccess?: boolean;
-  user: string;
-  tenants: Record<string, Grant>;
-};
-const session = ref<Session>(),
-  loginName = ref(""),
-  loginKey = ref(""),
-  error = ref(""),
-  busy = ref(false);
-const locationKey = ref(location.hash);
-const fleetVisit = ref(0);
-const fleetTab = computed(() => new URLSearchParams(locationKey.value.split("?")[1]).get("tab"));
+
+const { session, api, loginName, loginKey, busy, error, signIn, logout, refreshingAccess, refreshAccess } = useConsoleSession();
+const {
+  locationKey, fleetVisit, fleetTab, tenant, grant, visibleNav, section, id,
+  rolloutId, title, platformView, sub, go, fleetNavigate, navigate,
+  pageKey, permissionError,
+} = useConsoleNavigation(session);
 const refreshKey = ref(0),
   menuOpen = ref(false);
 const activePage = ref<{ refreshDisabled: boolean }>();
-const path = computed(() => {
-  try {
-    return locationKey.value
-      .slice(1)
-      .split("?")[0]!
-      .split("/")
-      .filter(Boolean)
-      .map(decodeURIComponent);
-  } catch {
-    return [];
-  }
-});
-const tenant = computed(
-  () => path.value[0] || Object.keys(session.value?.tenants || {})[0] || "",
-);
-const grant = computed(() => session.value?.tenants[tenant.value]);
-const nav = [
-  {
-    key: "overview",
-    label: tr('工作台总览'),
-    icon: LayoutDashboard,
-    group: tr('工作空间'),
-  },
-  { key: "devices", label: tr('设备管理'), icon: Cpu, group: tr('工作空间') },
-  {
-    key: "fleet",
-    label: tr('设备工作台'),
-    icon: Activity,
-    group: tr('工作空间'),
-    fleet: true,
-  },
-  { key: "commands", label: tr('命令中心'), icon: Terminal, group: tr('工作空间') },
-  {
-    key: "monitoring",
-    label: tr('平台监控'),
-    icon: Activity,
-    group: tr('平台运维'),
-    platform: true,
-  },
-  {
-    key: "alerts",
-    label: tr('AI 告警助手'),
-    icon: BellRing,
-    group: tr('平台运维'),
-    platform: true,
-  },
-  {
-    key: "audit",
-    label: tr('操作审计'),
-    icon: ClipboardList,
-    group: tr('访问管理'),
-    permission: "audit",
-  },
-  {
-    key: "people",
-    label: tr('人员与角色'),
-    icon: Users,
-    group: tr('访问管理'),
-    permission: "manageUsers",
-  },
-  { key: "tenants", label: tr('租户与权限'), icon: Layers3, group: tr('访问管理') },
-];
-const visibleNav = computed(() =>
-  nav.filter(
-    (n) =>
-      (!n.platform || session.value?.platformAlerts) &&
-      (!n.fleet || session.value?.fleet) &&
-      (!n.permission ||
-        (n.permission === "audit"
-          ? session.value?.audit
-          : session.value?.manageUsers)),
-  ),
-);
-const section = computed(
-  () => nav.find((n) => n.key === path.value[1])?.key || "overview",
-);
-const id = computed(() => path.value[2] || "");
-const rolloutId = computed(() => section.value === "fleet" && id.value === "ota" && path.value[3] === "jobs" ? path.value[4] || "" : "");
-const commandView = computed(() => section.value === "commands" && !!id.value);
-const title = computed(() =>
-  commandView.value
-    ? tr('命令详情')
-    : rolloutId.value ? tr('OTA 固件升级')
-    : section.value === "devices" && id.value
-      ? tr('设备详情')
-      : nav.find((n) => n.key === section.value)!.label,
-);
-const platformView = computed(() =>
-  ["alerts", "monitoring"].includes(section.value),
-);
-const sub = computed(() => "/tenants/" + encodeURIComponent(tenant.value));
-function go(t: string, s: string, item = "") {
-  location.hash =
-    "/" + [t, s, ...(item ? [item] : [])].map(encodeURIComponent).join("/");
-}
-// In-place selection preserves filters and alarm focus. History navigation
-// starts a new workspace and cancels its predecessor.
-function fleetNavigate(device: string, tab: string) {
-  const hash = "#/" + [tenant.value, "fleet", ...(device ? [device] : [])]
-    .map(encodeURIComponent).join("/") + (tab === "devices" ? "" : "?tab=" + tab);
-  if (hash === location.hash) return;
-  history.pushState(null, "", hash);
-  locationKey.value = hash;
-}
-function hashChange() {
-  fleetVisit.value++;
-  locationKey.value = location.hash;
-}
-const api = createConsoleRequest(session);
-async function authenticate() {
-  busy.value = true;
-  error.value = "";
-  try {
-    await api("/session", "POST", {
-      user: loginName.value,
-      key: loginKey.value,
-    });
-    loginKey.value = "";
-    session.value = await api<Session>("/session");
-    if (
-      !session.value.tenants[tenant.value] ||
-      !visibleNav.value.some((n) => n.key === section.value)
-    )
-      go(Object.keys(session.value.tenants)[0], "overview");
-  } catch (e) {
-    error.value = msg(e);
-  } finally {
-    busy.value = false;
-  }
-}
-async function logout() {
-  try {
-    await api("/session", "DELETE");
-    session.value = undefined;
-    location.hash = "";
-    error.value = "";
-  } catch (e) {
-    error.value = msg(e);
-  }
-}
-onMounted(async () => {
-  window.addEventListener("hashchange", hashChange);
-  try {
-    session.value = await api<Session>("/session");
-  } catch (e) {
-    if ((e as {status?: number}).status !== 401) error.value = msg(e);
-  }
-});
-onUnmounted(() => window.removeEventListener("hashchange", hashChange));
 watch([locationKey, session], () => {
   menuOpen.value = false;
   error.value = "";
 });
-const refreshingAccess = ref(false);
-async function refreshPage() {
-  if (section.value !== "tenants") {
-    refreshKey.value++;
-    return;
-  }
-  if (refreshingAccess.value) return;
-  const previous = session.value;
-  refreshingAccess.value = true;
-  error.value = "";
-  try {
-    const updated = await api<Session>("/session");
-    if (session.value === previous) session.value = updated;
-  } catch (e) {
-    if (session.value === previous) error.value = msg(e);
-  } finally {
-    refreshingAccess.value = false;
-  }
+
+async function authenticate() {
+  if (!(await signIn()) || !session.value) return;
+  if (
+    !session.value.tenants[tenant.value] ||
+    !visibleNav.value.some((n) => n.key === section.value)
+  )
+    go(Object.keys(session.value.tenants)[0], "overview");
 }
-function navigate(section: string, id?: string) {
-  go(tenant.value, section, id);
+
+function refreshPage() {
+  if (section.value === "tenants") return refreshAccess();
+  refreshKey.value++;
 }
-const pageKey = computed(() =>
-  JSON.stringify([session.value?.user, tenant.value, section.value, id.value, rolloutId.value]),
-);
-const permissionError = computed(() => {
-  if (!grant.value) return tr('当前账号无权访问此租户');
-  if (!visibleNav.value.some((item) => item.key === section.value))
-    return tr('当前账号缺少访问权限');
-  return "";
-});
 </script>
 <template>
   <div v-if="!session" class="login">

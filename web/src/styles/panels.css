@@ -1,0 +1,47 @@
+nav a {
+  color: var(--accent);
+  padding: 8px 12px;
+}
+.monitor-panel.compact {
+  border-color: var(--border);
+}
+.target-ratio {
+  font-weight: 600;
+}
+.target-indicator.good {
+  box-shadow: 0 0 0 3px var(--accent-wash);
+}
+.target-indicator.bad {
+  box-shadow: 0 0 0 3px #49361f;
+}
+.heading.overview-header {
+  padding: 23px 25px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: linear-gradient(108deg, #17363e, #142538 56%, #192b42);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.overview-header .subtitle {
+  color: var(--soft);
+}
+.window-time {
+  font-size: 12px;
+  color: var(--soft);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.window-time svg {
+  width: 15px;
+  height: 15px;
+}
+@media (max-width: 600px) {
+  .heading.overview-header {
+    padding: 16px;
+  }
+  .window-time {
+    display: none;
+  }
+}

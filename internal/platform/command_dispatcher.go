@@ -106,6 +106,15 @@ func (d *CommandDispatcher) dispatch(ctx context.Context, continuous bool) {
 	width := min(d.concurrency, d.batchSize)
 	for lane := range width {
 		lanes.Go(func() {
+			// Spread idle polls across the interval without increasing the
+			// number of queries or slowing down a lane draining a backlog.
+			if continuous && lane > 0 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(d.pollEvery * time.Duration(lane) / time.Duration(width)):
+				}
+			}
 			ticker := time.NewTicker(d.pollEvery)
 			defer ticker.Stop()
 			for ctx.Err() == nil {

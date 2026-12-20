@@ -5,12 +5,18 @@ cd "$(dirname "$0")/.."
 export APP_IMAGE="${APP_IMAGE:-$(make -s image-name)}"
 arch=$(docker image inspect "$APP_IMAGE" --format '{{.Architecture}}')
 workers=${CAPACITY_WORKERS:-1}
+ingestors=${CAPACITY_INGESTORS:-1}
 export CAPACITY_PARTITIONS=${CAPACITY_PARTITIONS:-1}
-if ! [[ $workers =~ ^[1-6]$ && $CAPACITY_PARTITIONS =~ ^[1-6]$ && $workers -le $CAPACITY_PARTITIONS ]]; then
-  echo "Expected 1 <= CAPACITY_WORKERS <= CAPACITY_PARTITIONS <= 6" >&2
+if ! [[ $ingestors =~ ^[1-6]$ && $workers =~ ^[1-6]$ && $CAPACITY_PARTITIONS =~ ^[1-6]$ && $workers -le $CAPACITY_PARTITIONS ]]; then
+  echo "Expected 1 <= CAPACITY_INGESTORS <= 6 and 1 <= CAPACITY_WORKERS <= CAPACITY_PARTITIONS <= 6" >&2
   exit 1
 fi
-echo "workers=$workers partitions=$CAPACITY_PARTITIONS"
+export CAPACITY_MQUEUE=${CAPACITY_MQUEUE:-1000}
+if ! [[ $CAPACITY_MQUEUE =~ ^[1-9][0-9]{0,4}$ ]]; then
+  echo "Expected a bounded CAPACITY_MQUEUE between 1 and 99999" >&2
+  exit 1
+fi
+echo "workers=$workers partitions=$CAPACITY_PARTITIONS ingestors=$ingestors mqueue=$CAPACITY_MQUEUE"
 dir=$(mktemp -d)
 project="iot-capacity-$$-$(date +%s)"
 monitor=""
@@ -21,6 +27,21 @@ cleanup() {
     kill "$monitor" 2>/dev/null || true
     wait "$monitor" 2>/dev/null || true
   fi
+  for target in "${targets[@]}"; do
+    name="${target%:*}"
+    restarts=$(docker inspect -f '{{.RestartCount}}' "$project-$name-1" 2>/dev/null || true)
+    if [[ -n "$restarts" && "$restarts" != 0 ]]; then
+      echo "$name restarted $restarts times" >&2
+      status=1
+    fi
+  done
+  if ((status != 0)); then
+    "${compose[@]}" ps -a >&2 || true
+    "${compose[@]}" logs --no-color --tail 500 kafka >&2 || true
+    "${compose[@]}" logs --no-color --tail 30 >&2 || true
+    "${compose[@]}" exec -T postgres psql -X -U iot -d iot -c \
+      "SELECT status,count(*) FROM commands GROUP BY status" >&2 || true
+  fi
   "${compose[@]}" down --volumes --remove-orphans || status=1
   rm -rf "$dir"
   exit "$status"
@@ -29,25 +50,37 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Each worker needs a distinct MQTT client ID, including on a single host.
+# Each MQTT subscriber needs a distinct client ID, including on a single host.
 services=(management-api telemetry-ingestor device-worker)
 targets=(iot-core:9101 device-worker:8080)
-if ((workers > 1)); then
-  echo "services:" > "$dir/workers.yml"
-  for ((i=2; i<=workers; i++)); do
-    services+=("worker-$i")
-    targets+=("worker-$i:8080")
-    cat >> "$dir/workers.yml" <<EOF
-  worker-$i:
+replicas="$dir/replicas.yml"
+echo "services:" > "$replicas"
+add_replicas() {
+  local service=$1 prefix=$2 count=$3 i name restart=no
+  for ((i=2; i<=count; i++)); do
+    name="$prefix-$i"
+    services+=("$name")
+    if [[ $service == device-worker ]]; then
+      restart=on-failure:3
+      targets+=("$name:8080")
+    fi
+    cat >> "$replicas" <<EOF
+  $name:
     extends:
       file: compose.yml
-      service: device-worker
+      service: $service
+    restart: "$restart"
+    logging: {driver: local, options: {max-size: "10m", max-file: "2"}}
     environment:
-      EMQX_CLIENT_ID_SUFFIX: capacity-$i
+      EMQX_CLIENT_ID_SUFFIX: capacity-$name
       KAFKA_TOPIC_PARTITIONS: "$CAPACITY_PARTITIONS"
 EOF
   done
-  compose+=(-f "$dir/workers.yml")
+}
+if ((workers > 1 || ingestors > 1)); then
+  add_replicas device-worker worker "$workers"
+  add_replicas telemetry-ingestor ingestor "$ingestors"
+  compose+=(-f "$replicas")
 fi
 
 GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -o "$dir/loadtest" ./scripts/loadtest
@@ -66,17 +99,67 @@ for service in "${services[@]}"; do
   ' sh "$service"
 done
 
+# /readyz intentionally allows degraded Kafka. Measure steady-state traffic
+# only after both groups have assigned partitions to every configured Worker.
+groups_ready() {
+  "${compose[@]}" exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh \
+    --bootstrap-server kafka:9092 --describe --all-groups --state --timeout 5000 |
+    awk -v expected="$workers" '
+      NF >= 3 && $(NF-1) == "Stable" && $NF == expected {
+        if ($1 == "iot-device-worker-telemetry") telemetry=1
+        if ($1 == "iot-device-worker-command") command=1
+      }
+      END {exit !(telemetry && command)}'
+}
+deadline=$((SECONDS+90))
+until groups_ready; do
+  if ((SECONDS >= deadline)); then
+    echo "Kafka consumer groups did not stabilize" >&2
+    exit 1
+  fi
+  sleep 1
+done
+
 runner="$project-generator"
+# Docker stats includes active file cache. Count dirty pages, shared memory
+# and kernel charges against the budget, but not clean file cache.
+storage_memory() {
+  docker exec "$project-$1-1" sh -ec '
+    cd /sys/fs/cgroup
+    cat memory.current memory.max memory.stat
+  ' | awk '
+    NR == 1 { used=$1 }
+    NR == 2 { limit=$1 }
+    NR > 2 { m[$1]=$2 }
+    END {
+      if (limit+0 <= 0 || used+0 <= 0 || !("active_file" in m && "inactive_file" in m &&
+         "file_dirty" in m && "file_writeback" in m)) exit 1
+      cache=m["active_file"]+m["inactive_file"]-m["file_dirty"]-m["file_writeback"]
+      if (cache < 0) cache=0
+      if (cache > used) exit 1
+      printf "%.2f anon=%d shmem=%d clean_file=%.0f",100*(used-cache)/limit,m["anon"],m["shmem"],cache
+    }'
+}
 (
+  # Do not leave a day-long run unguarded if Docker stats fails.
+  trap 'docker stop --time 3 "$runner" >/dev/null 2>&1 || true' ERR
   while true; do
     sleep 5
     ids=$(docker ps -q --filter "label=com.docker.compose.project=$project")
     [[ -n "$ids" ]] || exit 0
     # shellcheck disable=SC2086
     stats=$(docker stats --no-stream --format '{{.Name}} {{.MemPerc}} cpu={{.CPUPerc}} memory={{.MemUsage}} net={{.NetIO}} disk={{.BlockIO}}' $ids)
-    echo "snapshot $(date -u +%FT%TZ)"
+    free_kib=$(df -Pk . | awk 'END{print $4}')
+    echo "snapshot $(date -u +%FT%TZ) disk_free_kib=$free_kib"
     printf '%s\n' "$stats" | sed 's/^/stats /'
-    if awk '$2+0 >= 90 {stop=1} END {exit !stop}' <<<"$stats" || [[ $(df -Pk . | awk 'END{print $4}') -lt 15728640 ]]; then
+    pg_memory=$(storage_memory postgres 2>/dev/null || true)
+    kafka_memory=$(storage_memory kafka 2>/dev/null || true)
+    echo "postgres_memory_percent=${pg_memory:-unavailable}"
+    echo "kafka_memory_percent=${kafka_memory:-unavailable}"
+    if awk -v project="$project" -v pg="$pg_memory" -v broker="$kafka_memory" '
+      BEGIN {mem[project "-postgres-1"]=pg; mem[project "-kafka-1"]=broker}
+      (mem[$1]!="" ? mem[$1]+0 : $2+0) >= 90 {stop=1}
+      END {exit !stop}' <<<"$stats" || ((free_kib < 15728640)); then
       echo "Stopping load: container memory >= 90% or less than 15 GiB disk free" >&2
       docker stop --time 3 "$runner" >/dev/null
       exit 1
@@ -84,7 +167,11 @@ runner="$project-generator"
     "${compose[@]}" exec -T postgres sh -c '
       for target do
         wget -q -T 2 -O - "http://$target/metrics" | grep -E "^iot_(kafka_consumer_lag|kafka_lag_sample_up|backlog_sample_up|backlog_records|backlog_oldest_seconds|device_worker_total)" | sed "s/^/$target /" || true
-      done' sh "${targets[@]}" || echo 'Metrics unavailable' >&2
+      done' sh "${targets[@]}" | while IFS= read -r metric; do
+        # Compose can split a line across chunks. Keep generator output
+        # from landing in the middle of a Prometheus sample.
+        printf '%s\n' "$metric"
+      done || echo 'Metrics unavailable' >&2
   done
 ) &
 monitor=$!

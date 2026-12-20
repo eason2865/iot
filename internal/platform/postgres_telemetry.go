@@ -58,9 +58,7 @@ func (s *PostgresStore) persistSample(ctx context.Context, rec telemetry.Record)
 	if err != nil {
 		return telemetry.Record{}, err
 	}
-	// A message ID has one terminal outcome even if concurrent senders reuse it
-	// with different payloads. Lock only this identity, across both result tables.
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text,$2::text,$3::text)::text,0))`, rec.TenantID, rec.DeviceID, rec.MsgID); err != nil {
+	if err := telemetry.LockIdentity(ctx, tx, rec); err != nil {
 		return telemetry.Record{}, err
 	}
 	model, err := lookupProductModel(ctx, tx, rec.TenantID, d.product, d.version)
@@ -102,10 +100,16 @@ func (s *PostgresStore) persistSample(ctx context.Context, rec telemetry.Record)
 	return stored, nil
 }
 
-func (s *PostgresStore) MarkTelemetryTDengineWrittenContext(ctx context.Context, msgID, tenantID, deviceID string) error {
+func (s *PostgresStore) TelemetryReceipts(ctx context.Context, tenant, device string, ids []string) (contracts.TelemetryReceipts, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	return telemetry.MarkWritten(ctx, s.db, msgID, tenantID, deviceID)
+	return telemetry.DeviceReceipts(ctx, s.db, tenant, device, ids)
+}
+
+func (s *PostgresStore) MarkTelemetryTDengineWrittenContext(ctx context.Context, rec telemetry.Record) error {
+	ctx, cancel := postgresOperationContext(ctx)
+	defer cancel()
+	return telemetry.MarkWritten(ctx, s.db, rec)
 }
 
 func (s *PostgresStore) MarkTelemetryTDengineRejected(ctx context.Context, rec telemetry.Record, reason string) (telemetry.SinkState, error) {

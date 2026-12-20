@@ -139,22 +139,43 @@ func ArchiveBatch(ctx context.Context, db *sql.DB, sink ArchiveSink, days int) (
 	return removed, tx.Commit()
 }
 
-// Expiry applies only to verified archives, never unresolved deliveries.
-func ExpireReceipts(ctx context.Context, db *sql.DB, days, batches int) error {
-	if days < 7 || batches < 1 {
-		return errors.New("receipt retention must be at least 7 days")
+// ExpireHistory keeps terminal rejection identities and reasons for the full
+// deduplication window. Only verified acceptances are eligible for deletion.
+// Each queue gets a separate bounded budget so a backlog cannot starve another.
+func ExpireHistory(ctx context.Context, db *sql.DB, rawDays, receiptDays, batches int) error {
+	if rawDays < 7 || receiptDays <= rawDays || batches < 1 {
+		return errors.New("invalid telemetry retention window or batch count")
 	}
-	if _, err := db.ExecContext(ctx, `DELETE FROM telemetry_minutes WHERE minute_at<statement_timestamp()-make_interval(days=>$1)`, days); err != nil {
+	if _, err := db.ExecContext(ctx, `DELETE FROM telemetry_minutes WHERE minute_at<statement_timestamp()-make_interval(days=>$1)`, receiptDays); err != nil {
 		return err
 	}
-	for i := 0; i < batches; i++ {
-		result, err := db.ExecContext(ctx, `DELETE FROM telemetry_receipts WHERE ctid IN (SELECT ctid FROM telemetry_receipts WHERE archived_at IS NOT NULL AND received_at<statement_timestamp()-make_interval(days=>$1) ORDER BY received_at LIMIT 10000 FOR UPDATE SKIP LOCKED)`, days)
-		if err != nil {
-			return err
-		}
-		n, err := result.RowsAffected()
-		if err != nil || n < 10000 {
-			return err
+	const limit = 10000
+	for _, task := range []struct {
+		days  int
+		query string
+	}{
+		{receiptDays, `DELETE FROM telemetry_receipts WHERE ctid IN (
+            SELECT ctid FROM telemetry_receipts WHERE archived_at IS NOT NULL AND received_at<statement_timestamp()-make_interval(days=>$1)
+            ORDER BY received_at LIMIT $2 FOR UPDATE SKIP LOCKED)`},
+		{receiptDays, `DELETE FROM telemetry_rejections WHERE ctid IN (
+            SELECT ctid FROM telemetry_rejections WHERE received_at<statement_timestamp()-make_interval(days=>$1)
+            ORDER BY received_at LIMIT $2 FOR UPDATE SKIP LOCKED)`},
+		{rawDays, `UPDATE telemetry_rejections SET payload=NULL WHERE ctid IN (
+            SELECT ctid FROM telemetry_rejections WHERE payload IS NOT NULL AND received_at<statement_timestamp()-make_interval(days=>$1)
+            ORDER BY received_at LIMIT $2 FOR UPDATE SKIP LOCKED)`},
+	} {
+		for range batches {
+			result, err := db.ExecContext(ctx, task.query, task.days, limit)
+			if err != nil {
+				return err
+			}
+			n, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n < limit {
+				break
+			}
 		}
 	}
 	return nil

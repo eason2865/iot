@@ -1,0 +1,95 @@
+@media (max-width: 1120px) {
+  .shell {
+    grid-template-columns: 195px minmax(0, 1fr);
+  }
+  .scores {
+    gap: 9px;
+  }
+  .score {
+    padding: 12px;
+  }
+  .overview-layout {
+    grid-template-columns: minmax(0, 1.45fr) minmax(215px, 1fr);
+  }
+}
+@media (max-width: 800px) {
+  .shell {
+    display: block;
+  }
+  .sidebar-content {
+    position: static;
+    height: auto;
+    padding: 10px 15px;
+  }
+  .brand {
+    padding: 0;
+    font-size: 19px;
+  }
+  .mobile-menu {
+    display: block;
+    margin-left: auto;
+    background: transparent;
+    border: 1px solid var(--line);
+    color: var(--accent);
+  }
+  .aside-body {
+    display: none;
+  }
+  .expanded .aside-body {
+    display: flex;
+    max-height: 76dvh;
+  }
+  .tenant {
+    margin: 15px 0;
+  }
+  .account {
+    margin-top: 18px;
+  }
+  .expanded nav {
+    gap: 14px;
+  }
+  header {
+    min-height: 52px;
+  }
+  .scores {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .overview-layout {
+    grid-template-columns: minmax(0, 1.4fr) minmax(200px, 1fr);
+  }
+  .heading {
+    margin: 18px 0 15px;
+  }
+}
+@media (max-width: 600px) {
+  .overview-layout {
+    grid-template-columns: 1fr;
+  }
+  .chart {
+    height: 120px;
+  }
+  .score-value {
+    font-size: 28px;
+  }
+  .trend-panel,
+  .monitor-panel,
+  .recent {
+    padding: 15px;
+  }
+  main {
+    padding: 0 13px 25px;
+  }
+  th,
+  td {
+    padding: 9px 10px;
+  }
+  .filterbar input {
+    max-width: 100%;
+  }
+  .lookup {
+    gap: 6px;
+  }
+  .panel-title h2 {
+    font-size: 16px;
+  }
+}

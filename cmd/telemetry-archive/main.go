@@ -27,7 +27,7 @@ func main() {
 	end := flag.String("to", "", "exclusive receipt time (RFC3339, max 31 days)")
 	out := flag.String("out", "", "new .jsonl.gz file")
 	ship := flag.Bool("ship", false, "archive completed batches to S3 and evict verified raw payloads")
-	rawDays := flag.Int("raw-days", 30, "online payload days")
+	rawDays := flag.Int("raw-days", 30, "online payload days, including rejected samples")
 	receiptDays := flag.Int("receipt-days", 90, "deduplication days, longer than maximum replay window")
 	batches := flag.Int("batches", 100, "maximum batches per run")
 	restore := flag.String("restore", "", "download one catalogued object to -out and verify before publishing")
@@ -83,7 +83,7 @@ func shipBatches(ctx context.Context, db *sql.DB, rawDays, receiptDays, batches 
 	if err != nil {
 		return err
 	}
-	if err = telemetry.ExpireReceipts(ctx, db, receiptDays, batches); err != nil {
+	if err = telemetry.ExpireHistory(ctx, db, rawDays, receiptDays, batches); err != nil {
 		return err
 	}
 	for range batches {

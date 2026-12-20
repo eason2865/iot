@@ -1,0 +1,246 @@
+.shell main > .grid,
+.grid {
+  padding: 0;
+  overflow: auto;
+}
+.grid > button {
+  margin: 12px;
+}
+.padded {
+  padding: 16px 18px;
+  margin: 0;
+}
+.empty {
+  color: var(--muted);
+  text-align: center;
+  padding: 42px 15px;
+}
+.compact-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 25px;
+}
+.compact-empty svg {
+  width: 18px;
+}
+.lookup,
+.tabs,
+.grant-list {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.filterbar {
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 15px;
+  align-items: flex-end;
+  margin: 12px 0;
+}
+.filterbar label,
+.registration label {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.filterbar input {
+  min-width: 0;
+}
+.grid td code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+th {
+  font-weight: 550;
+  color: var(--soft);
+  background: var(--raised);
+  font-size: 12px;
+}
+th,
+td {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+td {
+  overflow-wrap: anywhere;
+}
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+tbody tr:hover {
+  background: var(--raised);
+}
+.record-button,
+.row-action {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  gap: 7px;
+  line-height: 1.4;
+}
+.record-button {
+  min-height: 34px;
+  padding: 3px 5px;
+  margin-inline-start: -5px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: start;
+  font-weight: 600;
+}
+.record-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.record-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent-wash);
+  color: var(--muted);
+}
+.record-chevron {
+  flex: none;
+  width: 14px;
+  color: var(--muted);
+}
+.record-button:hover,
+.record-button:focus-visible {
+  color: var(--accent);
+  background: var(--accent-wash);
+}
+.row-action {
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.row-action:hover,
+.row-action:focus-visible {
+  color: var(--accent);
+  border-color: var(--line);
+  background: var(--accent-wash);
+}
+.row-action svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+@media (max-width: 600px) {
+  .record-icon {
+    display: none;
+  }
+  .record-button,
+  .row-action {
+    min-height: 40px;
+  }
+}
+.pill,
+.grant-list span {
+  display: inline-block;
+  background: var(--raised);
+  color: var(--soft);
+  border-radius: 20px;
+  padding: 2px 9px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.pill[data-state="failed"],
+.pill[data-state="expired"],
+.pill[data-state="timeout"] {
+  background: #432833;
+  color: var(--rose);
+}
+.pill[data-state="acked"] {
+  background: var(--accent-wash);
+  color: var(--success);
+}
+dl {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  gap: 7px;
+}
+dt {
+  color: var(--muted);
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.compose,
+pre {
+  padding: 12px;
+  background: var(--raised);
+  border-radius: 7px;
+  overflow: auto;
+}
+.compose textarea,
+.loginCard input {
+  display: block;
+  width: 100%;
+  margin: 6px 0 14px;
+}
+code,
+pre {
+  font-family: "IBM Plex Mono", monospace;
+}
+.deviceHead {
+  flex-wrap: wrap;
+}
+.login {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at 30% 25%, #183c46 0, transparent 48%), radial-gradient(ellipse at 80% 70%, #272341, transparent 50%), var(--canvas);
+}
+.loginCard {
+  box-shadow: 0 20px 90px #03080f88;
+  border-top-color: var(--accent);
+  width: min(92vw, 400px);
+  padding: 32px;
+}
+.loginCard h1 {
+  font-size: 25px;
+  margin: 20px 0;
+}
+.loginCard label {
+  display: block;
+}
+.loginCard button {
+  width: 100%;
+}
+.registration {
+  width: min(440px, 92vw);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: inherit;
+  padding: 24px;
+}
+.registration::backdrop {
+  background: var(--veil);
+}
+.registration label {
+  margin-top: 14px;
+}
+.form-actions {
+  justify-content: flex-end;
+  margin-top: 20px;
+}

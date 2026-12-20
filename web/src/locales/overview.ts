@@ -1,0 +1,16 @@
+export default {
+  "工作台总览": "Overview",
+  "更新于": "Updated",
+  "遥测上报": "Telemetry",
+  "近 24 小时 · 条": "Last 24 hours · Records",
+  "异常命令": "Command issues",
+  "失败、超时或过期 · 近 24 小时": "Failed, timed out or expired · 24h",
+  "遥测流量": "Telemetry traffic",
+  "图表时间范围": "Chart range",
+  "接收记录": "Received",
+  "· 条 / 小时": "· Records / hour",
+  "此时段暂无遥测上报": "No telemetry in this range",
+  "最近命令": "Recent commands",
+  "查看全部": "View all",
+  "当前租户尚无命令记录": "No commands for this tenant",
+};

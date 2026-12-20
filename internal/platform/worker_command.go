@@ -41,13 +41,7 @@ func (w *Worker) handleCommand(ctx context.Context, msg kafka.Message) error {
 		return w.commandReader.CommitMessages(ctx, msg)
 	}
 	consumedAt := time.Now()
-	// Keep the offset uncommitted while reconnecting. A TCP connection alone
-	// is insufficient: the current session must also be able to receive ACKs.
-	if err := w.waitForDownlink(ctx); err != nil {
-		return err
-	}
-	// Recheck expiry, revocation and notification sequence after waiting.
-	storedCommand, deliver, lookupErr := w.commandForDelivery(ctx, Command{ID: cmd.ID, TenantID: cmd.TenantID, DeviceID: cmd.DeviceID, DispatchAttempts: cmd.DispatchAttempts})
+	storedCommand, deliver, lookupErr := w.awaitAdmission(ctx, Command{ID: cmd.ID, TenantID: cmd.TenantID, DeviceID: cmd.DeviceID, DispatchAttempts: cmd.DispatchAttempts})
 	if lookupErr != nil {
 		return fmt.Errorf("command delivery lookup: %w", lookupErr)
 	}
@@ -58,6 +52,28 @@ func (w *Worker) handleCommand(ctx context.Context, msg kafka.Message) error {
 	// Kafka is a delivery notification, not the authoritative command body or
 	// retry counter. Use the persisted fields after identity/state checks.
 	return w.deliverCommand(ctx, msg, storedCommand, consumedAt)
+}
+
+// A store deadline must not cancel the ACK, alarm and telemetry loops.
+// Keep the partition offset pending and repeat the same notice. If the
+// previous transaction committed, its delivery sequence fences this retry.
+func (w *Worker) awaitAdmission(ctx context.Context, event Command) (Command, bool, error) {
+	for delay := 100 * time.Millisecond; ; delay = min(2*delay, 3*time.Second) {
+		if err := w.waitForDownlink(ctx); err != nil {
+			return Command{}, false, err
+		}
+		cmd, deliver, err := w.commandForDelivery(ctx, event)
+		if !operationTimedOut(ctx, err) {
+			return cmd, deliver, err
+		}
+		log.Printf("command delivery lookup timeout: id=%s retry=%s", event.ID, delay)
+		w.metrics.IncDeviceWorker("command", "error")
+		select {
+		case <-ctx.Done():
+			return Command{}, false, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
 }
 
 func (w *Worker) waitForDownlink(ctx context.Context) error {
@@ -138,7 +154,13 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 		}
 		return nil
 	}
-	if err := w.store.MarkCommandSentContext(ctx, cmd, w.ackTimeout); err != nil {
+	// Repeating the completion update is fenced by the admission attempt.
+	// Never retry the MQTT publish here.
+	err = w.store.MarkCommandSentContext(ctx, cmd, w.ackTimeout)
+	if operationTimedOut(ctx, err) {
+		err = w.store.MarkCommandSentContext(ctx, cmd, w.ackTimeout)
+	}
+	if err != nil {
 		return fmt.Errorf("command mark sent: id=%s: %w", cmd.ID, err)
 	}
 	w.metrics.IncDeviceWorker("command", "ok")

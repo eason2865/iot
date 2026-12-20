@@ -18,7 +18,7 @@ const (
 
 type telemetryCompletionMarker interface {
 	MarkTelemetryTDengineRejected(context.Context, telemetry.Record, string) (telemetry.SinkState, error)
-	MarkTelemetryTDengineWrittenContext(ctx context.Context, msgID, tenantID, deviceID string) error
+	MarkTelemetryTDengineWrittenContext(ctx context.Context, rec telemetry.Record) error
 }
 
 // A marker failure leaves the receipt available for another scan. It must
@@ -46,11 +46,21 @@ func (w *TDengineWriter) writeAndMark(ctx context.Context, rec telemetry.Record,
 			result.writeErr = nil
 		}
 	} else {
-		result.markErr = marker.MarkTelemetryTDengineWrittenContext(ctx, rec.MsgID, rec.TenantID, rec.DeviceID)
+		result.markErr = confirmWrite(ctx, marker, rec)
 		result.state.TDengineWritten = result.markErr == nil
 	}
 	if result.markErr != nil {
 		log.Printf(LogTDengineReceiptMarkError+": msg=%s rejection=%q err=%v", rec.MsgID, reason, result.markErr)
 	}
 	return result
+}
+
+// The sink already committed. Retry only the idempotent receipt update if
+// its own deadline elapsed. A cancelled worker leaves recovery to the scan.
+func confirmWrite(ctx context.Context, marker telemetryCompletionMarker, rec telemetry.Record) error {
+	err := marker.MarkTelemetryTDengineWrittenContext(ctx, rec)
+	if operationTimedOut(ctx, err) {
+		return marker.MarkTelemetryTDengineWrittenContext(ctx, rec)
+	}
+	return err
 }

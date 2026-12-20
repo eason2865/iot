@@ -1,0 +1,133 @@
+:root {
+  font:
+    14px/1.6 Inter,
+    "PingFang SC",
+    "Microsoft YaHei",
+    system-ui,
+    sans-serif;
+  color-scheme: dark;
+  font-synthesis: none;
+  --canvas: #0a1019;
+  --nav: #0c141e;
+  --panel: #121e2b;
+  --raised: #1a2a3a;
+  --border: #29394a;
+  --line: #3c5064;
+  --ink: #edf4fc;
+  --soft: #c3d1df;
+  --muted: #9bafc2;
+  --accent: #57ddcb;
+  --accent-wash: #193c41;
+  --blue: #83bbff;
+  --violet: #baa4ff;
+  --amber: #f7c27a;
+  --rose: #ff9da7;
+  --success: #69deb0;
+  --veil: #030810be;
+  color: var(--ink);
+  background: var(--canvas);
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+button,
+a.button-link {
+  cursor: pointer;
+  background: var(--raised);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 13px;
+}
+button:hover,
+a.button-link:hover {
+  background: var(--accent-wash);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+button svg,
+.button-link svg {
+  width: 16px;
+  height: 16px;
+  vertical-align: -3px;
+}
+button svg:first-child:not(:only-child) {
+  margin-right: 6px;
+}
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+input,
+select,
+textarea {
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+  max-width: 100%;
+}
+h1,
+h2,
+h3 {
+  margin: 0;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+h1 {
+  font-size: clamp(24px, 2.4vw, 35px);
+  letter-spacing: -0.045em;
+  font-weight: 700;
+}
+h2 {
+  font-size: 18px;
+  letter-spacing: -0.025em;
+}
+h3 {
+  margin: 18px 0 7px;
+  font-size: 15px;
+}
+.muted,
+.caption,
+.subtitle {
+  color: var(--muted);
+}
+small {
+  font-size: 12px;
+}
+.primary,
+.tabs [aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #041b1a;
+}
+.primary:hover,
+.tabs [aria-pressed="true"]:hover {
+  background: #87eddb;
+}
+.error,
+[role="alert"] {
+  color: var(--rose);
+}
+.error {
+  background: #432833;
+  padding: 10px 14px;
+  border-radius: 7px;
+}

@@ -1,0 +1,210 @@
+.shell {
+  display: grid;
+  grid-template-columns: 222px minmax(0, 1fr);
+  min-height: 100dvh;
+}
+aside {
+  background: var(--nav);
+  border-right: 1px solid var(--border);
+}
+.sidebar-content {
+  background: linear-gradient(180deg, #152332 0, var(--nav) 200px);
+  color: var(--ink);
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 25px 15px 15px;
+}
+.aside-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  font:
+    650 21px/1.3 "Space Grotesk",
+    Inter,
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.8px;
+  padding: 0 6px 24px;
+}
+.mark,
+.avatar,
+.tile-icon {
+  display: inline-grid;
+  place-items: center;
+}
+.mark {
+  width: 34px;
+  height: 34px;
+  background: linear-gradient(140deg, #87f4d6, #3cb6cf);
+  color: #082824;
+  border-radius: 9px;
+}
+.mark svg {
+  width: 23px;
+  height: 23px;
+  stroke-width: 2;
+}
+.mobile-menu {
+  display: none;
+}
+.tenant {
+  display: block;
+  margin: 0 5px 23px;
+  color: var(--soft);
+  font-size: 12px;
+}
+nav {
+  display: grid;
+  gap: 20px;
+}
+.nav-group {
+  display: grid;
+  gap: 3px;
+}
+.nav-group small {
+  padding: 0 11px 3px;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.09em;
+}
+.nav-group button,
+.account button {
+  background: none;
+  border: 0;
+  color: var(--soft);
+  text-align: left;
+}
+.nav-group button {
+  padding: 9px 12px;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  width: 100%;
+}
+.nav-group button svg {
+  width: 17px;
+  height: 17px;
+}
+.nav-group button:hover,
+.account button:hover {
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+.nav-group .active {
+  background: var(--accent-wash);
+  color: var(--accent);
+  font-weight: 650;
+  box-shadow: inset 3px 0 var(--accent);
+}
+.account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--border);
+  margin-top: auto;
+  padding: 16px 4px 0;
+}
+.avatar {
+  width: 31px;
+  height: 31px;
+  background: var(--accent-wash);
+  border: 1px solid var(--line);
+  color: var(--accent);
+  border-radius: 50%;
+  font-weight: 650;
+}
+.account button {
+  margin-left: auto;
+}
+main {
+  width: 100%;
+  min-width: 0;
+  max-width: 1720px;
+  margin: 0 auto;
+  padding: 0 clamp(18px, 2.8vw, 48px) 44px;
+}
+header,
+.heading,
+.panel-heading,
+.panel-title,
+.deviceHead,
+.crumb,
+.score-label,
+.score-foot,
+.form-actions,
+.caption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+header,
+.heading,
+.panel-heading,
+.score-label,
+.score-foot {
+  justify-content: space-between;
+}
+header {
+  min-height: 65px;
+  border-bottom: 1px solid var(--border);
+}
+.crumb {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.crumb svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.crumb svg:nth-of-type(2) {
+  width: 12px;
+}
+.crumb b {
+  font-weight: 550;
+  color: var(--ink);
+}
+.heading {
+  margin: 25px 0 20px;
+}
+.subtitle {
+  margin: 5px 0 0;
+  font-size: 12px;
+}
+.subtitle span {
+  margin: 0 7px;
+  color: var(--muted);
+}
+section,
+.score,
+.loginCard {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.shell main > section {
+  padding: 20px;
+  margin: 16px 0;
+}
+.panel-heading {
+  margin-bottom: 12px;
+}
+.panel-title svg {
+  width: 19px;
+  height: 19px;
+  color: var(--accent);
+}
+.panel-title {
+  gap: 8px;
+}

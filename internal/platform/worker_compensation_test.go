@@ -18,8 +18,8 @@ import (
 
 type recordingTelemetryMarker map[string]bool
 
-func (m recordingTelemetryMarker) MarkTelemetryTDengineWrittenContext(_ context.Context, msgID, _, _ string) error {
-	m[msgID] = true
+func (m recordingTelemetryMarker) MarkTelemetryTDengineWrittenContext(_ context.Context, rec telemetry.Record) error {
+	m[rec.MsgID] = true
 	return nil
 }
 
@@ -82,5 +82,34 @@ func TestCompensationSkipsPermanentFieldsButRetriesOutages(t *testing.T) {
 				t.Fatalf("expected only healthy row sent to sink: %v", inserts)
 			}
 		})
+	}
+}
+
+type timedOutMarker struct {
+	recordingTelemetryMarker
+	calls int
+}
+
+func (m *timedOutMarker) MarkTelemetryTDengineWrittenContext(ctx context.Context, rec telemetry.Record) error {
+	m.calls++
+	if m.calls == 1 {
+		return context.DeadlineExceeded
+	}
+	return m.recordingTelemetryMarker.MarkTelemetryTDengineWrittenContext(ctx, rec)
+}
+
+func TestReceiptTimeoutRetriesOnlyWhileWorkerIsRunning(t *testing.T) {
+	rec := telemetry.Record{MsgID: "once"}
+	for _, stopped := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(t.Context())
+		if stopped {
+			cancel()
+		}
+		m := &timedOutMarker{recordingTelemetryMarker: recordingTelemetryMarker{}}
+		err := confirmWrite(ctx, m, rec)
+		cancel()
+		if stopped && (m.calls != 1 || err == nil) || !stopped && (m.calls != 2 || err != nil || !m.recordingTelemetryMarker[rec.MsgID]) {
+			t.Fatalf("stopped=%v calls=%d err=%v", stopped, m.calls, err)
+		}
 	}
 }

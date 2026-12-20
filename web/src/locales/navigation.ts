@@ -1,0 +1,36 @@
+const zh = {
+  overview: "工作台总览",
+  workspace: "工作空间",
+  devices: "设备管理",
+  fleet: "设备工作台",
+  commands: "命令中心",
+  monitoring: "平台监控",
+  operations: "平台运维",
+  alerts: "AI 告警助手",
+  audit: "操作审计",
+  access: "访问管理",
+  people: "人员与角色",
+  tenants: "租户与权限",
+  command: "命令详情",
+  ota: "OTA 固件升级",
+  device: "设备详情",
+};
+const en: typeof zh = {
+  overview: "Overview",
+  workspace: "Workspace",
+  devices: "Devices",
+  fleet: "Device workspace",
+  commands: "Commands",
+  monitoring: "Monitoring",
+  operations: "Operations",
+  alerts: "AI alert assistant",
+  audit: "Audit log",
+  access: "Access",
+  people: "People and roles",
+  tenants: "Tenants and permissions",
+  command: "Command details",
+  ota: "OTA updates",
+  device: "Device details",
+};
+
+export const navigation = { "zh-CN": zh, en };

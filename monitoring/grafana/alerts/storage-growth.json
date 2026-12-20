@@ -20,7 +20,7 @@
           "uid": "prometheus"
         },
         "editorMode": "code",
-        "expr": "max(sum by (instance) (delta(iot_telemetry_storage_bytes{job=\"iot-core\",store=~\"records|receipts\"}[1h]))) / 1073741824",
+        "expr": "max(sum by (instance) (delta(iot_telemetry_storage_bytes{job=\"iot-core\",store=~\"records|receipts|rejections\"}[1h]))) / 1073741824",
         "instant": true,
         "range": false,
         "intervalMs": 1000,
@@ -75,7 +75,7 @@
     "__dashboardUid__": "iot-pipeline",
     "__panelId__": "25",
     "summary": "遥测在线存储增长过快",
-    "description": "检查写入频率、分区及归档进度，按实际磁盘预算调整阈值。"
+    "description": "检查写入频率、模型拒收、分区及归档进度，按实际磁盘预算调整阈值。"
   },
   "labels": {
     "rule_uid": "iot-storage-growth",

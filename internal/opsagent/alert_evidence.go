@@ -25,7 +25,7 @@ var alertRules = map[string]ruleSpec{
 	"iot-archive-overdue":            {"遥测归档积压", "iot-core", "iot_telemetry_archive_overdue_seconds", "", "最早可归档样本超期时长", "秒"},
 	"iot-archive-failed":             {"遥测归档失败", "iot-core", "iot_telemetry_archive_failed", "", "最近一次归档失败标记", ""},
 	"iot-partition-overflow":         {"遥测进入默认分区", "iot-core", "iot_telemetry_overflow_records", "", "默认分区记录数（上限 10001）", "条"},
-	"iot-storage-growth":             {"遥测在线存储增长过快", "iot-core", "iot_telemetry_storage_bytes", "", "过去一小时原文和回执表净增长", "GiB"},
+	"iot-storage-growth":             {"遥测在线存储增长过快", "iot-core", "iot_telemetry_storage_bytes", "", "过去一小时原文、回执和模型拒收表净增长", "GiB"},
 	"iot-command-backlog":            {"设备命令等待下发超时", "iot-core", "iot_backlog_oldest_seconds", "queue=\"command\"", "最早待下发命令", "秒"},
 	"iot-offline-backlog":            {"离线告警扫描积压", "iot-core", "iot_backlog_oldest_seconds", "queue=\"offline\"", "超出离线阈值的最长时间", "秒"},
 	"iot-tdengine-rejected":          {"时序写入隔离", "iot-core", "iot_backlog_records", "queue=\"tdengine_rejected\"", "隔离遥测", "条"},
@@ -78,7 +78,7 @@ func (e alertEvent) selectors() (prom, trace string) {
 		filters += "," + spec.filters
 	}
 	if e.Rule == "iot-storage-growth" {
-		return `max(sum by (instance) (delta(iot_telemetry_storage_bytes{job="iot-core",store=~"records|receipts"}[1h]))) / 1073741824`, "{ " + trace + " && status = error }"
+		return `max(sum by (instance) (delta(iot_telemetry_storage_bytes{job="iot-core",store=~"records|receipts|rejections"}[1h]))) / 1073741824`, "{ " + trace + " && status = error }"
 	}
 	if !strings.HasSuffix(spec.metric, "_total") {
 		return "max(" + spec.metric + "{" + filters + "})", "{ " + trace + " && status = error }"

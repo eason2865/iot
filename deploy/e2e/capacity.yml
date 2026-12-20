@@ -2,16 +2,60 @@
 x-topic: &topic
   KAFKA_TOPIC_PARTITIONS: "${CAPACITY_PARTITIONS:-1}"
 
+# Bound access logs even for day-long status polling.
+x-logging: &logging
+  driver: local
+  options: {max-size: "10m", max-file: "2"}
+
 services:
+  management-api:
+    logging: *logging
+  emqx:
+    healthcheck: &periodic
+      start_period: 90s
+      start_interval: 5s
+      interval: 60s
+    mem_limit: 2g
+    logging: *logging
+    environment:
+      ERL_AFLAGS: "+S 4:4"
+      EMQX_MQTT__MAX_MQUEUE_LEN: "${CAPACITY_MQUEUE:-1000}"
+  tdengine:
+    healthcheck: *periodic
+    mem_limit: 3g
+    logging: *logging
+  kafka:
+    mem_limit: 2g
+    logging: *logging
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m -XX:ActiveProcessorCount=2"
+      # Keep the disposable broker bounded after each verified window.
+      KAFKA_LOG_RETENTION_HOURS: "2"
+      KAFKA_LOG_SEGMENT_BYTES: "33554432"
+      KAFKA_LOG_ROLL_MS: "1800000"
+    # Avoid launching a JVM every five seconds during long measurements.
+    healthcheck: *periodic
   iot-core:
+    logging: *logging
     environment: *topic
   telemetry-ingestor:
+    logging: *logging
     environment: *topic
   device-worker:
+    restart: "on-failure:3"
+    logging: *logging
     environment: *topic
   postgres:
-    command: ["postgres", "-c", "track_commit_timestamp=on"]
+    healthcheck: *periodic
+    mem_limit: 3g
+    logging: *logging
+    command: ["postgres", "-c", "track_commit_timestamp=on", "-c", "shared_buffers=1GB",
+              "-c", "max_wal_size=4GB", "-c", "checkpoint_timeout=15min", "-c", "wal_compression=on"]
   tests:
+    environment:
+      GOMAXPROCS: "2"
+      GOMEMLIMIT: 768MiB
+    logging: *logging
     mem_limit: 2g
     ulimits:
       nofile:

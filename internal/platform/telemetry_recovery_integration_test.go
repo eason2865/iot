@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -161,7 +162,7 @@ func TestReplayUsesReceiptAfterRetirement(t *testing.T) {
 			t.Fatalf("receipt=%+v err=%v", stored, err)
 		}
 		if !written {
-			if err = s.MarkTelemetryTDengineWrittenContext(ctx, rec.MsgID, "t", "d"); err != nil {
+			if err = s.MarkTelemetryTDengineWrittenContext(ctx, stored); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -376,5 +377,30 @@ func TestTelemetryCheckpointStopsAtFailedRecord(t *testing.T) {
 	lag, err := consumerLag(ctx, client, cfg)
 	if err != nil || lag != 2 {
 		t.Fatalf("expected two uncommitted messages, lag=%d err=%v", lag, err)
+	}
+}
+
+func TestReplayLocatesOriginalMonth(t *testing.T) {
+	ctx, s := t.Context(), isolatedPostgresStore(t)
+	rec := telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "across-months", ReceivedAt: time.Now().UTC()}
+	if _, err := s.db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,received_at)
+        VALUES ('t','d','across-months',1,'telemetry','v1',date_trunc('month',now(),'UTC')-interval '1 second')`); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := telemetry.ReadReceipt(ctx, s.db, rec)
+	if err != nil || stored.ReceiptID == 0 || stored.ReceivedAt.UTC().Month() == rec.ReceivedAt.UTC().Month() {
+		t.Fatal(stored, err)
+	}
+	stale := stored
+	stale.ReceivedAt = rec.ReceivedAt
+	if err = telemetry.MarkWritten(ctx, s.db, stale); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("stale receipt: %v", err)
+	}
+	if err = telemetry.MarkWritten(ctx, s.db, stored); err != nil {
+		t.Fatal(err)
+	}
+	again, err := telemetry.ReadReceipt(ctx, s.db, rec)
+	if err != nil || !again.TDengineWritten {
+		t.Fatal(again, err)
 	}
 }

@@ -19,14 +19,14 @@ import (
 	pb "iot/proto/core/v1"
 )
 
-var fleetDevices = flag.Int("fleet-devices", 50, "devices in the 30-day PostgreSQL benchmark (1..1200)")
+var fleetDevices = flag.Int("fleet-devices", 50, "devices in the 30-day PostgreSQL benchmark (1..2315)")
 
 const perDevice = 30 * 24 * 60
 
 func seedCapacityBenchmark(b *testing.B, capacityDevices int) (*platform.PostgresStore, *sql.DB, time.Time, time.Time) {
 	b.Helper()
-	if capacityDevices < 1 || capacityDevices > 1200 {
-		b.Fatal("fleet-devices must be in 1..1200")
+	if capacityDevices < 1 || capacityDevices > 2315 {
+		b.Fatal("fleet-devices must be in 1..2315")
 	}
 	db, dsn := isolatedConsoleDB(b)
 	store, err := platform.OpenPostgresStore(dsn, time.Minute, true)

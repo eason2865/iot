@@ -18,11 +18,15 @@ type rowQuerier interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
+// Use the authoritative receipt clock for partition pruning. Replays may
+// supply another timestamp for the same identity, even in another month.
 func ReadReceipt(ctx context.Context, query rowQuerier, rec Record) (Record, error) {
 	var stored Record
 	var payload, points []byte
 	if err := query.QueryRowContext(ctx, `SELECT msg_id, tenant_id, device_id, ts, type, version, payload, received_at, backfill, activation_version, tdengine_written, COALESCE(tdengine_rejection,''), tdengine_dlq_sent, model_version, measurements,id
-			FROM telemetry_records WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3`,
+			FROM telemetry_records WHERE msg_id = $1 AND tenant_id = $2 AND device_id = $3
+			AND received_at = (SELECT received_at FROM telemetry_receipts
+				WHERE tenant_id=$2 AND device_id=$3 AND msg_id=$1 AND archived_at IS NULL)`,
 		rec.MsgID, rec.TenantID, rec.DeviceID).
 		Scan(&stored.MsgID, &stored.TenantID, &stored.DeviceID, &stored.Ts, &stored.Type, &stored.Version, &payload, &stored.ReceivedAt, &stored.Backfill, &stored.ActivationVersion, &stored.TDengineWritten, &stored.Rejection, &stored.DeadLetterSent, &stored.ModelVersion, &points, &stored.ReceiptID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -126,5 +130,11 @@ func updateLatestMeasurements(ctx context.Context, tx *sql.Tx, rec Record, value
 			value=EXCLUDED.value,received_at=EXCLUDED.received_at,msg_id=EXCLUDED.msg_id
 		WHERE (device_metric_latest.received_at,device_metric_latest.msg_id)<(EXCLUDED.received_at,EXCLUDED.msg_id)`,
 		rec.TenantID, rec.DeviceID, rec.ReceivedAt, rec.MsgID, data)
+	return err
+}
+
+// LockIdentity serializes acceptance and rejection for the same device message.
+func LockIdentity(ctx context.Context, tx *sql.Tx, rec Record) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text,$2::text,$3::text)::text,0))`, rec.TenantID, rec.DeviceID, rec.MsgID)
 	return err
 }

@@ -10,6 +10,8 @@
 
 准备启用了 Kubernetes 的 Docker Desktop、Docker Compose、kubectl、Helm、Python 3、项目规定的 [Go 工具链](../go.mod)、Node.js 24 和 pnpm 11.25.0。镜像默认使用宿主机 CPU 架构，用 `make image GOARCH=amd64` 或 `make image GOARCH=arm64` 可指定目标架构。Compose 使用外部 `kind` 网络。Kafka 向 Kubernetes 客户端公布 `192.168.65.254:29092`，向宿主机客户端公布 `localhost:9092`。实际网关地址不同时，同时调整 Kafka 公布地址和部署脚本的 `DOCKER_GATEWAY_HOST`。显式指定网关 IP 时，预检 Pod 和四个业务 Deployment 都将 `host.docker.internal` 映射到该 IP。使用域名作为网关时，在 DSN 中填写集群能解析的域名。
 
+本地 Kafka 使用新卷 `iot-kafka-kraft-data`，首次启动为空库，原有 `iot-kafka-data` 卷保持不变。已有环境切换前应处理完积压，按需导出主题数据和消费位点。
+
 1. 启动数据依赖并构建应用镜像。
 
    ```sh

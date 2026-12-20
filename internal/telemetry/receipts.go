@@ -1,16 +1,15 @@
-package platform
+package telemetry
 
 import (
 	"context"
+	"database/sql"
 
 	"iot/internal/contracts"
 )
 
-func (s *PostgresStore) TelemetryReceipts(ctx context.Context, tenant, device string, ids []string) (contracts.TelemetryReceipts, error) {
-	ctx, cancel := postgresOperationContext(ctx)
-	defer cancel()
+func DeviceReceipts(ctx context.Context, db *sql.DB, tenant, device string, ids []string) (contracts.TelemetryReceipts, error) {
 	var result contracts.TelemetryReceipts
-	rows, err := s.db.QueryContext(ctx, `SELECT msg_id, '' AS reason FROM telemetry_receipts WHERE tenant_id=$1 AND device_id=$2 AND msg_id=ANY($3::text[])
+	rows, err := db.QueryContext(ctx, `SELECT msg_id, '' AS reason FROM telemetry_receipts WHERE tenant_id=$1 AND device_id=$2 AND msg_id=ANY($3::text[])
 		UNION ALL SELECT msg_id, reason FROM telemetry_rejections WHERE tenant_id=$1 AND device_id=$2 AND msg_id=ANY($3::text[])`, tenant, device, ids)
 	if err != nil {
 		return result, err

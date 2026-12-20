@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -12,6 +14,7 @@ type offer struct {
 	id     string
 	device *meter
 	start  time.Time
+	lag    time.Duration
 	err    error
 }
 
@@ -30,27 +33,43 @@ func report(kind string, n int, times []time.Duration) {
 // The disposable postgres instance records commit times. A telemetry row's
 // final version is the Worker's completion marker. received_at is assigned at ingress.
 const telemetryResults = `SELECT msg_id, tenant_id, device_id, received_at, pg_xact_commit_timestamp(xmin)
- FROM telemetry_records WHERE tdengine_written AND msg_id LIKE $1`
+ FROM telemetry_records WHERE tdengine_written AND msg_id LIKE $1 AND received_at >= $2`
 const commandResults = `SELECT id, tenant_id, device_id, created_at, pg_xact_commit_timestamp(xmin)
  FROM commands WHERE status='acked' AND id=ANY($1)`
 
-func (f *fleet) verify(ctx context.Context, sent map[string]offer, command bool, prefix string) ([]time.Duration, error) {
+// A wall clock step can place a commit before the original send. Once
+// PostgreSQL returns the committed row, monotonic time since the send is
+// a conservative upper bound. Never discard that sample or count it as zero.
+func observedLatency(o offer, received, done, observed time.Time) (time.Duration, time.Duration, bool) {
+	upper := observed.Sub(o.start) + o.lag
+	ingress, completion := received.Sub(o.start)+o.lag, done.Sub(o.start)+o.lag
+	if received.Before(o.start) || done.Before(received) {
+		if received.Before(o.start) {
+			ingress = upper
+		}
+		return ingress, upper, true
+	}
+	return ingress, completion, false
+}
+
+func (f *fleet) verify(ctx context.Context, sent map[string]offer, command bool, prefix string, since time.Time) ([]time.Duration, error) {
 	sql := telemetryResults
-	var arg any = prefix + "%"
+	args := []any{prefix + "%", since}
 	if command {
 		ids := make([]string, 0, len(sent))
 		for id := range sent {
 			ids = append(ids, id)
 		}
-		sql, arg = commandResults, ids
+		sql, args = commandResults, []any{ids}
 	}
-	rows, err := f.pg.QueryContext(ctx, sql, arg)
+	rows, err := f.pg.QueryContext(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	times := make([]time.Duration, 0, len(sent))
 	first := make([]time.Duration, 0, len(sent))
+	bounds := 0
 	seen := make(map[string]bool, len(sent))
 	for rows.Next() {
 		var id, tenant, device string
@@ -63,11 +82,15 @@ func (f *fleet) verify(ctx context.Context, sent map[string]offer, command bool,
 			return nil, fmt.Errorf("unexpected or repeated result %s", id)
 		}
 		seen[id] = true
-		if done.Before(o.start) {
-			return nil, fmt.Errorf("clock mismatch for %s", id)
+		ingress, completion, uncertain := observedLatency(o, received, done, time.Now())
+		if uncertain {
+			if !f.soak {
+				return nil, fmt.Errorf("clock mismatch for %s: sent=%s received=%s committed=%s", id, o.start.UTC(), received.UTC(), done.UTC())
+			}
+			bounds++
 		}
-		times = append(times, done.Sub(o.start))
-		first = append(first, received.Sub(o.start))
+		times = append(times, completion)
+		first = append(first, ingress)
 	}
 	if len(times) == len(sent) && rows.Err() == nil {
 		label := "ingress"
@@ -75,14 +98,14 @@ func (f *fleet) verify(ctx context.Context, sent map[string]offer, command bool,
 			label = "created"
 		}
 		slices.Sort(first)
-		fmt.Printf("stage=%s %s_p95_ms=%.2f\n", prefix, label, quantile(first, 95))
+		fmt.Printf("stage=%s %s_p95_ms=%.2f clock_upper_bounds=%d\n", prefix, label, quantile(first, 95), bounds)
 	}
 	return times, rows.Err()
 }
 
-func (f *fleet) verifyTD(ctx context.Context, prefix string, sent map[string]offer) error {
+func (f *fleet) verifyTD(ctx context.Context, prefix string, sent map[string]offer, since time.Time) error {
 	// Only internal stage labels are used in this TDengine query.
-	rows, err := f.td.QueryContext(ctx, fmt.Sprintf("SELECT msg_id,tenant_id,device_id FROM telemetry_v2_points WHERE metric='soc' AND reading=50 AND msg_id LIKE '%s%%'", prefix))
+	rows, err := f.td.QueryContext(ctx, fmt.Sprintf("SELECT msg_id,tenant_id,device_id FROM telemetry_v2_points WHERE ts >= %d AND metric='soc' AND reading=50 AND msg_id LIKE '%s%%'", since.UnixMilli(), prefix))
 	if err != nil {
 		return err
 	}
@@ -114,6 +137,17 @@ type stage struct {
 	rate, count, offset int
 }
 
+func (f *fleet) findCommand(ctx context.Context, m *meter, key string) (string, error) {
+	var id string
+	err := f.pg.QueryRowContext(ctx,
+		"SELECT id FROM commands WHERE tenant_id=$1 AND device_id=$2 AND idempotency_key=$3",
+		m.tenant, m.id, key).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
 // Pace by scheduled start, with bounded in-flight work. A saturated producer
 // cannot silently turn an open-loop target into a slower closed-loop test.
 func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
@@ -133,17 +167,19 @@ func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
 	slots := make(chan struct{}, 128)
 	var wg sync.WaitGroup
 	start := time.Now()
+	// All containers share a clock. Bound both scans to this stage while
+	// retaining the message prefix and exact tenant/device/ID checks.
+	since := start.Add(-time.Second)
 	for i := range offers {
-		if delay := time.Until(start.Add(time.Second * time.Duration(i) / time.Duration(rate))); delay > 0 {
-			time.Sleep(delay)
-		}
 		slots <- struct{}{}
 		if ctx.Err() != nil {
 			<-slots
 			wg.Wait()
 			return false, ctx.Err()
 		}
-		if time.Since(start) >= duration {
+		// A delayed scheduler must not truncate a soak window. Allow the
+		// bounded senders to drain and report a missed rate separately.
+		if elapsed := time.Since(start); elapsed >= duration && (!f.soak || elapsed >= duration+5*time.Second) {
 			<-slots
 			offers = offers[:i]
 			break
@@ -151,9 +187,26 @@ func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
 		o := &offers[i]
 		o.device = f.meters[(i+step.offset)%len(f.meters)]
 		o.id = fmt.Sprintf("%s%d", prefix, i)
+		// Reserve a bounded slot before the scheduled time. Timer jitter at
+		// the window boundary must not discard already scheduled operations.
+		scheduled := start.Add(time.Second * time.Duration(i) / time.Duration(rate))
 		wg.Go(func() {
 			defer func() { <-slots }()
+			if delay := time.Until(scheduled); delay > 0 {
+				select {
+				case <-ctx.Done():
+					o.err = ctx.Err()
+					return
+				case <-time.After(delay):
+				}
+			}
+			// Anchor the database comparison at send time. A wall clock
+			// adjustment since the start must not alter monotonic queue time.
 			o.start = time.Now()
+			o.lag = o.start.Sub(scheduled)
+			if o.err = ctx.Err(); o.err != nil {
+				return
+			}
 			if command {
 				o.id, o.err = f.request(ctx, o.device, true)
 			} else {
@@ -163,31 +216,55 @@ func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
 	}
 	wg.Wait()
 	sent := make(map[string]offer, len(offers))
-	var first error
+	var unavailableCount, found int
+	var maxLag time.Duration
+	lateStarts := 0
 	for _, o := range offers {
+		maxLag = max(maxLag, o.lag)
+		if o.start.Sub(start) >= duration {
+			lateStarts++
+		}
 		if o.err != nil {
-			if first == nil {
-				first = o.err
+			var failed *unavailable
+			if !command || !f.soak || !errors.As(o.err, &failed) || failed.key == "" {
+				return false, o.err
 			}
-			continue
+			unavailableCount++
+			id, err := f.findCommand(ctx, o.device, failed.key)
+			if err != nil {
+				return false, err
+			}
+			if id == "" {
+				continue
+			}
+			found++
+			o.id = id
 		}
 		if _, ok := sent[o.id]; ok {
 			return false, fmt.Errorf("duplicate ID %s", o.id)
 		}
 		sent[o.id] = o
 	}
-	fmt.Printf("%s rate=%d attempted=%d accepted=%d elapsed_s=%.2f\n", kind, rate, len(offers), len(sent), time.Since(start).Seconds())
-	if first != nil {
-		return false, first
+	fmt.Printf("%s rate=%d attempted=%d accepted=%d elapsed_s=%.2f max_schedule_lag_ms=%.2f\n", kind, rate, len(offers), len(sent)-found, time.Since(start).Seconds(), float64(maxLag)/float64(time.Millisecond))
+	if unavailableCount > 0 {
+		fmt.Printf("command_response_failures=%d found_by_key=%d unresolved=%d\n", unavailableCount, found, unavailableCount-found)
+	}
+	if lateStarts > 0 {
+		fmt.Printf("late_starts kind=%s count=%d\n", kind, lateStarts)
 	}
 	if len(sent) == 0 {
 		return false, fmt.Errorf("no traffic")
 	}
-	drain, cancel := context.WithTimeout(ctx, 60*time.Second)
+	limit := time.Minute
+	if f.soak {
+		// Allow the two-minute compensation grace period and a scan.
+		limit = 4 * time.Minute
+	}
+	drain, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	var samples []time.Duration
 	for {
-		times, err := f.verify(drain, sent, command, prefix)
+		times, err := f.verify(drain, sent, command, prefix, since)
 		if err != nil {
 			return false, fmt.Errorf("%s verified %d/%d: %w", kind, len(samples), len(sent), err)
 		}
@@ -201,12 +278,15 @@ func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
 	report(kind, rate, samples)
 	fmt.Printf("%s rate=%d completion_window_s=%.2f duplicates=%d ack_errors=%d\n", kind, rate, elapsed.Seconds(), f.duplicates.Load(), f.failures.Load())
 	if !command {
-		if err := f.verifyTD(ctx, prefix, sent); err != nil {
+		if err := f.verifyTD(drain, prefix, sent, since); err != nil {
 			return false, err
 		}
 	}
 	if f.failures.Load() > 0 || f.live() != len(f.meters) {
 		return false, fmt.Errorf("device disconnected or ack failed")
 	}
-	return len(sent) < step.count || quantile(samples, 95) > 2000, nil
+	if len(offers) < step.count {
+		return false, fmt.Errorf("%s offered %d/%d requests", kind, len(offers), step.count)
+	}
+	return unavailableCount > 0 || lateStarts > 0 || quantile(samples, 95) > 2000, nil
 }

@@ -175,6 +175,8 @@ Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭�
 | PostgreSQL 的 `telemetry_records` 有对应行 | 平台已持久化原文，测点写入进度需另查。正常接入路径在 inbox 提交或识别到已入库的重复消息后向 Broker 确认。 | 看该行的 `tdengine_written`，再查 Kafka 遥测消费和 Worker 后台补偿。 |
 | 对应行的 `tdengine_written=true` | Worker 已完成 TDengine 写入并记录完成标记。 | 若标记持续为 false，同时核对 Worker 写入、标记更新和补偿日志。时序写入成功但回写标记失败时也会出现 false。 |
 
+若 EMQX 出现 `dropped_msg_due_to_mqueue_is_full`，按接入订阅的客户端 ID 核查丢弃数，并与设备消息 ID、数据库收件记录逐条比对。按峰值速率、峰值持续时间和可用内存规划订阅队列。持续过载需扩充接入和数据库处理能力。要求端到端送达的设备应持久保存样本，按原消息 ID 补传，直到设备 API 确认收件或永久拒绝。
+
 补偿副本分批领取短租约，Worker 退出后，未完成记录在租约到期后可由其他副本接管。按 `result` 查看 `iot_device_worker_total{kind="telemetry_compensate"}`，可分别统计永久写入拒绝、暂时写入失败、扫描失败和完成标记失败的尝试次数。在业务库执行以下查询可获得已达到补偿年龄的实际积压行数和最老记录年龄。服务恢复后重复查询可观察积压清空所需的时间。
 
 ```sql
@@ -200,7 +202,7 @@ Worker 将永久拒绝的记录单独计入 `iot_backlog_records{queue="tdengine
 
 `telemetry_records` 按 UTC 收件月份分区，`telemetry_receipts` 独立去重，`telemetry_minutes` 支持滚动总览。初始化会预建到未来第三个月，未覆盖的时间进入默认分区。生产配置默认启用独立的 `telemetry-partitions` CronJob，每日 UTC 01:20 执行 `migrate -partitions-only`。部署前创建 `partitions.existingSecret`（默认 `iot-partitions`），只提供有权创建业务库分区的 `POSTGRES_DSN`。该任务无需 S3 权限，也不会删除数据。若由外部系统管理，设置 `partitions.enabled=false` 并至少每月执行一次 `SELECT prepare_telemetry_months();`。错过维护的月份若已有数据进入默认分区，则保留原位。原文自动清理默认关闭。
 
-Core 每 30 秒采集存储指标。先确认 `iot_telemetry_storage_sample_up=1`。默认分区记录数上限显示为 10,001，达到上限表示至少有这么多条。Grafana 默认对分区溢出、归档运行失败、最早可归档样本超出保留期 1 小时、原文和回执表一小时净增超过 10 GiB 告警，持续 5 分钟触发。按现场磁盘预算调整增长阈值。归档暂停时不判断归档超期和失败。归档进程无法连接数据库或被强制终止时可能无法记录结果，仍需检查两个 CronJob 的最近运行状态。
+Core 每 30 秒采集存储指标。先确认 `iot_telemetry_storage_sample_up=1`。默认分区记录数上限显示为 10,001，达到上限表示至少有这么多条。Grafana 默认对分区溢出、归档运行失败、最早可归档样本超出保留期 1 小时、原文、回执和模型拒收表合计一小时净增超过 10 GiB 告警，持续 5 分钟触发。按现场磁盘预算调整增长阈值。归档暂停时不判断归档超期和失败。归档进程无法连接数据库或被强制终止时可能无法记录结果，仍需检查两个 CronJob 的最近运行状态。
 
 ### 启用遥测归档
 
@@ -209,6 +211,8 @@ Core 每 30 秒采集存储指标。先确认 `iot_telemetry_storage_sample_up=1
 创建独立的私有桶，将 `archive.bucket`（`S3_ARCHIVE_BUCKET`）设为实际桶名，并与 `ota.bucket`（`S3_FIRMWARE_BUCKET`）区分。归档目录按对象键定位文件。更换归档桶前按原键复制并校验已有对象，恢复工具也要使用对应的桶名。在 `archive.existingSecret` 指向的 Secret 中提供 `POSTGRES_DSN`、`S3_ENDPOINT`、`S3_REGION`。仅在 `archive.auth=static` 时添加 `S3_ACCESS_KEY` 和 `S3_SECRET_KEY`，临时凭据另需 `S3_SESSION_TOKEN`。归档账号需要业务库归档相关表的读写权限（含 `telemetry_archive_coverage` 和 `telemetry_archive_status`）、桶内条件创建和读取权限。禁止覆盖、删除，桶的生命周期按业务恢复期设置。默认每 15 分钟运行一次，每轮最多 100 批，每批最多一万条，按租户和 UTC 收件日分组。
 
 `-ship` 会清理已核验的在线原文。默认保留 30 天原文、90 天去重回执，按收件时间计算。回执保留期应覆盖最长断网和重放窗口，期满后不能保证旧消息去重。已隔离、未完成或仍被补偿任务占用的记录不会清理。上传后回读并核对字节数和 SHA-256，随后在同一事务登记目录、标记回执并删除对应原文。失败重试复用同内容对象。回退到 PostgreSQL 查询时，按租户、设备和时间口径核对原文。每个 UTC 日保留已归档样本的首末时间，即使去重回执到期也会保留。查询与该范围重叠时保守地报错，避免返回残缺数据。按收件时间分析实时告警时排除历史补传。
+
+模型校验未通过的遥测单独保存在 `telemetry_rejections`，不进入有效遥测归档。归档任务需要该表的查询、更新和删除权限。运行 `-ship` 时，超过 `rawDays` 的拒收记录会清空载荷，消息 ID 和原因保留至 `receiptDays`，供设备查询拒收回执。任务暂停时也暂停清理。通过 `iot_telemetry_storage_bytes{store="rejections"}` 观察表及索引占用。清理释放的空间可供 PostgreSQL 重用，磁盘占用不一定立即下降。
 
 先在隔离数据库和测试桶执行以下命令，使用超过原文保留期的已完成记录。从归档目录取得 `OBJECT_KEY`，核对恢复文件的消息 ID、测点值和行数，并确认未完成的样本仍在库内。按实际断网与重放时长设置 `archive.rawDays`（至少 7 天）和 `archive.receiptDays`（大于原文天数）。验证通过后，在环境配置中设置 `archive.suspend=false` 并重新部署，检查首轮任务及归档目录。
 

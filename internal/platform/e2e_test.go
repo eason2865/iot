@@ -97,7 +97,10 @@ func TestColdStartIngestorWithoutKafka(t *testing.T) {
 		return db.QueryRow(`SELECT NOT tdengine_written FROM telemetry_records WHERE tenant_id=$1 AND device_id=$2 AND msg_id='before-kafka'`, tenant, device).Scan(&pending) == nil && pending
 	})
 	// Make the receipt eligible for the next compensation scan without a multi-minute wait.
-	if _, err = db.Exec(`UPDATE telemetry_records SET received_at=now()-interval '3 minutes' WHERE tenant_id=$1 AND device_id=$2`, tenant, device); err != nil {
+	if _, err = db.Exec(`WITH moved AS (UPDATE telemetry_records SET received_at=now()-interval '3 minutes' WHERE tenant_id=$1 AND device_id=$2
+ RETURNING tenant_id,device_id,msg_id,received_at)
+ UPDATE telemetry_receipts r SET received_at=m.received_at FROM moved m
+ WHERE (r.tenant_id,r.device_id,r.msg_id)=(m.tenant_id,m.device_id,m.msg_id)`, tenant, device); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -289,7 +292,10 @@ func TestColdStartWorkerWithoutTDengine(t *testing.T) {
  FROM commands WHERE tenant_id='cold-core'`).Scan(&dispatched); err != nil || !dispatched {
 		t.Fatalf("queued command did not resume: %v", err)
 	}
-	res, err := db.Exec(`UPDATE telemetry_records SET received_at=NOW()-interval '3 minutes' WHERE tenant_id='cold-worker' AND NOT tdengine_written`)
+	res, err := db.Exec(`WITH moved AS (UPDATE telemetry_records SET received_at=NOW()-interval '3 minutes' WHERE tenant_id='cold-worker' AND NOT tdengine_written
+ RETURNING tenant_id,device_id,msg_id,received_at)
+ UPDATE telemetry_receipts r SET received_at=m.received_at FROM moved m
+ WHERE (r.tenant_id,r.device_id,r.msg_id)=(m.tenant_id,m.device_id,m.msg_id)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -820,7 +826,10 @@ func TestE2ETelemetryCompensation(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkDigest()
-	if _, err := db.Exec(`UPDATE telemetry_records SET received_at=NOW()-interval '3 minutes' WHERE msg_id=$1 AND tenant_id=$2`, first.MsgID, tenant); err != nil {
+	if _, err := db.Exec(`WITH moved AS (UPDATE telemetry_records SET received_at=NOW()-interval '3 minutes' WHERE msg_id=$1 AND tenant_id=$2
+ RETURNING tenant_id,device_id,msg_id,received_at)
+ UPDATE telemetry_receipts r SET received_at=m.received_at FROM moved m
+ WHERE (r.tenant_id,r.device_id,r.msg_id)=(m.tenant_id,m.device_id,m.msg_id)`, first.MsgID, tenant); err != nil {
 		t.Fatal(err)
 	}
 	rows, cursor, err := store.ClaimUnwrittenTelemetry(context.Background(), 0, 0, []string{tenant}, 1)

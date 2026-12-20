@@ -99,10 +99,11 @@ cold_test TestMQTTResultRecoveryAfterWorkerReplacement
 
 # Use the private network and the same isolated schemas as the database tests.
 "${compose[@]}" up -d --wait --wait-timeout 120 archive-store
-archive_tests=(TestVerifiedArchiveRetainsOnlyReceipt TestHistorySurvivesVerifiedRawEviction TestArchiveCoverageIsDeviceScoped TestPartitionPreparationAndArchiveMonitoring)
+storage_tests=(TestVerifiedArchiveRetainsOnlyReceipt TestHistorySurvivesVerifiedRawEviction TestArchiveCoverageIsDeviceScoped TestPartitionPreparationAndArchiveMonitoring
+  TestRejectionRetentionKeepsDecisionAfterPayloadRemoval TestReplayLocatesOriginalMonth TestTDengineTimestampRoundTripIgnoresSessionTimezone)
 "${compose[@]}" run --rm -T -v "$test_dir:/tests:ro" \
   -e 'IOT_TDENGINE_TEST_DSN=root:taosdata@http(tdengine:6041)/' \
   -e IOT_TEST_LOCAL_S3=1 -e S3_ENDPOINT=http://archive-store:8333 -e S3_ALLOW_HTTP=true \
   -e S3_ARCHIVE_BUCKET=iot-telemetry-archive -e S3_ACCESS_KEY=release-test -e S3_SECRET_KEY=release-storage-only \
-  tests /tests/platform.test -test.run "^($(IFS='|'; echo "${archive_tests[*]}"))$" -test.v -test.timeout 3m | tee "$test_dir/results.log"
-require_passes "${archive_tests[@]}"
+  tests /tests/platform.test -test.run "^($(IFS='|'; echo "${storage_tests[*]}"))$" -test.v -test.timeout 3m | tee "$test_dir/results.log"
+require_passes "${storage_tests[@]}"

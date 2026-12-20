@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	_ "time/tzdata" // TDengine DSNs can name IANA zones even in scratch images.
 
 	taoserrors "github.com/taosdata/driver-go/v3/errors"
 	_ "github.com/taosdata/driver-go/v3/taosRestful"

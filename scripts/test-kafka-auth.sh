@@ -39,7 +39,7 @@ chmod 644 "$dir/server.p12" "$dir/server.properties"
 mkdir "$dir/fixture"
 mv "$dir/server.p12" "$dir/server.properties" "$dir/fixture/"
 broker=$(docker run -d -v "$dir/fixture:/fixture:ro" -p 127.0.0.1::9094 --entrypoint /bin/bash "$image" -ec '
-  cd /opt/bitnami/kafka/bin
+  cd /opt/kafka/bin
   ./kafka-storage.sh format -t "$(./kafka-storage.sh random-uuid)" -c /fixture/server.properties
   exec ./kafka-server-start.sh /fixture/server.properties')
 export IOT_TEST_KAFKA_TLS="$(docker port "$broker" 9094/tcp)"

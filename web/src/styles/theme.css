@@ -1,0 +1,44 @@
+/* Fine contour lines give the overview its instrument-panel backdrop. */
+.heading.overview-header::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: repeating-radial-gradient(ellipse 220px 65px at 80% 125%, transparent 0 12px, #77cde034 13px, transparent 14px);
+  mask-image: linear-gradient(95deg, transparent 14%, black 85%);
+}
+.shell { background: radial-gradient(ellipse at 96% 0, #162434, transparent 43rem), var(--canvas); }
+main > .heading:not(.overview-header) h1 { border-inline-start: 3px solid var(--accent); padding-inline-start: 12px; }
+dialog { color: var(--ink); background-color: var(--panel); }
+a { color: var(--accent); }
+input::placeholder, textarea::placeholder { color: var(--muted); }
+input, textarea, select { accent-color: var(--accent); }
+
+.monitor-panel:not(.compact) .target-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+.monitor-panel:not(.compact) .target-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  padding: 15px;
+  background: linear-gradient(135deg, var(--raised), var(--panel));
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.monitor-panel:not(.compact) .target-ratio {
+  grid-column: 2;
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  text-align: start;
+  font-size: 21px;
+}
+
+.language { margin: 8px 12px; font-size: .85rem; }
+:lang(en) .nav-group button { line-height: 1.25; white-space: normal; text-align: left; }
+:lang(en) .flow-node { overflow-wrap: anywhere; }

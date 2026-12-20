@@ -46,7 +46,7 @@ var englishRules = map[string]struct{ title, measure string }{
 	"iot-archive-overdue":            {"Telemetry archive backlog", "Oldest eligible sample past retention"},
 	"iot-archive-failed":             {"Telemetry archive failed", "Last completed archive failed"},
 	"iot-partition-overflow":         {"Telemetry default partition in use", "Default partition rows (capped at 10001)"},
-	"iot-storage-growth":             {"Rapid telemetry storage growth", "Raw and receipt table growth over one hour"},
+	"iot-storage-growth":             {"Rapid telemetry storage growth", "Raw, receipt and rejection table growth over one hour"},
 	"iot-command-backlog":            {"Device command backlog", "Oldest pending command"},
 	"iot-offline-backlog":            {"Offline alarm backlog", "Longest time past offline threshold"},
 	"iot-tdengine-rejected":          {"Time series write quarantine", "Quarantined samples"},

@@ -21,7 +21,7 @@ import (
 	"iot/internal/telemetry"
 )
 
-// TDengineWriter synchronously writes one envelope and its model measurements
+// TDengineWriter synchronously writes envelopes and their model measurements
 // in a multi-table batch before the Worker marks the receipt complete.
 type TDengineWriter struct {
 	db            *sql.DB
@@ -196,6 +196,10 @@ func (w *TDengineWriter) WriteTelemetry(rec telemetry.Record) error {
 }
 
 func (w *TDengineWriter) WriteTelemetryContext(ctx context.Context, rec telemetry.Record) error {
+	return w.writeTelemetryBatch(ctx, []telemetry.Record{rec})
+}
+
+func (w *TDengineWriter) writeTelemetryBatch(ctx context.Context, records []telemetry.Record) error {
 	if w == nil || w.db == nil {
 		return nil
 	}
@@ -216,7 +220,8 @@ func (w *TDengineWriter) WriteTelemetryContext(ctx context.Context, rec telemetr
 	}
 	writeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return w.writeRecord(writeCtx, rec)
+	defer w.metrics.observeStage("tdengine_write", time.Now())
+	return w.writeRecords(writeCtx, records...)
 }
 
 // escapeTD escapes a value for a TDengine string literal. Backslashes must be
@@ -245,7 +250,29 @@ func tdengineRejection(err error) string {
 	return ""
 }
 
-func (w *TDengineWriter) writeRecord(ctx context.Context, rec telemetry.Record) error {
+func (w *TDengineWriter) writeRecords(ctx context.Context, records ...telemetry.Record) error {
+	var batch strings.Builder
+	batch.WriteString("INSERT INTO")
+	var expected int64
+	for _, rec := range records {
+		if err := w.appendRecord(&batch, rec); err != nil {
+			return err
+		}
+		expected += 1 + int64(len(rec.Measurements))
+	}
+	res, err := w.db.ExecContext(ctx, batch.String())
+	if err == nil {
+		var n int64
+		n, err = res.RowsAffected()
+		if err == nil && n != expected {
+			err = fmt.Errorf("TDengine wrote %d of %d rows", n, expected)
+		}
+	}
+	w.metrics.observeTDengineWrite(len(records), err)
+	return err
+}
+
+func (w *TDengineWriter) appendRecord(batch *strings.Builder, rec telemetry.Record) error {
 	if err := contracts.ValidateTelemetryFields(contracts.Envelope{TenantID: rec.TenantID, DeviceID: rec.DeviceID, MsgID: rec.MsgID, Type: rec.Type, Version: rec.Version}); err != nil {
 		return fmt.Errorf("%w: %v", errTDFieldRejected, err)
 	}
@@ -255,8 +282,8 @@ func (w *TDengineWriter) writeRecord(ctx context.Context, rec telemetry.Record) 
 	tableHash := fmt.Sprintf("%x", sha256.Sum256([]byte(rec.TenantID+"\x00"+rec.DeviceID)))[:24]
 	stable := w.database + "." + w.table
 	childTable := stable + "_" + tableHash
-	statement := fmt.Sprintf(
-		"INSERT INTO %s USING %s TAGS ('%s', '%s') VALUES (%d, '%s', '%s', '%s', '%s', %d)",
+	fmt.Fprintf(batch,
+		" %s USING %s TAGS ('%s', '%s') VALUES (%d, '%s', '%s', '%s', '%s', %d)",
 		childTable, stable, escapeTD(rec.TenantID), escapeTD(rec.DeviceID),
 		rec.Ts, escapeTD(rec.MsgID),
 		escapeTD(rec.Type), escapeTD(rec.Version), hash, len(rec.Payload),
@@ -268,21 +295,10 @@ func (w *TDengineWriter) writeRecord(ctx context.Context, rec telemetry.Record) 
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	var batch strings.Builder
-	batch.WriteString(statement)
 	for _, key := range keys {
 		suffix := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))[:24]
-		fmt.Fprintf(&batch, " %s_%s USING %s_points TAGS ('%s','%s','%s') VALUES (%d,'%s',%.17g,%d,%t,%d,%d)",
+		fmt.Fprintf(batch, " %s_%s USING %s_points TAGS ('%s','%s','%s') VALUES (%d,'%s',%.17g,%d,%t,%d,%d)",
 			childTable, suffix, stable, escapeTD(rec.TenantID), escapeTD(rec.DeviceID), escapeTD(key), rec.Ts, escapeTD(rec.MsgID), rec.Measurements[key], rec.ReceivedAt.UnixMicro(), rec.Backfill, rec.ModelVersion, rec.ReceiptID)
-	}
-	if _, err := w.db.ExecContext(ctx, batch.String()); err != nil {
-		if w.metrics != nil {
-			w.metrics.IncTDengineWrite("error")
-		}
-		return err
-	}
-	if w.metrics != nil {
-		w.metrics.IncTDengineWrite("ok")
 	}
 	return nil
 }

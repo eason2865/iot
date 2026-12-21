@@ -522,3 +522,63 @@ func TestQueuedTelemetryCompletesOnlySuccessfulPrefix(t *testing.T) {
 		t.Fatalf("uncommitted=%d err=%v", lag, err)
 	}
 }
+
+func TestQueuedReceiptsShareOneSinkRequest(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	td := shortRetentionWriter(t)
+	td.metrics = NewMetrics()
+	brokers, topic := regressionKafkaTopic(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	writer := NewBusinessKafkaWriter(brokers, topic)
+	defer writer.Close()
+	var input []kafka.Message
+	ts := time.Now().UnixMilli()
+	for _, id := range []string{"a", "b", "c"} {
+		_, err := s.CreateDeviceContext(ctx, Device{TenantID: "t", DeviceID: id, ProductID: "energy-storage", Secret: "example-device-secret"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec, err := s.RecordTelemetryContext(ctx, contracts.Envelope{TenantID: "t", DeviceID: id, MsgID: "sample", Type: "temp", Version: "v1", Ts: ts, Payload: []byte(`{"soc":50}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Kafka is a notification. Only the stored sample is authoritative.
+		rec.Payload = []byte(`{"soc":10}`)
+		raw, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input = append(input, kafka.Message{Value: raw})
+	}
+	if err := writer.WriteMessages(ctx, input...); err != nil {
+		t.Fatal(err)
+	}
+	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 2 << 20})
+	defer reader.Close()
+	worker := Worker{store: s, compensation: s, tdengine: td, telemetryReader: reader}
+	for i := range input {
+		msg, err := reader.FetchMessage(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input[i] = msg
+	}
+	if err := worker.handleTelemetry(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := td.db.QueryRowContext(ctx, "SELECT count(*) FROM "+td.database+".telemetry_v2_points WHERE reading=50").Scan(&count); err != nil || count != 3 {
+		t.Fatalf("stored measurements=%d err=%v", count, err)
+	}
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM telemetry_records WHERE tdengine_written").Scan(&count); err != nil || count != 3 {
+		t.Fatalf("confirmed=%d err=%v", count, err)
+	}
+	metrics := scrapeMetrics(t, td.metrics)
+	if !strings.Contains(metrics, `iot_tdengine_write_total{result="ok"} 3`+"\n") {
+		t.Fatal("the throughput dashboard must count all three envelopes")
+	}
+	if !strings.Contains(metrics, `iot_pipeline_duration_seconds_count{stage="tdengine_write"} 1`+"\n") {
+		t.Fatal("expected one TDengine request for the queued receipts")
+	}
+}

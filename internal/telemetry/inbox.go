@@ -46,24 +46,15 @@ func ReadReceipt(ctx context.Context, query rowQuerier, rec Record) (Record, err
 }
 
 func InsertReceipt(ctx context.Context, tx *sql.Tx, rec Record) (Record, error) {
-	// Recheck the actual normalized bytes as a defense against differences in
-	// PostgreSQL representation; the preflight estimate already bounds DB work.
-	var normalized []byte
-	if err := tx.QueryRowContext(ctx, `SELECT $1::jsonb`, []byte(rec.Payload)).Scan(&normalized); err != nil {
-		return Record{}, err
-	}
-	if err := contracts.ValidateTelemetryPayload(normalized); err != nil {
-		return Record{}, err
-	}
-	rec.Payload = normalized
 	points, err := json.Marshal(rec.Measurements)
 	if err != nil {
 		return Record{}, err
 	}
+	var normalized []byte
 	err = tx.QueryRowContext(ctx, `INSERT INTO telemetry_records (msg_id, tenant_id, device_id, ts, type, version, payload, received_at,backfill,activation_version,model_version,measurements)
 		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12 WHERE NOT EXISTS (SELECT 1 FROM telemetry_rejections WHERE tenant_id=$2 AND device_id=$3 AND msg_id=$1)
-		AND NOT EXISTS (SELECT 1 FROM telemetry_receipts WHERE tenant_id=$2 AND device_id=$3 AND msg_id=$1) RETURNING id`,
-		rec.MsgID, rec.TenantID, rec.DeviceID, rec.Ts, rec.Type, rec.Version, normalized, rec.ReceivedAt, rec.Backfill, rec.ActivationVersion, rec.ModelVersion, points).Scan(&rec.ReceiptID)
+		AND NOT EXISTS (SELECT 1 FROM telemetry_receipts WHERE tenant_id=$2 AND device_id=$3 AND msg_id=$1) RETURNING id,payload`,
+		rec.MsgID, rec.TenantID, rec.DeviceID, rec.Ts, rec.Type, rec.Version, []byte(rec.Payload), rec.ReceivedAt, rec.Backfill, rec.ActivationVersion, rec.ModelVersion, points).Scan(&rec.ReceiptID, &normalized)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return Record{}, err
 	}
@@ -76,6 +67,12 @@ func InsertReceipt(ctx context.Context, tx *sql.Tx, rec Record) (Record, error) 
 			return Record{}, err
 		}
 		return stored, ErrDuplicate
+	}
+	// Check the stored JSONB representation before commit. RETURNING avoids
+	// a separate normalization query and gives retries the same payload bytes.
+	rec.Payload = normalized
+	if err := contracts.ValidateTelemetryPayload(rec.Payload); err != nil {
+		return Record{}, err
 	}
 	return rec, nil
 }
@@ -98,38 +95,34 @@ func RejectSample(ctx context.Context, tx *sql.Tx, rec Record, reason string) (R
 	return Record{}, nil
 }
 
-func ApplyLiveSample(ctx context.Context, tx *sql.Tx, rec Record, measurements map[string]float64) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO device_state (tenant_id, device_id, connected, last_seen_at, last_msg_id, updated_at)
-		VALUES ($1,$2,true,$3,$4,statement_timestamp())
-		ON CONFLICT (tenant_id, device_id) DO UPDATE SET connected = true,
-		last_seen_at = EXCLUDED.last_seen_at, last_msg_id = EXCLUDED.last_msg_id,
-		updated_at = GREATEST(device_state.updated_at, EXCLUDED.updated_at)
-		WHERE device_state.last_seen_at IS NULL OR device_state.last_seen_at < EXCLUDED.last_seen_at`,
-		rec.TenantID, rec.DeviceID, rec.ReceivedAt, rec.MsgID)
-	if err != nil {
-		return err
-	}
-	if len(measurements) > 0 {
-		if err := updateLatestMeasurements(ctx, tx, rec, measurements); err != nil {
+// The newest sample per metric may differ from the newest device sample.
+// Update both independently, even if the device clock did not advance.
+func ApplyLiveSample(ctx context.Context, tx *sql.Tx, rec Record) error {
+	var points []byte
+	if len(rec.Measurements) != 0 {
+		data, err := json.Marshal(rec.Measurements)
+		if err != nil {
 			return err
 		}
+		points = data
 	}
-	return nil
-}
-
-// The inbox insert, latest measurements and alarm evaluation share one transaction.
-// Sorting the source rows gives concurrent batches the same metric lock order.
-func updateLatestMeasurements(ctx context.Context, tx *sql.Tx, rec Record, values map[string]float64) error {
-	data, err := json.Marshal(values)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO device_metric_latest (tenant_id,device_id,metric,value,received_at,msg_id)
-		SELECT $1,$2,key,value::double precision,$3,$4 FROM jsonb_each_text($5::jsonb) ORDER BY key
-		ON CONFLICT (tenant_id,device_id,metric) DO UPDATE SET
-			value=EXCLUDED.value,received_at=EXCLUDED.received_at,msg_id=EXCLUDED.msg_id
-		WHERE (device_metric_latest.received_at,device_metric_latest.msg_id)<(EXCLUDED.received_at,EXCLUDED.msg_id)`,
-		rec.TenantID, rec.DeviceID, rec.ReceivedAt, rec.MsgID, data)
+	// Lock the device state first, then the measurements in metric order.
+	_, err := tx.ExecContext(ctx, `WITH seen AS (
+        INSERT INTO device_state (tenant_id, device_id, connected, last_seen_at, last_msg_id, updated_at)
+        VALUES ($1,$2,true,$3,$4,statement_timestamp())
+        ON CONFLICT (tenant_id, device_id) DO UPDATE SET connected = true,
+            last_seen_at = EXCLUDED.last_seen_at, last_msg_id = EXCLUDED.last_msg_id,
+            updated_at = GREATEST(device_state.updated_at, EXCLUDED.updated_at)
+        WHERE device_state.last_seen_at IS NULL OR device_state.last_seen_at < EXCLUDED.last_seen_at
+        RETURNING 1
+    )
+    INSERT INTO device_metric_latest (tenant_id,device_id,metric,value,received_at,msg_id)
+        SELECT $1,$2,key,value::double precision,$3,$4
+        FROM jsonb_each_text($5::jsonb) LEFT JOIN seen ON true ORDER BY key
+        ON CONFLICT (tenant_id,device_id,metric) DO UPDATE SET
+            value=EXCLUDED.value,received_at=EXCLUDED.received_at,msg_id=EXCLUDED.msg_id
+        WHERE (device_metric_latest.received_at,device_metric_latest.msg_id)<(EXCLUDED.received_at,EXCLUDED.msg_id)`,
+		rec.TenantID, rec.DeviceID, rec.ReceivedAt, rec.MsgID, points)
 	return err
 }
 

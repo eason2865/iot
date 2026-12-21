@@ -47,7 +47,7 @@ func NewMetrics() *Metrics {
 	m := &Metrics{
 		registry: registry,
 		pipeline: prometheus.NewHistogramVec(prometheus.HistogramOpts{
-			Name: "iot_pipeline_duration_seconds", Help: "Elapsed time at each message processing stage, including failed attempts. Kafka age includes local queueing. telemetry_complete measures one receipt update batch.",
+			Name: "iot_pipeline_duration_seconds", Help: "Elapsed time at each message processing stage, including failed attempts. Kafka age includes local queueing. Worker receipt reads, TDengine writes and confirmation timings are per operation, including batches.",
 			Buckets: []float64{.001, .005, .01, .025, .05, .1, .25, .5, 1, 2, 5, 10, 20, 60},
 		}, []string{"stage"}),
 		httpRequestsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -102,7 +102,7 @@ func NewMetrics() *Metrics {
 		}, []string{"kind", "result"}),
 		tdengineWriteTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "iot_tdengine_write_total",
-			Help: "TDengine write counts.",
+			Help: "Successful telemetry envelopes or failed TDengine write requests.",
 		}, []string{"result"}),
 		demoEventsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "iot_demo_events_total",
@@ -277,8 +277,15 @@ func (m *Metrics) IncDeviceWorker(kind, result string) {
 	incCounterVec(m.deviceWorkerTotal, kind, result)
 }
 
-func (m *Metrics) IncTDengineWrite(result string) {
-	incCounterVec(m.tdengineWriteTotal, result)
+func (m *Metrics) observeTDengineWrite(records int, err error) {
+	if m == nil || m.tdengineWriteTotal == nil {
+		return
+	}
+	if err != nil {
+		m.tdengineWriteTotal.WithLabelValues("error").Inc()
+		return
+	}
+	m.tdengineWriteTotal.WithLabelValues("ok").Add(float64(records))
 }
 
 func (m *Metrics) IncDemo(kind, result string) {
@@ -425,7 +432,11 @@ func (m *Metrics) observeStage(stage string, start time.Time) {
 	if m == nil || m.pipeline == nil || start.IsZero() {
 		return
 	}
-	if elapsed := time.Since(start); elapsed >= 0 {
+	m.observeDuration(stage, time.Since(start))
+}
+
+func (m *Metrics) observeDuration(stage string, elapsed time.Duration) {
+	if m != nil && m.pipeline != nil && elapsed >= 0 {
 		m.pipeline.WithLabelValues(stage).Observe(elapsed.Seconds())
 	}
 }

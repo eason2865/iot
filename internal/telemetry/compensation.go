@@ -3,7 +3,6 @@ package telemetry
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"time"
 )
 
@@ -68,26 +67,14 @@ func MarkWritten(ctx context.Context, db *sql.DB, records ...Record) error {
 	} else {
 		// Bound the partition scan even with a generic plan. Match the full
 		// receipt identity, just as for a single write.
-		times := make([]time.Time, len(records))
 		ids := make([]int64, len(records))
-		tenants := make([]string, len(records))
-		devices := make([]string, len(records))
-		messages := make([]string, len(records))
-		first, last := records[0].ReceivedAt, records[0].ReceivedAt
 		for i, r := range records {
-			times[i], ids[i] = r.ReceivedAt, r.ReceiptID
-			tenants[i], devices[i], messages[i] = r.TenantID, r.DeviceID, r.MsgID
-			if r.ReceivedAt.Before(first) {
-				first = r.ReceivedAt
-			}
-			if r.ReceivedAt.After(last) {
-				last = r.ReceivedAt
-			}
+			ids[i] = r.ReceiptID
 		}
 		result, err = db.ExecContext(ctx, update+`
- FROM unnest($1::timestamptz[], $2::bigint[], $3::text[], $4::text[], $5::text[]) AS batch(ts,rid,tenant,device,msg)
- WHERE received_at BETWEEN $6 AND $7 AND (received_at,id,tenant_id,device_id,msg_id)=(batch.ts,batch.rid,batch.tenant,batch.device,batch.msg)`,
-			times, ids, tenants, devices, messages, first, last)
+ FROM unnest($1::timestamptz[], $2::text[], $3::text[], $4::text[], $7::bigint[]) AS batch(ts,tenant,device,msg,rid)
+ WHERE received_at BETWEEN $5 AND $6 AND (received_at,id,tenant_id,device_id,msg_id)=(batch.ts,batch.rid,batch.tenant,batch.device,batch.msg)`,
+			append(receiptArgs(records), ids)...)
 	}
 	if err != nil {
 		return err
@@ -152,20 +139,9 @@ func ClaimUnwritten(ctx context.Context, db *sql.DB, minAge time.Duration, after
 		return nil, afterID, err
 	}
 	defer rows.Close()
-	var out []Record
-	cursor := afterID
-	for rows.Next() {
-		var rec Record
-		var payload, points []byte
-		if err := rows.Scan(&cursor, &rec.MsgID, &rec.TenantID, &rec.DeviceID, &rec.Ts, &rec.Type, &rec.Version, &payload, &rec.ReceivedAt, &rec.Backfill, &rec.ActivationVersion, &rec.ModelVersion, &points); err != nil {
-			return nil, afterID, err
-		}
-		if err := json.Unmarshal(points, &rec.Measurements); err != nil {
-			return nil, afterID, err
-		}
-		rec.ReceiptID = cursor
-		rec.Payload = json.RawMessage(payload)
-		out = append(out, rec)
+	out, err := scanPending(rows)
+	if err != nil || len(out) == 0 {
+		return nil, afterID, err
 	}
-	return out, cursor, rows.Err()
+	return out, out[len(out)-1].ReceiptID, nil
 }

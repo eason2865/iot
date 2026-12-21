@@ -13,6 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/segmentio/kafka-go"
+
+	"iot/internal/contracts"
 	"iot/internal/telemetry"
 )
 
@@ -141,7 +144,7 @@ func TestWriteRecordRejectsOversizedFieldsBeforeExec(t *testing.T) {
 		case "version":
 			rec.Version = value
 		}
-		if err = w.writeRecord(t.Context(), rec); !errors.Is(err, errTDFieldRejected) {
+		if err = w.writeRecords(t.Context(), rec); !errors.Is(err, errTDFieldRejected) {
 			t.Errorf("%s: got %v, want permanent field rejection", field, err)
 		}
 	}
@@ -160,7 +163,53 @@ func TestWriteRecordRejectsControlCharactersBeforeExec(t *testing.T) {
 		TenantID: "t1", DeviceID: "d1", MsgID: "m\n1",
 		Type: "temp", Version: "v1", Ts: 1730000000000, Payload: json.RawMessage(`{"v":1}`),
 	}
-	if err := writer.writeRecord(t.Context(), rec); !errors.Is(err, errTDFieldRejected) {
-		t.Fatalf("writeRecord with control char in msgId = %v, want errTDFieldRejected", err)
+	if err := writer.writeRecords(t.Context(), rec); !errors.Is(err, errTDFieldRejected) {
+		t.Fatalf("writeRecords with control char in msgId = %v, want errTDFieldRejected", err)
+	}
+}
+
+// A partial multi-table write cannot confirm any receipt. The ordered
+// fallback must still be able to write and confirm each record individually.
+func TestPartialTDengineBatchLeavesReceiptsPending(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"code":0,"column_meta":[["affected_rows","INT",4]],"data":[[1]],"rows":1}`)
+	}))
+	defer server.Close()
+	db, err := sql.Open("taosRestful", "root:password@http("+strings.TrimPrefix(server.URL, "http://")+")/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	td := &TDengineWriter{db: db, database: "test", table: "telemetry_v2", metrics: NewMetrics()}
+	worker := Worker{store: s, compensation: s, tdengine: td}
+	var batch []kafka.Message
+	for _, id := range []string{"a", "b"} {
+		rec, err := s.RecordTelemetryContext(ctx, contracts.Envelope{TenantID: "t", DeviceID: "d", MsgID: id, Type: "temp", Version: "v1", Ts: time.Now().UnixMilli(), Payload: []byte("{}")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch = append(batch, kafka.Message{Value: raw})
+	}
+	if worker.writePendingBatch(ctx, batch) || !strings.Contains(scrapeMetrics(t, td.metrics), `iot_tdengine_write_total{result="error"} 1`+"\n") {
+		t.Fatal("partial rows must fail the batch")
+	}
+	var pending []telemetry.Record
+	for _, msg := range batch {
+		if err := worker.deliverTelemetry(ctx, msg, &pending); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(pending) != 2 {
+		t.Fatalf("individual retries=%d", len(pending))
+	}
+	if err := td.markWritten(ctx, s, pending...); err != nil {
+		t.Fatal(err)
 	}
 }

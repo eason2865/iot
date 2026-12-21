@@ -86,6 +86,9 @@ func TestConcurrentTelemetryCannotRegressDeviceState(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
+	if _, err := s.CreateDeviceContext(ctx, Device{TenantID: "t", DeviceID: "battery", ProductID: "energy-storage", Secret: "example-device-secret"}); err != nil {
+		t.Fatal(err)
+	}
 	key := time.Now().UnixNano()
 	// Block the older transaction after its receive time has been captured but
 	// before it reaches device_state. The newer transaction can commit first.
@@ -103,7 +106,7 @@ func TestConcurrentTelemetryCannotRegressDeviceState(t *testing.T) {
 	if _, err = lock.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, key); err != nil {
 		t.Fatal(err)
 	}
-	env := contracts.Envelope{MsgID: "old", TenantID: "t", DeviceID: "d", Ts: time.Now().UnixMilli(), Type: "temp", Version: "v1", Payload: []byte(`{}`)}
+	env := contracts.Envelope{MsgID: "old", TenantID: "t", DeviceID: "battery", Ts: time.Now().UnixMilli(), Type: "temp", Version: "v1", Payload: []byte(`{"soc":20,"activePowerKw":10}`)}
 	done := make(chan error, 1)
 	go func() { _, err := s.RecordTelemetryContext(ctx, env); done <- err }()
 	var waiting bool
@@ -123,6 +126,7 @@ func TestConcurrentTelemetryCannotRegressDeviceState(t *testing.T) {
 	}
 	newEnv := env
 	newEnv.MsgID = "new"
+	newEnv.Payload = []byte(`{"soc":80}`)
 	newer, err := s.RecordTelemetryContext(ctx, newEnv)
 	if err != nil {
 		t.Fatal(err)
@@ -135,11 +139,17 @@ func TestConcurrentTelemetryCannotRegressDeviceState(t *testing.T) {
 	}
 	var seen time.Time
 	var msg string
-	if err = s.db.QueryRowContext(ctx, `SELECT last_seen_at,last_msg_id FROM device_state WHERE tenant_id='t' AND device_id='d'`).Scan(&seen, &msg); err != nil {
+	if err = s.db.QueryRowContext(ctx, `SELECT last_seen_at,last_msg_id FROM device_state WHERE tenant_id='t' AND device_id='battery'`).Scan(&seen, &msg); err != nil {
 		t.Fatal(err)
 	}
 	if msg != "new" || !seen.Equal(newer.ReceivedAt.Truncate(time.Microsecond)) {
 		t.Fatalf("late older transaction regressed state: time=%s msg=%s, newer=%s", seen, msg, newer.ReceivedAt)
+	}
+	// The older transaction still has the latest value of the omitted metric.
+	var soc, power float64
+	if err := s.db.QueryRowContext(ctx, `SELECT max(value) FILTER (WHERE metric='soc'), max(value) FILTER (WHERE metric='activePowerKw')
+        FROM device_metric_latest WHERE tenant_id='t' AND device_id='battery'`).Scan(&soc, &power); err != nil || soc != 80 || power != 10 {
+		t.Fatalf("latest soc=%v power=%v err=%v", soc, power, err)
 	}
 }
 
@@ -428,5 +438,42 @@ func TestBatchCompletionChecksReceiptIdentityAcrossMonths(t *testing.T) {
 	}
 	if err := telemetry.MarkWritten(ctx, s.db, previous, current); err != nil || !read("previous").TDengineWritten || !read("current").TDengineWritten {
 		t.Fatalf("cross-month completion: %v", err)
+	}
+}
+
+// A burst from the same tenant should not serialize behind its ninth sample.
+func TestMinuteCountersAllowConcurrentReceipts(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	const insert = `INSERT INTO telemetry_records(id,tenant_id, device_id,msg_id,ts,type,version,received_at)
+ VALUES ($1,'t',$2,$2,1,'telemetry','v1','2026-01-01 00:00:01+00')`
+	if _, err = tx.ExecContext(ctx, insert, 1, "first"); err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Rollback()
+	if _, err = other.ExecContext(ctx, "SET LOCAL lock_timeout='500ms'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = other.ExecContext(ctx, insert, 9, "ninth"); err != nil {
+		t.Fatal(err)
+	}
+	if err = other.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var sum int
+	if err = s.db.QueryRowContext(ctx, "SELECT sum(samples) FROM telemetry_minutes WHERE tenant_id='t'").Scan(&sum); err != nil || sum != 2 {
+		t.Fatalf("samples=%d err=%v", sum, err)
 	}
 }

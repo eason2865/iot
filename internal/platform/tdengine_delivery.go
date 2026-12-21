@@ -33,9 +33,7 @@ type tdengineResult struct {
 // Successful writes may be confirmed together. Persist a permanent rejection
 // immediately so its source message can be sent to the DLQ.
 func (w *TDengineWriter) writeOrReject(ctx context.Context, rec telemetry.Record, marker telemetryCompletionMarker) tdengineResult {
-	start := time.Now()
 	result := tdengineResult{writeErr: w.WriteTelemetryContext(ctx, rec)}
-	w.metrics.observeStage("tdengine_write", start)
 	if result.writeErr == nil || errors.Is(result.writeErr, errTDengineNotReady) {
 		return result
 	}

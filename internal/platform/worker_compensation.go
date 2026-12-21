@@ -72,6 +72,7 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 
 type telemetryCompensationStore interface {
 	telemetryCompletionMarker
+	ReadPendingTelemetry(context.Context, []telemetry.Record) ([]telemetry.Record, error)
 	ClaimUnwrittenTelemetry(context.Context, time.Duration, int64, []string, int) ([]telemetry.Record, int64, error)
 }
 

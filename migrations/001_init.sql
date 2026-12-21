@@ -143,7 +143,7 @@ BEGIN
   INSERT INTO telemetry_receipts(tenant_id,device_id,msg_id,received_at)
     SELECT tenant_id,device_id,msg_id,received_at FROM accepted;
   INSERT INTO telemetry_minutes(tenant_id,minute_at,shard,samples)
-    SELECT tenant_id,date_trunc('minute',received_at,'UTC'),(id%8)::smallint,count(*)
+    SELECT tenant_id,date_trunc('minute',received_at,'UTC'),(id%32)::smallint,count(*)
     FROM accepted GROUP BY 1,2,3 ORDER BY 1,2,3
     ON CONFLICT (tenant_id,minute_at,shard) DO UPDATE SET samples=telemetry_minutes.samples+excluded.samples;
   RETURN NULL;

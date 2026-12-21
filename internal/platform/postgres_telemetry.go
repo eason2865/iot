@@ -90,7 +90,7 @@ func (s *PostgresStore) persistSample(ctx context.Context, rec telemetry.Record)
 				return telemetry.Record{}, err
 			}
 		}
-		if err := telemetry.ApplyLiveSample(ctx, tx, stored, measurements); err != nil {
+		if err := telemetry.ApplyLiveSample(ctx, tx, stored); err != nil {
 			return telemetry.Record{}, err
 		}
 	}
@@ -104,6 +104,12 @@ func (s *PostgresStore) TelemetryReceipts(ctx context.Context, tenant, device st
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	return telemetry.DeviceReceipts(ctx, s.db, tenant, device, ids)
+}
+
+func (s *PostgresStore) ReadPendingTelemetry(ctx context.Context, records []telemetry.Record) ([]telemetry.Record, error) {
+	ctx, cancel := postgresOperationContext(ctx)
+	defer cancel()
+	return telemetry.ReadPendingBatch(ctx, s.db, records)
 }
 
 func (s *PostgresStore) MarkTelemetryTDengineWrittenContext(ctx context.Context, records ...telemetry.Record) error {

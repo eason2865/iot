@@ -19,6 +19,9 @@ func (w *Worker) consumeTelemetry(ctx context.Context) error {
 // Process a lane in order. Even if a later record fails, mark and commit
 // only its successful prefix. Never wait for the next message to fill a batch.
 func (w *Worker) handleTelemetry(ctx context.Context, batch []kafka.Message) error {
+	if len(batch) > 1 && w.tdengine != nil && w.compensation != nil && w.writePendingBatch(ctx, batch) {
+		return w.telemetryReader.CommitMessages(ctx, batch...)
+	}
 	pending := make([]telemetry.Record, 0, len(batch))
 	var err error
 	for i, msg := range batch {
@@ -41,6 +44,49 @@ func (w *Worker) handleTelemetry(ctx context.Context, batch []kafka.Message) err
 		}
 	}
 	return err
+}
+
+// Batch only pending, already durable notifications. On any uncertainty
+// use the ordered single-message path to resolve each result and DLQ offset.
+// TDengine's (timestamp, message ID) key makes partial writes safe to retry.
+func (w *Worker) writePendingBatch(ctx context.Context, batch []kafka.Message) bool {
+	if w.tdengine.schemaPending.Load() {
+		return false
+	}
+	started := time.Now()
+	request := make([]telemetry.Record, len(batch))
+	for i, msg := range batch {
+		if len(msg.Value) > 64<<10 {
+			return false
+		}
+		rec, err := telemetry.Decode(msg.Value)
+		if err != nil || !w.tenantAllowed(rec.TenantID) {
+			return false
+		}
+		for _, prev := range request[:i] {
+			if prev.MsgID == rec.MsgID && prev.DeviceID == rec.DeviceID && prev.TenantID == rec.TenantID {
+				return false
+			}
+		}
+		request[i] = rec
+	}
+	start := time.Now()
+	rows, err := w.compensation.ReadPendingTelemetry(ctx, request)
+	w.metrics.observeStage("telemetry_receipt", start)
+	if err != nil || len(rows) != len(batch) {
+		return false
+	}
+	if err := w.tdengine.writeTelemetryBatch(ctx, rows); err != nil {
+		return false
+	}
+	_ = w.tdengine.markWritten(ctx, w.compensation, rows...)
+	for _, msg := range batch {
+		if !msg.Time.IsZero() {
+			w.metrics.observeDuration("telemetry_kafka_age", started.Sub(msg.Time))
+		}
+		w.metrics.IncDeviceWorker("telemetry", "ok")
+	}
+	return true
 }
 
 func (w *Worker) deliverTelemetry(ctx context.Context, msg kafka.Message, pending *[]telemetry.Record) error {

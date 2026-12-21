@@ -353,6 +353,16 @@ func (s *PostgresStore) tryAdmitCommandDelivery(ctx context.Context, event Comma
 	return cmd, tx.Commit()
 }
 
+func (s *PostgresStore) GetCommandByKeyContext(ctx context.Context, tenant, device, key string) (Command, error) {
+	ctx, cancel := postgresOperationContext(ctx)
+	defer cancel()
+	cmd, err := command.GetByKey(ctx, s.db, tenant, device, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Command{}, ErrNotFound
+	}
+	return cmd, err
+}
+
 func (s *PostgresStore) GetCommandContext(ctx context.Context, id string) (Command, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()

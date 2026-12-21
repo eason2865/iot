@@ -1597,9 +1597,12 @@ type GetCommandRequest struct {
 	// Required. A command is only readable inside its own tenant, matching
 	// ListCommands and AckCommand. A mismatch is reported as not-found, so the
 	// response cannot confirm that another tenant's command exists.
-	TenantId      string `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	TenantId string `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// For an uncertain submission, supply both of these instead of id.
+	DeviceId       string `protobuf:"bytes,3,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	IdempotencyKey string `protobuf:"bytes,4,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GetCommandRequest) Reset() {
@@ -1642,6 +1645,20 @@ func (x *GetCommandRequest) GetId() string {
 func (x *GetCommandRequest) GetTenantId() string {
 	if x != nil {
 		return x.TenantId
+	}
+	return ""
+}
+
+func (x *GetCommandRequest) GetDeviceId() string {
+	if x != nil {
+		return x.DeviceId
+	}
+	return ""
+}
+
+func (x *GetCommandRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
 	}
 	return ""
 }
@@ -2056,10 +2073,12 @@ const file_proto_core_v1_core_proto_rawDesc = "" +
 	"\x14ListCommandsResponse\x12,\n" +
 	"\bcommands\x18\x01 \x03(\v2\x10.core.v1.CommandR\bcommands\x12\x1f\n" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +
-	"nextCursor\"@\n" +
+	"nextCursor\"\x86\x01\n" +
 	"\x11GetCommandRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
-	"\ttenant_id\x18\x02 \x01(\tR\btenantId\"@\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +
+	"\tdevice_id\x18\x03 \x01(\tR\bdeviceId\x12'\n" +
+	"\x0fidempotency_key\x18\x04 \x01(\tR\x0eidempotencyKey\"@\n" +
 	"\x12GetCommandResponse\x12*\n" +
 	"\acommand\x18\x01 \x01(\v2\x10.core.v1.CommandR\acommand\"\x8d\x01\n" +
 	"\x11AckCommandRequest\x12\x0e\n" +

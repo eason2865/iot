@@ -26,6 +26,7 @@ type Repository interface {
 	GetDeviceStatusContext(context.Context, string, string) (platform.DeviceStatus, error)
 	CreateCommandWithTTL(context.Context, string, string, string, json.RawMessage, *int32) (platform.Command, error)
 	GetCommandContext(context.Context, string) (platform.Command, error)
+	GetCommandByKeyContext(context.Context, string, string, string) (platform.Command, error)
 	TenantOverview(context.Context, string, time.Time) (platform.TenantOverview, error)
 	ListTenantsPageContext(context.Context, platform.PageRequest) ([]platform.Tenant, string, error)
 	ListDevicesPageContext(context.Context, platform.PageRequest) ([]platform.Device, string, error)
@@ -244,16 +245,25 @@ func (s *Service) GetCommand(ctx context.Context, req *corev1.GetCommandRequest)
 	if !contracts.IsValidTenantID(req.GetTenantId()) {
 		return nil, status.Error(codes.InvalidArgument, "valid tenantId is required")
 	}
-	if err := contracts.ValidateCommandID(req.GetId()); err != nil {
-		return nil, mapRepoError(err)
+	var command platform.Command
+	var err error
+	if req.DeviceId != "" || req.IdempotencyKey != "" {
+		if req.Id != "" || req.IdempotencyKey == "" || contracts.ValidateDeviceIdentity(req.TenantId, req.DeviceId) != nil || contracts.ValidateIdempotencyKey(req.IdempotencyKey) != nil {
+			return nil, status.Error(codes.InvalidArgument, "supply command ID or device ID and request key")
+		}
+		command, err = s.repo.GetCommandByKeyContext(ctx, req.TenantId, req.DeviceId, req.IdempotencyKey)
+	} else {
+		if err := contracts.ValidateCommandID(req.GetId()); err != nil {
+			return nil, mapRepoError(err)
+		}
+		command, err = s.repo.GetCommandContext(ctx, req.GetId())
 	}
-	command, err := s.repo.GetCommandContext(ctx, req.GetId())
 	if err != nil {
 		return nil, mapRepoError(err)
 	}
 	// A command that exists in another tenant is reported as not found, so the
 	// response cannot confirm that another tenant's data exists.
-	if command.TenantID != req.GetTenantId() {
+	if command.TenantID != req.GetTenantId() || (req.DeviceId != "" && command.DeviceID != req.DeviceId) {
 		return nil, status.Error(codes.NotFound, "command not found")
 	}
 	return &corev1.GetCommandResponse{Command: commandToPB(command)}, nil

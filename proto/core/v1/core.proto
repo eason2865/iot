@@ -173,6 +173,9 @@ message GetCommandRequest {
   // ListCommands and AckCommand. A mismatch is reported as not-found, so the
   // response cannot confirm that another tenant's command exists.
   string tenant_id = 2;
+  // For an uncertain submission, supply both of these instead of id.
+  string device_id = 3;
+  string idempotency_key = 4;
 }
 
 message GetCommandResponse {

@@ -37,6 +37,8 @@ func (w *auditResponse) Write(p []byte) (int, error) {
 	return w.ResponseWriter.Write(p)
 }
 
+const auditFinishTimeout = 3 * time.Second
+
 type auditKey struct{}
 type auditScope struct {
 	id      int64
@@ -124,7 +126,7 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 		// An interrupted cross-service write retains the intent as unconfirmed.
 		// Finalize even if the browser disconnected after the upstream committed.
 		if !(action == "account.create" || action == "account.update") || result.code >= 300 {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), auditFinishTimeout)
 			_, err = g.db.ExecContext(ctx, "UPDATE console_audit SET http_status=$2,finished_at=clock_timestamp(),command_id=$3 WHERE id=$1 AND finished_at IS NULL", id, result.code, scope.command)
 			cancel()
 			if err != nil {

@@ -16,7 +16,6 @@ import (
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/segmentio/kafka-go"
 	"golang.org/x/sync/errgroup"
-	"golang.org/x/sync/semaphore"
 
 	"iot/internal/contracts"
 )
@@ -351,7 +350,7 @@ func (w *Worker) CheckReady(context.Context) error {
 	return nil
 }
 
-// A partition always maps to one serial lane. Handlers submit offsets only
+// A partition has at most one batch in flight. Handlers submit offsets only
 // after processing, so a failed record blocks later offsets in its partition
 // even when the reader batches commits. Keep retained payloads bounded.
 func (w *Worker) consume(ctx context.Context, reader *kafka.Reader, kind string, batchSize int, handle func(context.Context, []kafka.Message) error) error {
@@ -366,84 +365,6 @@ func (w *Worker) consume(ctx context.Context, reader *kafka.Reader, kind string,
 			sleepBeforeKafkaRetry(ctx)
 		}
 	}, batchSize, handle)
-}
-
-func consumePartitions(ctx context.Context, fetch func(context.Context) (kafka.Message, error), batchSize int, handle func(context.Context, []kafka.Message) error) error {
-	group, run := errgroup.WithContext(ctx)
-	// A fetched burst from one partition must not stall other partitions.
-	// Keep the queued payload budget shared, independent of lane depth.
-	const capacity = 8 << 20
-	queued := semaphore.NewWeighted(capacity)
-	weight := func(msg kafka.Message) int64 {
-		n := len(msg.Key) + len(msg.Value)
-		for _, h := range msg.Headers {
-			n += len(h.Key) + len(h.Value)
-		}
-		return min(int64(n)+256, capacity)
-	}
-	var lanes [6]chan kafka.Message
-	for i := range lanes {
-		lane := make(chan kafka.Message, 64)
-		lanes[i] = lane
-		group.Go(func() error {
-			batch := make([]kafka.Message, 0, batchSize)
-			for {
-				select {
-				case <-run.Done():
-					return nil
-				case msg, ok := <-lane:
-					if !ok || run.Err() != nil {
-						return nil
-					}
-					// Drain only what is already waiting. Keep its bytes charged
-					// until the handler returns, including for a full-size record.
-					batch = append(batch[:0], msg)
-					cost := weight(msg)
-					for range min(len(lane), batchSize-1) {
-						next := <-lane
-						cost += weight(next)
-						batch = append(batch, next)
-					}
-					err := handle(run, batch)
-					clear(batch)
-					queued.Release(cost)
-					if err != nil {
-						return err
-					}
-				}
-			}
-		})
-	}
-	group.Go(func() error {
-		defer func() {
-			for _, lane := range lanes {
-				close(lane)
-			}
-		}()
-		for run.Err() == nil {
-			msg, err := fetch(run)
-			if err != nil {
-				if run.Err() != nil {
-					return nil
-				}
-				return err
-			}
-			if err := queued.Acquire(run, weight(msg)); err != nil {
-				return nil
-			}
-			select {
-			case <-run.Done():
-				return nil
-			case lanes[msg.Partition%len(lanes)] <- msg:
-			}
-		}
-		return nil
-	})
-	err := group.Wait()
-	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
-		return nil
-	}
-	return err
 }
 
 // tenantSetHash returns a stable short fingerprint of the tenant allowlist,

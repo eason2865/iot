@@ -415,3 +415,41 @@ func TestAdmissionTimeoutRechecksSubscriptionAndSequence(t *testing.T) {
 		})
 	}
 }
+
+func TestHotPartitionCannotBlockReadyPartitions(t *testing.T) {
+	// One neighbor originally had its own lane. The other shared lane 0.
+	for _, tc := range []struct{ neighbor, burst, size int }{{1, 66, 1}, {6, 128, 16}} {
+		t.Run(fmt.Sprintf("partition-%d", tc.neighbor), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			var offset int
+			ready := make(chan struct{})
+			err := consumePartitions(ctx, func(ctx context.Context) (kafka.Message, error) {
+				offset++
+				if offset <= tc.burst {
+					return kafka.Message{Partition: 0, Offset: int64(offset)}, nil
+				}
+				if offset == tc.burst+1 {
+					return kafka.Message{Partition: tc.neighbor}, nil
+				}
+				<-ctx.Done()
+				return kafka.Message{}, ctx.Err()
+			}, tc.size, func(ctx context.Context, msgs []kafka.Message) error {
+				if msgs[0].Partition == tc.neighbor {
+					close(ready)
+					return nil
+				}
+				select {
+				case <-ready:
+					cancel()
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			})
+			if err != nil || ctx.Err() != context.Canceled {
+				t.Fatalf("other partition did not advance past burst: %v %v", err, ctx.Err())
+			}
+		})
+	}
+}

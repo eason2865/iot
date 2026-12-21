@@ -99,7 +99,11 @@ CAPACITY_PARTITIONS=6 CAPACITY_WORKERS=2 CAPACITY_INGESTORS=2 CAPACITY_MQUEUE=81
 
 结合 `snapshot` 时间、容器 CPU 和内存、`postgres_io` 的 WAL 增量、检查点写入与同步耗时增量、活跃连接等待事件和 Kafka Lag 对齐异常窗口。脚本采集 `iot_pipeline_duration_seconds` 的累计和及次数，按服务与阶段做差可得区间平均值。接入服务记录收件及发布耗时，Worker 记录 Kafka 消息年龄、收件查询、TDengine 写入、完成标记、命令准入、MQTT 发布与回执入库。消息年龄包含本机队列等待，跨主机分析需先核对时钟。
 
+对照每个副本连接池的占用数和上限。将 `go_sql_wait_duration_seconds_total` 增量除以 `go_sql_wait_count_total` 增量，可估算每次排队获取数据库连接的平均等待时间。末尾的 `final_metrics` 补采发流结束时的计数。连接池统计覆盖该进程内的全部数据库操作，不能直接当成单条遥测的 P95。
+
 压测库开启 `track_wal_io_timing`。对相邻两次 `postgres_io` 采样，用 `wal_sync_ms` 增量除以 `wal_sync` 增量，得到区间内每次 WAL 同步的平均毫秒数。写入耗时同理，使用 `wal_write_ms` 和 `wal_write`。计数没有增长或重置时跳过该区间。对照 Worker 的 `telemetry_complete` 和 Kafka 消息年龄，区分数据库等待与消费积压。从 6.9 起，`telemetry_receipt`、`tdengine_write`、`telemetry_complete` 都按操作计时。一次操作可能包含多条遥测。Grafana 的 `iot_tdengine_write_total{result="ok"}` 按成功写入的遥测条数计数，重试可能重复写入。用生成器逐条核验结果统计完成量。
+
+Worker 的 Kafka 消费按分区顺序处理，每个消费循环最多并行处理 6 个分区，排队和在途消息共享 8 MiB 预算。预算耗尽时会暂停继续拉取。TDengine 已写入、PostgreSQL 完成标记未确认的遥测，计入 `iot_device_worker_total{kind="telemetry",result="mark_error"}`，不计入 `ok`。结合待写行数和最老记录年龄检查后续补偿。
 
 单机对照可设 `CAPACITY_RESERVED_CPUS=2`，将 Docker 的最后两个虚拟 CPU 分配给生成器，本轮平台服务及依赖使用其余 CPU。脚本会打印两组 CPU 范围。默认不绑核。保留至少一个平台 CPU，避免同时运行其他负载。
 
@@ -136,6 +140,20 @@ go test ./internal/console -run '^$' -bench '^BenchmarkFleetMixedLoad$' \
 | 6.97 ms | 7.86 ms | 402 ms | 5,658 ms | 5,657 ms | 5,659 ms |
 
 初始原文分区、回执表、分钟汇总及其索引共 61,816 MiB，折合每条约 648 字节。混合阶段表和索引分别增加 958,464 和 3,129,344 字节。造数至结束，隔离实例累计产生约 126 GiB WAL，磁盘预留还需考虑 WAL 回收、复制延迟和临时空间。基准以两个数值字段造数，未模拟完整测点和长期更新产生的膨胀。31 天查询回退到 PostgreSQL 时延迟已超过 5 秒，规划交互查询容量时应单独测量 TDengine 不可用的情况。
+
+## 万设备连接池与发流调度对照（版本 6.10）
+
+在同一台 Apple M4 上沿用[6.9 的万设备命令](#高频遥测收件与批量写入版本-69)，每轮空库、持久卷、6 个接入副本、6 个 Worker、6 个分区。每秒发送 2,500 条遥测、1 条命令和 1 次状态查询，持续 10 秒。第二轮只将 `CAPACITY_INGESTOR_POOL` 从 5 改为 8。第三轮在此基础上设置 `CAPACITY_RESERVED_CPUS=2`，分配 8 个虚拟 CPU 给平台，2 个给发流器。
+
+| 每个接入副本的连接上限 | 每次连接等待均值 | 收件 P95 | 收件至完成 P95 | 端到端 P95 | 迟发条数 | 严格验收 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 5 | 44.95 ms | 4,531.67 ms | 458.73 ms | 4,606.86 ms | 1 | 未通过 |
+| 8 | 29.20 ms | 1,077.95 ms | 729.14 ms | 1,740.71 ms | 1 | 未通过 |
+| 8，发流器独占两个虚拟 CPU | 32.79 ms | 2,689.85 ms | 852.00 ms | 3,240.71 ms | 0 | 未通过 |
+
+三轮均核验 25,000 条遥测和 10 条命令，未检测到重复命令、ACK 错误或 EMQX 队列溢出。第二轮端到端 P95 低于 2 秒，但有 1 条遥测在窗口结束后才开始发送。第三轮没有迟发，采样时观察到 25 个 PostgreSQL 会话等待 `LWLock/WALWrite`。
+
+每轮 6 个接入副本合计约 5 万次连接等待。新样本先查询设备启用状态和收件时间，再申请事务连接。等待均值按 6 个副本的等待总时长除以等待总次数计算。收件前的延迟还包含发流、Broker 和接入服务排队。每组只测了一次，绑核还减少了平台可用的 CPU，需用独立发流机和目标持久存储复测后再定连接池大小。
 
 ## 高频遥测收件与批量写入（版本 6.9）
 

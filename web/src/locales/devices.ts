@@ -1,4 +1,8 @@
 export default {
+  "命令结果尚未确认": "Command submission unconfirmed",
+  "查询下发结果": "Check submission",
+  "暂未查到命令，请稍后再查或用原参数重试": "Command not found yet. Check again later or retry with the original parameters.",
+  "无法保存命令请求标识，请检查浏览器存储设置": "Cannot save the command request ID. Check your browser storage settings.",
   "设备管理": "Devices",
   "设备详情": "Device details",
   "追踪证据不完整": "Trace evidence incomplete",

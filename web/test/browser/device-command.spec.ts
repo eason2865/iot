@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-for (const scenario of ["success", "retry", "leave"] as const) {
+for (const scenario of ["success", "retry", "reload", "leave"] as const) {
   test(`opening the access profile during command submission: ${scenario}`, async ({ page }) => {
     let release!: () => void;
     const hold = new Promise<void>((resolve) => {
@@ -17,7 +17,7 @@ for (const scenario of ["success", "retry", "leave"] as const) {
         keys.push(route.request().headers()["idempotency-key"]);
         if (keys.length === 1) {
           await hold;
-          if (scenario === "retry") return route.fulfill({ status: 503, body: "服务暂不可用" });
+          if (scenario === "retry" || scenario === "reload") return route.fulfill({ status: 503, body: "服务暂不可用" });
         }
         return json({ id: "cmd-1" });
       }
@@ -53,9 +53,14 @@ for (const scenario of ["success", "retry", "leave"] as const) {
       await expect(page).toHaveURL(/#\/t\/devices$/);
       return;
     }
-    if (scenario === "retry") {
+    if (scenario === "retry" || scenario === "reload") {
       await expect(page.getByRole("alert")).toHaveText("服务暂不可用");
       await expect(page.getByRole("button", { name: "设备命令" })).toBeEnabled();
+      if (scenario === "reload") {
+        await page.reload();
+        await page.getByRole("button", { name: "下发命令", exact: true }).click();
+        await page.getByLabel("下发有效期（秒）").fill("45");
+      }
       await send.click();
       await expect.poll(() => keys.length).toBe(2);
       expect(keys[1]).toBe(keys[0]);
@@ -197,4 +202,51 @@ test("switching lists preserves an outstanding device status refresh", async ({ 
   } finally { pending.resolve(); }
   await expect(page.getByText("离线",{exact:true})).toBeVisible();
   expect(reads).toBe(2);
+});
+
+test("after a lost response, the same operator can look up the original request without resubmitting", async ({ page }) => {
+  const posts: string[] = [], lookups: string[] = [];
+  let user = "operator";
+  await page.route("**/console/api/**", async route => {
+    const r = route.request();
+    const path = new URL(r.url()).pathname;
+    const json = (body: unknown) => route.fulfill({ json: body });
+    if (path.endsWith("/session")) return json({ user, tenants: { t: { write: true } } });
+    if (path.endsWith("/devices/d")) return json({ deviceId: "d", productId: "sensor" });
+    if (path.endsWith("/devices/d/commands") && r.method() === "POST") {
+      posts.push(r.headers()["idempotency-key"]);
+      return route.abort("connectionreset");
+    }
+    if (path.endsWith("/devices/d/command-request")) {
+      expect(r.method()).toBe("GET");
+      lookups.push(r.headers()["idempotency-key"]);
+      if (lookups.length === 1) return route.fulfill({ status: 404 });
+      return json({ id: "created" });
+    }
+    if (path.endsWith("/commands/created")) return json({ id: "created", deviceId: "d", status: "sent" });
+    return json({ items: [] });
+  });
+  await page.goto("./#/t/devices/d");
+  await page.getByRole("button", { name: "下发命令", exact: true }).click();
+  await page.getByLabel("发给 d 的命令载荷").fill('{"mode":"private-value"}');
+  await page.getByRole("button", { name: "确认下发" }).click();
+  const check = page.getByRole("button", { name: "查询下发结果" });
+  await expect(check).toBeVisible();
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain("private-value");
+  user = "other";
+  await page.reload();
+  await expect(page.getByRole("button", { name: "下发命令", exact: true })).toBeVisible();
+  await expect(check).toHaveCount(0);
+  user = "operator";
+  await page.reload();
+  await check.click();
+  await expect(page.getByRole("alert")).toContainText("暂未查到命令");
+  await check.click();
+  await expect(page).toHaveURL(/#\/t\/commands\/created$/);
+  expect(posts).toHaveLength(1);
+  expect(posts[0]).toBeTruthy();
+  expect(lookups).toEqual([posts[0], posts[0]]);
+  await page.goto("./#/t/devices/d");
+  await expect(page.getByRole("button", { name: "下发命令", exact: true })).toBeVisible();
+  await expect(check).toHaveCount(0);
 });

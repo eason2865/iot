@@ -9,6 +9,7 @@ import (
 
 	"iot/internal/contracts"
 	"iot/internal/managementwire"
+	pb "iot/proto/core/v1"
 )
 
 func (g *gateway) submitCommand(r *http.Request, key string, req managementwire.CommandRequest) (contracts.CommandResponse, error) {
@@ -26,19 +27,40 @@ func (g *gateway) submitCommand(r *http.Request, key string, req managementwire.
 	return cmd, err
 }
 
-func (g *gateway) createDeviceCommand(w http.ResponseWriter, r *http.Request) {
+func commandRequestKey(w http.ResponseWriter, r *http.Request) string {
 	if !current(r).Tenants[r.PathValue("tenant")].Write {
 		http.Error(w, "没有此操作权限", http.StatusForbidden)
-		return
+		return ""
 	}
 	device := r.PathValue("device")
 	if contracts.ValidateDeviceIdentity(r.PathValue("tenant"), device) != nil || r.URL.RawQuery != "" {
 		invalidTenantRequest(w)
-		return
+		return ""
 	}
 	keys := r.Header.Values("Idempotency-Key")
-	if len(keys) != 1 || keys[0] == "" {
+	if len(keys) != 1 || keys[0] == "" || contracts.ValidateIdempotencyKey(keys[0]) != nil {
 		http.Error(w, "需要一个命令请求标识", 400)
+		return ""
+	}
+	return keys[0]
+}
+
+func (g *gateway) lookupCommandRequest(w http.ResponseWriter, r *http.Request) {
+	key := commandRequestKey(w, r)
+	if key == "" {
+		return
+	}
+	if g.core == nil {
+		http.Error(w, "设备服务暂不可用", http.StatusServiceUnavailable)
+		return
+	}
+	res, err := g.core.GetCommand(r.Context(), &pb.GetCommandRequest{TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device"), IdempotencyKey: key})
+	tenantResult(w, map[string]string{"id": res.GetCommand().GetId()}, err)
+}
+
+func (g *gateway) createDeviceCommand(w http.ResponseWriter, r *http.Request) {
+	key := commandRequestKey(w, r)
+	if key == "" {
 		return
 	}
 	var req managementwire.CommandRequest
@@ -46,6 +68,6 @@ func (g *gateway) createDeviceCommand(w http.ResponseWriter, r *http.Request) {
 		invalidTenantRequest(w)
 		return
 	}
-	cmd, err := g.submitCommand(r, keys[0], req)
+	cmd, err := g.submitCommand(r, key, req)
 	managementwire.WriteResult(w, http.StatusCreated, cmd, err)
 }

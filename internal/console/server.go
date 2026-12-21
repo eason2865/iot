@@ -203,7 +203,7 @@ func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if g.deviceMux != nil && strings.HasPrefix(r.URL.Path, "/device-api/") {
-		g.deviceMux.ServeHTTP(w, r)
+		boundedCoreRequest(g.deviceMux)(w, r)
 		return
 	}
 	if r.URL.Path != "/console" && !strings.HasPrefix(r.URL.Path, "/console/") {

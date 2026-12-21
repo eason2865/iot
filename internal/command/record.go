@@ -63,6 +63,10 @@ func Get(ctx context.Context, db *sql.DB, id string) (Record, error) {
 	return scanCommandRow(db.QueryRowContext(ctx, `SELECT `+Columns+` FROM commands c WHERE id=$1`, id))
 }
 
+func GetByKey(ctx context.Context, db *sql.DB, tenant, device, key string) (Record, error) {
+	return scanCommandRow(db.QueryRowContext(ctx, `SELECT `+Columns+` FROM commands c WHERE tenant_id=$1 AND device_id=$2 AND idempotency_key=$3`, tenant, device, key))
+}
+
 func FindRequest(ctx context.Context, tx *sql.Tx, tenant, device, key string, payload []byte, ttl int32) (Record, bool, error) {
 	var matched bool
 	row := tx.QueryRowContext(ctx, `SELECT `+Columns+`,

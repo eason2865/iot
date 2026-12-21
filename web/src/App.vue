@@ -171,6 +171,7 @@ function refreshPage() {
         </div>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <DevicePage
+          :user="session.user"
           v-if="section === 'devices'"
           :tenant="tenant"
           :access-enabled="!!session.deviceAccess"

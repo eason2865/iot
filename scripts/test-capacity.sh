@@ -36,6 +36,9 @@ cleanup() {
   if [[ -n ${monitor:-} ]]; then
     kill "$monitor" 2>/dev/null || true
     wait "$monitor" 2>/dev/null || true
+    # Include the tail of short bursts even when the latency budget was exceeded.
+    echo "final_metrics $(date -u +%FT%TZ)"
+    collect_metrics
   fi
   # EMQX can close a subscriber without incrementing queue-drop counters.
   "${compose[@]}" logs --no-color emqx | awk '
@@ -186,6 +189,16 @@ storage_memory() {
       printf "%.2f anon=%d shmem=%d clean_file=%.0f",100*(used-cache)/limit,m["anon"],m["shmem"],cache
     }'
 }
+collect_metrics() {
+  "${compose[@]}" exec -T postgres sh -c '
+    for target do
+      wget -q -T 2 -O - "http://$target/metrics" | grep -E "^go_sql_(wait_count_total|wait_duration_seconds_total|in_use_connections|max_open_connections)|^iot_(kafka_consumer_lag|kafka_lag_sample_up|backlog_sample_up|backlog_records|backlog_oldest_seconds|device_worker_total|pipeline_duration_seconds_(sum|count))" | sed "s/^/$target /" || true
+    done' sh "${targets[@]}" | while IFS= read -r metric; do
+      # Compose can split a line across chunks. Keep generator output
+      # from landing in the middle of a Prometheus sample.
+      printf '%s\n' "$metric"
+    done || echo 'Metrics unavailable' >&2
+}
 (
   # Do not leave a day-long run unguarded if Docker stats fails.
   trap 'docker stop --time 3 "$runner" >/dev/null 2>&1 || true' ERR
@@ -221,14 +234,7 @@ storage_memory() {
           SELECT coalesce(wait_event_type || '/' || wait_event,'running') reason,count(*) n FROM pg_stat_activity
           WHERE state='active' AND pid<>pg_backend_pid() GROUP BY 1) waits))
       FROM pg_stat_bgwriter CROSS JOIN pg_stat_wal" || echo 'PostgreSQL counters unavailable' >&2
-    "${compose[@]}" exec -T postgres sh -c '
-      for target do
-        wget -q -T 2 -O - "http://$target/metrics" | grep -E "^iot_(kafka_consumer_lag|kafka_lag_sample_up|backlog_sample_up|backlog_records|backlog_oldest_seconds|device_worker_total|pipeline_duration_seconds_(sum|count))" | sed "s/^/$target /" || true
-      done' sh "${targets[@]}" | while IFS= read -r metric; do
-        # Compose can split a line across chunks. Keep generator output
-        # from landing in the middle of a Prometheus sample.
-        printf '%s\n' "$metric"
-      done || echo 'Metrics unavailable' >&2
+    collect_metrics
   done
 ) &
 monitor=$!

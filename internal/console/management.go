@@ -3,6 +3,7 @@ package console
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"iot/internal/managementwire"
 	"iot/internal/observability"
@@ -21,9 +22,10 @@ func (g *gateway) registerManagement(metrics *platform.Metrics) {
 		if audit != "" && g.db != nil {
 			handle = g.audited(audit, handle)
 		}
-		g.mux.HandleFunc(pattern, handle)
+		g.mux.HandleFunc(pattern, boundedCoreRequest(handle))
 	}
 
+	register("GET "+base+"/devices/{device}/command-request", "", g.lookupCommandRequest)
 	register("POST "+base+"/devices/{device}/commands", "command.create", g.createDeviceCommand)
 	register("POST "+base+"/devices", "device.register", g.resource(managementwire.RegisterDevice))
 	for path, read := range map[string]managementwire.Resource{
@@ -60,5 +62,19 @@ func (g *gateway) resource(handle managementwire.Resource) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), managementwire.RequestTimeout)
 		defer cancel()
 		handle(w, r.WithContext(ctx), g.core, params)
+	}
+}
+
+// These routes bypass the REST timeout middleware. Bound the RPC and any
+// audit preflight together. Allow audit finalization and the HTTP flush to
+// finish even when Core consumes the entire request budget.
+func boundedCoreRequest(next http.Handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !extendWriteDeadline(w, managementwire.RPCTimeout+auditFinishTimeout+2*time.Second) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), managementwire.RPCTimeout)
+		defer cancel()
+		next.ServeHTTP(w, r.WithContext(ctx))
 	}
 }

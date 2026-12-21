@@ -36,7 +36,7 @@ func (w *Worker) handleTelemetry(ctx context.Context, batch []kafka.Message) err
 	if len(pending) > 0 {
 		// The sink already persisted these rows. A failed marker remains
 		// recoverable from the inbox and must not turn into a dead letter.
-		_ = w.tdengine.markWritten(ctx, w.compensation, pending...)
+		w.confirmTelemetry(ctx, pending)
 	}
 	if len(batch) > 0 {
 		if commitErr := w.telemetryReader.CommitMessages(ctx, batch...); commitErr != nil {
@@ -79,12 +79,11 @@ func (w *Worker) writePendingBatch(ctx context.Context, batch []kafka.Message) b
 	if err := w.tdengine.writeTelemetryBatch(ctx, rows); err != nil {
 		return false
 	}
-	_ = w.tdengine.markWritten(ctx, w.compensation, rows...)
+	w.confirmTelemetry(ctx, rows)
 	for _, msg := range batch {
 		if !msg.Time.IsZero() {
 			w.metrics.observeDuration("telemetry_kafka_age", started.Sub(msg.Time))
 		}
-		w.metrics.IncDeviceWorker("telemetry", "ok")
 	}
 	return true
 }
@@ -151,10 +150,23 @@ func (w *Worker) deliverTelemetry(ctx context.Context, msg kafka.Message, pendin
 		if !result.state.TDengineWritten {
 			storedRec.Payload, storedRec.Measurements = nil, nil
 			*pending = append(*pending, storedRec)
+			return nil
 		}
 	}
 	w.metrics.IncDeviceWorker("telemetry", "ok")
 	return nil
+}
+
+// A successful sink write with a missing receipt marker is recoverable
+// from PostgreSQL. Count it separately without republishing or blocking Kafka.
+func (w *Worker) confirmTelemetry(ctx context.Context, records []telemetry.Record) {
+	outcome := "ok"
+	if err := w.tdengine.markWritten(ctx, w.compensation, records...); err != nil {
+		outcome = "mark_error"
+	}
+	for range records {
+		w.metrics.IncDeviceWorker("telemetry", outcome)
+	}
 }
 
 // Commit only after a permanent rejection has reached both stores.

@@ -341,6 +341,9 @@ func (m *Metrics) seedSeries() {
 	}
 	// Less frequent outcomes are seeded explicitly so alert expressions can
 	// reference them before the first occurrence.
+	for _, outcome := range []string{"mark_error", "deferred"} {
+		m.deviceWorkerTotal.WithLabelValues("telemetry", outcome).Add(0)
+	}
 	for _, outcome := range []string{"filtered", "duplicate"} {
 		m.deviceWorkerTotal.WithLabelValues("telemetry", outcome).Add(0)
 		m.deviceWorkerTotal.WithLabelValues("command", outcome).Add(0)

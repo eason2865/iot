@@ -18,10 +18,12 @@ import {
   type Grant,
   type Page,
 } from "../../workspace";
+import { useCommandRequests } from "./commandRequests";
 import { usePageRequest } from "../../usePageRequest";
 const props = defineProps<{
   base: string;
   tenant: string;
+  user: string;
   accessEnabled: boolean;
   fleetEnabled: boolean;
   id: string;
@@ -47,7 +49,7 @@ const registering = ref(false),
   editing = ref(false),
   payload = ref("{}"),
   ttlSeconds = ref(300);
-let pending: { path: string; body: string; key: string } | undefined;
+const { pending, prepare, finish } = useCommandRequests(props.user, props.tenant, props.id);
 const { busy, error, run, guard } = usePageRequest();
 const { busy: loadingStatus, error: statusError, run: readStatus } = usePageRequest();
 function loadStatus() {
@@ -171,17 +173,38 @@ async function send() {
     // Parsing checks the outer shape only. The server must see every key and
     // the original numeric literals, including integers beyond JS precision.
     const body = `{"payload":${payload.value},"ttlSeconds":${JSON.stringify(ttlSeconds.value)}}`;
-    if (!pending || pending.path !== target || pending.body !== body)
-      pending = { path: target, body, key: crypto.randomUUID() };
-    const c = await props.api<CommandRecord>(
-      target,
-      "POST",
-      new Blob([body], { type: "application/json" }),
-      pending.key,
-    );
-    if (current()) {
-      pending = undefined;
-      emit("navigate", "commands", c.id);
+    const attempt = await prepare(body, current);
+    if (!attempt) return;
+    try {
+      const c = await props.api<CommandRecord>(
+        target,
+        "POST",
+        new Blob([body], { type: "application/json" }),
+        attempt.key,
+      );
+      if (current()) openCommand(attempt.key, c.id);
+    } catch (err) {
+      if (current() && (err as { status?: number }).status === 400) finish(attempt.key, true);
+      throw err;
+    }
+  });
+}
+function openCommand(key: string, id: string) {
+  if (!id) throw Error(tr("命令结果尚未确认"));
+  finish(key);
+  emit("navigate", "commands", id);
+}
+function lookupCommand(key: string) {
+  if (sending.value) return;
+  return submit(async (current, signal) => {
+    const path = props.base + "/devices/" + encodeURIComponent(props.id) + "/command-request";
+    try {
+      const c = await props.api<{ id: string }>(path, { signal }, undefined, key);
+      if (current()) openCommand(key, c.id);
+    } catch (err) {
+      if ((err as { status?: number }).status === 404)
+        throw Error(tr("暂未查到命令，请稍后再查或用原参数重试"));
+      throw err;
     }
   });
 }
@@ -248,8 +271,14 @@ watch(
       <p v-if="lifecycle === 'retired'">{{ tr('设备已退役，接入配置只读。') }}</p>
       <DeviceAccess v-if="profile" :profile="profile" :metrics="boundModel?.metrics" :editable="canEditAccess(grant.registerDevices, lifecycle)" :busy="loadingAccess || loadingModel || !!modelError" @save="accessProfile" @reload="accessProfile()" />
     </details>
+    <p v-if="sendError" class="error" role="alert">{{ sendError }}</p>
+    <template v-if="grant.write && !sending">
+      <p v-for="attempt in pending" :key="attempt.key" class="filterbar">
+        {{ stamp(attempt.at) }} · {{ tr('命令结果尚未确认') }}
+        <button @click="lookupCommand(attempt.key)">{{ tr('查询下发结果') }}</button>
+      </p>
+    </template>
     <form v-if="editing && lifecycle !== 'retired'" class="compose" @submit.prevent="send">
-      <p v-if="sendError" class="error" role="alert">{{ sendError }}</p>
       <label
         >{{ tr('发给') }} {{ device.deviceId }} {{ tr('的命令载荷') }}<textarea
           v-model="payload"

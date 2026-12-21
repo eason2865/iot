@@ -382,9 +382,12 @@ func TestLiveWriteMarkerFailureRecoversWithoutDeadLetter(t *testing.T) {
 		t.Fatal(err)
 	}
 	// No DLQ writer: any accidental dead-letter attempt returns an error.
-	worker := Worker{store: s, compensation: s, tdengine: td, telemetryReader: reader}
+	worker := Worker{metrics: NewMetrics(), store: s, compensation: s, tdengine: td, telemetryReader: reader}
 	if err = worker.handleTelemetry(ctx, []kafka.Message{msg}); err != nil {
 		t.Fatal(err)
+	}
+	if got := scrapeMetrics(t, worker.metrics); !strings.Contains(got, `iot_device_worker_total{kind="telemetry",result="mark_error"} 1`+"\n") || strings.Contains(got, `iot_device_worker_total{kind="telemetry",result="ok"} 1`+"\n") {
+		t.Error("an unconfirmed receipt must count as mark_error, not ok")
 	}
 	assertOneRow := func() {
 		t.Helper()
@@ -580,5 +583,19 @@ func TestQueuedReceiptsShareOneSinkRequest(t *testing.T) {
 	}
 	if !strings.Contains(metrics, `iot_pipeline_duration_seconds_count{stage="tdengine_write"} 1`+"\n") {
 		t.Fatal("expected one TDengine request for the queued receipts")
+	}
+
+	if _, err := s.db.Exec("UPDATE telemetry_records SET tdengine_written=false; ALTER TABLE telemetry_records ADD CONSTRAINT fail_marker CHECK (NOT tdengine_written)"); err != nil {
+		t.Fatal(err)
+	}
+	worker.metrics = NewMetrics()
+	if !worker.writePendingBatch(ctx, input) {
+		t.Fatal("failed confirmation must leave the batch for compensation")
+	}
+	got := scrapeMetrics(t, worker.metrics)
+	for _, metric := range []string{`iot_device_worker_total{kind="telemetry",result="mark_error"} 3`, `iot_device_worker_total{kind="telemetry",result="ok"} 0`} {
+		if !strings.Contains(got, metric+"\n") {
+			t.Errorf("missing %s", metric)
+		}
 	}
 }

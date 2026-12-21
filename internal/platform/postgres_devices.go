@@ -212,18 +212,3 @@ func (s *PostgresStore) GetDeviceStatusContext(ctx context.Context, tenantID, de
 	}
 	return status, nil
 }
-
-type activeDevice struct {
-	product           string
-	version           int
-	activationVersion int64
-}
-
-func requireDevice(ctx context.Context, tx *sql.Tx, tenantID, deviceID string) (activeDevice, error) {
-	var d activeDevice
-	err := tx.QueryRowContext(ctx, `SELECT product_id,model_version,activation_version FROM devices WHERE tenant_id=$1 AND device_id=$2 AND lifecycle='active' AND secret_hash<>'' FOR SHARE`, tenantID, deviceID).Scan(&d.product, &d.version, &d.activationVersion)
-	if err == sql.ErrNoRows {
-		err = fmt.Errorf("active device %w", ErrNotFound)
-	}
-	return d, err
-}

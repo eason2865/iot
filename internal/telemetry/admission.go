@@ -47,11 +47,27 @@ func HistoryOnly(rec Record, cause error) Admission {
 	return Admission{Outcome: outcome, Record: rec, Err: cause}
 }
 
-// Admit stamps a new reading before the transaction waits for device locks.
-// Retries must keep the original activation even across disable/enable cycles.
-func Admit(ctx context.Context, db rowQuerier, rec Record, save func(context.Context, Record) (Record, error)) Admission {
+// WriteSample commits the receipt and all dependent business changes together.
+// The caller rolls back on every path that did not commit.
+type WriteSample func(context.Context, *sql.Tx, Record) (Record, error)
+
+// Admit uses a single pool checkout. Under READ COMMITTED the initial read
+// captures the activation before the subsequent locking read can block.
+func Admit(ctx context.Context, db *sql.DB, rec Record, save WriteSample) Admission {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		if rec.ReceivedAt.IsZero() {
+			return HistoryOnly(rec, err)
+		}
+		return Admission{Outcome: Retry, Record: rec, Err: err}
+	}
+	defer tx.Rollback()
+	return admit(ctx, tx, rec, save)
+}
+
+func admit(ctx context.Context, tx *sql.Tx, rec Record, save WriteSample) Admission {
 	if rec.ReceivedAt.IsZero() {
-		err := db.QueryRowContext(ctx, `SELECT statement_timestamp(),activation_version FROM devices
+		err := tx.QueryRowContext(ctx, `SELECT statement_timestamp(),activation_version FROM devices
  WHERE tenant_id=$1 AND device_id=$2 AND lifecycle='active' AND secret_hash<>''`, rec.TenantID, rec.DeviceID).Scan(&rec.ReceivedAt, &rec.ActivationVersion)
 		if errors.Is(err, sql.ErrNoRows) {
 			return Admission{Outcome: Denied, Err: ErrDeviceUnavailable}
@@ -63,7 +79,7 @@ func Admit(ctx context.Context, db rowQuerier, rec Record, save func(context.Con
 	if err := contracts.ValidateTelemetryTime(rec.Ts, rec.ReceivedAt); err != nil {
 		return Admission{Outcome: Invalid, Err: err}
 	}
-	stored, err := save(ctx, rec)
+	stored, err := save(ctx, tx, rec)
 	switch {
 	case err == nil:
 		return Admission{Outcome: Stored, Record: stored}
@@ -84,7 +100,7 @@ func Admit(ctx context.Context, db rowQuerier, rec Record, save func(context.Con
 
 // Restore processes a trusted Kafka event. A durable receipt wins even if the
 // device was retired while the event was waiting for its identity lock.
-func Restore(ctx context.Context, db rowQuerier, rec Record, save func(context.Context, Record) (Record, error)) (Record, error) {
+func Restore(ctx context.Context, db *sql.DB, rec Record, save WriteSample) (Record, error) {
 	if err := rec.ValidateRecoveryFields(); err != nil {
 		return Record{}, err
 	}
@@ -95,11 +111,17 @@ func Restore(ctx context.Context, db rowQuerier, rec Record, save func(context.C
 	if err != sql.ErrNoRows {
 		return Record{}, err
 	}
-	stored, err = save(ctx, rec)
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return Record{}, err
+	}
+	defer tx.Rollback()
+	stored, err = save(ctx, tx, rec)
 	// Ingress may commit a receipt and retire the device between our initial
 	// lookup and acquiring the device lock. That receipt still needs delivery.
 	if errors.Is(err, ErrDeviceUnavailable) {
-		receipt, lookupErr := ReadReceipt(ctx, db, rec)
+		// Use the same connection and a fresh READ COMMITTED snapshot.
+		receipt, lookupErr := ReadReceipt(ctx, tx, rec)
 		if lookupErr == nil {
 			return receipt, ErrDuplicate
 		}

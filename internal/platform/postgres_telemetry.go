@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +29,7 @@ func (s *PostgresStore) RecordTelemetryContext(ctx context.Context, env contract
 func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec telemetry.Record) (telemetry.Record, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	stored, err := telemetry.Restore(ctx, s.db, rec, s.persistSample)
+	stored, err := telemetry.Restore(ctx, s.db, rec, persistSample)
 	if errors.Is(err, telemetry.ErrDeviceUnavailable) {
 		return telemetry.Record{}, ErrNotFound
 	}
@@ -38,30 +39,19 @@ func (s *PostgresStore) RestoreTelemetryContext(ctx context.Context, rec telemet
 func (s *PostgresStore) AdmitTelemetryContext(ctx context.Context, rec telemetry.Record) telemetry.Admission {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	return telemetry.Admit(ctx, s.db, rec, s.persistSample)
+	return telemetry.Admit(ctx, s.db, rec, persistSample)
 }
 
-func (s *PostgresStore) persistSample(ctx context.Context, rec telemetry.Record) (telemetry.Record, error) {
+func persistSample(ctx context.Context, tx *sql.Tx, rec telemetry.Record) (telemetry.Record, error) {
 	if err := contracts.ValidateTelemetryPayload(rec.Payload); err != nil {
 		return telemetry.Record{}, err
 	}
 	rec.SinkState = telemetry.SinkState{}
-	tx, err := s.db.BeginTx(ctx, nil)
+	d, err := telemetry.LockSample(ctx, tx, rec)
 	if err != nil {
 		return telemetry.Record{}, err
 	}
-	defer tx.Rollback()
-	d, err := requireDevice(ctx, tx, rec.TenantID, rec.DeviceID)
-	if IsNotFound(err) {
-		return telemetry.Record{}, telemetry.ErrDeviceUnavailable
-	}
-	if err != nil {
-		return telemetry.Record{}, err
-	}
-	if err := telemetry.LockIdentity(ctx, tx, rec); err != nil {
-		return telemetry.Record{}, err
-	}
-	model, err := lookupProductModel(ctx, tx, rec.TenantID, d.product, d.version)
+	model, err := lookupProductModel(ctx, tx, rec.TenantID, d.Product, d.ModelVersion)
 	if err != nil {
 		return telemetry.Record{}, err
 	}
@@ -77,8 +67,8 @@ func (s *PostgresStore) persistSample(ctx context.Context, rec telemetry.Record)
 		return telemetry.Record{}, fmt.Errorf("%w: %s", telemetry.ErrRejected, reason)
 	}
 	// Persist the admission decision so incident queries see only live inputs.
-	rec.Backfill = !rec.AppliesToLiveState(d.activationVersion)
-	rec.ModelVersion, rec.Measurements = d.version, measurements
+	rec.Backfill = !rec.AppliesToLiveState(d.ActivationVersion)
+	rec.ModelVersion, rec.Measurements = d.ModelVersion, measurements
 	stored, err := telemetry.InsertReceipt(ctx, tx, rec)
 	if err != nil {
 		return stored, err
@@ -86,7 +76,7 @@ func (s *PostgresStore) persistSample(ctx context.Context, rec telemetry.Record)
 	// Replaying data from a previous activation must not resurrect live state.
 	if !stored.Backfill {
 		if measurements != nil {
-			if err := alarm.EvaluateSample(ctx, tx, stored, d.product, d.version, measurements); err != nil {
+			if err := alarm.EvaluateSample(ctx, tx, stored, d.Product, d.ModelVersion, measurements); err != nil {
 				return telemetry.Record{}, err
 			}
 		}

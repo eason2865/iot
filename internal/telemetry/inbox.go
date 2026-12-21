@@ -126,8 +126,27 @@ func ApplyLiveSample(ctx context.Context, tx *sql.Tx, rec Record) error {
 	return err
 }
 
-// LockIdentity serializes acceptance and rejection for the same device message.
-func LockIdentity(ctx context.Context, tx *sql.Tx, rec Record) error {
-	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text,$2::text,$3::text)::text,0))`, rec.TenantID, rec.DeviceID, rec.MsgID)
-	return err
+type DeviceBinding struct {
+	Product           string
+	ModelVersion      int
+	ActivationVersion int64
+}
+
+// LockSample takes the device lock before the message lock in one round trip.
+// Check for prior receipts in a separate statement: its snapshot must include
+// any transaction that finished while we waited for the advisory lock.
+func LockSample(ctx context.Context, tx *sql.Tx, rec Record) (DeviceBinding, error) {
+	var d DeviceBinding
+	var ignored any
+	err := tx.QueryRowContext(ctx, `WITH active AS MATERIALIZED (
+ SELECT product_id,model_version,activation_version FROM devices
+ WHERE tenant_id=$1 AND device_id=$2 AND lifecycle='active' AND secret_hash<>'' FOR SHARE
+ )
+ SELECT product_id,model_version,activation_version,
+ pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text,$2::text,$3::text)::text,0))
+ FROM active`, rec.TenantID, rec.DeviceID, rec.MsgID).Scan(&d.Product, &d.ModelVersion, &d.ActivationVersion, &ignored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return DeviceBinding{}, ErrDeviceUnavailable
+	}
+	return d, err
 }

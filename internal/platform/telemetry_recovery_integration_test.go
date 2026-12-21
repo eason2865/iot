@@ -477,3 +477,89 @@ func TestMinuteCountersAllowConcurrentReceipts(t *testing.T) {
 		t.Fatalf("samples=%d err=%v", sum, err)
 	}
 }
+
+// Hold the sole connection until every admission is waiting for it. A second
+// checkout between stamping and saving would put each sample back in line.
+func TestInboxQueuesOncePerAdmission(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	s.db.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	held, err := s.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	const n = 12
+	before := s.db.Stats().WaitCount
+	results := make(chan telemetry.Admission, n)
+	for i := range n {
+		go func() {
+			results <- s.AdmitTelemetryContext(ctx, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: fmt.Sprintf("queued-%d", i), Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: []byte("{}")})
+		}()
+	}
+	for s.db.Stats().WaitCount-before < n {
+		select {
+		case <-ctx.Done():
+			t.Fatal("admissions did not reach the pool")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range n {
+		result := <-results
+		if result.Outcome != telemetry.Stored || result.Record.Backfill || result.Record.ReceivedAt.IsZero() {
+			t.Errorf("unexpected receipt: %+v", result)
+		}
+	}
+	if got := s.db.Stats().WaitCount - before; got != n {
+		t.Fatalf("%d samples queued %d times, want %d", n, got, n)
+	}
+}
+
+func TestInboxRetryPreservesSnapshotWhenPoolUnavailable(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	now := time.Now().UTC()
+	original := telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "retry", Ts: now.UnixMilli(), ReceivedAt: now, ActivationVersion: 1, Type: "telemetry", Version: "v1", Payload: []byte("{}")}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	retry := s.AdmitTelemetryContext(ctx, original)
+	if retry.Outcome != telemetry.Retry || !errors.Is(retry.Err, context.Canceled) || !retry.Record.ReceivedAt.Equal(now) || retry.Record.ActivationVersion != original.ActivationVersion || retry.Record.Backfill {
+		t.Fatalf("lost snapshot while acquiring a connection: %+v", retry)
+	}
+}
+
+func TestConcurrentInboxIdentityHasOneWinner(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	const n = 12
+	results := make(chan telemetry.Admission, n)
+	for i := range n {
+		go func() {
+			results <- s.AdmitTelemetryContext(t.Context(), telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "same", Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: []byte(fmt.Sprintf(`{"reading":%d}`, i))})
+		}()
+	}
+	var first telemetry.Record
+	stored := 0
+	for range n {
+		result := <-results
+		switch result.Outcome {
+		case telemetry.Stored:
+			stored++
+		case telemetry.Duplicate:
+		default:
+			t.Errorf("unexpected result: %+v", result)
+		}
+		rec := result.Record
+		if first.ReceiptID == 0 {
+			first = rec
+		}
+		if rec.ReceiptID == 0 || rec.ReceiptID != first.ReceiptID || !rec.ReceivedAt.Equal(first.ReceivedAt) || string(rec.Payload) != string(first.Payload) {
+			t.Errorf("different receipts: %+v and %+v", first, rec)
+		}
+	}
+	if stored != 1 {
+		t.Fatalf("stored %d copies", stored)
+	}
+}

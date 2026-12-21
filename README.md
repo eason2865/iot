@@ -68,7 +68,7 @@ For a local environment, follow the [local deployment guide](docs/local-developm
 | Verify the gateway | `curl -fsS http://127.0.0.1:18080/readyz` |
 | Open the console | `http://127.0.0.1:18080/console/` after configuring a personnel account |
 | Generate sample telemetry and commands | Start `demo` as described in the [local guide](docs/local-development.md#monitoring-and-demo) |
-| [Load testing (Chinese)](docs/load-testing.md) | MQTT load, reconnects, PostgreSQL benchmarks and 5.0 measurements |
+| [Load testing (Chinese)](docs/load-testing.md) | MQTT load, reconnects, PostgreSQL benchmarks and the latest 10,000-device results |
 | Verify the end-to-end flow | Follow the [end-to-end checks](docs/local-development.md#end-to-end-verification) for telemetry, command acknowledgements and recovery |
 | Run developer checks | `make fmt-check`, `make test`, and `make build` |
 

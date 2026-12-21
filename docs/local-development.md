@@ -103,7 +103,7 @@ Verify the AI Alert Assistant separately. Fire and resolve a Grafana test rule, 
 
 ## Capacity testing
 
-See the [load testing guide (Chinese)](load-testing.md) for parameter ranges, metric definitions and 5.0 measurements.
+See the [load testing guide (Chinese)](load-testing.md) for parameter ranges, metric definitions and the latest 10,000-device results.
 
 Build a local image with `make image`, or set `APP_IMAGE` to one already built. Start small on a machine with spare CPU, memory and disk. Each invocation creates its own Compose network and databases, prints the measurements and removes the stack and volumes on exit.
 

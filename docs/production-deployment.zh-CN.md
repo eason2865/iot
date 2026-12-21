@@ -177,7 +177,7 @@ Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭�
 
 仓库中的 EMQX 集群清单将每个订阅会话的等待队列限制为 8,192 条。按同时拥塞的会话数、平均载荷和消息元数据预算内存，先验证高峰期的余量。若 EMQX 出现 `dropped_msg_due_to_mqueue_is_full`，按接入订阅的客户端 ID 核查丢弃数，并与设备消息 ID、数据库收件记录逐条比对。按峰值速率、峰值持续时间和可用内存规划订阅队列。持续过载需扩充接入和数据库处理能力。要求端到端送达的设备应持久保存样本，按原消息 ID 补传，直到设备 API 确认收件或永久拒绝。
 
-若多个接入副本同时重连，即使队列丢弃计数为 0，也要按客户端 ID 检查 EMQX 日志中的 `check_oom_shutdown` 和 `mailbox_overflow`。连接进程邮箱上限 `force_shutdown.max_mailbox_size` 与会话等待队列 `mqtt.max_mqueue_len` 独立。记录触发时的 `value` 和 `max`，按消息 ID 核对缺失，优先排查接入吞吐、PostgreSQL 等待及 Broker 资源。[本地突发压测](load-testing.md)在 2 GiB Broker 上对照了 1,000 和 4,096 两个上限。生产清单中 Core 节点内存上限为 1 GiB，Replicant 节点为 2 GiB，调整前先用实际载荷验证内存余量，保留过载保护。
+若多个接入副本同时重连，即使队列丢弃计数为 0，也要按客户端 ID 检查 EMQX 日志中的 `check_oom_shutdown` 和 `mailbox_overflow`。连接进程邮箱上限 `force_shutdown.max_mailbox_size` 与会话等待队列 `mqtt.max_mqueue_len` 独立。记录触发时的 `value` 和 `max`，按消息 ID 核对缺失，优先排查接入吞吐、PostgreSQL 等待及 Broker 资源。可在[本地压测](load-testing.md#全链路压测)中调整 `CAPACITY_MAILBOX`，在相同负载下对比不同邮箱上限。生产清单中 Core 节点内存上限为 1 GiB，Replicant 节点为 2 GiB，调整前先用实际载荷验证内存余量，保留过载保护。
 
 补偿副本分批领取短租约，Worker 退出后，未完成记录在租约到期后可由其他副本接管。按 `result` 查看 `iot_device_worker_total{kind="telemetry_compensate"}`，可分别统计永久写入拒绝、暂时写入失败、扫描失败和完成标记失败的尝试次数。在业务库执行以下查询可获得已达到补偿年龄的实际积压行数和最老记录年龄。服务恢复后重复查询可观察积压清空所需的时间。
 

@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"os"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -37,7 +36,7 @@ type fleet struct {
 	pg, td                     *sql.DB
 	meters                     []*meter
 	http                       *http.Client
-	deliveries                 sync.Map
+	deliveries                 deliveryLedger
 	duplicates, failures, lost atomic.Int64
 	commandRetries             atomic.Int64
 	soak                       bool
@@ -106,9 +105,7 @@ func (f *fleet) connect(i int) error {
 			f.failures.Add(1)
 			return
 		}
-		if _, loaded := f.deliveries.LoadOrStore(cmd.ID, true); loaded {
-			f.duplicates.Add(1)
-		}
+		f.deliveries.record(cmd.ID)
 		b, _ := json.Marshal(map[string]string{"commandId": cmd.ID, "tenantId": m.tenant, "deviceId": m.id, "status": "acked"})
 		if wait(c.Publish(ack, 1, false, b)) != nil {
 			f.failures.Add(1)

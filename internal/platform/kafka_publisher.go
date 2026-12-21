@@ -67,9 +67,13 @@ func NewPendingKafkaPublisher(cfg KafkaPublisherConfig, metrics *Metrics) (*Kafk
 	if c := cfg.TopicConfig.normalized(); c.MinInsyncReplicas > c.ReplicationFactor {
 		return nil, errors.New("min.insync.replicas exceeds replication factor")
 	}
+	// Combine concurrent samples for the same partition without delaying commands.
+	telemetryWriter := NewBusinessKafkaWriter(cfg.Brokers, telemetryTopic)
+	telemetryWriter.BatchSize = 32
+	telemetryWriter.BatchTimeout = 2 * time.Millisecond
 	return &KafkaPublisher{
 		config:          cfg,
-		telemetryWriter: NewBusinessKafkaWriter(cfg.Brokers, telemetryTopic),
+		telemetryWriter: telemetryWriter,
 		commandWriter:   NewBusinessKafkaWriter(cfg.Brokers, commandTopic),
 		metrics:         metrics,
 	}, nil
@@ -131,6 +135,7 @@ func (p *KafkaPublisher) PublishTelemetry(ctx context.Context, record telemetry.
 		p.metrics.IncKafkaPublish("telemetry", "error")
 		return err
 	}
+	defer p.metrics.observeStage("telemetry_publish", time.Now())
 	err = writeKafkaMessageWithRetry(ctx, p.telemetryWriter, kafka.Message{
 		Key:   []byte(record.DeviceID),
 		Value: value,
@@ -161,6 +166,7 @@ func (p *KafkaPublisher) PublishCommand(ctx context.Context, cmd Command) (retEr
 	if parent := commandTraceParent(ctx); parent != "" {
 		msg.Headers = []kafka.Header{{Key: "traceparent", Value: []byte(parent)}}
 	}
+	defer p.metrics.observeStage("command_publish", time.Now())
 	err = writeKafkaMessageWithRetry(ctx, p.commandWriter, msg)
 	if err != nil {
 		p.metrics.IncKafkaPublish("command", "error")

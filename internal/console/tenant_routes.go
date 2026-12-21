@@ -9,6 +9,11 @@ import (
 )
 
 func (g *gateway) tenantRoute(method, path, action string, allowed func(Grant) bool, handle http.HandlerFunc, writeTimeout ...time.Duration) {
+	// Leave time to persist the audit outcome and write an upstream timeout.
+	deadline := managementwire.RPCTimeout + 2*time.Second
+	if len(writeTimeout) > 0 {
+		deadline = writeTimeout[0]
+	}
 	if action != "" && g.db != nil {
 		handle = g.audited(action, handle)
 	}
@@ -18,7 +23,7 @@ func (g *gateway) tenantRoute(method, path, action string, allowed func(Grant) b
 			http.Error(w, "没有此操作权限", http.StatusForbidden)
 			return
 		}
-		if len(writeTimeout) > 0 && !extendWriteDeadline(w, writeTimeout[0]) {
+		if !extendWriteDeadline(w, deadline) {
 			return
 		}
 		handle(w, r)

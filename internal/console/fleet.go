@@ -2,6 +2,7 @@ package console
 
 import (
 	"bytes"
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zeromicro/go-zero/zrpc"
 
 	"iot/internal/alarm"
 	"iot/internal/device"
@@ -23,6 +26,8 @@ import (
 	"iot/internal/productmodel"
 	corev1 "iot/proto/core/v1"
 )
+
+const historyTimeout = 8 * time.Second
 
 const fleetPrefix = "/console/api/tenants/{tenant}/fleet"
 
@@ -45,7 +50,7 @@ func (g *gateway) registerFleet() {
 	g.fleetRoute("PATCH", "/devices/{device}", "fleet.device.update", manage, g.updateFleetDevice)
 	g.fleetRoute("GET", "/devices/{device}/shadow", "", read, g.readShadow)
 	g.fleetRoute("PUT", "/devices/{device}/shadow", "fleet.shadow.update", write, g.writeShadow)
-	g.fleetRoute("GET", "/devices/{device}/history", "", read, g.fleetHistory)
+	g.tenantRoute("GET", fleetPrefix+"/devices/{device}/history", "", read, g.fleetHistory, historyTimeout+2*time.Second)
 	g.fleetRoute("GET", "/sites", "", read, g.energySites)
 	g.fleetRoute("GET", "/rules", "", read, g.fleetRules)
 	g.fleetRoute("POST", "/rules", "fleet.rule.create", write, g.addFleetRule)
@@ -207,10 +212,12 @@ func (g *gateway) fleetHistory(w http.ResponseWriter, r *http.Request) {
 		invalidTenantRequest(w)
 		return
 	}
-	response, err := g.fleet.GetFleetHistory(r.Context(), &corev1.GetFleetHistoryRequest{
+	ctx, cancel := context.WithTimeout(r.Context(), historyTimeout)
+	defer cancel()
+	response, err := g.fleet.GetFleetHistory(ctx, &corev1.GetFleetHistoryRequest{
 		TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device"), Metric: q.Get("metric"),
 		From: timestamppb.New(from), To: timestamppb.New(to), Received: clock == "received",
-	})
+	}, zrpc.WithCallTimeout(historyTimeout))
 	if err != nil {
 		tenantRPCError(w, err)
 		return

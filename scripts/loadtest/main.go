@@ -54,6 +54,7 @@ func run() error {
 	api := flag.Int("api", 50, "maximum concurrent status readers (0..1000)")
 	readInterval := flag.Duration("api-interval", 0, "minimum interval between status queries per client in mixed mode (0 for unlimited)")
 	mixed := flag.Duration("mixed", 0, "run telemetry, commands and reads together at fixed rates for this duration (10s..24h), instead of ramps")
+	continuous := flag.Bool("continuous", false, "pace mixed windows without waiting for verification between them")
 	soak := flag.Bool("soak", false, "record mixed rate, gateway and latency violations through the full run and fail the final result")
 	sweep := flag.Bool("sweep", false, "send and verify one reading from every device at 100/s before rate tests")
 	reconnect := flag.Bool("reconnect", false, "disconnect and reconnect all clients after the load steps")
@@ -61,7 +62,7 @@ func run() error {
 	if *readInterval < 0 || *readInterval > 0 && (*mixed == 0 || *readInterval > *mixed) {
 		return fmt.Errorf("api-interval must be between 0 and the mixed duration")
 	}
-	if flag.NArg() != 0 || *soak && *mixed == 0 || *mixed < 0 || *mixed > 24*time.Hour || *mixed > 0 && (*mixed < 10*time.Second || *mixed%time.Second != 0 || *telemetry == 0 || *commands == 0 || *api == 0) || *n < 1 || *n > 10000 || *seconds < 1 || *seconds > 60 || *telemetry < 0 || *telemetry > 10000 || *commands < 0 || *commands > 1000 || *api < 0 || *api > 1000 {
+	if flag.NArg() != 0 || (*soak || *continuous) && *mixed == 0 || *mixed < 0 || *mixed > 24*time.Hour || *mixed > 0 && (*mixed < 10*time.Second || *mixed%time.Second != 0 || *telemetry == 0 || *commands == 0 || *api == 0) || *n < 1 || *n > 10000 || *seconds < 1 || *seconds > 60 || *telemetry < 0 || *telemetry > 10000 || *commands < 0 || *commands > 1000 || *api < 0 || *api > 1000 {
 		return fmt.Errorf("invalid capacity options, see -help")
 	}
 	if os.Getenv("IOT_E2E") != "1" || os.Getenv("POSTGRES_DSN") != "postgres://iot:e2e@postgres:5432/iot?sslmode=disable" {
@@ -86,6 +87,10 @@ func run() error {
 	tr.IdleConnTimeout = time.Second
 	f := fleet{readInterval: *readInterval, soak: *soak, broker: "tcp://emqx:1883", pg: pg, td: td, http: &http.Client{Timeout: 6 * time.Second, Transport: tr}}
 	defer f.http.CloseIdleConnections()
+	if err := f.deliveries.open(ctx, pg); err != nil {
+		return err
+	}
+	defer f.deliveries.conn.Close()
 	defer f.disconnect()
 	if err = f.seed(ctx, *n); err != nil {
 		return err
@@ -107,7 +112,10 @@ func run() error {
 	}
 	budget := mixedBudget{soak: *soak}
 	if *mixed > 0 {
-		if err := f.mixed(ctx, *mixed, *telemetry, *commands, *api, &budget); err != nil {
+		runWindow := func(ctx context.Context, start time.Time, offset, seconds int) windowResult {
+			return f.window(ctx, start, offset, seconds, *telemetry, *commands, *api)
+		}
+		if err := budget.run(ctx, *mixed, *continuous, runWindow); err != nil {
 			return err
 		}
 	} else {
@@ -152,11 +160,16 @@ func run() error {
 			return err
 		}
 	}
-	if f.live() != *n || f.failures.Load() != 0 {
+	online := f.live()
+	f.disconnect()
+	if online != *n || f.failures.Load() != 0 {
 		return fmt.Errorf("unexpected device loss or ack error")
 	}
+	if err := f.checkDeliveries(ctx); err != nil {
+		return err
+	}
 	fmt.Printf("command_transport_retries=%d http_retries=%d\n", f.commandRetries.Load(), f.httpRetries.Load())
-	fmt.Printf("verified online=%d duplicate_deliveries=%d\n", f.live(), f.duplicates.Load())
+	fmt.Printf("verified online=%d duplicate_deliveries=%d\n", online, f.duplicates.Load())
 	return budget.result()
 }
 
@@ -209,59 +222,4 @@ func (f *fleet) reads(ctx context.Context, clients, seconds int) (bool, error) {
 		return false, fmt.Errorf("no status requests completed: %v", first)
 	}
 	return failed > 0 || quantile(times, 95) > 1000, ctx.Err()
-}
-
-// Bound request bookkeeping even on day-long runs. Verify each window before
-// scheduling the next; report elapsed wall time including verification pauses.
-func (f *fleet) mixed(ctx context.Context, duration time.Duration, telemetry, commands, api int, budget *mixedBudget) error {
-	started := time.Now()
-	for offset := 0; offset < int(duration.Seconds()); {
-		seconds := min(int(mixedWindow.Seconds()), int(duration.Seconds())-offset)
-		var wg sync.WaitGroup
-		var stopped [3]bool
-		var errs [3]error
-		for i, rate := range []int{telemetry, commands} {
-			wg.Go(func() {
-				stopped[i], errs[i] = f.stream(ctx, stage{command: i == 1, rate: rate, count: seconds * rate, label: fmt.Sprintf("mix%d", offset), offset: (rate * offset) % len(f.meters)})
-			})
-		}
-		wg.Go(func() { stopped[2], errs[2] = f.reads(ctx, api, seconds) })
-		wg.Wait()
-		offset += seconds
-		fmt.Printf("mixed active_s=%d wall_s=%.1f\n", offset, time.Since(started).Seconds())
-		if err := errors.Join(errs[:]...); err != nil {
-			return err
-		}
-		if err := budget.observe(stopped); err != nil {
-			return err
-		}
-		f.deliveries.Clear()
-	}
-	return nil
-}
-
-type mixedBudget struct {
-	soak                    bool
-	violations, consecutive int
-}
-
-func (b *mixedBudget) observe(stopped [3]bool) error {
-	if stopped == [3]bool{} {
-		b.consecutive = 0
-		return nil
-	}
-	b.violations++
-	b.consecutive++
-	fmt.Printf("budget_violation telemetry=%t command=%t status=%t consecutive=%d\n", stopped[0], stopped[1], stopped[2], b.consecutive)
-	if !b.soak {
-		return b.result()
-	}
-	return nil
-}
-
-func (b *mixedBudget) result() error {
-	if b.violations > 0 {
-		return fmt.Errorf("mixed rate, gateway or latency budget exceeded in %d windows", b.violations)
-	}
-	return nil
 }

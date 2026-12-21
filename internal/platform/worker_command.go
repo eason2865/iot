@@ -40,8 +40,10 @@ func (w *Worker) handleCommand(ctx context.Context, msg kafka.Message) error {
 		w.metrics.IncDeviceWorker("command", "filtered")
 		return w.commandReader.CommitMessages(ctx, msg)
 	}
+	w.metrics.observeStage("command_kafka_age", msg.Time)
 	consumedAt := time.Now()
 	storedCommand, deliver, lookupErr := w.awaitAdmission(ctx, Command{ID: cmd.ID, TenantID: cmd.TenantID, DeviceID: cmd.DeviceID, DispatchAttempts: cmd.DispatchAttempts})
+	w.metrics.observeStage("command_admission", consumedAt)
 	if lookupErr != nil {
 		return fmt.Errorf("command delivery lookup: %w", lookupErr)
 	}
@@ -132,7 +134,9 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 		// The expiry sweep finalizes the command once this lease is clear.
 		return w.commandReader.CommitMessages(ctx, msg)
 	}
+	start := time.Now()
 	err = w.publishMQTTCommand(ctx, cmd.ID, topic, payload)
+	w.metrics.observeStage("command_mqtt", start)
 	if err != nil {
 		span.SetStatus(codes.Error, "mqtt publish failed")
 		log.Printf("mqtt publish error: %v", err)

@@ -2,7 +2,10 @@ package runtimeconfig
 
 import (
 	"database/sql"
+	"os"
 	"testing"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func TestPostgresBudget(t *testing.T) {
@@ -18,6 +21,41 @@ func TestPostgresBudget(t *testing.T) {
 			t.Setenv(key, value)
 			if ConfigurePostgresPool(db, 10) == nil {
 				t.Fatal("accepted invalid pool setting")
+			}
+		})
+	}
+}
+
+func TestPostgresBurstReuse(t *testing.T) {
+	dsn := os.Getenv("IOT_POSTGRES_TEST_DSN")
+	if dsn == "" {
+		t.Skip("requires test PostgreSQL")
+	}
+	t.Setenv("POSTGRES_MAX_OPEN_CONNS", "10")
+	for idle, want := range map[string]int{"": 10, "2": 2, "0": 0} {
+		t.Run("idle="+idle, func(t *testing.T) {
+			t.Setenv("POSTGRES_MAX_IDLE_CONNS", idle)
+			db, err := sql.Open("pgx", dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if err := ConfigurePostgresPool(db, 10); err != nil {
+				t.Fatal(err)
+			}
+			var burst []*sql.Conn
+			for range 10 {
+				conn, err := db.Conn(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				burst = append(burst, conn)
+			}
+			for _, conn := range burst {
+				conn.Close()
+			}
+			if got := db.Stats().Idle; got != want {
+				t.Fatalf("idle=%d want %d", got, want)
 			}
 		})
 	}

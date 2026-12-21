@@ -119,7 +119,7 @@
 
 - 从 [Grafana 告警目录](../monitoring/grafana/alerts) 导入规则并配置通知策略。默认下发等待、离线扫描滞后超过 60 秒，时序写入、Webhook 等待超过 300 秒，有时序隔离记录或通知重试耗尽或 Kafka 单个消费组主题积压超过 10000 条，持续一分钟触发。按业务时效和现场吞吐调整。
 - 每个 Worker 每 5 秒最多扫描 10 批离线设备，每批 100 台。Webhook 最多并发 4 个请求，同一告警按事件顺序投递。时序补偿领取至少两分钟前的未写记录，每页最多 128 条且载荷合计不超过 8 MiB。成功后间隔 100 毫秒继续领取，空闲或暂时失败后等待 30 秒。连续补写时，每推进 8 页或满 30 秒，在下一页领取前回查一次队首，以接管已到期的租约。
-- 通过 `postgres.pools.<服务名>` 设置 `maxOpen`、`maxIdle` 和 `lifetime`，对应 `POSTGRES_MAX_OPEN_CONNS`、`POSTGRES_MAX_IDLE_CONNS` 和 `POSTGRES_CONN_MAX_LIFETIME`。默认空闲上限为 5 与最大连接数的较小值，连接寿命 30 分钟。生产 HPA 上限下，三个业务库客户端最多合计 180 条连接。启用控制台库和单副本 Agent 队列时可另占 72 和 5 条。按实际 PostgreSQL 实例合计，并为滚动发布、迁移和管理连接预留空间。
+- 通过 `postgres.pools.<服务名>` 设置 `maxOpen`、`maxIdle` 和 `lifetime`，对应 `POSTGRES_MAX_OPEN_CONNS`、`POSTGRES_MAX_IDLE_CONNS` 和 `POSTGRES_CONN_MAX_LIFETIME`。默认空闲上限为 10 与最大连接数的较小值，空闲连接 5 分钟后回收，连接寿命 30 分钟。生产 HPA 上限下，三个业务库客户端最多合计 180 条连接。启用控制台库和单副本 Agent 队列时可另占 72 和 5 条。按实际 PostgreSQL 实例合计，并为滚动发布、迁移和管理连接预留空间。
 
 ## 区域部署
 
@@ -175,7 +175,7 @@ Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭�
 | PostgreSQL 的 `telemetry_records` 有对应行 | 平台已持久化原文，测点写入进度需另查。正常接入路径在 inbox 提交或识别到已入库的重复消息后向 Broker 确认。 | 看该行的 `tdengine_written`，再查 Kafka 遥测消费和 Worker 后台补偿。 |
 | 对应行的 `tdengine_written=true` | Worker 已完成 TDengine 写入并记录完成标记。 | 若标记持续为 false，同时核对 Worker 写入、标记更新和补偿日志。时序写入成功但回写标记失败时也会出现 false。 |
 
-若 EMQX 出现 `dropped_msg_due_to_mqueue_is_full`，按接入订阅的客户端 ID 核查丢弃数，并与设备消息 ID、数据库收件记录逐条比对。按峰值速率、峰值持续时间和可用内存规划订阅队列。持续过载需扩充接入和数据库处理能力。要求端到端送达的设备应持久保存样本，按原消息 ID 补传，直到设备 API 确认收件或永久拒绝。
+仓库中的 EMQX 集群清单将每个订阅会话的等待队列限制为 8,192 条。按同时拥塞的会话数、平均载荷和消息元数据预算内存，先验证高峰期的余量。若 EMQX 出现 `dropped_msg_due_to_mqueue_is_full`，按接入订阅的客户端 ID 核查丢弃数，并与设备消息 ID、数据库收件记录逐条比对。按峰值速率、峰值持续时间和可用内存规划订阅队列。持续过载需扩充接入和数据库处理能力。要求端到端送达的设备应持久保存样本，按原消息 ID 补传，直到设备 API 确认收件或永久拒绝。
 
 补偿副本分批领取短租约，Worker 退出后，未完成记录在租约到期后可由其他副本接管。按 `result` 查看 `iot_device_worker_total{kind="telemetry_compensate"}`，可分别统计永久写入拒绝、暂时写入失败、扫描失败和完成标记失败的尝试次数。在业务库执行以下查询可获得已达到补偿年龄的实际积压行数和最老记录年龄。服务恢复后重复查询可观察积压清空所需的时间。
 
@@ -242,6 +242,21 @@ shasum -a 256 demo-20261201.jsonl.gz
 `POSTGRES_AUTO_MIGRATE=false` 和 `POSTGRES_DSN`；CLI 为兼容本地环境默认开启迁移。
 worker 对合法 ACK 仅在 PostgreSQL 或 DLQ 保存成功后确认，双失败时保留未确认状态并报错退出。
 断连或副本替换后的重投依赖 EMQX 会话及共享订阅投递策略，应用手动确认本身不提供 broker 持久化。
+
+### 命令、回执和事件留存
+
+遥测归档任务不清理命令。上线前按租户约定在线查询、审计、幂等键重试和设备离线重发的最长周期，取最大值作为最短在线留存期。按下列查询记录每日增长，按峰值日增量和留存天数估算容量，另留 WAL、索引维护与备份空间。
+
+```sql
+SELECT relname, n_live_tup, pg_total_relation_size(relid) AS bytes
+FROM pg_stat_user_tables
+WHERE relname IN ('commands', 'command_ack', 'command_events')
+ORDER BY relname;
+```
+
+仅将 `acked`、`failed`、`timeout`、`expired` 终态列为候选。从命令更新时间、最后回执时间和最后事件时间中的最晚者起算。排除有租约、待通知、存在 OTA 目标引用或处于审计保留期的记录。按租户和 UTC 日期将三张表按命令 ID 成组归档，核对数量和校验和，再在隔离库恢复抽查。
+
+当前不自动删除。删除命令会级联删除回执和事件，同时释放幂等键。清理前须在事务内锁定命令复核条件，并确保旧键和迟到回执不再重放。无法限制重试周期时，先保留独立的幂等与回执索引。
 
 ## 运维 Agent
 

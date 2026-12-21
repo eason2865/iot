@@ -7,16 +7,21 @@ arch=$(docker image inspect "$APP_IMAGE" --format '{{.Architecture}}')
 workers=${CAPACITY_WORKERS:-1}
 ingestors=${CAPACITY_INGESTORS:-1}
 export CAPACITY_PARTITIONS=${CAPACITY_PARTITIONS:-1}
-if ! [[ $ingestors =~ ^[1-6]$ && $workers =~ ^[1-6]$ && $CAPACITY_PARTITIONS =~ ^[1-6]$ && $workers -le $CAPACITY_PARTITIONS ]]; then
-  echo "Expected 1 <= CAPACITY_INGESTORS <= 6 and 1 <= CAPACITY_WORKERS <= CAPACITY_PARTITIONS <= 6" >&2
+if ! [[ $ingestors =~ ^[1-6]$ && $workers =~ ^[1-6]$ && $CAPACITY_PARTITIONS =~ ^([1-9]|1[0-2])$ && $workers -le $CAPACITY_PARTITIONS ]]; then
+  echo "Expected 1..6 ingestors and workers, 1..12 partitions and at least one partition per worker" >&2
   exit 1
 fi
-export CAPACITY_MQUEUE=${CAPACITY_MQUEUE:-1000}
+export CAPACITY_MQUEUE=${CAPACITY_MQUEUE:-8192}
 if ! [[ $CAPACITY_MQUEUE =~ ^[1-9][0-9]{0,4}$ ]]; then
   echo "Expected a bounded CAPACITY_MQUEUE between 1 and 99999" >&2
   exit 1
 fi
-echo "workers=$workers partitions=$CAPACITY_PARTITIONS ingestors=$ingestors mqueue=$CAPACITY_MQUEUE"
+export CAPACITY_INGESTOR_POOL=${CAPACITY_INGESTOR_POOL:-10}
+if ! [[ $CAPACITY_INGESTOR_POOL =~ ^([1-9]|10)$ ]]; then
+  echo "Expected CAPACITY_INGESTOR_POOL between 1 and 10 connections per ingestor" >&2
+  exit 1
+fi
+echo "workers=$workers partitions=$CAPACITY_PARTITIONS ingestors=$ingestors mqueue=$CAPACITY_MQUEUE ingestor_pool=$CAPACITY_INGESTOR_POOL"
 dir=$(mktemp -d)
 project="iot-capacity-$$-$(date +%s)"
 monitor=""
@@ -52,7 +57,7 @@ trap 'exit 143' TERM
 
 # Each MQTT subscriber needs a distinct client ID, including on a single host.
 services=(management-api telemetry-ingestor device-worker)
-targets=(iot-core:9101 device-worker:8080)
+targets=(iot-core:9101 device-worker:8080 telemetry-ingestor:8080)
 replicas="$dir/replicas.yml"
 echo "services:" > "$replicas"
 add_replicas() {
@@ -62,8 +67,8 @@ add_replicas() {
     services+=("$name")
     if [[ $service == device-worker ]]; then
       restart=on-failure:3
-      targets+=("$name:8080")
     fi
+    targets+=("$name:8080")
     cat >> "$replicas" <<EOF
   $name:
     extends:
@@ -75,6 +80,9 @@ add_replicas() {
       EMQX_CLIENT_ID_SUFFIX: capacity-$name
       KAFKA_TOPIC_PARTITIONS: "$CAPACITY_PARTITIONS"
 EOF
+    if [[ $service == telemetry-ingestor ]]; then
+      echo "      POSTGRES_MAX_OPEN_CONNS: \"$CAPACITY_INGESTOR_POOL\"" >> "$replicas"
+    fi
   done
 }
 if ((workers > 1 || ingestors > 1)); then
@@ -83,6 +91,31 @@ if ((workers > 1 || ingestors > 1)); then
   compose+=(-f "$replicas")
 fi
 
+# Optional scheduler isolation on a single Docker host. This does not
+# isolate memory, I/O, host scheduling or the VM from other workloads.
+if [[ -n ${CAPACITY_RESERVED_CPUS:-} ]]; then
+  cpus=$(docker info --format '{{.NCPU}}')
+  if ! [[ $CAPACITY_RESERVED_CPUS =~ ^[1-9][0-9]?$ && $cpus =~ ^[0-9]+$ ]] || ((cpus <= CAPACITY_RESERVED_CPUS)); then
+    echo 'CAPACITY_RESERVED_CPUS must leave at least one CPU for the platform' >&2
+    exit 1
+  fi
+  first=$((cpus-CAPACITY_RESERVED_CPUS))
+  echo "platform_cpus=0-$((first-1)) generator_cpus=$first-$((cpus-1))"
+  {
+    echo "services:"
+    for service in postgres kafka tdengine iot-core emqx "${services[@]}"; do
+      printf '  %s:\n    cpuset: "0-%d"\n' "$service" "$((first-1))"
+    done
+    printf '  tests:\n    cpuset: "%d-%d"\n' "$first" "$((cpus-1))"
+  } > "$dir/cpus.yml"
+  compose+=(-f "$dir/cpus.yml")
+fi
+
+mounts=(-v "$dir:/runner:ro")
+if [[ -n ${CAPACITY_TRACE_DIR:-} ]]; then
+  mkdir -m 700 "$CAPACITY_TRACE_DIR"
+  mounts+=(-v "$(cd "$CAPACITY_TRACE_DIR" && pwd):/diagnostics" -e CAPACITY_TRACE=1)
+fi
 GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -o "$dir/loadtest" ./scripts/loadtest
 "${compose[@]}" up -d --wait --wait-timeout 150 postgres kafka tdengine
 "${compose[@]}" run --rm migrate
@@ -164,9 +197,18 @@ storage_memory() {
       docker stop --time 3 "$runner" >/dev/null
       exit 1
     fi
+    "${compose[@]}" exec -T postgres psql -XqAt -U iot -d iot -c "
+      SET statement_timeout = '2s';
+      SELECT 'postgres_io ' || json_build_object('checkpoints',checkpoints_timed+checkpoints_req,
+        'checkpoint_write_ms',checkpoint_write_time,'checkpoint_sync_ms',checkpoint_sync_time,
+        'wal_bytes',wal_bytes,'sessions',(SELECT sessions FROM pg_stat_database WHERE datname=current_database()),
+        'active_waits',(SELECT json_object_agg(reason,n) FROM (
+          SELECT coalesce(wait_event_type || '/' || wait_event,'running') reason,count(*) n FROM pg_stat_activity
+          WHERE state='active' AND pid<>pg_backend_pid() GROUP BY 1) waits))
+      FROM pg_stat_bgwriter CROSS JOIN pg_stat_wal" || echo 'PostgreSQL counters unavailable' >&2
     "${compose[@]}" exec -T postgres sh -c '
       for target do
-        wget -q -T 2 -O - "http://$target/metrics" | grep -E "^iot_(kafka_consumer_lag|kafka_lag_sample_up|backlog_sample_up|backlog_records|backlog_oldest_seconds|device_worker_total)" | sed "s/^/$target /" || true
+        wget -q -T 2 -O - "http://$target/metrics" | grep -E "^iot_(kafka_consumer_lag|kafka_lag_sample_up|backlog_sample_up|backlog_records|backlog_oldest_seconds|device_worker_total|pipeline_duration_seconds_(sum|count))" | sed "s/^/$target /" || true
       done' sh "${targets[@]}" | while IFS= read -r metric; do
         # Compose can split a line across chunks. Keep generator output
         # from landing in the middle of a Prometheus sample.
@@ -175,4 +217,4 @@ storage_memory() {
   done
 ) &
 monitor=$!
-"${compose[@]}" run --name "$runner" --rm -T -v "$dir:/runner:ro" tests /runner/loadtest "$@"
+"${compose[@]}" run --name "$runner" --rm -T "${mounts[@]}" tests /runner/loadtest "$@"

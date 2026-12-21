@@ -16,6 +16,7 @@ import (
 )
 
 type Metrics struct {
+	pipeline                *prometheus.HistogramVec
 	kafkaSetup              prometheus.Gauge
 	firstResults            *prometheus.CounterVec
 	registry                *prometheus.Registry
@@ -45,6 +46,10 @@ func NewMetrics() *Metrics {
 	registry := prometheus.NewRegistry()
 	m := &Metrics{
 		registry: registry,
+		pipeline: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "iot_pipeline_duration_seconds", Help: "Elapsed time at each message processing stage, including failed attempts. Kafka age includes local queueing.",
+			Buckets: []float64{.001, .005, .01, .025, .05, .1, .25, .5, 1, 2, 5, 10, 20, 60},
+		}, []string{"stage"}),
 		httpRequestsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "iot_http_requests_total",
 			Help: "Total number of HTTP requests handled by the service.",
@@ -118,6 +123,7 @@ func NewMetrics() *Metrics {
 	}
 
 	registry.MustRegister(
+		m.pipeline,
 		prometheus.NewGoCollector(),
 		prometheus.NewProcessCollector(prometheus.ProcessCollectorOpts{}),
 		m.httpRequestsTotal,
@@ -412,4 +418,14 @@ func routeLabel(path string) string {
 		return prefix + "/devices/{deviceId}/commands/{commandId}/acknowledgements"
 	}
 	return "other"
+}
+
+// Stage names are fixed at call sites. Do not label measurements by device or message ID.
+func (m *Metrics) observeStage(stage string, start time.Time) {
+	if m == nil || m.pipeline == nil || start.IsZero() {
+		return
+	}
+	if elapsed := time.Since(start); elapsed >= 0 {
+		m.pipeline.WithLabelValues(stage).Observe(elapsed.Seconds())
+	}
 }

@@ -69,6 +69,7 @@ func (f *fleet) verify(ctx context.Context, sent map[string]offer, command bool,
 	defer rows.Close()
 	times := make([]time.Duration, 0, len(sent))
 	first := make([]time.Duration, 0, len(sent))
+	var scheduling, service, remaining []time.Duration
 	bounds := 0
 	seen := make(map[string]bool, len(sent))
 	for rows.Next() {
@@ -89,6 +90,11 @@ func (f *fleet) verify(ctx context.Context, sent map[string]offer, command bool,
 			}
 			bounds++
 		}
+		scheduling = append(scheduling, o.lag)
+		service = append(service, completion-o.lag)
+		if !uncertain {
+			remaining = append(remaining, completion-ingress)
+		}
 		times = append(times, completion)
 		first = append(first, ingress)
 	}
@@ -98,6 +104,10 @@ func (f *fleet) verify(ctx context.Context, sent map[string]offer, command bool,
 			label = "created"
 		}
 		slices.Sort(first)
+		slices.Sort(scheduling)
+		slices.Sort(service)
+		slices.Sort(remaining)
+		fmt.Printf("breakdown stage=%s kind=%s schedule_p95_ms=%.2f send_to_commit_p95_ms=%.2f after_ingress_p95_ms=%.2f ordered_count=%d\n", prefix, label, quantile(scheduling, 95), quantile(service, 95), quantile(remaining, 95), len(remaining))
 		fmt.Printf("stage=%s %s_p95_ms=%.2f clock_upper_bounds=%d\n", prefix, label, quantile(first, 95), bounds)
 	}
 	return times, rows.Err()
@@ -132,6 +142,7 @@ func (f *fleet) verifyTD(ctx context.Context, prefix string, sent map[string]off
 }
 
 type stage struct {
+	start               time.Time
 	label               string
 	command             bool
 	rate, count, offset int
@@ -166,7 +177,10 @@ func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
 	duration := time.Duration(step.count) * time.Second / time.Duration(rate)
 	slots := make(chan struct{}, 128)
 	var wg sync.WaitGroup
-	start := time.Now()
+	start := step.start
+	if start.IsZero() {
+		start = time.Now()
+	}
 	// All containers share a clock. Bound both scans to this stage while
 	// retaining the message prefix and exact tenant/device/ID checks.
 	since := start.Add(-time.Second)
@@ -275,6 +289,11 @@ func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	elapsed := time.Since(start)
+	if command {
+		if err := f.checkDeliveries(ctx); err != nil {
+			return false, err
+		}
+	}
 	report(kind, rate, samples)
 	fmt.Printf("%s rate=%d completion_window_s=%.2f duplicates=%d ack_errors=%d\n", kind, rate, elapsed.Seconds(), f.duplicates.Load(), f.failures.Load())
 	if !command {

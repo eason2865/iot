@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"time"
 
 	"github.com/segmentio/kafka-go"
 
@@ -16,6 +17,7 @@ func (w *Worker) consumeTelemetry(ctx context.Context) error {
 }
 
 func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
+	w.metrics.observeStage("telemetry_kafka_age", msg.Time)
 	rec, err := telemetry.Decode(msg.Value)
 	if err != nil {
 		log.Printf("telemetry decode error: %v", err)
@@ -32,7 +34,9 @@ func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
 	}
 	storedRec := rec
 	if w.store != nil {
+		start := time.Now()
 		stored, err := w.store.RestoreTelemetryContext(ctx, rec)
+		w.metrics.observeStage("telemetry_receipt", start)
 		if errors.Is(err, telemetry.ErrRejected) {
 			return w.telemetryReader.CommitMessages(ctx, msg)
 		}

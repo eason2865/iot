@@ -140,7 +140,9 @@ func (w *Worker) handleAckMessage(client mqtt.Client, msg mqtt.Message) {
 	err = errors.New("ACK store is not configured")
 	if w.store != nil {
 		for attempt := 0; attempt < ackStoreAttempts; attempt++ {
+			start := time.Now()
 			err = w.applyAck(ack, result)
+			w.metrics.observeStage("command_ack_store", start)
 			if err == nil || IsPermanentAckError(err) {
 				break
 			}

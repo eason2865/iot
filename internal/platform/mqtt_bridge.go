@@ -192,7 +192,9 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 		b.deadLetter(msg, contracts.StageMQTTIdentity, errIdentityMismatch, false)
 		return
 	}
+	start := time.Now()
 	result := b.receiveTelemetry(telemetry.FromEnvelope(env))
+	b.metrics.observeStage("telemetry_admission", start)
 	durable := false
 	switch result.Outcome {
 	case telemetry.Denied, telemetry.Rejected:

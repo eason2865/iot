@@ -50,3 +50,34 @@ func TestReconcileGatewayTimeout(t *testing.T) {
 		}
 	}
 }
+
+func TestDeliveryLedgerAcrossWindows(t *testing.T) {
+	dsn := os.Getenv("IOT_POSTGRES_TEST_DSN")
+	if dsn == "" {
+		t.Skip("requires test PostgreSQL")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	f := fleet{}
+	if err := f.deliveries.open(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	defer f.deliveries.conn.Close()
+	const id = "019b0000-0000-7000-8000-000000000001"
+	for i := range 3 {
+		f.deliveries.record(id)
+		if i == 1 {
+			f.deliveries.record(id)
+		}
+		err := f.checkDeliveries(t.Context())
+		if (i == 0) != (err == nil) {
+			t.Fatalf("window=%d error=%v", i, err)
+		}
+	}
+	if n := f.duplicates.Load(); n != 3 {
+		t.Fatalf("duplicates=%d", n)
+	}
+}

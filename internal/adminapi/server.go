@@ -157,7 +157,6 @@ func managementHTTPConf() rest.RestConf {
 
 func newRPCClient() (zrpc.Client, error) {
 	conf := rpcClientConf()
-	conf.Timeout = 5000
 	tlsCreds, err := platform.GRPCClientTLSCredentials()
 	if err != nil {
 		return nil, err
@@ -184,6 +183,8 @@ func rpcClientConf() zrpc.RpcClientConf {
 		"management-api",
 		"",
 	)
+	conf.Timeout = managementwire.RPCTimeout.Milliseconds()
+	conf.Middlewares.Timeout = true
 	conf.Middlewares.Trace = true
 	conf.Middlewares.Duration = false // Logs full protobuf bodies, including device secrets.
 	return conf

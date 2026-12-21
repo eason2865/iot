@@ -311,11 +311,23 @@ func TestHandleAckMessageRejectsUnattemptedDeliveryOnce(t *testing.T) {
 	}
 }
 
+func TestTelemetryBatchesDoNotDelayCommands(t *testing.T) {
+	p, err := NewPendingKafkaPublisher(KafkaPublisherConfig{Brokers: []string{"localhost:9092"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if p.telemetryWriter.BatchSize != 32 || p.telemetryWriter.BatchTimeout != 2*time.Millisecond || p.commandWriter.BatchSize != 1 ||
+		p.commandWriter.RequiredAcks != kafka.RequireAll || p.telemetryWriter.RequiredAcks != kafka.RequireAll {
+		t.Fatal("unexpected batching or Kafka durability settings")
+	}
+}
+
 func TestPartitionConsumptionPreservesOrderWithoutBlockingOtherPartitions(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	unblock := make(chan struct{})
-	msgs := []kafka.Message{{Partition: 0, Offset: 1}, {Partition: 0, Offset: 2}, {Partition: 1, Offset: 3}}
+	msgs := []kafka.Message{{Partition: 0, Offset: 1}, {Partition: 0, Offset: 2}, {Partition: 0, Offset: 3}, {Partition: 0, Offset: 4}, {Partition: 4, Offset: 1}}
 	var offsets []int64
 	err := consumePartitions(ctx, func(ctx context.Context) (kafka.Message, error) {
 		if len(msgs) == 0 {
@@ -326,7 +338,7 @@ func TestPartitionConsumptionPreservesOrderWithoutBlockingOtherPartitions(t *tes
 		msgs = msgs[1:]
 		return m, nil
 	}, func(ctx context.Context, m kafka.Message) error {
-		if m.Partition == 1 {
+		if m.Partition == 4 {
 			close(unblock)
 			return nil
 		}
@@ -338,12 +350,12 @@ func TestPartitionConsumptionPreservesOrderWithoutBlockingOtherPartitions(t *tes
 			}
 		}
 		offsets = append(offsets, m.Offset)
-		if m.Offset == 2 {
+		if m.Offset == 4 {
 			cancel()
 		}
 		return nil
 	})
-	if err != nil || !reflect.DeepEqual(offsets, []int64{1, 2}) {
+	if err != nil || !reflect.DeepEqual(offsets, []int64{1, 2, 3, 4}) {
 		t.Fatalf("offsets=%v err=%v", offsets, err)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/segmentio/kafka-go"
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/semaphore"
 
 	"iot/internal/contracts"
 )
@@ -369,9 +370,20 @@ func (w *Worker) consume(ctx context.Context, reader *kafka.Reader, kind string,
 
 func consumePartitions(ctx context.Context, fetch func(context.Context) (kafka.Message, error), handle func(context.Context, kafka.Message) error) error {
 	group, run := errgroup.WithContext(ctx)
-	var lanes [4]chan kafka.Message
+	// A fetched burst from one partition must not stall other partitions.
+	// Keep the queued payload budget shared, independent of lane depth.
+	const capacity = 8 << 20
+	queued := semaphore.NewWeighted(capacity)
+	weight := func(msg kafka.Message) int64 {
+		n := len(msg.Key) + len(msg.Value)
+		for _, h := range msg.Headers {
+			n += len(h.Key) + len(h.Value)
+		}
+		return min(int64(n)+256, capacity)
+	}
+	var lanes [6]chan kafka.Message
 	for i := range lanes {
-		lane := make(chan kafka.Message, 2)
+		lane := make(chan kafka.Message, 64)
 		lanes[i] = lane
 		group.Go(func() error {
 			for {
@@ -382,6 +394,7 @@ func consumePartitions(ctx context.Context, fetch func(context.Context) (kafka.M
 					if !ok || run.Err() != nil {
 						return nil
 					}
+					queued.Release(weight(msg))
 					if err := handle(run, msg); err != nil {
 						return err
 					}
@@ -402,6 +415,9 @@ func consumePartitions(ctx context.Context, fetch func(context.Context) (kafka.M
 					return nil
 				}
 				return err
+			}
+			if err := queued.Acquire(run, weight(msg)); err != nil {
+				return nil
 			}
 			select {
 			case <-run.Done():

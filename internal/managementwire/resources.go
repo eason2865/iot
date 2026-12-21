@@ -18,6 +18,9 @@ import (
 	corev1 "iot/proto/core/v1"
 )
 
+// RPCTimeout is the fallback for Core calls without a shorter parent deadline.
+const RPCTimeout = 5 * time.Second
+
 // RequestTimeout bounds ordinary management queries in both HTTP entry points.
 const RequestTimeout = 3 * time.Second
 

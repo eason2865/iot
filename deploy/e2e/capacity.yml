@@ -19,7 +19,7 @@ services:
     logging: *logging
     environment:
       ERL_AFLAGS: "+S 4:4"
-      EMQX_MQTT__MAX_MQUEUE_LEN: "${CAPACITY_MQUEUE:-1000}"
+      EMQX_MQTT__MAX_MQUEUE_LEN: "${CAPACITY_MQUEUE:-8192}"
   tdengine:
     healthcheck: *periodic
     mem_limit: 3g
@@ -40,7 +40,9 @@ services:
     environment: *topic
   telemetry-ingestor:
     logging: *logging
-    environment: *topic
+    environment:
+      <<: *topic
+      POSTGRES_MAX_OPEN_CONNS: "${CAPACITY_INGESTOR_POOL:-10}"
   device-worker:
     restart: "on-failure:3"
     logging: *logging

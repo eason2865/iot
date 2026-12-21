@@ -131,7 +131,7 @@ With KEDA and resource metrics installed, enable `autoscaling.enabled` and `auto
 
 - Import the [Grafana rules](../monitoring/grafana/alerts) and route them through your notification policies. Initial thresholds are 60 seconds for command dispatch and overdue offline scans, 300 seconds for TDengine writes and Webhook delivery, any quarantined telemetry or exhausted delivery, or 10000 outstanding offsets per group and topic. Each condition must persist for one minute. Tune to your traffic and service objectives.
 - Each Worker scans up to ten batches of 100 offline devices every five seconds. Four concurrent Webhook senders preserve ordering per alarm. TDengine compensation leases receipts at least two minutes old, up to 128 rows and 8 MiB of payload per page. The next scan follows after 100 ms on success or 30 seconds on idle or transient write failure. During sustained recovery, the worker checks the head of the queue for expired leases after eight pages or 30 seconds, whichever comes first, before resuming its forward scan.
-- Set `maxOpen`, `maxIdle` and `lifetime` in `postgres.pools.<service>`, or use `POSTGRES_MAX_OPEN_CONNS`, `POSTGRES_MAX_IDLE_CONNS` and `POSTGRES_CONN_MAX_LIFETIME`. Idle connections default to the lower of five and the open limit. Lifetime defaults to 30 minutes. At the production HPA maximum the business database pools allow 180 connections combined. Optional console pools add up to 72 and one alert queue replica adds five. Sum by physical database instance and reserve capacity for rollouts, migrations and administration.
+- Set `maxOpen`, `maxIdle` and `lifetime` in `postgres.pools.<service>`, or use `POSTGRES_MAX_OPEN_CONNS`, `POSTGRES_MAX_IDLE_CONNS` and `POSTGRES_CONN_MAX_LIFETIME`. Idle connections default to the lower of ten and the open limit. Idle connections are retired after five minutes. Lifetime defaults to 30 minutes. At the production HPA maximum the business database pools allow 180 connections combined. Optional console pools add up to 72 and one alert queue replica adds five. Sum by physical database instance and reserve capacity for rollouts, migrations and administration.
 
 ## Regional deployment
 
@@ -194,7 +194,7 @@ Use Idempotency-Key for command retries. To trace a delayed or missing telemetry
 | A matching row exists in PostgreSQL `telemetry_records` | The platform stored the payload. Check measurement delivery separately. On the normal inbox path the ingestor acknowledges its subscription after commit or recognition of an already persisted duplicate. | Check the row’s `tdengine_written` flag, Kafka telemetry consumption and worker compensation. |
 | The row has `tdengine_written=true` | The worker completed the TDengine write and recorded its completion. | If the flag stays false, inspect worker writes, completion updates and compensation logs. A failed marker update can leave the flag false after a successful time-series write. |
 
-If EMQX logs `dropped_msg_due_to_mqueue_is_full`, check drop counts by ingestor client ID and reconcile device message IDs with database receipts. Size subscription queues for burst rate, burst duration and available memory. Sustained overload needs more ingestion and database capacity. Devices requiring end-to-end delivery should persist samples and retry with the original message ID until the device API confirms acceptance or permanent rejection.
+The EMQX cluster manifests cap each subscription session queue at 8,192 messages. Budget memory for concurrently congested sessions, payloads and message metadata, then check headroom at peak load. If EMQX logs `dropped_msg_due_to_mqueue_is_full`, check drop counts by ingestor client ID and reconcile device message IDs with database receipts. Size subscription queues for burst rate, burst duration and available memory. Sustained overload needs more ingestion and database capacity. Devices requiring end-to-end delivery should persist samples and retry with the original message ID until the device API confirms acceptance or permanent rejection.
 
 Per-device subtables use the original millisecond timestamp and message ID as a composite primary key. Distinct messages sampled in the same millisecond remain separate, and replaying a stored message preserves its row. The worker verifies the key at startup. Provision a fresh time-series database for a new deployment. Plan numeric columns, retention and high-availability capacity for the workload.
 
@@ -264,6 +264,21 @@ valid ACKs only after PostgreSQL or DLQ persistence; simultaneous failures leave
 them unacknowledged and fail the worker. Configure EMQX session/shared-delivery
 policy for redelivery after disconnect or replacement; application manual ACK
 alone does not supply broker persistence.
+
+### Command, acknowledgement and event retention
+
+Telemetry archive jobs leave commands intact. Set each tenant's minimum online retention to the longest of the query, audit, idempotency retry and offline device replay windows. Sample the following sizes daily. Multiply peak daily growth by retained days and reserve extra space for WAL, index maintenance and backups.
+
+```sql
+SELECT relname, n_live_tup, pg_total_relation_size(relid) AS bytes
+FROM pg_stat_user_tables
+WHERE relname IN ('commands', 'command_ack', 'command_events')
+ORDER BY relname;
+```
+
+Consider only terminal states (`acked`, `failed`, `timeout`, `expired`). Age each group from the latest command update, ACK or event. Exclude leased commands, pending notifications, references from OTA targets and audit holds. Archive all three tables together by tenant, UTC date and command ID. Reconcile counts and checksums and test a restore in an isolated database.
+
+Deletion remains manual. Deleting a command cascades to ACKs and events and releases its idempotency key. Lock each candidate and recheck eligibility in the transaction before cleanup. Ensure old keys and late ACKs can no longer be replayed. Retain independent deduplication and receipt indexes first if replay has no finite horizon.
 
 ## Operations agent
 

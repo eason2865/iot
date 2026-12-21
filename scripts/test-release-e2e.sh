@@ -21,7 +21,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-for package in internal/platform cmd/dlq-replay; do
+for package in internal/platform cmd/dlq-replay scripts/loadtest; do
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go test -c -o "$test_dir/${package##*/}.test" "./$package"
 done
 
@@ -96,6 +96,9 @@ cold_test TestCompensationWhileMQTTOffline
 
 "${compose[@]}" up -d --wait --wait-timeout 150 ack-test-broker
 cold_test TestMQTTResultRecoveryAfterWorkerReplacement
+"${compose[@]}" run --rm -T -v "$test_dir:/tests:ro" tests /tests/loadtest.test \
+  -test.run '^TestRepeatedDeliveryAcrossMQTTWindows$' -test.v -test.timeout 1m | tee "$test_dir/results.log"
+require_passes TestRepeatedDeliveryAcrossMQTTWindows
 
 # Use the private network and the same isolated schemas as the database tests.
 "${compose[@]}" up -d --wait --wait-timeout 120 archive-store

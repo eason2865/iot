@@ -14,7 +14,7 @@ func ConfigurePostgresPool(db *sql.DB, defaultOpen int) error {
 	if err != nil || open < 1 {
 		return fmt.Errorf("POSTGRES_MAX_OPEN_CONNS must be positive")
 	}
-	idle, err := strconv.Atoi(EnvOrDefault("POSTGRES_MAX_IDLE_CONNS", strconv.Itoa(min(5, open))))
+	idle, err := strconv.Atoi(EnvOrDefault("POSTGRES_MAX_IDLE_CONNS", strconv.Itoa(min(10, open))))
 	if err != nil || idle < 0 || idle > open {
 		return fmt.Errorf("POSTGRES_MAX_IDLE_CONNS must be between zero and POSTGRES_MAX_OPEN_CONNS")
 	}
@@ -24,6 +24,8 @@ func ConfigurePostgresPool(db *sql.DB, defaultOpen int) error {
 	}
 	db.SetMaxOpenConns(open)
 	db.SetMaxIdleConns(idle)
+	// Reuse connections across short bursts without holding peak capacity forever.
+	db.SetConnMaxIdleTime(5 * time.Minute)
 	db.SetConnMaxLifetime(lifetime)
 	return nil
 }

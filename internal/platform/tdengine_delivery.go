@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"time"
 
 	"iot/internal/telemetry"
 )
@@ -30,7 +31,9 @@ type tdengineResult struct {
 }
 
 func (w *TDengineWriter) writeAndMark(ctx context.Context, rec telemetry.Record, marker telemetryCompletionMarker) tdengineResult {
+	start := time.Now()
 	result := tdengineResult{writeErr: w.WriteTelemetryContext(ctx, rec)}
+	w.metrics.observeStage("tdengine_write", start)
 	var reason string
 	if result.writeErr != nil {
 		if errors.Is(result.writeErr, errTDengineNotReady) {
@@ -46,7 +49,9 @@ func (w *TDengineWriter) writeAndMark(ctx context.Context, rec telemetry.Record,
 			result.writeErr = nil
 		}
 	} else {
+		start = time.Now()
 		result.markErr = confirmWrite(ctx, marker, rec)
+		w.metrics.observeStage("telemetry_complete", start)
 		result.state.TDengineWritten = result.markErr == nil
 	}
 	if result.markErr != nil {

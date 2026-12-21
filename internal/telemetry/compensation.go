@@ -53,15 +53,47 @@ func (c *ScanCursor) Finish(now time.Time, probe bool, next int64, empty bool) b
 
 // MarkWritten records that the telemetry row was persisted to
 // TDengine, so a later DLQ replay does not write it twice.
-func MarkWritten(ctx context.Context, db *sql.DB, rec Record) error {
-	result, err := db.ExecContext(ctx, `UPDATE telemetry_records SET tdengine_written=true,tdengine_rejection=NULL,tdengine_dlq_sent=false,compensation_until=NULL
+func MarkWritten(ctx context.Context, db *sql.DB, records ...Record) error {
+	const update = `UPDATE telemetry_records SET tdengine_written=true,tdengine_rejection=NULL,tdengine_dlq_sent=false,compensation_until=NULL`
+	if len(records) == 0 {
+		return nil
+	}
+	var result sql.Result
+	var err error
+	if len(records) == 1 {
+		rec := records[0]
+		result, err = db.ExecContext(ctx, update+`
  WHERE received_at=$1 AND id=$2 AND tenant_id=$3 AND device_id=$4 AND msg_id=$5`,
-		rec.ReceivedAt, rec.ReceiptID, rec.TenantID, rec.DeviceID, rec.MsgID)
+			rec.ReceivedAt, rec.ReceiptID, rec.TenantID, rec.DeviceID, rec.MsgID)
+	} else {
+		// Bound the partition scan even with a generic plan. Match the full
+		// receipt identity, just as for a single write.
+		times := make([]time.Time, len(records))
+		ids := make([]int64, len(records))
+		tenants := make([]string, len(records))
+		devices := make([]string, len(records))
+		messages := make([]string, len(records))
+		first, last := records[0].ReceivedAt, records[0].ReceivedAt
+		for i, r := range records {
+			times[i], ids[i] = r.ReceivedAt, r.ReceiptID
+			tenants[i], devices[i], messages[i] = r.TenantID, r.DeviceID, r.MsgID
+			if r.ReceivedAt.Before(first) {
+				first = r.ReceivedAt
+			}
+			if r.ReceivedAt.After(last) {
+				last = r.ReceivedAt
+			}
+		}
+		result, err = db.ExecContext(ctx, update+`
+ FROM unnest($1::timestamptz[], $2::bigint[], $3::text[], $4::text[], $5::text[]) AS batch(ts,rid,tenant,device,msg)
+ WHERE received_at BETWEEN $6 AND $7 AND (received_at,id,tenant_id,device_id,msg_id)=(batch.ts,batch.rid,batch.tenant,batch.device,batch.msg)`,
+			times, ids, tenants, devices, messages, first, last)
+	}
 	if err != nil {
 		return err
 	}
 	n, err := result.RowsAffected()
-	if err == nil && n == 0 {
+	if err == nil && n != int64(len(records)) {
 		return sql.ErrNoRows
 	}
 	return err

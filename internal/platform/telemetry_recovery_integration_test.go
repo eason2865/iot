@@ -404,3 +404,29 @@ func TestReplayLocatesOriginalMonth(t *testing.T) {
 		t.Fatal(again, err)
 	}
 }
+
+func TestBatchCompletionChecksReceiptIdentityAcrossMonths(t *testing.T) {
+	ctx, s := t.Context(), isolatedPostgresStore(t)
+	if _, err := s.db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,received_at)
+ VALUES ('t','d','previous',1,'telemetry','v1',date_trunc('month',now(),'UTC')-interval '1 second'),
+        ('t','d','current',2,'telemetry','v1',now())`); err != nil {
+		t.Fatal(err)
+	}
+	read := func(id string) telemetry.Record {
+		t.Helper()
+		rec, err := telemetry.ReadReceipt(ctx, s.db, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	previous, current := read("previous"), read("current")
+	wrong := previous
+	wrong.TenantID = "other"
+	if err := telemetry.MarkWritten(ctx, s.db, current, wrong); !errors.Is(err, sql.ErrNoRows) || read("previous").TDengineWritten {
+		t.Fatalf("mismatched identity: %v", err)
+	}
+	if err := telemetry.MarkWritten(ctx, s.db, previous, current); err != nil || !read("previous").TDengineWritten || !read("current").TDengineWritten {
+		t.Fatalf("cross-month completion: %v", err)
+	}
+}

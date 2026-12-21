@@ -16,12 +16,17 @@ if ! [[ $CAPACITY_MQUEUE =~ ^[1-9][0-9]{0,4}$ ]]; then
   echo "Expected a bounded CAPACITY_MQUEUE between 1 and 99999" >&2
   exit 1
 fi
+export CAPACITY_MAILBOX=${CAPACITY_MAILBOX:-4096}
+if ! [[ $CAPACITY_MAILBOX =~ ^[1-9][0-9]{0,4}$ ]]; then
+  echo "Expected a bounded CAPACITY_MAILBOX between 1 and 99999" >&2
+  exit 1
+fi
 export CAPACITY_INGESTOR_POOL=${CAPACITY_INGESTOR_POOL:-10}
 if ! [[ $CAPACITY_INGESTOR_POOL =~ ^([1-9]|10)$ ]]; then
   echo "Expected CAPACITY_INGESTOR_POOL between 1 and 10 connections per ingestor" >&2
   exit 1
 fi
-echo "workers=$workers partitions=$CAPACITY_PARTITIONS ingestors=$ingestors mqueue=$CAPACITY_MQUEUE ingestor_pool=$CAPACITY_INGESTOR_POOL"
+echo "workers=$workers partitions=$CAPACITY_PARTITIONS ingestors=$ingestors mqueue=$CAPACITY_MQUEUE mailbox=$CAPACITY_MAILBOX ingestor_pool=$CAPACITY_INGESTOR_POOL"
 dir=$(mktemp -d)
 project="iot-capacity-$$-$(date +%s)"
 monitor=""
@@ -32,6 +37,14 @@ cleanup() {
     kill "$monitor" 2>/dev/null || true
     wait "$monitor" 2>/dev/null || true
   fi
+  # EMQX can close a subscriber without incrementing queue-drop counters.
+  "${compose[@]}" logs --no-color emqx | awk '
+    /check_oom_shutdown.*mailbox_overflow/ {overflow++}
+    /dropped_msg_due_to_mqueue_is_full/ {drops++}
+    END {
+      printf "emqx mailbox_shutdown_logs=%d queue_full_logs=%d\n", overflow, drops
+      if (overflow || drops) exit 1
+    }' || status=1
   for target in "${targets[@]}"; do
     name="${target%:*}"
     restarts=$(docker inspect -f '{{.RestartCount}}' "$project-$name-1" 2>/dev/null || true)
@@ -201,7 +214,9 @@ storage_memory() {
       SET statement_timeout = '2s';
       SELECT 'postgres_io ' || json_build_object('checkpoints',checkpoints_timed+checkpoints_req,
         'checkpoint_write_ms',checkpoint_write_time,'checkpoint_sync_ms',checkpoint_sync_time,
-        'wal_bytes',wal_bytes,'sessions',(SELECT sessions FROM pg_stat_database WHERE datname=current_database()),
+        'wal_bytes',wal_bytes,'wal_write',wal_write,'wal_write_ms',wal_write_time,
+        'wal_sync',wal_sync,'wal_sync_ms',wal_sync_time,
+        'sessions',(SELECT sessions FROM pg_stat_database WHERE datname=current_database()),
         'active_waits',(SELECT json_object_agg(reason,n) FROM (
           SELECT coalesce(wait_event_type || '/' || wait_event,'running') reason,count(*) n FROM pg_stat_activity
           WHERE state='active' AND pid<>pg_backend_pid() GROUP BY 1) waits))

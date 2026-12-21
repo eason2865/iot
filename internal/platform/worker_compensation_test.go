@@ -18,8 +18,10 @@ import (
 
 type recordingTelemetryMarker map[string]bool
 
-func (m recordingTelemetryMarker) MarkTelemetryTDengineWrittenContext(_ context.Context, rec telemetry.Record) error {
-	m[rec.MsgID] = true
+func (m recordingTelemetryMarker) MarkTelemetryTDengineWrittenContext(_ context.Context, records ...telemetry.Record) error {
+	for _, rec := range records {
+		m[rec.MsgID] = true
+	}
 	return nil
 }
 
@@ -90,12 +92,12 @@ type timedOutMarker struct {
 	calls int
 }
 
-func (m *timedOutMarker) MarkTelemetryTDengineWrittenContext(ctx context.Context, rec telemetry.Record) error {
+func (m *timedOutMarker) MarkTelemetryTDengineWrittenContext(ctx context.Context, records ...telemetry.Record) error {
 	m.calls++
 	if m.calls == 1 {
 		return context.DeadlineExceeded
 	}
-	return m.recordingTelemetryMarker.MarkTelemetryTDengineWrittenContext(ctx, rec)
+	return m.recordingTelemetryMarker.MarkTelemetryTDengineWrittenContext(ctx, records...)
 }
 
 func TestReceiptTimeoutRetriesOnlyWhileWorkerIsRunning(t *testing.T) {

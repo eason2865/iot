@@ -324,39 +324,53 @@ func TestTelemetryBatchesDoNotDelayCommands(t *testing.T) {
 }
 
 func TestPartitionConsumptionPreservesOrderWithoutBlockingOtherPartitions(t *testing.T) {
+	started := make(chan struct{})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	unblock := make(chan struct{})
 	msgs := []kafka.Message{{Partition: 0, Offset: 1}, {Partition: 0, Offset: 2}, {Partition: 0, Offset: 3}, {Partition: 0, Offset: 4}, {Partition: 4, Offset: 1}}
-	var offsets []int64
+	var batches [][]int64
 	err := consumePartitions(ctx, func(ctx context.Context) (kafka.Message, error) {
 		if len(msgs) == 0 {
 			<-ctx.Done()
 			return kafka.Message{}, ctx.Err()
 		}
 		m := msgs[0]
+		if m.Offset == 2 {
+			select {
+			case <-started:
+			case <-ctx.Done():
+				return kafka.Message{}, ctx.Err()
+			}
+		}
 		msgs = msgs[1:]
 		return m, nil
-	}, func(ctx context.Context, m kafka.Message) error {
+	}, 2, func(ctx context.Context, batch []kafka.Message) error {
+		m := batch[0]
 		if m.Partition == 4 {
 			close(unblock)
 			return nil
 		}
 		if m.Offset == 1 {
+			close(started)
 			select {
 			case <-unblock:
 			case <-ctx.Done():
 				return ctx.Err()
 			}
 		}
-		offsets = append(offsets, m.Offset)
-		if m.Offset == 4 {
+		var offsets []int64
+		for _, message := range batch {
+			offsets = append(offsets, message.Offset)
+		}
+		batches = append(batches, offsets)
+		if batch[len(batch)-1].Offset == 4 {
 			cancel()
 		}
 		return nil
 	})
-	if err != nil || !reflect.DeepEqual(offsets, []int64{1, 2, 3, 4}) {
-		t.Fatalf("offsets=%v err=%v", offsets, err)
+	if err != nil || !reflect.DeepEqual(batches, [][]int64{{1}, {2, 3}, {4}}) {
+		t.Fatalf("batches=%v err=%v", batches, err)
 	}
 }
 

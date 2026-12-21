@@ -13,16 +13,43 @@ import (
 )
 
 func (w *Worker) consumeTelemetry(ctx context.Context) error {
-	return w.consume(ctx, w.telemetryReader, "telemetry", w.handleTelemetry)
+	return w.consume(ctx, w.telemetryReader, "telemetry", 16, w.handleTelemetry)
 }
 
-func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
+// Process a lane in order. Even if a later record fails, mark and commit
+// only its successful prefix. Never wait for the next message to fill a batch.
+func (w *Worker) handleTelemetry(ctx context.Context, batch []kafka.Message) error {
+	pending := make([]telemetry.Record, 0, len(batch))
+	var err error
+	for i, msg := range batch {
+		if err = ctx.Err(); err == nil {
+			err = w.deliverTelemetry(ctx, msg, &pending)
+		}
+		if err != nil {
+			batch = batch[:i]
+			break
+		}
+	}
+	if len(pending) > 0 {
+		// The sink already persisted these rows. A failed marker remains
+		// recoverable from the inbox and must not turn into a dead letter.
+		_ = w.tdengine.markWritten(ctx, w.compensation, pending...)
+	}
+	if len(batch) > 0 {
+		if commitErr := w.telemetryReader.CommitMessages(ctx, batch...); commitErr != nil {
+			return errors.Join(err, commitErr)
+		}
+	}
+	return err
+}
+
+func (w *Worker) deliverTelemetry(ctx context.Context, msg kafka.Message, pending *[]telemetry.Record) error {
 	w.metrics.observeStage("telemetry_kafka_age", msg.Time)
 	rec, err := telemetry.Decode(msg.Value)
 	if err != nil {
 		log.Printf("telemetry decode error: %v", err)
 		w.metrics.IncDeviceWorker("telemetry", "error")
-		return commitAfterDeadLetter(ctx, w.dlqWriter, w.telemetryReader, msg, contracts.StageTelemetryDecode, err, w.metrics)
+		return publishDeadLetter(ctx, w.dlqWriter, msg, contracts.StageTelemetryDecode, err, w.metrics)
 	}
 	if !w.tenantAllowed(rec.TenantID) {
 		// The subscription is a wildcard, so an allowlisted worker still
@@ -30,7 +57,7 @@ func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
 		// drop visible: a silently skipped tenant looks like data loss.
 		log.Printf("telemetry skipped: tenant not in allowlist: tenant=%s device=%s msg=%s", rec.TenantID, rec.DeviceID, rec.MsgID)
 		w.metrics.IncDeviceWorker("telemetry", "filtered")
-		return w.telemetryReader.CommitMessages(ctx, msg)
+		return nil
 	}
 	storedRec := rec
 	if w.store != nil {
@@ -38,12 +65,12 @@ func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
 		stored, err := w.store.RestoreTelemetryContext(ctx, rec)
 		w.metrics.observeStage("telemetry_receipt", start)
 		if errors.Is(err, telemetry.ErrRejected) {
-			return w.telemetryReader.CommitMessages(ctx, msg)
+			return nil
 		}
 		if err != nil && !IsTelemetryDuplicate(err) {
 			log.Printf("telemetry store error: %v", err)
 			w.metrics.IncDeviceWorker("telemetry", "error")
-			return commitAfterDeadLetter(ctx, w.dlqWriter, w.telemetryReader, msg, contracts.StageTelemetryPostgres, err, w.metrics)
+			return publishDeadLetter(ctx, w.dlqWriter, msg, contracts.StageTelemetryPostgres, err, w.metrics)
 		}
 		if !stored.Pending() {
 			return w.finishReceipt(ctx, msg, stored)
@@ -51,13 +78,19 @@ func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
 		storedRec = stored
 	}
 	if w.tdengine != nil {
-		result := w.tdengine.writeAndMark(ctx, storedRec, w.compensation)
+		// A replay in the same burst can still read a pending receipt.
+		for _, r := range *pending {
+			if storedRec.ReceiptID != 0 && storedRec.ReceiptID == r.ReceiptID && storedRec.ReceivedAt.Equal(r.ReceivedAt) {
+				return nil
+			}
+		}
+		result := w.tdengine.writeOrReject(ctx, storedRec, w.compensation)
 		if errors.Is(result.writeErr, errTDengineNotReady) && w.store != nil {
 			// The PostgreSQL receipt can be completed by compensation.
 			w.metrics.IncDeviceWorker("telemetry", "deferred")
-			return w.telemetryReader.CommitMessages(ctx, msg)
+			return nil
 		}
-		if result.markErr != nil && result.writeErr != nil {
+		if result.markErr != nil {
 			return result.markErr
 		}
 		if result.state.Rejection != "" {
@@ -67,11 +100,15 @@ func (w *Worker) handleTelemetry(ctx context.Context, msg kafka.Message) error {
 		}
 		if result.writeErr != nil {
 			w.metrics.IncDeviceWorker("telemetry", "error")
-			return commitAfterDeadLetter(ctx, w.dlqWriter, w.telemetryReader, msg, contracts.StageTelemetryTDengine, result.writeErr, w.metrics)
+			return publishDeadLetter(ctx, w.dlqWriter, msg, contracts.StageTelemetryTDengine, result.writeErr, w.metrics)
+		}
+		if !result.state.TDengineWritten {
+			storedRec.Payload, storedRec.Measurements = nil, nil
+			*pending = append(*pending, storedRec)
 		}
 	}
 	w.metrics.IncDeviceWorker("telemetry", "ok")
-	return w.telemetryReader.CommitMessages(ctx, msg)
+	return nil
 }
 
 // Commit only after a permanent rejection has reached both stores.
@@ -85,5 +122,5 @@ func (w *Worker) finishReceipt(ctx context.Context, msg kafka.Message, rec telem
 			return err
 		}
 	}
-	return w.telemetryReader.CommitMessages(ctx, msg)
+	return nil
 }

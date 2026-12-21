@@ -87,7 +87,10 @@ func (w *Worker) compensateTelemetryRows(ctx context.Context, rows []telemetry.R
 		if !w.tenantAllowed(rec.TenantID) {
 			continue
 		}
-		result := w.tdengine.writeAndMark(ctx, rec, marker)
+		result := w.tdengine.writeOrReject(ctx, rec, marker)
+		if result.writeErr == nil && !result.state.TDengineWritten {
+			result.markErr = w.tdengine.markWritten(ctx, marker, rec)
+		}
 		if result.markErr != nil {
 			w.metrics.IncDeviceWorker("telemetry_compensate", "mark_error")
 		}

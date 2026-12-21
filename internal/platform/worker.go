@@ -354,7 +354,7 @@ func (w *Worker) CheckReady(context.Context) error {
 // A partition always maps to one serial lane. Handlers submit offsets only
 // after processing, so a failed record blocks later offsets in its partition
 // even when the reader batches commits. Keep retained payloads bounded.
-func (w *Worker) consume(ctx context.Context, reader *kafka.Reader, kind string, handle func(context.Context, kafka.Message) error) error {
+func (w *Worker) consume(ctx context.Context, reader *kafka.Reader, kind string, batchSize int, handle func(context.Context, []kafka.Message) error) error {
 	return consumePartitions(ctx, func(ctx context.Context) (kafka.Message, error) {
 		for {
 			msg, err := reader.FetchMessage(ctx)
@@ -365,10 +365,10 @@ func (w *Worker) consume(ctx context.Context, reader *kafka.Reader, kind string,
 			w.metrics.IncDeviceWorker(kind, "error")
 			sleepBeforeKafkaRetry(ctx)
 		}
-	}, handle)
+	}, batchSize, handle)
 }
 
-func consumePartitions(ctx context.Context, fetch func(context.Context) (kafka.Message, error), handle func(context.Context, kafka.Message) error) error {
+func consumePartitions(ctx context.Context, fetch func(context.Context) (kafka.Message, error), batchSize int, handle func(context.Context, []kafka.Message) error) error {
 	group, run := errgroup.WithContext(ctx)
 	// A fetched burst from one partition must not stall other partitions.
 	// Keep the queued payload budget shared, independent of lane depth.
@@ -386,6 +386,7 @@ func consumePartitions(ctx context.Context, fetch func(context.Context) (kafka.M
 		lane := make(chan kafka.Message, 64)
 		lanes[i] = lane
 		group.Go(func() error {
+			batch := make([]kafka.Message, 0, batchSize)
 			for {
 				select {
 				case <-run.Done():
@@ -394,8 +395,19 @@ func consumePartitions(ctx context.Context, fetch func(context.Context) (kafka.M
 					if !ok || run.Err() != nil {
 						return nil
 					}
-					queued.Release(weight(msg))
-					if err := handle(run, msg); err != nil {
+					// Drain only what is already waiting. Keep its bytes charged
+					// until the handler returns, including for a full-size record.
+					batch = append(batch[:0], msg)
+					cost := weight(msg)
+					for range min(len(lane), batchSize-1) {
+						next := <-lane
+						cost += weight(next)
+						batch = append(batch, next)
+					}
+					err := handle(run, batch)
+					clear(batch)
+					queued.Release(cost)
+					if err != nil {
 						return err
 					}
 				}

@@ -19,6 +19,8 @@ services:
     logging: *logging
     environment:
       ERL_AFLAGS: "+S 4:4"
+      # The connection process mailbox can overflow before the session queue.
+      EMQX_FORCE_SHUTDOWN__MAX_MAILBOX_SIZE: "${CAPACITY_MAILBOX:-4096}"
       EMQX_MQTT__MAX_MQUEUE_LEN: "${CAPACITY_MQUEUE:-8192}"
   tdengine:
     healthcheck: *periodic
@@ -51,7 +53,7 @@ services:
     healthcheck: *periodic
     mem_limit: 3g
     logging: *logging
-    command: ["postgres", "-c", "track_commit_timestamp=on", "-c", "shared_buffers=1GB",
+    command: ["postgres", "-c", "track_commit_timestamp=on", "-c", "track_wal_io_timing=on", "-c", "shared_buffers=1GB",
               "-c", "max_wal_size=4GB", "-c", "checkpoint_timeout=15min", "-c", "wal_compression=on"]
   tests:
     environment:

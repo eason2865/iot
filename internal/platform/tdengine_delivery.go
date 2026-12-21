@@ -19,7 +19,7 @@ const (
 
 type telemetryCompletionMarker interface {
 	MarkTelemetryTDengineRejected(context.Context, telemetry.Record, string) (telemetry.SinkState, error)
-	MarkTelemetryTDengineWrittenContext(ctx context.Context, rec telemetry.Record) error
+	MarkTelemetryTDengineWrittenContext(ctx context.Context, records ...telemetry.Record) error
 }
 
 // A marker failure leaves the receipt available for another scan. It must
@@ -30,29 +30,23 @@ type tdengineResult struct {
 	markErr  error
 }
 
-func (w *TDengineWriter) writeAndMark(ctx context.Context, rec telemetry.Record, marker telemetryCompletionMarker) tdengineResult {
+// Successful writes may be confirmed together. Persist a permanent rejection
+// immediately so its source message can be sent to the DLQ.
+func (w *TDengineWriter) writeOrReject(ctx context.Context, rec telemetry.Record, marker telemetryCompletionMarker) tdengineResult {
 	start := time.Now()
 	result := tdengineResult{writeErr: w.WriteTelemetryContext(ctx, rec)}
 	w.metrics.observeStage("tdengine_write", start)
-	var reason string
-	if result.writeErr != nil {
-		if errors.Is(result.writeErr, errTDengineNotReady) {
-			return result
-		}
-		log.Printf(LogTDengineWriteError+": msg=%s err=%v", rec.MsgID, result.writeErr)
-		reason = tdengineRejection(result.writeErr)
-		if reason == "" {
-			return result
-		}
-		result.state, result.markErr = marker.MarkTelemetryTDengineRejected(ctx, rec, reason)
-		if result.markErr == nil && result.state.TDengineWritten {
-			result.writeErr = nil
-		}
-	} else {
-		start = time.Now()
-		result.markErr = confirmWrite(ctx, marker, rec)
-		w.metrics.observeStage("telemetry_complete", start)
-		result.state.TDengineWritten = result.markErr == nil
+	if result.writeErr == nil || errors.Is(result.writeErr, errTDengineNotReady) {
+		return result
+	}
+	log.Printf(LogTDengineWriteError+": msg=%s err=%v", rec.MsgID, result.writeErr)
+	reason := tdengineRejection(result.writeErr)
+	if reason == "" {
+		return result
+	}
+	result.state, result.markErr = marker.MarkTelemetryTDengineRejected(ctx, rec, reason)
+	if result.markErr == nil && result.state.TDengineWritten {
+		result.writeErr = nil
 	}
 	if result.markErr != nil {
 		log.Printf(LogTDengineReceiptMarkError+": msg=%s rejection=%q err=%v", rec.MsgID, reason, result.markErr)
@@ -60,12 +54,22 @@ func (w *TDengineWriter) writeAndMark(ctx context.Context, rec telemetry.Record,
 	return result
 }
 
+func (w *TDengineWriter) markWritten(ctx context.Context, marker telemetryCompletionMarker, records ...telemetry.Record) error {
+	start := time.Now()
+	err := confirmWrite(ctx, marker, records...)
+	w.metrics.observeStage("telemetry_complete", start)
+	if err != nil {
+		log.Printf(LogTDengineReceiptMarkError+": first=%s count=%d err=%v", records[0].MsgID, len(records), err)
+	}
+	return err
+}
+
 // The sink already committed. Retry only the idempotent receipt update if
 // its own deadline elapsed. A cancelled worker leaves recovery to the scan.
-func confirmWrite(ctx context.Context, marker telemetryCompletionMarker, rec telemetry.Record) error {
-	err := marker.MarkTelemetryTDengineWrittenContext(ctx, rec)
+func confirmWrite(ctx context.Context, marker telemetryCompletionMarker, records ...telemetry.Record) error {
+	err := marker.MarkTelemetryTDengineWrittenContext(ctx, records...)
 	if operationTimedOut(ctx, err) {
-		return marker.MarkTelemetryTDengineWrittenContext(ctx, rec)
+		return marker.MarkTelemetryTDengineWrittenContext(ctx, records...)
 	}
 	return err
 }

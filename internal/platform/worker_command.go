@@ -23,7 +23,9 @@ const mqttPublishTimeout = 5 * time.Second
 const commandDeliveryLease = 15 * time.Second
 
 func (w *Worker) consumeCommands(ctx context.Context) error {
-	return w.consume(ctx, w.commandReader, "command", w.handleCommand)
+	return w.consume(ctx, w.commandReader, "command", 1, func(ctx context.Context, batch []kafka.Message) error {
+		return w.handleCommand(ctx, batch[0])
+	})
 }
 
 func (w *Worker) handleCommand(ctx context.Context, msg kafka.Message) error {

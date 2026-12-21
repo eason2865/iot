@@ -383,7 +383,7 @@ func TestLiveWriteMarkerFailureRecoversWithoutDeadLetter(t *testing.T) {
 	}
 	// No DLQ writer: any accidental dead-letter attempt returns an error.
 	worker := Worker{store: s, compensation: s, tdengine: td, telemetryReader: reader}
-	if err = worker.handleTelemetry(ctx, msg); err != nil {
+	if err = worker.handleTelemetry(ctx, []kafka.Message{msg}); err != nil {
 		t.Fatal(err)
 	}
 	assertOneRow := func() {
@@ -437,7 +437,7 @@ func TestQuarantinedReceiptRetriesOnlyMissingDeadLetter(t *testing.T) {
 			t.Fatal(err)
 		}
 		if i == 0 {
-			if err := w.handleTelemetry(ctx, msg); err == nil {
+			if err := w.handleTelemetry(ctx, []kafka.Message{msg}); err == nil {
 				t.Fatal("committed without DLQ")
 			}
 			stored, err := telemetry.ReadReceipt(ctx, s.db, rec)
@@ -447,7 +447,7 @@ func TestQuarantinedReceiptRetriesOnlyMissingDeadLetter(t *testing.T) {
 			w.dlqWriter = newDeadLetterWriter(brokers, dlq)
 			defer w.dlqWriter.Close()
 		}
-		if err := w.handleTelemetry(ctx, msg); err != nil {
+		if err := w.handleTelemetry(ctx, []kafka.Message{msg}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -462,5 +462,63 @@ func TestQuarantinedReceiptRetriesOnlyMissingDeadLetter(t *testing.T) {
 	defer conn.Close()
 	if end, err := conn.ReadLastOffset(); err != nil || end != 1 {
 		t.Fatalf("dead letters=%d err=%v", end, err)
+	}
+}
+
+// An already queued burst should cost one PostgreSQL completion transaction.
+// A failed DLQ publish still fences the rest of the lane.
+func TestQueuedTelemetryCompletesOnlySuccessfulPrefix(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	td := shortRetentionWriter(t)
+	brokers, topic := regressionKafkaTopic(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	writer := NewBusinessKafkaWriter(brokers, topic)
+	defer writer.Close()
+	var input []kafka.Message
+	for _, id := range []string{"a", "b", "bad", "c"} {
+		if id == "bad" {
+			input = append(input, kafka.Message{Value: []byte("{")})
+			continue
+		}
+		rec, err := s.RecordTelemetryContext(ctx, contracts.Envelope{TenantID: "t", DeviceID: "d", MsgID: id, Type: "temp", Version: "v1", Ts: time.Now().UnixMilli(), Payload: []byte("{}")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input = append(input, kafka.Message{Value: raw})
+	}
+	if err := writer.WriteMessages(ctx, input...); err != nil {
+		t.Fatal(err)
+	}
+	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 2 << 20})
+	defer reader.Close()
+	worker := Worker{store: s, compensation: s, tdengine: td, telemetryReader: reader}
+	var queued []kafka.Message
+	for range input {
+		msg, err := reader.FetchMessage(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		queued = append(queued, msg)
+	}
+	deliveryErr := worker.handleTelemetry(ctx, queued)
+	if deliveryErr == nil || ctx.Err() != nil {
+		t.Fatalf("expected DLQ failure, got %v", deliveryErr)
+	}
+	var ids string
+	var transactions int
+	if err := s.db.QueryRowContext(ctx, "SELECT string_agg(msg_id,',' ORDER BY msg_id), count(distinct xmin::text) FROM telemetry_records WHERE tdengine_written").Scan(&ids, &transactions); err != nil {
+		t.Fatal(err)
+	}
+	if ids != "a,b" || transactions != 1 {
+		t.Fatalf("completed=%q transactions=%d", ids, transactions)
+	}
+	lag, err := consumerLag(ctx, &kafka.Client{Addr: kafka.TCP(brokers...)}, reader.Config())
+	if err != nil || lag != 2 {
+		t.Fatalf("uncommitted=%d err=%v", lag, err)
 	}
 }

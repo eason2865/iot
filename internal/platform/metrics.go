@@ -47,7 +47,7 @@ func NewMetrics() *Metrics {
 	m := &Metrics{
 		registry: registry,
 		pipeline: prometheus.NewHistogramVec(prometheus.HistogramOpts{
-			Name: "iot_pipeline_duration_seconds", Help: "Elapsed time at each message processing stage, including failed attempts. Kafka age includes local queueing.",
+			Name: "iot_pipeline_duration_seconds", Help: "Elapsed time at each message processing stage, including failed attempts. Kafka age includes local queueing. telemetry_complete measures one receipt update batch.",
 			Buckets: []float64{.001, .005, .01, .025, .05, .1, .25, .5, 1, 2, 5, 10, 20, 60},
 		}, []string{"stage"}),
 		httpRequestsTotal: prometheus.NewCounterVec(prometheus.CounterOpts{

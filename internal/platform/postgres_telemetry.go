@@ -106,10 +106,10 @@ func (s *PostgresStore) TelemetryReceipts(ctx context.Context, tenant, device st
 	return telemetry.DeviceReceipts(ctx, s.db, tenant, device, ids)
 }
 
-func (s *PostgresStore) MarkTelemetryTDengineWrittenContext(ctx context.Context, rec telemetry.Record) error {
+func (s *PostgresStore) MarkTelemetryTDengineWrittenContext(ctx context.Context, records ...telemetry.Record) error {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	return telemetry.MarkWritten(ctx, s.db, rec)
+	return telemetry.MarkWritten(ctx, s.db, records...)
 }
 
 func (s *PostgresStore) MarkTelemetryTDengineRejected(ctx context.Context, rec telemetry.Record, reason string) (telemetry.SinkState, error) {

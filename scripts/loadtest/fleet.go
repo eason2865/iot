@@ -267,12 +267,23 @@ func (f *fleet) request(ctx context.Context, m *meter, command bool) (string, er
 		}
 		return "", nil
 	}
+	// A 201 can precede a broken connection. Read through the HTTP frame
+	// boundary even if the decoder could already produce a complete ID.
+	// A partial response calls for read-only reconciliation, not another POST.
+	const maxReply = 1 << 20
+	reply, err := io.ReadAll(io.LimitReader(res.Body, maxReply+1))
+	if err != nil {
+		return "", &unavailable{req.Header.Get("Idempotency-Key"), err}
+	}
+	if len(reply) > maxReply {
+		return "", &unavailable{req.Header.Get("Idempotency-Key"), errors.New("oversized command response")}
+	}
 	var out struct{ ID string }
-	if err = json.NewDecoder(res.Body).Decode(&out); err != nil {
-		return "", err
+	if err = json.Unmarshal(reply, &out); err != nil {
+		return "", &unavailable{req.Header.Get("Idempotency-Key"), err}
 	}
 	if out.ID == "" {
-		return "", fmt.Errorf("missing command ID")
+		return "", &unavailable{req.Header.Get("Idempotency-Key"), errors.New("missing command ID")}
 	}
 	return out.ID, nil
 }

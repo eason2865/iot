@@ -485,3 +485,15 @@ func TestTelemetryLanesFlushIndependently(t *testing.T) {
 		}
 	})
 }
+
+func TestCoordinatorRecoveryDoesNotHideBusinessFailures(t *testing.T) {
+	lost := fmt.Errorf("processing: %w", kafka.NotCoordinatorForGroup)
+	if !rejoinConsumer(lost) || !rejoinConsumer(errors.Join(lost, kafka.IllegalGeneration)) {
+		t.Fatal("coordinator failure did not trigger rejoin")
+	}
+	for _, err := range []error{kafka.GroupAuthorizationFailed, context.Canceled, errors.Join(errCommandPublishUnconfirmed, lost), fmt.Errorf("checkpoint: %w", errors.Join(errors.New("storage"), lost))} {
+		if rejoinConsumer(err) {
+			t.Errorf("unexpected rejoin for %v", err)
+		}
+	}
+}

@@ -75,7 +75,7 @@ type Worker struct {
 	compensation     telemetryCompensationStore
 	tdengine         *TDengineWriter
 	mqtt             mqtt.Client
-	telemetryReader  *kafka.Reader
+	telemetryReader  consumerReader
 	commandReader    consumerReader
 	dlqWriter        *kafka.Writer
 	metrics          *Metrics
@@ -314,7 +314,7 @@ func (w *Worker) runConsumers(ctx context.Context) error {
 	if err := w.metrics.PrepareKafka(ctx, w.prepareConsumers); err != nil {
 		return err
 	}
-	defer w.telemetryReader.Close()
+	defer func() { _ = w.telemetryReader.Close() }()
 	defer func() { _ = w.commandReader.Close() }()
 	consumers, consumerCtx := errgroup.WithContext(ctx)
 	if w.metrics != nil {
@@ -359,23 +359,6 @@ func (w *Worker) CheckReady(context.Context) error {
 		return errors.New("MQTT device subscriptions are not ready")
 	}
 	return nil
-}
-
-// A partition has at most one batch in flight. Handlers submit offsets only
-// after processing, so a failed record blocks later offsets in its partition
-// even when the reader batches commits. Keep retained payloads bounded.
-func (w *Worker) consume(ctx context.Context, reader consumerReader, kind string, batchSize int, handle func(context.Context, []kafka.Message) error) error {
-	return consumePartitions(ctx, func(ctx context.Context) (kafka.Message, error) {
-		for {
-			msg, err := reader.FetchMessage(ctx)
-			if err == nil || ctx.Err() != nil || !retryConsumerError(err) {
-				return msg, err
-			}
-			log.Printf("%s fetch error: %v", kind, err)
-			w.metrics.IncDeviceWorker(kind, "error")
-			sleepBeforeKafkaRetry(ctx)
-		}
-	}, batchSize, handle)
 }
 
 // tenantSetHash returns a stable short fingerprint of the tenant allowlist,

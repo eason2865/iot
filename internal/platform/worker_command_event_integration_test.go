@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -292,4 +293,39 @@ func TestCommandRejoinsAfterCoordinatorLoss(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatal("command group did not recover")
+}
+
+func TestProcessingCoordinatorLossReplaysOnlyUncommittedOffsets(t *testing.T) {
+	brokers, topic := regressionKafkaTopic(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	writer := NewBusinessKafkaWriter(brokers, topic)
+	defer writer.Close()
+	if err := writer.WriteMessages(ctx, kafka.Message{Value: []byte("a")}, kafka.Message{Value: []byte("b")}, kafka.Message{Value: []byte("c")}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, StartOffset: kafka.FirstOffset, MaxWait: time.Second}
+	w := Worker{telemetryReader: kafka.NewReader(cfg)}
+	defer func() { _ = w.telemetryReader.Close() }()
+	var offsets []int64
+	err := w.consume(ctx, &w.telemetryReader, "telemetry", 1, func(run context.Context, batch []kafka.Message) error {
+		msg := batch[0]
+		offsets = append(offsets, msg.Offset)
+		if len(offsets) == 2 {
+			return fmt.Errorf("handle failed: %w", kafka.NotCoordinatorForGroup)
+		}
+		if err := w.telemetryReader.CommitMessages(run, msg); err != nil {
+			return err
+		}
+		if msg.Offset == 2 {
+			cancel()
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if !slices.Equal(offsets, []int64{0, 1, 1, 2}) {
+		t.Fatalf("offsets %v", offsets)
+	}
 }

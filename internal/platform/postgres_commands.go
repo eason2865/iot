@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -51,6 +53,25 @@ func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, k
 	if err := contracts.ValidateIdempotencyKey(key); err != nil {
 		return Command{}, err
 	}
+	// A single device under maintenance must not occupy the whole pool.
+	// Only a failed pre-insert lock can restart here. Keep the caller's
+	// original deadline and recheck the key and device on every attempt.
+	for backoff := 50 * time.Millisecond; ; backoff = min(400*time.Millisecond, 2*backoff) {
+		cmd, err := s.tryCreateCommand(ctx, tenantID, deviceID, key, payload, ttl, bind)
+		if !errors.Is(err, errDeviceLockBusy) {
+			return cmd, err
+		}
+		select {
+		case <-ctx.Done():
+			return Command{}, ctx.Err()
+		case <-time.After(backoff/2 + rand.N(backoff/2)):
+		}
+	}
+}
+
+var errDeviceLockBusy = errors.New("device locked during command creation")
+
+func (s *PostgresStore) tryCreateCommand(ctx context.Context, tenantID, deviceID, key string, payload json.RawMessage, ttl int32, bind func(context.Context, *sql.Tx, string) error) (Command, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Command{}, err
@@ -74,9 +95,13 @@ func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, k
 			return existing, err
 		}
 	}
-	if err := requireDownlink(ctx, tx, tenantID, deviceID); err != nil {
+	if err := checkDownlink(ctx, tx, tenantID, deviceID, lockDownlinkDevice+" NOWAIT"); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+			return Command{}, errDeviceLockBusy
+		}
 		// An identical request may have committed before the device was disabled
-		// while this transaction waited for its row lock. Replay that result.
+		// between the original key lookup and the device check.
 		if key != "" && (IsNotFound(err) || errors.Is(err, ErrReadOnlyProtocol)) {
 			if existing, lookupErr := findIdempotentCommand(ctx, tx, tenantID, deviceID, key, payload, ttl); !errors.Is(lookupErr, sql.ErrNoRows) {
 				return existing, lookupErr

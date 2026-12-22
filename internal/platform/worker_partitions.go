@@ -3,12 +3,93 @@ package platform
 import (
 	"context"
 	"errors"
+	"log"
+	"sync"
 	"time"
 
 	"github.com/segmentio/kafka-go"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/semaphore"
 )
+
+// A lost generation invalidates the offsets of the whole consumer group.
+// Drain its lanes before replacing the reader. The other group, MQTT and
+// compensation remain live. Never retry an MQTT publish in this loop.
+func (w *Worker) consume(ctx context.Context, slot *consumerReader, kind string, batchSize int, handle func(context.Context, []kafka.Message) error) error {
+	for ctx.Err() == nil {
+		var fatal error
+		var once sync.Once
+		err := w.consumeGeneration(ctx, *slot, kind, batchSize, func(run context.Context, batch []kafka.Message) error {
+			err := handle(run, batch)
+			// A sibling can lose the coordinator while this lane is still
+			// publishing. Preserve a fatal error even if errgroup saw it second.
+			if err != nil && !rejoinConsumer(err) && (run.Err() == nil || !errors.Is(err, run.Err()) || errors.Is(err, errCommandPublishUnconfirmed)) {
+				once.Do(func() { fatal = err })
+			}
+			return err
+		})
+		if fatal != nil {
+			return fatal
+		}
+		if ctx.Err() != nil || !rejoinConsumer(err) {
+			return err
+		}
+		log.Printf("%s consumer rejoining: %v", kind, err)
+		if errors.Is(err, errRejoinCommandGroup) {
+			w.metrics.IncDeviceWorker(kind, "commit_error")
+		} else {
+			w.metrics.IncDeviceWorker(kind, "error")
+		}
+		cfg := (*slot).Config()
+		_ = (*slot).Close()
+		sleepBeforeKafkaRetry(ctx)
+		if ctx.Err() == nil {
+			*slot = kafka.NewReader(cfg)
+		}
+	}
+	return ctx.Err()
+}
+
+func rejoinConsumer(err error) bool {
+	if err == nil || errors.Is(err, errCommandPublishUnconfirmed) {
+		return false
+	}
+	if cause := errors.Unwrap(err); cause != nil {
+		return rejoinConsumer(cause)
+	}
+	if errors.Is(err, errRejoinCommandGroup) {
+		return true
+	}
+	// A failed telemetry batch may also report a prefix commit failure.
+	// Do not mask a business error joined with a coordinator interruption.
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, cause := range joined.Unwrap() {
+			if !rejoinConsumer(cause) {
+				return false
+			}
+		}
+		return true
+	}
+	return errors.Is(err, kafka.NotCoordinatorForGroup) || errors.Is(err, kafka.GroupCoordinatorNotAvailable) ||
+		errors.Is(err, kafka.RebalanceInProgress) || errors.Is(err, kafka.IllegalGeneration) || errors.Is(err, kafka.UnknownMemberId)
+}
+
+// A partition has at most one batch in flight. Handlers submit offsets only
+// after processing, so a failed record blocks later offsets in its partition
+// even when the reader batches commits. Keep retained payloads bounded.
+func (w *Worker) consumeGeneration(ctx context.Context, reader consumerReader, kind string, batchSize int, handle func(context.Context, []kafka.Message) error) error {
+	return consumePartitions(ctx, func(ctx context.Context) (kafka.Message, error) {
+		for {
+			msg, err := reader.FetchMessage(ctx)
+			if err == nil || ctx.Err() != nil || !retryConsumerError(err) {
+				return msg, err
+			}
+			log.Printf("%s fetch error: %v", kind, err)
+			w.metrics.IncDeviceWorker(kind, "error")
+			sleepBeforeKafkaRetry(ctx)
+		}
+	}, batchSize, handle)
+}
 
 // One shared byte budget bounds queued and in-flight batches. A hot
 // partition can exert backpressure at the budget, not at a per-lane cap.

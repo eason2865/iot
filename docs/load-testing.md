@@ -121,7 +121,7 @@ CAPACITY_PARTITIONS=6 CAPACITY_WORKERS=2 scripts/test-capacity.sh \
 
 `-soak` 只适用于混合模式。窗口 P95 超标、网关重试耗尽或任务推迟到窗口结束后才开始（`late_starts`）时，记录 `budget_violation`，继续测量，最终判为失败。调度最多额外等待 5 秒，发送量不足、没有可核验的数据、设备断开或数据核验失败仍会提前停止。若数据库时间早于发送或收件时间，使用发起至查到结果的单调时钟耗时作为保守上界，记录 `clock_upper_bounds`。单窗口核验最多等待 4 分钟，覆盖后台补偿等待期。状态查询和带幂等键的命令在 HTTP 502、503、504、超时或连接提前关闭时最多额外请求两次，复用原命令键，从首次计划发送起计时。核对 `http_retries` 与每次 `http_retry` 日志。重试成功也要检查上游故障。
 
-命令请求耗尽重试后按原租户、设备和幂等键只读核对。已查到的命令（`found_by_key`）继续核验回执，未查到的记作 `unresolved`，仍可能稍后提交。两者均计入 `command_response_failures`，不计入接口成功数 `accepted`。
+长测中，命令请求耗尽重试，或收到成功状态码但正文截断、无法解析或缺少命令 ID 时，按原租户、设备和幂等键只读核对。收到成功状态码后不会为补齐正文再次下发。已查到的命令（`found_by_key`）继续核验回执，未查到的记作 `unresolved`，仍可能稍后提交。两者均计入 `command_response_failures`，不计入接口成功数 `accepted`。
 
 ### 判断结果
 

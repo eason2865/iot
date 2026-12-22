@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -267,13 +268,35 @@ func TestRegisterDeviceSecretBoundaries(t *testing.T) {
 
 // Exercise the external management API used by the load generator.
 func TestKeyedCommandRecovery(t *testing.T) {
-	for _, fault := range []string{"slow-device-lock", "serialization-failure"} {
+	for _, fault := range []string{"slow-device-lock", "deadline", "serialization-failure"} {
 		t.Run(fault, func(t *testing.T) {
 			h, db, schema := contractIntegrationServer(t)
 			contractRequest(t, h, "POST", "/api/v1/tenants", "admin", `{"id":"t","name":"Tenant"}`, 201)
 			contractRequest(t, h, "POST", "/api/v1/tenants/t/devices", "admin", `{"deviceId":"d","productId":"p","secret":"example-device-secret"}`, 201)
+			server := httptest.NewServer(h)
+			defer server.Close()
+			submit := func(want int) []byte {
+				t.Helper()
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+"/api/v1/tenants/t/devices/d/commands", strings.NewReader(`{"payload":{"switch":"on"}}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer tenant-t")
+				req.Header.Set("Idempotency-Key", "retry-key")
+				response, err := server.Client().Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer response.Body.Close()
+				body, err := io.ReadAll(response.Body)
+				if err != nil || response.StatusCode != want || !json.Valid(body) {
+					t.Fatalf("status=%d body=%s err=%v", response.StatusCode, body, err)
+				}
+				return body
+			}
 			switch fault {
-			case "slow-device-lock":
+			case "slow-device-lock", "deadline":
 				tx, err := db.Begin()
 				if err != nil {
 					t.Fatal(err)
@@ -282,8 +305,19 @@ func TestKeyedCommandRecovery(t *testing.T) {
 				if _, err := tx.Exec("SELECT 1 FROM " + schema + ".devices FOR UPDATE"); err != nil {
 					t.Fatal(err)
 				}
-				timer := time.AfterFunc(3600*time.Millisecond, func() { _ = tx.Rollback() })
-				defer timer.Stop()
+				if fault == "deadline" {
+					submit(http.StatusGatewayTimeout)
+					var count int
+					if err := tx.QueryRow("SELECT count(*) FROM " + schema + ".commands").Scan(&count); err != nil || count != 0 {
+						t.Fatalf("commands=%d err=%v", count, err)
+					}
+					if err := tx.Rollback(); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					timer := time.AfterFunc(3600*time.Millisecond, func() { _ = tx.Rollback() })
+					defer timer.Stop()
+				}
 			case "serialization-failure":
 				_, err := db.Exec(fmt.Sprintf(`
  CREATE SEQUENCE %[1]s.attempt;
@@ -299,14 +333,10 @@ func TestKeyedCommandRecovery(t *testing.T) {
 			}
 			var first string
 			for range 2 {
-				req := httptest.NewRequest("POST", "/api/v1/tenants/t/devices/d/commands", strings.NewReader(`{"payload":{"switch":"on"}}`))
-				req.Header.Set("Authorization", "Bearer tenant-t")
-				req.Header.Set("Idempotency-Key", "retry-key")
-				rec := httptest.NewRecorder()
-				h.ServeHTTP(rec, req)
+				body := submit(http.StatusCreated)
 				var cmd struct{ ID string }
-				if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &cmd) != nil || cmd.ID == "" || first != "" && first != cmd.ID {
-					t.Fatalf("first=%q status=%d body=%s", first, rec.Code, rec.Body)
+				if json.Unmarshal(body, &cmd) != nil || cmd.ID == "" || first != "" && first != cmd.ID {
+					t.Fatalf("first=%q body=%s", first, body)
 				}
 				first = cmd.ID
 			}

@@ -13,7 +13,7 @@ import (
 )
 
 func (w *Worker) consumeTelemetry(ctx context.Context) error {
-	return w.consume(ctx, w.telemetryReader, "telemetry", 16, w.handleTelemetry)
+	return w.consume(ctx, &w.telemetryReader, "telemetry", 16, w.handleTelemetry)
 }
 
 // Process a lane in order. Even if a later record fails, mark and commit

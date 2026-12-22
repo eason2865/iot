@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"sync/atomic"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -35,35 +34,9 @@ func (w *Worker) commitCommand(ctx context.Context, msg kafka.Message) error {
 }
 
 func (w *Worker) consumeCommands(ctx context.Context) error {
-	for ctx.Err() == nil {
-		var unconfirmed atomic.Bool
-		err := w.consume(ctx, w.commandReader, "command", 1, func(ctx context.Context, batch []kafka.Message) error {
-			err := w.handleCommand(ctx, batch[0])
-			if errors.Is(err, errCommandPublishUnconfirmed) {
-				unconfirmed.Store(true)
-			}
-			return err
-		})
-		// A different lane may have disconnected MQTT after the first error.
-		if unconfirmed.Load() {
-			return errors.Join(err, errCommandPublishUnconfirmed)
-		}
-		if !errors.Is(err, errRejoinCommandGroup) {
-			return err
-		}
-		// All lanes have stopped. Rejoin from committed offsets, never submit
-		// a stale offset to a new generation or repeat an MQTT publish here.
-		// Admission fences replayed notices using the durable delivery attempt.
-		log.Printf("command consumer rejoining: %v", err)
-		w.metrics.IncDeviceWorker("command", "commit_error")
-		cfg := w.commandReader.Config()
-		_ = w.commandReader.Close()
-		sleepBeforeKafkaRetry(ctx)
-		if ctx.Err() == nil {
-			w.commandReader = kafka.NewReader(cfg)
-		}
-	}
-	return ctx.Err()
+	return w.consume(ctx, &w.commandReader, "command", 1, func(ctx context.Context, batch []kafka.Message) error {
+		return w.handleCommand(ctx, batch[0])
+	})
 }
 
 func (w *Worker) rejectCommand(ctx context.Context, msg kafka.Message, stage string, cause error) error {

@@ -121,9 +121,15 @@ func checkOTAAccessChange(ctx context.Context, tx *sql.Tx, tenant, device string
 }
 
 // Serialize capability checks with SetDeviceAccess before creating downlink work.
+const lockDownlinkDevice = `SELECT true FROM devices WHERE tenant_id=$1 AND device_id=$2 AND lifecycle='active' AND secret_hash<>'' FOR SHARE`
+
 func requireDownlink(ctx context.Context, tx *sql.Tx, tenant, device string) error {
+	return checkDownlink(ctx, tx, tenant, device, lockDownlinkDevice)
+}
+
+func checkDownlink(ctx context.Context, tx *sql.Tx, tenant, device, lockQuery string) error {
 	var active bool
-	if err := tx.QueryRowContext(ctx, `SELECT true FROM devices WHERE tenant_id=$1 AND device_id=$2 AND lifecycle='active' AND secret_hash<>'' FOR SHARE`, tenant, device).Scan(&active); err != nil {
+	if err := tx.QueryRowContext(ctx, lockQuery, tenant, device).Scan(&active); err != nil {
 		if err == sql.ErrNoRows {
 			return fmt.Errorf("active device %w", ErrNotFound)
 		}

@@ -13,6 +13,8 @@
 | `EDGE_STATE_DIR` | 可写的持久目录，默认工作目录下的 `edge-data/`。容器部署时挂载持久卷。 |
 | `EDGE_QUEUE_LIMIT` | 每台设备可缓存的样本数，默认 100000 条。 |
 
+每次查询接入配置或平台回执最多等待 7 秒，Modbus 读数最多等待 5 秒。采样结束后，在线发送和补传共用独立的 30 秒预算。超时未确认的样本留在本地队列，下一轮先核对回执。实际采样间隔包括本轮处理耗时和 `EDGE_POLL_INTERVAL`。
+
 配置好环境后，使用 `go run ./cmd/modbus-edge -once` 做单次验收。本轮发送的样本都取得平台收件回执后，命令成功退出，可在设备历史曲线核对测点。去掉 `-once` 即可持续运行。标准应用镜像也包含 `/usr/local/bin/modbus-edge`，在可达现场设备的主机运行即可。回环联调支持 `http://127.0.0.1:18080` 和 `tcp://127.0.0.1:1883`。
 
 寄存器地址从 **0** 开始，`holding` 使用 FC03，`input` 使用 FC04。每条映射读取一个 16 位寄存器，按 `uint16` 或 `int16` 解码并乘以 `scale`。例如设备手册定义首个保持寄存器为 0.1% SOC，配置 `address: 0` 和 `scale: 0.1` 后，原始值 825 上报为 `soc: 82.5`。寄存器和量程以设备手册为准。[Modbus TCP 实现指南](https://www.modbus.org/file/secure/messagingimplementationguide.pdf)

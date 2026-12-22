@@ -61,9 +61,7 @@ func run(ctx context.Context, once bool) error {
 		}
 	}()
 	for {
-		sampleCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		err = c.collect(sampleCtx)
-		cancel()
+		err = c.collect(ctx)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -124,7 +122,8 @@ func configure() (*collector, error) {
 	deviceURL := api.JoinPath("device-api", "v1", "tenants", url.PathEscape(c.tenant), "devices", url.PathEscape(c.device))
 	c.profileURL = deviceURL.JoinPath("access").String()
 	c.receiptURL = deviceURL.JoinPath("telemetry", "receipts").String()
-	c.http = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// Leave two seconds for the network beyond the gateway's five-second Core RPC.
+	c.http = &http.Client{Timeout: 7 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	broker, err := origin(os.Getenv("EDGE_MQTT_URL"), "ssl", "tcp")
 	if err != nil {
 		return nil, fmt.Errorf("EDGE_MQTT_URL: %w", err)

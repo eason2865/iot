@@ -36,6 +36,9 @@ export function useCommandRequests(user: string, tenant: string, device: string)
     const digest = btoa(String.fromCharCode(...new Uint8Array(bytes)));
     const existing = pending.value.find(a => a.digest === digest);
     if (existing) return existing;
+    if (pending.value.length && !globalThis.confirm(tr(
+      "此设备还有命令未确认。修改载荷（包括空格）或有效期后重新下发，设备可能重复执行。建议先查询下发结果。仍要创建新命令吗？",
+    ))) return;
     const key = rejected?.digest === digest ? rejected.key : crypto.randomUUID();
     const attempt = { digest, key, at: Date.now() };
     save([...pending.value, attempt]);

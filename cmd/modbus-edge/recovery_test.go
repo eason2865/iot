@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"iot/internal/contracts"
@@ -159,11 +160,13 @@ func TestInterruptedReplayResumesAtUnattemptedSample(t *testing.T) {
 	t.Logf("round 1 ended at %d; resumed at %s, received 127, retained 126 pending IDs and the new reading", last, second[0].MsgID)
 }
 
+const recoveryProfile = `{"productId":"energy-storage","protocol":"modbus-tcp","unitId":17,"registers":[{"metric":"soc","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`
+
 func configureRecoveryFixture(t *testing.T, capacity int, hasReceipt func(string) bool) {
 	t.Helper()
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/access") {
-			io.WriteString(w, `{"productId":"energy-storage","protocol":"modbus-tcp","unitId":17,"registers":[{"metric":"soc","address":0,"table":"input","encoding":"uint16","scale":0.1}]}`)
+			io.WriteString(w, recoveryProfile)
 			return
 		}
 		var query, found receiptIDs
@@ -191,4 +194,59 @@ func fillRecoveryQueue(t *testing.T, store *edge.Store, capacity int) {
 			t.Fatal(err)
 		}
 	}
+}
+
+type delayedGateway struct {
+	receipts int
+}
+
+func (g *delayedGateway) RoundTrip(req *http.Request) (*http.Response, error) {
+	// A 4.9s Core response and 200ms of network latency.
+	select {
+	case <-req.Context().Done():
+		return nil, req.Context().Err()
+	case <-time.After(5100 * time.Millisecond):
+	}
+	w := httptest.NewRecorder()
+	if req.Method == http.MethodGet {
+		io.WriteString(w, recoveryProfile)
+	} else {
+		defer req.Body.Close()
+		g.receipts++
+		switch g.receipts {
+		case 1, 2: // Backlog precheck and first confirmation.
+			io.WriteString(w, `{"messageIds":[]}`)
+		case 3:
+			_, _ = io.Copy(w, req.Body)
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}
+	return w.Result(), nil
+}
+
+func TestSlowGatewayReceipts(t *testing.T) {
+	setupFieldDevice(t, "https://api.example.test")
+	c, err := configure()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.store.Close()
+	fillRecoveryQueue(t, c.store, 1)
+	c.http.Transport = &delayedGateway{}
+	c.mqtt = &captureBroker{t: t}
+	synctest.Test(t, func(t *testing.T) {
+		if err := c.collect(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if rows, _, err := c.store.RecoveryBatches(2, 0); err != nil || len(rows) != 0 {
+			t.Fatalf("pending after slow confirmations: %v err=%v", rows, err)
+		}
+		if err := c.collect(t.Context()); err == nil || !strings.Contains(err.Error(), "telemetry receipts HTTP 503") {
+			t.Fatalf("lost gateway status: %v", err)
+		}
+		if rows, _, err := c.store.RecoveryBatches(2, 0); err != nil || len(rows) != 1 {
+			t.Fatalf("pending after 503: %v err=%v", rows, err)
+		}
+	})
 }

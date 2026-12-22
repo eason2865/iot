@@ -114,7 +114,11 @@ func (c *collector) collect(ctx context.Context) error {
 	}
 	env, readErr := c.sample(ctx, profile)
 	if online {
-		return errors.Join(readErr, c.store.Sync(ctx, env, c.publish, c.lookupReceipts))
+		// Profile and field reads have their own deadlines. Bound the whole drain,
+		// allowing a receipt precheck, MQTT reconnect and two confirmation reads.
+		syncCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		return errors.Join(readErr, c.store.Sync(syncCtx, env, c.publish, c.lookupReceipts))
 	}
 	if readErr != nil {
 		return readErr

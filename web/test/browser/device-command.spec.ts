@@ -250,3 +250,59 @@ test("after a lost response, the same operator can look up the original request 
   await expect(page.getByRole("button", { name: "下发命令", exact: true })).toBeVisible();
   await expect(check).toHaveCount(0);
 });
+
+test("changing an unconfirmed command requires confirmation even after reload", async ({ page }) => {
+  const keys: string[] = [];
+  await page.route("**/console/api/**", async route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path.endsWith("/session"))
+      return route.fulfill({ json: { user: "operator", tenants: { t: { write: true } } } });
+    if (path.endsWith("/devices/d"))
+      return route.fulfill({ json: { deviceId: "d", productId: "sensor" } });
+    if (path.endsWith("/devices/d/commands") && req.method() === "POST") {
+      keys.push(req.headers()["idempotency-key"]);
+      return route.abort("connectionreset");
+    }
+    return route.fulfill({ json: { items: [] } });
+  });
+  const open = page.getByRole("button", { name: "下发命令", exact: true });
+  const editor = page.getByLabel("发给 d 的命令载荷");
+  const submit = page.getByRole("button", { name: "确认下发" });
+  const pending = page.getByRole("button", { name: "查询下发结果" });
+  const raw = '{"mode":1}';
+  await page.goto("./#/t/devices/d");
+  await open.click();
+  await editor.fill(raw);
+  await submit.click();
+  await expect(pending).toHaveCount(1);
+  await page.reload();
+  await open.click();
+
+  const warnings: string[] = [];
+  let approve = false;
+  page.on("dialog", dialog => {
+    warnings.push(dialog.message());
+    return approve ? dialog.accept() : dialog.dismiss();
+  });
+  await editor.fill('{"mode": 1}');
+  await submit.click();
+  await expect(submit).toBeEnabled();
+  expect(warnings).toEqual([expect.stringContaining("重复执行")]);
+  expect(keys).toHaveLength(1);
+  await expect(pending).toHaveCount(1);
+
+  await editor.fill(raw);
+  await submit.click();
+  await expect.poll(() => keys.length).toBe(2);
+  expect(keys[1]).toBe(keys[0]);
+  expect(warnings).toHaveLength(1);
+
+  approve = true;
+  await page.getByLabel("下发有效期（秒）").fill("45");
+  await submit.click();
+  await expect(pending).toHaveCount(2);
+  expect(warnings).toHaveLength(2);
+  expect(keys[2]).toBeTruthy();
+  expect(keys[2]).not.toBe(keys[0]);
+});

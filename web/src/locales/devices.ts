@@ -1,6 +1,7 @@
 export default {
   "命令结果尚未确认": "Command submission unconfirmed",
   "查询下发结果": "Check submission",
+  "此设备还有命令未确认。修改载荷（包括空格）或有效期后重新下发，设备可能重复执行。建议先查询下发结果。仍要创建新命令吗？": "A command for this device is still unconfirmed. Changing the payload (even whitespace) or its validity period could cause the device to run it twice. Check the previous submission first. Create a new command anyway?",
   "暂未查到命令，请稍后再查或用原参数重试": "Command not found yet. Check again later or retry with the original parameters.",
   "无法保存命令请求标识，请检查浏览器存储设置": "Cannot save the command request ID. Check your browser storage settings.",
   "设备管理": "Devices",

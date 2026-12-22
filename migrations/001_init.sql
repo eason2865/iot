@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS device_state (
   last_msg_id TEXT,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (tenant_id, device_id)
-);
+) WITH (fillfactor=80);
 
 -- Identity survives payload removal and is unique across receipt-time partitions.
 CREATE TABLE IF NOT EXISTS telemetry_receipts (
@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS telemetry_minutes (
   tenant_id text NOT NULL, minute_at timestamptz NOT NULL,
   shard smallint NOT NULL, samples bigint NOT NULL,
   PRIMARY KEY (tenant_id, minute_at, shard)
-);
+) WITH (fillfactor=80);
 CREATE TABLE IF NOT EXISTS telemetry_archives (
   tenant_id text NOT NULL, object_key text NOT NULL, sha256 text NOT NULL,
   samples bigint NOT NULL, bytes bigint NOT NULL, first_at timestamptz NOT NULL,
@@ -136,14 +136,14 @@ END $$;
 SELECT prepare_telemetry_months();
 CREATE TABLE IF NOT EXISTS telemetry_records_overflow PARTITION OF telemetry_records DEFAULT;
 
--- Update both indexes in the admission transaction. Shards keep unrelated
--- writers from contending on a single counter during bursts.
+-- A backend runs one transaction at a time. Stripe by backend so one batch
+-- touches only one counter per tenant/minute, even across many sample IDs.
 CREATE OR REPLACE FUNCTION index_telemetry() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   INSERT INTO telemetry_receipts(tenant_id,device_id,msg_id,received_at)
     SELECT tenant_id,device_id,msg_id,received_at FROM accepted;
   INSERT INTO telemetry_minutes(tenant_id,minute_at,shard,samples)
-    SELECT tenant_id,date_trunc('minute',received_at,'UTC'),(id%32)::smallint,count(*)
+    SELECT tenant_id,date_trunc('minute',received_at,'UTC'),(pg_backend_pid()%128)::smallint,count(*)
     FROM accepted GROUP BY 1,2,3 ORDER BY 1,2,3
     ON CONFLICT (tenant_id,minute_at,shard) DO UPDATE SET samples=telemetry_minutes.samples+excluded.samples;
   RETURN NULL;
@@ -151,8 +151,6 @@ END $$;
 CREATE OR REPLACE TRIGGER telemetry_accepted AFTER INSERT ON telemetry_records
  REFERENCING NEW TABLE AS accepted FOR EACH STATEMENT EXECUTE FUNCTION index_telemetry();
 CREATE INDEX IF NOT EXISTS telemetry_ready_archive ON telemetry_records(received_at,id) WHERE tdengine_written AND tdengine_rejection IS NULL AND compensation_until IS NULL;
-CREATE INDEX IF NOT EXISTS telemetry_identity ON telemetry_records(tenant_id,device_id,msg_id);
-
 
 CREATE TABLE IF NOT EXISTS telemetry_rejections (
   tenant_id TEXT NOT NULL,
@@ -215,6 +213,8 @@ CREATE INDEX IF NOT EXISTS idx_commands_expiry ON commands(expires_at) WHERE sta
 CREATE INDEX IF NOT EXISTS idx_commands_device_queue ON commands(tenant_id,device_id,created_at,id) WHERE status='created';
 CREATE INDEX IF NOT EXISTS idx_commands_dispatch_order ON commands(created_at,id) WHERE status='created';
 CREATE INDEX IF NOT EXISTS idx_commands_dispatch ON commands(status, next_dispatch_at);
+-- Receipt lookups already have received_at from telemetry_receipts. Reuse
+-- this index for them and avoid indexing msg_id again on every sink update.
 CREATE INDEX IF NOT EXISTS idx_telemetry_tenant_device ON telemetry_records(tenant_id, device_id, received_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_telemetry_pending_device ON telemetry_records(tenant_id,device_id,ts) WHERE NOT tdengine_written;

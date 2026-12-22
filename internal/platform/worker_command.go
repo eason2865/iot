@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"sync/atomic"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -22,10 +24,53 @@ import (
 const mqttPublishTimeout = 5 * time.Second
 const commandDeliveryLease = 15 * time.Second
 
+var errRejoinCommandGroup = errors.New("command offset commit interrupted")
+
+func (w *Worker) commitCommand(ctx context.Context, msg kafka.Message) error {
+	err := w.commandReader.CommitMessages(ctx, msg)
+	if err != nil && ctx.Err() == nil && (retryConsumerError(err) || errors.Is(err, io.EOF)) {
+		return fmt.Errorf("%w: partition=%d offset=%d: %w", errRejoinCommandGroup, msg.Partition, msg.Offset, err)
+	}
+	return err
+}
+
 func (w *Worker) consumeCommands(ctx context.Context) error {
-	return w.consume(ctx, w.commandReader, "command", 1, func(ctx context.Context, batch []kafka.Message) error {
-		return w.handleCommand(ctx, batch[0])
-	})
+	for ctx.Err() == nil {
+		var unconfirmed atomic.Bool
+		err := w.consume(ctx, w.commandReader, "command", 1, func(ctx context.Context, batch []kafka.Message) error {
+			err := w.handleCommand(ctx, batch[0])
+			if errors.Is(err, errCommandPublishUnconfirmed) {
+				unconfirmed.Store(true)
+			}
+			return err
+		})
+		// A different lane may have disconnected MQTT after the first error.
+		if unconfirmed.Load() {
+			return errors.Join(err, errCommandPublishUnconfirmed)
+		}
+		if !errors.Is(err, errRejoinCommandGroup) {
+			return err
+		}
+		// All lanes have stopped. Rejoin from committed offsets, never submit
+		// a stale offset to a new generation or repeat an MQTT publish here.
+		// Admission fences replayed notices using the durable delivery attempt.
+		log.Printf("command consumer rejoining: %v", err)
+		w.metrics.IncDeviceWorker("command", "commit_error")
+		cfg := w.commandReader.Config()
+		_ = w.commandReader.Close()
+		sleepBeforeKafkaRetry(ctx)
+		if ctx.Err() == nil {
+			w.commandReader = kafka.NewReader(cfg)
+		}
+	}
+	return ctx.Err()
+}
+
+func (w *Worker) rejectCommand(ctx context.Context, msg kafka.Message, stage string, cause error) error {
+	if err := publishDeadLetter(ctx, w.dlqWriter, msg, stage, cause, w.metrics); err != nil {
+		return err
+	}
+	return w.commitCommand(ctx, msg)
 }
 
 func (w *Worker) handleCommand(ctx context.Context, msg kafka.Message) error {
@@ -33,14 +78,14 @@ func (w *Worker) handleCommand(ctx context.Context, msg kafka.Message) error {
 	if err != nil {
 		log.Printf("command decode error: %v", err)
 		w.metrics.IncDeviceWorker("command", "error")
-		return commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, contracts.StageCommandDecode, err, w.metrics)
+		return w.rejectCommand(ctx, msg, contracts.StageCommandDecode, err)
 	}
 	if !w.tenantAllowed(cmd.TenantID) {
 		// See the telemetry path: an allowlisted worker still receives other
 		// tenants' commands on a wildcard subscription.
 		log.Printf("command skipped: tenant not in allowlist: tenant=%s device=%s id=%s", cmd.TenantID, cmd.DeviceID, cmd.ID)
 		w.metrics.IncDeviceWorker("command", "filtered")
-		return w.commandReader.CommitMessages(ctx, msg)
+		return w.commitCommand(ctx, msg)
 	}
 	w.metrics.observeStage("command_kafka_age", msg.Time)
 	consumedAt := time.Now()
@@ -51,7 +96,7 @@ func (w *Worker) handleCommand(ctx context.Context, msg kafka.Message) error {
 	}
 	if !deliver {
 		w.metrics.IncDeviceWorker("command", "duplicate")
-		return w.commandReader.CommitMessages(ctx, msg)
+		return w.commitCommand(ctx, msg)
 	}
 	// Kafka is a delivery notification, not the authoritative command body or
 	// retry counter. Use the persisted fields after identity/state checks.
@@ -111,7 +156,7 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 		span.SetStatus(codes.Error, "invalid command topic")
 		log.Printf("command topic error: tenant=%s device=%s id=%s err=%v", cmd.TenantID, cmd.DeviceID, cmd.ID, err)
 		w.metrics.IncDeviceWorker("command", "error")
-		return commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, contracts.StageCommandTopic, err, w.metrics)
+		return w.rejectCommand(ctx, msg, contracts.StageCommandTopic, err)
 	}
 	payload, err := json.Marshal(CommandDownlink{
 		ID:        cmd.ID,
@@ -127,14 +172,14 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 		span.SetStatus(codes.Error, "encoding failed")
 		log.Printf("command marshal error: %v", err)
 		w.metrics.IncDeviceWorker("command", "error")
-		return commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, contracts.StageCommandEncode, err, w.metrics)
+		return w.rejectCommand(ctx, msg, contracts.StageCommandEncode, err)
 	}
 	if time.Until(cmd.DeliveryUntil) <= 2*mqttPublishTimeout {
 		return errors.New("insufficient MQTT command delivery lease remaining")
 	}
 	if !cmd.PublishUntil.IsZero() && time.Until(cmd.PublishUntil) <= 0 {
 		// The expiry sweep finalizes the command once this lease is clear.
-		return w.commandReader.CommitMessages(ctx, msg)
+		return w.commitCommand(ctx, msg)
 	}
 	start := time.Now()
 	err = w.publishMQTTCommand(ctx, cmd.ID, topic, payload)
@@ -150,8 +195,8 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 		}
 		// The broker may have accepted the packet even when its PUBACK never
 		// arrived. Recovery waits for this admission lease to expire.
-		if dlqErr := commitAfterDeadLetter(ctx, w.dlqWriter, w.commandReader, msg, contracts.StageCommandMQTT, err, w.metrics); dlqErr != nil {
-			return dlqErr
+		if dlqErr := w.rejectCommand(ctx, msg, contracts.StageCommandMQTT, err); dlqErr != nil {
+			return errors.Join(err, dlqErr)
 		}
 		if errors.Is(err, errCommandPublishUnconfirmed) {
 			// Restart the client so a queued publish cannot resume on reconnect
@@ -170,7 +215,7 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 		return fmt.Errorf("command mark sent: id=%s: %w", cmd.ID, err)
 	}
 	w.metrics.IncDeviceWorker("command", "ok")
-	return w.commandReader.CommitMessages(ctx, msg)
+	return w.commitCommand(ctx, msg)
 }
 
 var errCommandPublishUnconfirmed = errors.New("mqtt command publish unconfirmed")

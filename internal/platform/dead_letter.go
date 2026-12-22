@@ -98,10 +98,3 @@ func publishDeadLetter(ctx context.Context, writer *kafka.Writer, msg kafka.Mess
 	}
 	return nil
 }
-
-func commitAfterDeadLetter(ctx context.Context, writer *kafka.Writer, reader *kafka.Reader, msg kafka.Message, stage string, cause error, metrics *Metrics) error {
-	if err := publishDeadLetter(ctx, writer, msg, stage, cause, metrics); err != nil {
-		return err
-	}
-	return reader.CommitMessages(ctx, msg)
-}

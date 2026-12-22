@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"sort"
 	"strings"
@@ -57,6 +58,13 @@ type WorkerStore interface {
 	MarkCommandSentContext(context.Context, Command, time.Duration) error
 }
 
+type consumerReader interface {
+	FetchMessage(context.Context) (kafka.Message, error)
+	CommitMessages(context.Context, ...kafka.Message) error
+	Config() kafka.ReaderConfig
+	Close() error
+}
+
 type Worker struct {
 	shadow           MQTTShadowStore
 	shadowSlots      chan struct{}
@@ -68,7 +76,7 @@ type Worker struct {
 	tdengine         *TDengineWriter
 	mqtt             mqtt.Client
 	telemetryReader  *kafka.Reader
-	commandReader    *kafka.Reader
+	commandReader    consumerReader
 	dlqWriter        *kafka.Writer
 	metrics          *Metrics
 	tenantAllowlist  map[string]struct{}
@@ -164,6 +172,7 @@ func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine *TDengineWriter, me
 				GroupID:       groupID + "-command",
 				StartOffset:   startOffset,
 				MinBytes:      1,
+				MaxWait:       time.Second,
 				MaxBytes:      10e6,
 				QueueCapacity: 8,
 			})
@@ -306,10 +315,12 @@ func (w *Worker) runConsumers(ctx context.Context) error {
 		return err
 	}
 	defer w.telemetryReader.Close()
-	defer w.commandReader.Close()
+	defer func() { _ = w.commandReader.Close() }()
 	consumers, consumerCtx := errgroup.WithContext(ctx)
 	if w.metrics != nil {
-		consumers.Go(func() error { w.monitorConsumerLag(consumerCtx); return nil })
+		// Capture immutable group identities before either reader can rejoin.
+		configs := []kafka.ReaderConfig{w.telemetryReader.Config(), w.commandReader.Config()}
+		consumers.Go(func() error { w.monitorConsumerLag(consumerCtx, configs); return nil })
 	}
 	consumers.Go(func() error { return w.consumeTelemetry(consumerCtx) })
 	if w.mqtt != nil {
@@ -353,11 +364,11 @@ func (w *Worker) CheckReady(context.Context) error {
 // A partition has at most one batch in flight. Handlers submit offsets only
 // after processing, so a failed record blocks later offsets in its partition
 // even when the reader batches commits. Keep retained payloads bounded.
-func (w *Worker) consume(ctx context.Context, reader *kafka.Reader, kind string, batchSize int, handle func(context.Context, []kafka.Message) error) error {
+func (w *Worker) consume(ctx context.Context, reader consumerReader, kind string, batchSize int, handle func(context.Context, []kafka.Message) error) error {
 	return consumePartitions(ctx, func(ctx context.Context) (kafka.Message, error) {
 		for {
 			msg, err := reader.FetchMessage(ctx)
-			if err == nil || ctx.Err() != nil || !isRetriableKafkaError(err) {
+			if err == nil || ctx.Err() != nil || !retryConsumerError(err) {
 				return msg, err
 			}
 			log.Printf("%s fetch error: %v", kind, err)
@@ -415,6 +426,12 @@ func (w *Worker) tenantAllowed(tenantID string) bool {
 	}
 	_, ok := w.tenantAllowlist[tenantID]
 	return ok
+}
+
+func retryConsumerError(err error) bool {
+	return isRetriableKafkaError(err) || errors.Is(err, kafka.RebalanceInProgress) ||
+		errors.Is(err, kafka.IllegalGeneration) || errors.Is(err, kafka.UnknownMemberId) ||
+		errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 func sleepBeforeKafkaRetry(ctx context.Context) {

@@ -133,6 +133,7 @@ services:
 configs:
   broker:
     content: |
+      mqtt.shared_subscription_strategy = round_robin_per_group
       authentication = [{
         mechanism = password_based
         backend = http

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"iot/internal/contracts"
@@ -18,7 +20,20 @@ type CommandRequest struct {
 }
 
 func SubmitCommand(ctx context.Context, client corev1.CoreServiceClient, tenant, device, key string, req CommandRequest) (contracts.CommandResponse, error) {
-	res, err := client.CreateCommand(ctx, &corev1.CreateCommandRequest{TenantId: tenant, DeviceId: device, IdempotencyKey: key, Payload: req.Payload, TtlSeconds: req.TTLSeconds})
+	ctx, cancel := context.WithTimeout(ctx, RPCTimeout)
+	defer cancel()
+	input := &corev1.CreateCommandRequest{TenantId: tenant, DeviceId: device, IdempotencyKey: key, Payload: req.Payload, TtlSeconds: req.TTLSeconds}
+	res, err := client.CreateCommand(ctx, input)
+	// A lost RPC response may follow a committed insert. Only the same key
+	// can safely retry, and both calls share the original request deadline.
+	if key != "" && status.Code(err) == codes.Unavailable {
+		select {
+		case <-ctx.Done():
+			return contracts.CommandResponse{}, status.FromContextError(ctx.Err()).Err()
+		case <-time.After(100 * time.Millisecond):
+			res, err = client.CreateCommand(ctx, input)
+		}
+	}
 	if err != nil {
 		return contracts.CommandResponse{}, err
 	}

@@ -97,19 +97,25 @@ func RejectSample(ctx context.Context, tx *sql.Tx, rec Record, reason string) (R
 
 // The newest sample per metric may differ from the newest device sample.
 // Update both independently, even if the device clock did not advance.
-func ApplyLiveSample(ctx context.Context, tx *sql.Tx, rec Record) error {
-	var points []byte
-	if len(rec.Measurements) != 0 {
-		data, err := json.Marshal(rec.Measurements)
-		if err != nil {
-			return err
+func ApplyLiveSamples(ctx context.Context, tx *sql.Tx, records ...Record) error {
+	points := make([]string, len(records))
+	for i, rec := range records {
+		points[i] = "{}"
+		if len(rec.Measurements) != 0 {
+			data, err := json.Marshal(rec.Measurements)
+			if err != nil {
+				return err
+			}
+			points[i] = string(data)
 		}
-		points = data
 	}
-	// Lock the device state first, then the measurements in metric order.
-	_, err := tx.ExecContext(ctx, `WITH seen AS (
+	// All devices are distinct. Acquire locks in a deterministic order.
+	_, err := tx.ExecContext(ctx, `WITH inputs AS MATERIALIZED (
+        SELECT * FROM unnest($1::timestamptz[],$2::text[],$3::text[],$4::text[],$5::text[])
+            AS b(stamp,tenant,device,msg,points)
+    ), seen AS (
         INSERT INTO device_state (tenant_id, device_id, connected, last_seen_at, last_msg_id, updated_at)
-        VALUES ($1,$2,true,$3,$4,statement_timestamp())
+        SELECT tenant,device,true,stamp,msg,statement_timestamp() FROM inputs ORDER BY tenant,device
         ON CONFLICT (tenant_id, device_id) DO UPDATE SET connected = true,
             last_seen_at = EXCLUDED.last_seen_at, last_msg_id = EXCLUDED.last_msg_id,
             updated_at = GREATEST(device_state.updated_at, EXCLUDED.updated_at)
@@ -117,12 +123,13 @@ func ApplyLiveSample(ctx context.Context, tx *sql.Tx, rec Record) error {
         RETURNING 1
     )
     INSERT INTO device_metric_latest (tenant_id,device_id,metric,value,received_at,msg_id)
-        SELECT $1,$2,key,value::double precision,$3,$4
-        FROM jsonb_each_text($5::jsonb) LEFT JOIN seen ON true ORDER BY key
+        SELECT tenant,device,key,value::double precision,stamp,msg
+        FROM inputs CROSS JOIN LATERAL jsonb_each_text(points::jsonb)
+        CROSS JOIN (SELECT count(*) FROM seen) barrier ORDER BY tenant,device,key
         ON CONFLICT (tenant_id,device_id,metric) DO UPDATE SET
             value=EXCLUDED.value,received_at=EXCLUDED.received_at,msg_id=EXCLUDED.msg_id
         WHERE (device_metric_latest.received_at,device_metric_latest.msg_id)<(EXCLUDED.received_at,EXCLUDED.msg_id)`,
-		rec.TenantID, rec.DeviceID, rec.ReceivedAt, rec.MsgID, points)
+		append(receiptArgs(records)[:4], points)...)
 	return err
 }
 

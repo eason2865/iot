@@ -17,7 +17,7 @@ func (w *Worker) consumeTelemetry(ctx context.Context) error {
 }
 
 // Process a lane in order. Even if a later record fails, mark and commit
-// only its successful prefix. Never wait for the next message to fill a batch.
+// only its successful prefix.
 func (w *Worker) handleTelemetry(ctx context.Context, batch []kafka.Message) error {
 	if len(batch) > 1 && w.tdengine != nil && w.compensation != nil && w.writePendingBatch(ctx, batch) {
 		return w.telemetryReader.CommitMessages(ctx, batch...)

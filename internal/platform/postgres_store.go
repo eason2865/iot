@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"time"
@@ -120,4 +121,22 @@ func translateSQLError(err error, kind string) error {
 		return fmt.Errorf("%s %w", kind, ErrAlreadyExists)
 	}
 	return err
+}
+
+// IsTransientStoreError classifies infrastructure failures only. A caller
+// still needs an idempotency key to retry a possibly committed operation.
+func IsTransientStoreError(err error) bool {
+	if errors.Is(err, driver.ErrBadConn) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "40001", "40P01", "55P03": // Serialization, deadlock, lock timeout.
+			return true
+		case "08006", "53300", "57P01", "57P02", "57P03": // Connection or server unavailable.
+			return true
+		}
+	}
+	return false
 }

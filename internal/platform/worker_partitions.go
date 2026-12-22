@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/segmentio/kafka-go"
 	"golang.org/x/sync/errgroup"
@@ -89,6 +90,23 @@ func consumePartitions(ctx context.Context, fetch func(context.Context) (kafka.M
 func schedulePartitions(ctx context.Context, incoming <-chan kafka.Message, jobs chan<- []kafka.Message, finished <-chan int, batchSize int) {
 	queues := make(map[int][]kafka.Message)
 	var ready []int
+	// Give sparse telemetry lanes a short coalescing window. Full batches
+	// bypass the tick. Commands (batchSize=1) never enter the waiting set.
+	var tick <-chan time.Time
+	if batchSize > 1 {
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		tick = ticker.C
+	}
+	waiting := make(map[int]bool)
+	schedule := func(p int) {
+		if len(queues[p]) < batchSize {
+			waiting[p] = true
+			return
+		}
+		delete(waiting, p)
+		ready = append(ready, p)
+	}
 	for ctx.Err() == nil {
 		var send chan<- []kafka.Message
 		var batch []kafka.Message
@@ -101,12 +119,17 @@ func schedulePartitions(ctx context.Context, incoming <-chan kafka.Message, jobs
 		select {
 		case <-ctx.Done():
 			return
+		case <-tick:
+			for p := range waiting {
+				ready = append(ready, p)
+			}
+			clear(waiting)
 		case msg := <-incoming:
 			q, exists := queues[msg.Partition]
-			if !exists {
-				ready = append(ready, msg.Partition)
-			}
 			queues[msg.Partition] = append(q, msg)
+			if !exists || waiting[msg.Partition] {
+				schedule(msg.Partition)
+			}
 		case send <- batch:
 			p := ready[0]
 			ready = ready[1:]
@@ -115,7 +138,7 @@ func schedulePartitions(ctx context.Context, incoming <-chan kafka.Message, jobs
 			if len(queues[p]) == 0 {
 				delete(queues, p)
 			} else {
-				ready = append(ready, p)
+				schedule(p)
 			}
 		}
 	}

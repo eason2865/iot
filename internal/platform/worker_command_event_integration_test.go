@@ -242,3 +242,54 @@ func TestInvalidEventRejectedAndMQTTFailureKeepsAdmission(t *testing.T) {
 		})
 	}
 }
+
+// Lose the first offset commit after MQTT publish. The next reader must start
+// from Kafka's group offset and the replay must not publish a second time.
+type lostCoordinator struct{ *kafka.Reader }
+
+func (lostCoordinator) CommitMessages(context.Context, ...kafka.Message) error {
+	return kafka.NotCoordinatorForGroup
+}
+
+func TestCommandRejoinsAfterCoordinatorLoss(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	brokers, topic := regressionKafkaTopic(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	writer := NewBusinessKafkaWriter(brokers, topic)
+	defer writer.Close()
+	if _, err := s.CreateCommandWithKey(ctx, "t", "d", "recover-command", nil); err != nil {
+		t.Fatal(err)
+	}
+	event := publishNotice(t, s)
+	raw, _ := json.Marshal(event.Notice())
+	if err := writer.WriteMessages(ctx, kafka.Message{Key: []byte("d"), Value: raw}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, StartOffset: kafka.FirstOffset, MaxWait: time.Second}
+	client := &reconnectClient{checked: make(chan struct{}, 1)}
+	client.connected.Store(true)
+	w := &Worker{store: s, mqtt: client, commandReader: lostCoordinator{kafka.NewReader(cfg)}, ackTimeout: time.Minute}
+	w.readiness.confirm(w.readiness.reset())
+	done := make(chan error, 1)
+	go func() { done <- w.consumeCommands(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+		_ = w.commandReader.Close()
+	}()
+	k := &kafka.Client{Addr: kafka.TCP(brokers...)}
+	for ctx.Err() == nil {
+		if lag, err := consumerLag(ctx, k, cfg); err == nil && lag == 0 && client.calls.Load() > 0 {
+			var attempts int
+			if err := s.db.QueryRow("SELECT delivery_attempt FROM commands WHERE id=$1", event.ID).Scan(&attempts); err != nil || attempts != 1 || client.calls.Load() != 1 {
+				t.Fatalf("deliveries=%d MQTT publishes=%d err=%v", attempts, client.calls.Load(), err)
+			}
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("command group did not recover")
+}

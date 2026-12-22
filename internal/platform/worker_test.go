@@ -453,3 +453,35 @@ func TestHotPartitionCannotBlockReadyPartitions(t *testing.T) {
 		})
 	}
 }
+
+func TestTelemetryLanesFlushIndependently(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		incoming := make(chan kafka.Message)
+		jobs := make(chan []kafka.Message, 3)
+		finished := make(chan int)
+		go schedulePartitions(ctx, incoming, jobs, finished, 2)
+		start := time.Now()
+		incoming <- kafka.Message{Partition: 1}
+		incoming <- kafka.Message{Partition: 2}
+		incoming <- kafka.Message{Partition: 2, Offset: 1}
+		full := <-jobs
+		if len(full) != 2 || full[0].Partition != 2 || time.Since(start) != 0 {
+			t.Fatalf("full lane waited %v, batch=%v", time.Since(start), full)
+		}
+		partial := <-jobs
+		if len(partial) != 1 || partial[0].Partition != 1 || time.Since(start) != 20*time.Millisecond {
+			t.Fatalf("sparse lane waited %v, batch=%v", time.Since(start), partial)
+		}
+		incoming <- kafka.Message{Partition: 1, Offset: 1}
+		time.Sleep(40 * time.Millisecond)
+		if len(jobs) != 0 {
+			t.Fatal("second batch scheduled before previous batch finished")
+		}
+		finished <- 1
+		if next := <-jobs; len(next) != 1 || next[0].Offset != 1 {
+			t.Fatal(next)
+		}
+	})
+}

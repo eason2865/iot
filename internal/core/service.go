@@ -213,6 +213,9 @@ func (s *Service) CreateCommand(ctx context.Context, req *corev1.CreateCommandRe
 	}
 	// CommandDispatcher claims and publishes the stored command asynchronously.
 	command, err := s.repo.CreateCommandWithTTL(ctx, req.GetTenantId(), req.GetDeviceId(), req.GetIdempotencyKey(), req.GetPayload(), req.TtlSeconds)
+	if err != nil && platform.IsTransientStoreError(err) {
+		return nil, status.Error(codes.Unavailable, "command storage temporarily unavailable")
+	}
 	if err != nil {
 		return nil, mapRepoError(err)
 	}

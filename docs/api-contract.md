@@ -53,7 +53,11 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
   accepts optional integer `ttlSeconds` (1–86400, default 300). The server fixes
   `expiresAt` at creation. Retrying the same tenant-scoped idempotency key
   returns the original deadline. A different device, JSONB payload or effective
-  TTL returns 409.
+  TTL returns 409. The management API allows six seconds for the HTTP handler.
+  If Core reports temporary unavailability, the gateway retries a keyed command
+  once within the original five-second RPC budget. It never automatically
+  retries an unkeyed command. A timeout can follow a committed write. Reuse
+  the same key and parameters when retrying from the client.
 - Dispatch and MQTT delivery admission both require an unexpired command.
   When the window closes, an in-flight publish can finish under its lease.
   If no worker claims a publication, the dispatcher can retry with the same ID

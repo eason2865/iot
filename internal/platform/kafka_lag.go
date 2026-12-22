@@ -12,12 +12,11 @@ import (
 )
 
 // The committed offset belongs to the group, not the reader's local buffer.
-func (w *Worker) monitorConsumerLag(ctx context.Context) {
+func (w *Worker) monitorConsumerLag(ctx context.Context, configs []kafka.ReaderConfig) {
 	labels := []string{"consumer_group", "topic"}
 	lag := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_kafka_consumer_lag", Help: "Sum of partition end offsets minus group committed offsets, bounded by retention."}, labels)
 	up := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_kafka_lag_sample_up", Help: "Whether all partition offsets were readable."}, labels)
 	w.metrics.registry.MustRegister(lag, up)
-	configs := []kafka.ReaderConfig{w.telemetryReader.Config(), w.commandReader.Config()}
 	client := &kafka.Client{Transport: kafkaclient.Transport(), Addr: kafka.TCP(configs[0].Brokers...)}
 	for ctx.Err() == nil {
 		for _, cfg := range configs {

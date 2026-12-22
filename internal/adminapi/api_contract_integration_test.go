@@ -80,7 +80,7 @@ func contractServerWithFleetGateway(t *testing.T, newGateway func(grpc.ClientCon
 	api := &Server{rpc: corev1.NewCoreServiceClient(conn)}
 	server.Use(rest.ToMiddleware(limitRequestBodyMiddleware))
 	server.Use(rest.ToMiddleware(platform.BearerTokenMiddlewareWithTenants("admin", map[string]string{"tenant-t": "t"}, nil)))
-	server.AddRoutes(api.routes())
+	api.registerRoutes(server)
 	var handler http.Handler
 	type bound struct{}
 	func() {
@@ -262,5 +262,58 @@ func TestRegisterDeviceSecretBoundaries(t *testing.T) {
 		{strings.Repeat("密", 24), 201}, {strings.Repeat("密", 24) + "a", 400},
 	} {
 		contractRequest(t, h, "POST", "/api/v1/tenants/t/devices", "admin", fmt.Sprintf(`{"deviceId":"d%d","productId":"p","secret":%q}`, len(tc.secret), tc.secret), tc.status)
+	}
+}
+
+// Exercise the external management API used by the load generator.
+func TestKeyedCommandRecovery(t *testing.T) {
+	for _, fault := range []string{"slow-device-lock", "serialization-failure"} {
+		t.Run(fault, func(t *testing.T) {
+			h, db, schema := contractIntegrationServer(t)
+			contractRequest(t, h, "POST", "/api/v1/tenants", "admin", `{"id":"t","name":"Tenant"}`, 201)
+			contractRequest(t, h, "POST", "/api/v1/tenants/t/devices", "admin", `{"deviceId":"d","productId":"p","secret":"example-device-secret"}`, 201)
+			switch fault {
+			case "slow-device-lock":
+				tx, err := db.Begin()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback()
+				if _, err := tx.Exec("SELECT 1 FROM " + schema + ".devices FOR UPDATE"); err != nil {
+					t.Fatal(err)
+				}
+				timer := time.AfterFunc(3600*time.Millisecond, func() { _ = tx.Rollback() })
+				defer timer.Stop()
+			case "serialization-failure":
+				_, err := db.Exec(fmt.Sprintf(`
+ CREATE SEQUENCE %[1]s.attempt;
+ CREATE FUNCTION %[1]s.fail_once() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+ IF nextval('%[1]s.attempt')=1 THEN RAISE serialization_failure; END IF;
+ RETURN NEW;
+ END $$;
+ CREATE TRIGGER fail_once BEFORE INSERT ON %[1]s.commands FOR EACH ROW EXECUTE FUNCTION %[1]s.fail_once();`, schema))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			var first string
+			for range 2 {
+				req := httptest.NewRequest("POST", "/api/v1/tenants/t/devices/d/commands", strings.NewReader(`{"payload":{"switch":"on"}}`))
+				req.Header.Set("Authorization", "Bearer tenant-t")
+				req.Header.Set("Idempotency-Key", "retry-key")
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				var cmd struct{ ID string }
+				if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &cmd) != nil || cmd.ID == "" || first != "" && first != cmd.ID {
+					t.Fatalf("first=%q status=%d body=%s", first, rec.Code, rec.Body)
+				}
+				first = cmd.ID
+			}
+			var commands, events int
+			if err := db.QueryRow(fmt.Sprintf("SELECT (SELECT count(*) FROM %[1]s.commands), (SELECT count(*) FROM %[1]s.command_events WHERE event_type='created')", schema)).Scan(&commands, &events); err != nil || commands != 1 || events != 1 {
+				t.Fatalf("commands=%d events=%d err=%v", commands, events, err)
+			}
+		})
 	}
 }

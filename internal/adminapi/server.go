@@ -115,7 +115,7 @@ func Run() error {
 		rpc:     corev1.NewCoreServiceClient(client.Conn()),
 		metrics: metrics,
 	}
-	httpServer.AddRoutes(api.routes())
+	api.registerRoutes(httpServer)
 	httpServer.Start()
 	return nil
 }
@@ -190,6 +190,17 @@ func rpcClientConf() zrpc.RpcClientConf {
 	return conf
 }
 
+func (s *Server) registerRoutes(server *rest.Server) {
+	server.AddRoutes(s.routes())
+	// Let Core finish or return a typed timeout before the REST middleware
+	// cuts off the response. Ordinary reads keep their shorter budget.
+	server.AddRoute(s.commandRoute(), rest.WithTimeout(managementwire.RPCTimeout+time.Second))
+}
+
+func (s *Server) commandRoute() rest.Route {
+	return rest.Route{Method: http.MethodPost, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/commands", Handler: s.metrics.ManagementWriteHandler(s.createCommandHandler)}
+}
+
 func (s *Server) routes() []rest.Route {
 	return []rest.Route{
 		{Method: http.MethodGet, Path: "/healthz", Handler: s.healthHandler},
@@ -204,7 +215,6 @@ func (s *Server) routes() []rest.Route {
 		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/status", Handler: s.resource(managementwire.Read(managementwire.GetDeviceStatus))},
 		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/telemetry", Handler: s.resource(managementwire.Read(managementwire.ListTelemetry))},
 		{Method: http.MethodPost, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/telemetry", Handler: s.metrics.ManagementWriteHandler(s.ingestTelemetryHandler)},
-		{Method: http.MethodPost, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/commands", Handler: s.metrics.ManagementWriteHandler(s.createCommandHandler)},
 		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/commands", Handler: s.resource(managementwire.Read(managementwire.ListCommands))},
 		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/commands", Handler: s.resource(managementwire.Read(managementwire.ListCommands))},
 		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/commands/:commandId", Handler: s.resource(managementwire.Read(managementwire.GetCommand))},

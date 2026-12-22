@@ -85,4 +85,4 @@ CREATE TABLE IF NOT EXISTS device_metric_latest (
   msg_id text NOT NULL,
   PRIMARY KEY (tenant_id, device_id, metric),
   FOREIGN KEY (tenant_id, device_id) REFERENCES devices ON DELETE CASCADE
-);
+) WITH (fillfactor=80);

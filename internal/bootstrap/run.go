@@ -180,7 +180,7 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 
 		bridge := platform.NewMQTTBridge(platform.MQTTBridgeConfig{
 			DeadLetters:      store,
-			AdmitTelemetry:   store.AdmitTelemetryContext,
+			AdmitTelemetry:   store.MQTTAdmission(),
 			PreparePublisher: publisher.Prepare,
 			BrokerURL:        runtimeconfig.EnvOrDefault("EMQX_URL", "tcp://127.0.0.1:1883"),
 			ClientID:         mqttClientID("EMQX_TELEMETRY_INGESTOR_CLIENT_ID", "iot-telemetry-ingestor"),

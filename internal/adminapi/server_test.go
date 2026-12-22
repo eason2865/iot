@@ -230,7 +230,7 @@ func TestCreateCommandForwardsIdempotencyKey(t *testing.T) {
 func TestGatewayWriteMetrics(t *testing.T) {
 	metrics := platform.NewMetrics()
 	api := Server{metrics: metrics, rpc: &captureCommandClient{}}
-	for _, route := range api.routes() {
+	for _, route := range append(api.routes(), api.commandRoute()) {
 		if route.Method != http.MethodPost {
 			continue
 		}

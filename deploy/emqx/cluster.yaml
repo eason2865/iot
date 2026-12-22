@@ -37,6 +37,7 @@ spec:
   config:
     data: |
       # Per subscriber. Size for a bounded burst and monitor queue drops.
+      mqtt.shared_subscription_strategy = round_robin_per_group
       mqtt.max_mqueue_len = 8192
       authentication = [
         {

@@ -89,15 +89,19 @@ func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, k
 		return Command{}, err
 	}
 	cmd := Command{ID: id.String(), TenantID: tenantID, DeviceID: deviceID, Status: contracts.CommandStatusCreated, Payload: payload}
-	var storedID string
-	err = tx.QueryRowContext(ctx, `INSERT INTO commands (id,tenant_id,device_id,status,payload,next_dispatch_at,created_at,updated_at,idempotency_key,trace_parent,expires_at)
+	// The created event must follow the insert winner, including concurrent
+	// retries. Return both from a single database round trip.
+	err = tx.QueryRowContext(ctx, `WITH inserted AS (
+ INSERT INTO commands (id,tenant_id,device_id,status,payload,next_dispatch_at,created_at,updated_at,idempotency_key,trace_parent,expires_at)
  VALUES ($1,$2,$3,$4,$5,statement_timestamp(),statement_timestamp(),statement_timestamp(),NULLIF($7,''),$8,statement_timestamp()+make_interval(secs=>$6::int))
- ON CONFLICT (tenant_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id,created_at,updated_at,expires_at`, cmd.ID, tenantID, deviceID, cmd.Status, []byte(payload), ttl, key, commandTraceParent(ctx)).Scan(&storedID, &cmd.CreatedAt, &cmd.UpdatedAt, &cmd.ExpiresAt)
+ ON CONFLICT (tenant_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id,created_at,updated_at,expires_at
+ ), logged AS (
+ INSERT INTO command_events (command_id,event_type) SELECT id,'created' FROM inserted
+ )
+ SELECT created_at,updated_at,expires_at FROM inserted`, cmd.ID, tenantID, deviceID, cmd.Status, []byte(payload), ttl, key, commandTraceParent(ctx)).Scan(&cmd.CreatedAt, &cmd.UpdatedAt, &cmd.ExpiresAt)
 	if err == sql.ErrNoRows {
 		return findIdempotentCommand(ctx, tx, tenantID, deviceID, key, payload, ttl)
 	} else if err != nil {
-		return Command{}, err
-	} else if _, err = tx.ExecContext(ctx, `INSERT INTO command_events (command_id,event_type) VALUES ($1,'created')`, cmd.ID); err != nil {
 		return Command{}, err
 	}
 	if bind != nil {

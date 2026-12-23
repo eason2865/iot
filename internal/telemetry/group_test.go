@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -40,5 +41,44 @@ func TestGroupIngress(t *testing.T) {
 		if time.Now() != start {
 			t.Fatal("waited for batch after cancellation")
 		}
+	})
+}
+
+func TestGroupIngressBurstSealsIndependentBatches(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Hold the first commit open. Later batches must form and map
+		// their own results without splitting the burst or waiting for it.
+		release := make(chan struct{})
+		started := make(chan struct{}, 4*ingressBatchSize)
+		group := GroupIngress(func(context.Context, Record) Admission {
+			t.Error("unexpected individual admission")
+			return Admission{}
+		}, func(_ context.Context, records []Record) []Admission {
+			if len(records) != ingressBatchSize {
+				t.Errorf("batch size %d", len(records))
+			}
+			started <- struct{}{}
+			<-release
+			out := make([]Admission, len(records))
+			for i, r := range records {
+				out[i] = Admission{Record: r, Outcome: Stored}
+			}
+			return out
+		})
+		var wg sync.WaitGroup
+		for i := range 4 * ingressBatchSize {
+			wg.Go(func() {
+				got := group(t.Context(), Record{Ts: int64(i)})
+				if got.Outcome != Stored || got.Record.Ts != int64(i) {
+					t.Errorf("request %d got %+v", i, got)
+				}
+			})
+		}
+		synctest.Wait()
+		close(release)
+		if len(started) != 4 {
+			t.Errorf("started %d full batches before timeout", len(started))
+		}
+		wg.Wait()
 	})
 }

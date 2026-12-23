@@ -212,7 +212,9 @@ CREATE INDEX IF NOT EXISTS idx_commands_tenant_device ON commands(tenant_id, dev
 CREATE INDEX IF NOT EXISTS idx_commands_expiry ON commands(expires_at) WHERE status IN ('created','published');
 CREATE INDEX IF NOT EXISTS idx_commands_device_queue ON commands(tenant_id,device_id,created_at,id) WHERE status='created';
 CREATE INDEX IF NOT EXISTS idx_commands_dispatch_order ON commands(created_at,id) WHERE status='created';
-CREATE INDEX IF NOT EXISTS idx_commands_dispatch ON commands(status, next_dispatch_at);
+-- Dispatch already walks the ordered created queue. Only sent commands
+-- need ACK deadline scans. Keep terminal history out of both paths.
+CREATE INDEX IF NOT EXISTS idx_commands_ack_deadline ON commands(deadline_at) WHERE status='sent';
 -- Receipt lookups already have received_at from telemetry_receipts. Reuse
 -- this index for them and avoid indexing msg_id again on every sink update.
 CREATE INDEX IF NOT EXISTS idx_telemetry_tenant_device ON telemetry_records(tenant_id, device_id, received_at DESC);

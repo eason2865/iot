@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"iot/internal/contracts"
 )
 
 // Exercise the actual claim, including the row update and the client round trip.
@@ -64,4 +66,43 @@ SELECT i::text,'t',((i-1)/$1::int)::text,'created',
 			b.ReportMetric(float64(median)/float64(time.Millisecond), "ms/p50")
 		})
 	}
+}
+
+// BenchmarkCommandLifecycle measures database work through ACK, including
+// leases and audit events. WAL positions are cluster-wide: use an idle instance.
+func BenchmarkCommandLifecycle(b *testing.B) {
+	s := isolatedPostgresStore(b)
+	ctx := b.Context()
+	var start string
+	if err := s.db.QueryRowContext(ctx, "SELECT pg_current_wal_insert_lsn()::text").Scan(&start); err != nil {
+		b.Fatal(err)
+	}
+	result := contracts.CommandResult{Status: contracts.CommandStatusAcked}
+	i := 0
+	for b.Loop() {
+		i++
+		cmd, err := s.CreateCommandWithKey(ctx, "t", "d", strconv.Itoa(i), []byte(`{"switch":"toggle"}`))
+		if err != nil {
+			b.Fatal(err)
+		}
+		event := publishNotice(b, s)
+		if event.ID != cmd.ID {
+			b.Fatalf("published %s, expected %s", event.ID, cmd.ID)
+		}
+		admitted, err := s.AdmitCommandDelivery(ctx, event, commandDeliveryLease)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if err := s.MarkCommandSentContext(ctx, admitted, time.Minute); err != nil {
+			b.Fatal(err)
+		}
+		if _, err := s.AckCommandResultContext(ctx, cmd.ID, cmd.TenantID, cmd.DeviceID, result); err != nil {
+			b.Fatal(err)
+		}
+	}
+	var bytes float64
+	if err := s.db.QueryRowContext(ctx, "SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),$1::text::pg_lsn)::float8", start).Scan(&bytes); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportMetric(bytes/float64(b.N), "wal-B/op")
 }

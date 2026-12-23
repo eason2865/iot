@@ -3,7 +3,6 @@ package platform
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"time"
 
 	"iot/internal/contracts"
@@ -114,58 +113,11 @@ func (s *PostgresStore) admitBatch(ctx context.Context, records []telemetry.Reco
 			return result
 		}
 	}
-	if !insertLiveBatch(ctx, tx, records, products) || telemetry.ApplyLiveSamples(ctx, tx, records...) != nil || tx.Commit() != nil {
+	if !telemetry.InsertLiveBatch(ctx, tx, records, products) || tx.Commit() != nil {
 		return result
 	}
 	for i, r := range records {
 		result[i] = telemetry.Admission{Outcome: telemetry.Stored, Record: r}
 	}
 	return result
-}
-
-// A fresh statement after acquiring the identity locks sees prior commits.
-// Use the regular transaction for any active alarm rule, including offline.
-func insertLiveBatch(ctx context.Context, tx *sql.Tx, records []telemetry.Record, products []string) bool {
-	type sample struct {
-		telemetry.Record
-		Product string
-		Model   int
-		Points  map[string]float64
-	}
-	input := make([]sample, len(records))
-	for i, r := range records {
-		input[i] = sample{r, products[i], r.ModelVersion, r.Measurements}
-	}
-	body, err := json.Marshal(input)
-	if err != nil {
-		return false
-	}
-	rows, err := tx.QueryContext(ctx, `WITH incoming AS MATERIALIZED (
- SELECT v,i,v->>'tenantId' tenant,v->>'deviceId' device,v->>'msgId' msg FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY b(v,i)
- ), inserted AS (
- INSERT INTO telemetry_records(msg_id,tenant_id,device_id,ts,type,version,payload,received_at,activation_version,model_version,measurements)
- SELECT msg,tenant,device,(v->>'ts')::bigint,v->>'type',v->>'version',v->'payload',(v->>'receivedAt')::timestamptz,
- COALESCE((v->>'activationVersion')::bigint,0),(v->>'Model')::int,v->'Points'
- FROM incoming
- WHERE NOT EXISTS (SELECT 1 FROM telemetry_rejections WHERE (tenant_id,device_id,msg_id)=(tenant,device,msg))
- AND NOT EXISTS (SELECT 1 FROM telemetry_receipts WHERE (tenant_id,device_id,msg_id)=(tenant,device,msg))
- AND NOT EXISTS (SELECT 1 FROM fleet_rules WHERE tenant_id=tenant AND product_id=v->>'Product' AND model_version=(v->>'Model')::int AND disabled_at IS NULL)
- RETURNING id,tenant_id,device_id,payload
- ) SELECT i,id,payload FROM inserted JOIN incoming ON (tenant_id,device_id)=(tenant,device)`, body)
-	if err != nil {
-		return false
-	}
-	defer rows.Close()
-	count := 0
-	for rows.Next() {
-		var i int
-		var id int64
-		var payload []byte
-		if rows.Scan(&i, &id, &payload) != nil || contracts.ValidateTelemetryPayload(payload) != nil {
-			return false
-		}
-		records[i-1].ReceiptID, records[i-1].Payload = id, payload
-		count++
-	}
-	return rows.Err() == nil && count == len(records)
 }

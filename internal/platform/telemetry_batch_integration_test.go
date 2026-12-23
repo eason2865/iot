@@ -2,6 +2,7 @@ package platform
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -48,6 +49,39 @@ func TestMQTTBatchAtomicReceipts(t *testing.T) {
 	}
 }
 
+func TestPendingBatchRequiresMatchingLiveReceipts(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	if _, err := s.db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,received_at)
+ VALUES ('t','d','a',1,'telemetry','v1',now()), ('t','d','b',2,'telemetry','v1',now())`); err != nil {
+		t.Fatal(err)
+	}
+	var batch []telemetry.Record
+	for _, id := range []string{"b", "a"} {
+		r, err := telemetry.ReadReceipt(ctx, s.db, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch = append(batch, r)
+	}
+	got, err := s.ReadPendingTelemetry(ctx, batch)
+	if err != nil || len(got) != 2 || got[0].MsgID != "b" || got[1].MsgID != "a" {
+		t.Fatalf("pending batch %+v, err=%v", got, err)
+	}
+	for _, change := range []string{
+		"UPDATE telemetry_receipts SET received_at=received_at+interval '1 second' WHERE msg_id='a'",
+		"UPDATE telemetry_receipts SET received_at=received_at-interval '1 second', archived_at=now() WHERE msg_id='a'",
+		"DELETE FROM telemetry_receipts WHERE msg_id='a'",
+	} {
+		if _, err := s.db.Exec(change); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.ReadPendingTelemetry(ctx, batch); err != nil || got != nil {
+			t.Fatalf("expected fallback after %s, got %+v, err=%v", change, got, err)
+		}
+	}
+}
+
 func TestMQTTBatchHonorsRulesAndRevocation(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
@@ -81,5 +115,29 @@ func TestMQTTBatchHonorsRulesAndRevocation(t *testing.T) {
 	results = s.admitBatch(ctx, []telemetry.Record{rec, other})
 	if results[1].Outcome != telemetry.Denied {
 		t.Fatal(results)
+	}
+}
+
+func TestMQTTBatchAppliesOnlyBoundMeasurements(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx := t.Context()
+	if _, err := s.CreateDeviceContext(ctx, Device{TenantID: "t", DeviceID: "e", ProductID: "energy-storage", Secret: "example-device-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	for i, payload := range []string{`{"soc":45}`, `{"soc":53}`, `{"extra":8}`} {
+		r := telemetry.Record{TenantID: "t", DeviceID: "e", MsgID: fmt.Sprint(i), Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: json.RawMessage(payload)}
+		unbound := r
+		unbound.DeviceID = "d"
+		for _, a := range s.admitBatch(ctx, []telemetry.Record{r, unbound}) {
+			if a.Outcome != telemetry.Stored {
+				t.Fatalf("sample %d: %+v", i, a)
+			}
+		}
+	}
+	var seen, latest, correct int
+	err := s.db.QueryRow(`SELECT (SELECT count(*) FROM device_state WHERE connected AND last_msg_id='2'), count(*),
+ count(*) FILTER(WHERE device_id='e' AND metric='soc' AND value=53 AND msg_id='1') FROM device_metric_latest`).Scan(&seen, &latest, &correct)
+	if err != nil || seen != 2 || latest != 1 || correct != 1 {
+		t.Fatalf("seen=%d latest=%d correct=%d err=%v", seen, latest, correct, err)
 	}
 }

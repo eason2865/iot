@@ -539,7 +539,7 @@ func claimNotice(t *testing.T, s *PostgresStore, id string) Command {
 	return rows[0]
 }
 
-func publishNotice(t *testing.T, s *PostgresStore) Command {
+func publishNotice(t testing.TB, s *PostgresStore) Command {
 	t.Helper()
 	rows, err := s.ClaimCommandsForDispatchContext(t.Context(), 1, time.Minute)
 	if err != nil || len(rows) != 1 {

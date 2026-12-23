@@ -2,56 +2,67 @@ package telemetry
 
 import (
 	"context"
+	"sync"
 	"time"
 )
 
 type AdmitOne func(context.Context, Record) Admission
 
-// GroupIngress shares one commit across small, fresh MQTT samples. The bridge
-// bounds the number of callers. No detached queue can outlive their shutdown.
-// A declined batch returns the original snapshot to each caller for individual
-// admission, so one busy device cannot serialize retries for the others.
+const ingressBatchSize = 16
+
+type ingressBatch struct {
+	records []Record
+	results []Admission
+	full    chan struct{}
+	done    chan struct{}
+}
+
+// GroupIngress shares one commit across small, fresh MQTT samples. Only one
+// batch collects at a time, even if a burst arrives before its first caller
+// starts waiting. Sealed batches can commit in parallel within the bridge limit.
 func GroupIngress(single AdmitOne, batch func(context.Context, []Record) []Admission) AdmitOne {
-	type request struct {
-		record Record
-		done   chan Admission
-	}
-	join := make(chan request)
+	var mu sync.Mutex
+	var collecting *ingressBatch
 	return func(ctx context.Context, rec Record) Admission {
-		if !rec.ReceivedAt.IsZero() || rec.Backfill || len(rec.Payload) > 64<<10 {
+		if !rec.ReceivedAt.IsZero() || rec.Backfill || len(rec.Payload) > 64<<10 || ctx.Err() != nil {
 			return single(ctx, rec)
 		}
-		req := request{rec, make(chan Admission, 1)}
-		var result Admission
-		select {
-		case join <- req:
-			result = <-req.done
-		default:
-			requests := []request{req}
-			records := []Record{rec}
+		mu.Lock()
+		if collecting == nil {
+			collecting = &ingressBatch{full: make(chan struct{}), done: make(chan struct{})}
+		}
+		group := collecting
+		index := len(group.records)
+		group.records = append(group.records, rec)
+		if len(group.records) == ingressBatchSize {
+			collecting = nil
+			close(group.full)
+		}
+		mu.Unlock()
+
+		if index == 0 {
 			timer := time.NewTimer(15 * time.Millisecond)
-		collect:
-			for len(records) < 16 {
-				select {
-				case next := <-join:
-					requests = append(requests, next)
-					records = append(records, next.record)
-				case <-ctx.Done():
-					break collect
-				case <-timer.C:
-					break collect
-				}
+			select {
+			case <-group.full:
+			case <-ctx.Done():
+			case <-timer.C:
 			}
 			timer.Stop()
-			if len(records) == 1 {
+			mu.Lock()
+			if collecting == group {
+				collecting = nil
+			}
+			mu.Unlock()
+			if len(group.records) == 1 {
 				return single(ctx, rec)
 			}
-			results := batch(ctx, records)
-			for i, r := range requests {
-				r.done <- results[i]
-			}
-			result = <-req.done
+			group.results = batch(ctx, group.records)
+			close(group.done)
+		} else {
+			// A caller cannot retry while its group's commit is still in flight.
+			<-group.done
 		}
+		result := group.results[index]
 		if result.Outcome == 0 {
 			return single(ctx, result.Record)
 		}

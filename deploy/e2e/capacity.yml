@@ -21,6 +21,7 @@ services:
       ERL_AFLAGS: "+S 4:4"
       # The connection process mailbox can overflow before the session queue.
       EMQX_FORCE_SHUTDOWN__MAX_MAILBOX_SIZE: "${CAPACITY_MAILBOX:-4096}"
+      EMQX_MQTT__MAX_INFLIGHT: "${CAPACITY_INFLIGHT:-32}"
       EMQX_MQTT__MAX_MQUEUE_LEN: "${CAPACITY_MQUEUE:-8192}"
   tdengine:
     healthcheck: *periodic

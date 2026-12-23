@@ -80,7 +80,7 @@ func persistSample(ctx context.Context, tx *sql.Tx, rec telemetry.Record) (telem
 				return telemetry.Record{}, err
 			}
 		}
-		if err := telemetry.ApplyLiveSamples(ctx, tx, stored); err != nil {
+		if err := telemetry.ApplyLiveSample(ctx, tx, stored); err != nil {
 			return telemetry.Record{}, err
 		}
 	}

@@ -38,9 +38,10 @@ func ReadPendingBatch(ctx context.Context, db *sql.DB, records []Record) ([]Reco
  SELECT r.id,r.msg_id,r.tenant_id,r.device_id,r.ts,r.type,r.version,r.payload,r.received_at,
         r.backfill,r.activation_version,r.model_version,r.measurements
  FROM unnest($1::timestamptz[], $2::text[], $3::text[], $4::text[]) WITH ORDINALITY AS b(ts,tenant,device,msg,seq)
- JOIN telemetry_receipts a ON (a.received_at,a.tenant_id,a.device_id,a.msg_id)=(b.ts,b.tenant,b.device,b.msg)
  JOIN telemetry_records r ON (r.received_at,r.tenant_id,r.device_id,r.msg_id)=(b.ts,b.tenant,b.device,b.msg)
- WHERE r.received_at BETWEEN $5 AND $6 AND a.archived_at IS NULL
+ WHERE r.received_at BETWEEN $5 AND $6
+ AND b.ts = (SELECT received_at FROM telemetry_receipts
+             WHERE (tenant_id,device_id,msg_id)=(b.tenant,b.device,b.msg) AND archived_at IS NULL)
  AND NOT r.tdengine_written AND r.tdengine_rejection IS NULL AND r.payload_bytes<=65536
  ORDER BY b.seq`, receiptArgs(records)...)
 	if err != nil {

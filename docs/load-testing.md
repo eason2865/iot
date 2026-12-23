@@ -4,7 +4,7 @@
 
 ## 最新实测结果
 
-2026 年 12 月 22 日用 6.15 代码在一台 Apple M4 主机上测试 10,000 台模拟设备。Docker Desktop 为平台分配 8 个虚拟 CPU，发流器独占另外 2 个。内存、磁盘和宿主机调度仍然共享。每轮从空库启动，使用持久卷和 6 个 Kafka 分区。下表按 30 秒窗口分别计算 P95，列出各项的最慢值。两种负载均未执行 24 小时长测。
+2026 年 12 月 23 日用 6.17 代码在一台 Apple M4 主机上测试 10,000 台模拟设备。Docker Desktop 为平台分配 8 个虚拟 CPU，发流器独占另外 2 个。内存、磁盘和宿主机调度仍然共享。每轮从空库启动，使用持久卷和 6 个 Kafka 分区。下表按 30 秒窗口分别计算 P95，列出各项的最慢值。两种负载均未执行 24 小时长测。
 
 ### 万设备混合负载
 
@@ -12,28 +12,26 @@
 
 | 业务 | 核验数量 | 最慢窗口 P95 |
 | --- | ---: | ---: |
-| 遥测完成 | 20,040 | 115.44 ms |
-| 命令回执 | 2,400 | 252.35 ms |
-| 状态查询 | 11,040 | 1.62 ms |
+| 遥测完成 | 20,040 | 489.32 ms |
+| 命令回执 | 2,400 | 735.34 ms |
+| 状态查询 | 10,572 | 3.72 ms |
 
-四个窗口均通过严格验收，未发现 HTTP 重试、命令重复下发或 ACK 错误。10,000 台设备首次重连全部成功，用时 88.80 秒，EMQX 未记录邮箱溢出关闭或会话队列丢弃。
+全部遥测与命令均完成核验，四个窗口的 P95 均达标。首个窗口有 19 条遥测和 1 条命令在窗口结束后才开始发送，整轮未通过严格验收。未发现 HTTP 重试、命令重复下发或 ACK 错误。10,000 台设备首次重连全部成功，用时 98.25 秒，EMQX 未记录邮箱溢出关闭或会话队列丢弃。
+
+### 命令 WAL 写入量
+
+在独立 PostgreSQL 16 实例上运行两轮[命令写入基准](#命令写入基准)，每轮按顺序完成 1,000 条命令。按 WAL 插入位置差计算，两轮均为每条 4,889 字节。只替换命令索引进行对照，使用待回执命令的截止时间索引后，单条命令 WAL 降低约 5.4%。这一结果只衡量写入量，无法推断存储阻塞时的请求成功率。
 
 ### 高频连续发流
 
-计划连续发流 120 秒，每秒 2,500 条遥测、1 条命令和 1 次状态查询。EMQX 连接进程邮箱上限为 4,096，会话队列上限为 8,192。连接预算只计接入服务的 PostgreSQL 连接上限。
+3 个接入副本各允许 4 条 PostgreSQL 连接，搭配 3 个 Worker。每秒计划发送 2,500 条遥测、1 条命令和 1 次状态查询，连续发流 120 秒。EMQX 每个连接的在途消息上限为 32，会话队列上限为 8,192。两轮均未通过严格验收。
 
-| 接入副本 × 每副本连接 | Worker | 遥测完成 P95 最高值 | EMQX 邮箱溢出关闭日志 | 严格验收 |
-| --- | ---: | ---: | ---: | --- |
-| 6 × 8 | 6 | 4,589.65 ms（仅首窗完成核验） | 6 | 失败，第二窗口对账落后，提前终止 |
-| 6 × 2 | 6 | 2,850.36 ms | 0 | 失败，一个窗口超时且迟发 1 条 |
-| 3 × 4 | 3 | 1,392.67 ms | 0 | 失败，两个窗口共迟发 519 条 |
+| EMQX 连接进程邮箱上限 | 已核验遥测 | 已完成窗口最慢遥测 P95 | 未通过原因 |
+| --- | ---: | ---: | --- |
+| 4,096（压测默认） | 150,000 | 1,139.41 ms | 3 个接入连接因邮箱溢出关闭，第三个窗口未能在下一窗口结束前完成核验 |
+| 8,192（诊断轮） | 300,000 | 1,545.41 ms | 每个窗口各有 1 条遥测迟发 |
 
-两组总连接上限为 12 的配置均核验了全部 300,000 条遥测和 120 条命令，未检测到重复下发、ACK 错误或会话队列丢弃。
-
-- 6 × 2 的第二个窗口收件 P95 为 2,768.78 毫秒，收件到完成 P95 为 154.84 毫秒。最慢窗口命令回执 P95 为 1,195.63 毫秒。
-- 3 × 4 的最慢窗口命令回执 P95 为 733.12 毫秒。第一和第三个窗口分别有 518 条和 1 条遥测在窗口结束后才发出。即使 P95 低于 2 秒，迟发仍计为失败。
-
-在这台机器上，建议用 3 × 4 作为继续排查的起点。生产连接预算需要结合数据库容量和目标负载另测。
+第一轮仅统计完成核验的两个窗口，其余数据是否丢失未确认。诊断轮还开启了 PostgreSQL 的 `pg_stat_statements` 和规划时间统计，120 条命令均完成核验，未观察到邮箱溢出或重复下发。两轮均未记录会话队列丢弃，采样期间收件表顺序扫描读取行数均为 0。单机短测无法确定提高邮箱上限是否足以消除持续负载下的溢出。
 
 ### 复跑本次测试
 
@@ -48,7 +46,7 @@ CAPACITY_RESERVED_CPUS=2 CAPACITY_PARTITIONS=6 CAPACITY_WORKERS=2 \
 
 ```sh
 CAPACITY_RESERVED_CPUS=2 CAPACITY_PARTITIONS=6 CAPACITY_WORKERS=3 \
-  CAPACITY_INGESTORS=3 CAPACITY_INGESTOR_POOL=4 CAPACITY_MQUEUE=8192 CAPACITY_MAILBOX=4096 \
+  CAPACITY_INGESTORS=3 CAPACITY_INGESTOR_POOL=4 CAPACITY_MQUEUE=8192 CAPACITY_MAILBOX=4096 CAPACITY_INFLIGHT=32 \
   scripts/test-capacity.sh -devices=10000 -mixed=120s -continuous -telemetry=2500 \
   -commands=1 -api=1 -api-interval=1s -soak
 ```
@@ -77,7 +75,9 @@ scripts/test-capacity.sh -devices=100 -seconds=10 -sweep -reconnect
 
 [压测脚本](../scripts/test-capacity.sh)为每次运行创建独立的 Compose 项目和数据库，启动四个业务服务及依赖，退出时删除本次容器、网络和数据卷。构建的应用镜像会保留。脚本检测到容器内存使用率达到 90% 或工作目录所在磁盘可用空间不足 15 GiB 时会尝试停止造流。PostgreSQL 和 Kafka 在 cgroup v2 下按容器用量扣除可回收的干净文件缓存计算，保留共享缓冲、脏页和内核开销。无法读取时沿用 Docker 内存百分比。Worker 异常退出最多自动重启三次，发生重启时整轮判为失败。
 
-压测环境的 `CAPACITY_MQUEUE` 控制 EMQX 会话等待队列，默认 8,192。另一个独立限制 `CAPACITY_MAILBOX` 控制连接进程邮箱，默认 4,096，设为 1,000 可对照原始设置。脚本结束时检查保留的 Broker 日志，若发现邮箱溢出关闭或会话队列丢弃就判为失败。`mailbox_shutdown_logs` 和 `queue_full_logs` 统计日志行，精确缺失数以消息 ID 对账为准。生产部署需按实际内存预算另行配置。
+压测环境的 `CAPACITY_INFLIGHT` 设置 EMQX 每个连接可同时等待确认的 QoS 1/2 消息数，默认 32。提高它会增加在途消息占用的内存。对照时保持发流速率、副本数、数据库连接数和队列上限一致。
+
+`CAPACITY_MQUEUE` 控制 EMQX 会话等待队列，默认 8,192。另一个独立限制 `CAPACITY_MAILBOX` 控制连接进程邮箱，默认 4,096，设为 1,000 可对照原始设置。脚本结束时检查保留的 Broker 日志，若发现邮箱溢出关闭或会话队列丢弃就判为失败。`mailbox_shutdown_logs` 和 `queue_full_logs` 统计日志行，精确缺失数以消息 ID 对账为准。生产部署需按实际内存预算另行配置。
 
 为测量稳态性能，脚本会等待遥测和命令两个 Kafka 消费组均进入 `Stable`，并核对成员数量与 Worker 副本数一致。冷启动恢复应单独验证。
 
@@ -148,13 +148,28 @@ CAPACITY_PARTITIONS=6 CAPACITY_WORKERS=2 scripts/test-capacity.sh \
 
 对照每个副本连接池的占用数和上限。将 `go_sql_wait_duration_seconds_total` 增量除以 `go_sql_wait_count_total` 增量，可估算每次排队获取数据库连接的平均等待时间。末尾的 `final_metrics` 补采发流结束时的计数。连接池统计覆盖该进程内的全部数据库操作，不能直接当成单条遥测的 P95。
 
+`postgres_io` 的 `receipt_seq_scans` 和 `receipt_seq_rows` 分别统计 `telemetry_receipts` 的顺序扫描次数和累计读取行数。新库启动后重点观察这两个计数的增量。如果收件表增长时反复整表扫描，检查批量查重和回执查询是否按租户、设备和消息 ID 使用主键。
+
 压测库开启 `track_wal_io_timing`。对相邻两次 `postgres_io` 采样，用 `wal_sync_ms` 增量除以 `wal_sync` 增量，得到区间内每次 WAL 同步的平均毫秒数。写入耗时同理，使用 `wal_write_ms` 和 `wal_write`。计数没有增长或重置时跳过该区间。对照 Worker 的 `telemetry_complete` 和 Kafka 消息年龄，区分数据库等待与消费积压。`telemetry_receipt`、`tdengine_write`、`telemetry_complete` 都按操作计时。一次操作可能包含多条遥测。Grafana 的 `iot_tdengine_write_total{result="ok"}` 按成功写入的遥测条数计数，重试可能重复写入。用生成器逐条核验结果统计完成量。
+
+`wal_unflushed_bytes` 是采样时 WAL 插入位置和持久化位置的字节差。`wal_buffers_full` 和 `wal_fpi` 是累计值，分别记录 WAL 缓冲区写满次数和整页镜像数量。如果未刷盘字节持续上升，同时出现 `LWLock/WALWrite` 或 `IO/WALSync` 等待，对照宿主机存储延迟和检查点时间。瞬时值为零也可能漏掉两次采样之间的阻塞。
 
 Worker 的 Kafka 消费按分区顺序处理，每个消费循环最多并行处理 6 个分区，排队和在途消息共享 8 MiB 预算。预算耗尽时会暂停继续拉取。TDengine 已写入、PostgreSQL 完成标记未确认的遥测，计入 `iot_device_worker_total{kind="telemetry",result="mark_error"}`，不计入 `ok`。结合待写行数和最老记录年龄检查后续补偿。
 
 单机对照可设 `CAPACITY_RESERVED_CPUS=2`，将 Docker 的最后两个虚拟 CPU 分配给生成器，本轮平台服务及依赖使用其余 CPU。脚本会打印两组 CPU 范围。默认不绑核。保留至少一个平台 CPU，避免同时运行其他负载。
 
 混合压测可指定 `CAPACITY_TRACE_DIR` 为一个尚不存在的本地目录。前 3 个异常窗口分别保存一份生成器的 Go 运行时跟踪，目标回看 45 秒，环形缓冲目标上限 64 MiB。用 `go tool trace` 查看调度和 GC，分析后删除目录。记录跟踪会增加开销，正式对照需保持设置一致。单机各容器共享宿主资源，确认生产容量仍需从独立机器向隔离环境发流。
+
+## 命令写入基准
+
+使用空闲的独立 PostgreSQL 16 实例。下列基准按顺序执行命令创建、派发领取、发布确认、投递领取、下发确认和设备回执入库，包含审计事件。它直接调用数据库接口，跳过网络消息投递。每轮使用独立 schema，结束后删除。
+
+```sh
+: "${IOT_POSTGRES_TEST_DSN:?请先设置独立 PostgreSQL 测试库的连接串}"
+go test ./internal/platform -run '^$' -bench '^BenchmarkCommandLifecycle$' -benchtime=1000x -count=2
+```
+
+`wal-B/op` 用测试前后的 WAL 插入位置差除以完成命令数。该指标包含整个 PostgreSQL 实例的写入，比较时应保持检查点配置、数据分布和请求数量一致。客户端实际延迟见全链路压测。
 
 ## PostgreSQL 混合负载
 

@@ -21,12 +21,17 @@ if ! [[ $CAPACITY_MAILBOX =~ ^[1-9][0-9]{0,4}$ ]]; then
   echo "Expected a bounded CAPACITY_MAILBOX between 1 and 99999" >&2
   exit 1
 fi
+export CAPACITY_INFLIGHT=${CAPACITY_INFLIGHT:-32}
+if ! [[ $CAPACITY_INFLIGHT =~ ^[1-9][0-9]{0,4}$ ]] || ((CAPACITY_INFLIGHT > 65535)); then
+  echo "Expected CAPACITY_INFLIGHT between 1 and 65535" >&2
+  exit 1
+fi
 export CAPACITY_INGESTOR_POOL=${CAPACITY_INGESTOR_POOL:-10}
 if ! [[ $CAPACITY_INGESTOR_POOL =~ ^([1-9]|10)$ ]]; then
   echo "Expected CAPACITY_INGESTOR_POOL between 1 and 10 connections per ingestor" >&2
   exit 1
 fi
-echo "workers=$workers partitions=$CAPACITY_PARTITIONS ingestors=$ingestors mqueue=$CAPACITY_MQUEUE mailbox=$CAPACITY_MAILBOX ingestor_pool=$CAPACITY_INGESTOR_POOL"
+echo "workers=$workers partitions=$CAPACITY_PARTITIONS ingestors=$ingestors mqueue=$CAPACITY_MQUEUE mailbox=$CAPACITY_MAILBOX inflight=$CAPACITY_INFLIGHT ingestor_pool=$CAPACITY_INGESTOR_POOL"
 dir=$(mktemp -d)
 project="iot-capacity-$$-$(date +%s)"
 monitor=""
@@ -227,13 +232,17 @@ collect_metrics() {
       SET statement_timeout = '2s';
       SELECT 'postgres_io ' || json_build_object('checkpoints',checkpoints_timed+checkpoints_req,
         'checkpoint_write_ms',checkpoint_write_time,'checkpoint_sync_ms',checkpoint_sync_time,
-        'wal_bytes',wal_bytes,'wal_write',wal_write,'wal_write_ms',wal_write_time,
+        'wal_bytes',wal_bytes,'wal_fpi',wal_fpi,'wal_buffers_full',wal_buffers_full,
+        'wal_unflushed_bytes',greatest(0,pg_wal_lsn_diff(pg_current_wal_insert_lsn(),pg_current_wal_flush_lsn())),
+        'wal_write',wal_write,'wal_write_ms',wal_write_time,
         'wal_sync',wal_sync,'wal_sync_ms',wal_sync_time,
+        'receipt_seq_scans',seq_scan,'receipt_seq_rows',seq_tup_read,
         'sessions',(SELECT sessions FROM pg_stat_database WHERE datname=current_database()),
         'active_waits',(SELECT json_object_agg(reason,n) FROM (
           SELECT coalesce(wait_event_type || '/' || wait_event,'running') reason,count(*) n FROM pg_stat_activity
           WHERE state='active' AND pid<>pg_backend_pid() GROUP BY 1) waits))
-      FROM pg_stat_bgwriter CROSS JOIN pg_stat_wal" || echo 'PostgreSQL counters unavailable' >&2
+      FROM pg_stat_bgwriter CROSS JOIN pg_stat_wal CROSS JOIN pg_stat_user_tables
+      WHERE relid='telemetry_receipts'::regclass" || echo 'PostgreSQL counters unavailable' >&2
     collect_metrics
   done
 ) &

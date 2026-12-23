@@ -95,44 +95,6 @@ func RejectSample(ctx context.Context, tx *sql.Tx, rec Record, reason string) (R
 	return Record{}, nil
 }
 
-// The newest sample per metric may differ from the newest device sample.
-// Update both independently, even if the device clock did not advance.
-func ApplyLiveSamples(ctx context.Context, tx *sql.Tx, records ...Record) error {
-	points := make([]string, len(records))
-	for i, rec := range records {
-		points[i] = "{}"
-		if len(rec.Measurements) != 0 {
-			data, err := json.Marshal(rec.Measurements)
-			if err != nil {
-				return err
-			}
-			points[i] = string(data)
-		}
-	}
-	// All devices are distinct. Acquire locks in a deterministic order.
-	_, err := tx.ExecContext(ctx, `WITH inputs AS MATERIALIZED (
-        SELECT * FROM unnest($1::timestamptz[],$2::text[],$3::text[],$4::text[],$5::text[])
-            AS b(stamp,tenant,device,msg,points)
-    ), seen AS (
-        INSERT INTO device_state (tenant_id, device_id, connected, last_seen_at, last_msg_id, updated_at)
-        SELECT tenant,device,true,stamp,msg,statement_timestamp() FROM inputs ORDER BY tenant,device
-        ON CONFLICT (tenant_id, device_id) DO UPDATE SET connected = true,
-            last_seen_at = EXCLUDED.last_seen_at, last_msg_id = EXCLUDED.last_msg_id,
-            updated_at = GREATEST(device_state.updated_at, EXCLUDED.updated_at)
-        WHERE device_state.last_seen_at IS NULL OR device_state.last_seen_at < EXCLUDED.last_seen_at
-        RETURNING 1
-    )
-    INSERT INTO device_metric_latest (tenant_id,device_id,metric,value,received_at,msg_id)
-        SELECT tenant,device,key,value::double precision,stamp,msg
-        FROM inputs CROSS JOIN LATERAL jsonb_each_text(points::jsonb)
-        CROSS JOIN (SELECT count(*) FROM seen) barrier ORDER BY tenant,device,key
-        ON CONFLICT (tenant_id,device_id,metric) DO UPDATE SET
-            value=EXCLUDED.value,received_at=EXCLUDED.received_at,msg_id=EXCLUDED.msg_id
-        WHERE (device_metric_latest.received_at,device_metric_latest.msg_id)<(EXCLUDED.received_at,EXCLUDED.msg_id)`,
-		append(receiptArgs(records)[:4], points)...)
-	return err
-}
-
 type DeviceBinding struct {
 	Product           string
 	ModelVersion      int

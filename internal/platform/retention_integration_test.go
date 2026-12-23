@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"iot/internal/contracts"
+	insight "iot/internal/insights/domain"
 	"iot/internal/objectstore"
 	"iot/internal/telemetry"
+	telemetrypg "iot/internal/telemetry/postgres"
 	pb "iot/proto/core/v1"
 )
 
@@ -49,14 +51,14 @@ func TestVerifiedArchiveRetainsOnlyReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = telemetry.ArchiveBatch(ctx, s.db, failingSink{}, 30); err == nil {
+	if _, err = telemetrypg.ArchiveBatch(ctx, s.db, failingSink{}, 30); err == nil {
 		t.Fatal("evicted without verification")
 	}
-	n, err := telemetry.ArchiveBatch(ctx, s.db, sink, 30)
+	n, err := telemetrypg.ArchiveBatch(ctx, s.db, sink, 30)
 	if err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
-	if n, err = telemetry.ArchiveBatch(ctx, s.db, sink, 30); err != nil || n != 0 {
+	if n, err = telemetrypg.ArchiveBatch(ctx, s.db, sink, 30); err != nil || n != 0 {
 		t.Fatal(n, err)
 	}
 	var left int
@@ -68,7 +70,7 @@ func TestVerifiedArchiveRetainsOnlyReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "restored.jsonl.gz")
-	if err = telemetry.RestoreArchive(ctx, s.db, sink, "t", key, out); err != nil {
+	if err = telemetrypg.RestoreArchive(ctx, s.db, sink, "t", key, out); err != nil {
 		t.Fatal(err)
 	}
 	content, err := os.ReadFile(out)
@@ -78,7 +80,7 @@ func TestVerifiedArchiveRetainsOnlyReceipt(t *testing.T) {
 	if _, err = s.db.Exec("UPDATE telemetry_archives SET sha256=repeat('0',64)"); err != nil {
 		t.Fatal(err)
 	}
-	if err = telemetry.RestoreArchive(ctx, s.db, sink, "t", key, out+".bad"); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+	if err = telemetrypg.RestoreArchive(ctx, s.db, sink, "t", key, out+".bad"); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
 		t.Fatalf("corrupt digest: %v", err)
 	}
 	if _, err = os.Stat(out + ".bad"); !errors.Is(err, os.ErrNotExist) {
@@ -102,7 +104,7 @@ func TestVerifiedArchiveRetainsOnlyReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err = telemetry.ExpireHistory(ctx, s.db, 30, 35, 2); err != nil {
+	if err = telemetrypg.ExpireHistory(ctx, s.db, 30, 35, 2); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.db.QueryRow("SELECT count(*) FROM telemetry_receipts").Scan(&left); err != nil || left != 2 {
@@ -149,7 +151,7 @@ func TestHistorySurvivesVerifiedRawEviction(t *testing.T) {
 	if _, err = s.db.Exec("UPDATE telemetry_records SET received_at=received_at-interval '40 days'; UPDATE telemetry_receipts SET received_at=received_at-interval '40 days'"); err != nil {
 		t.Fatal(err)
 	}
-	n, err := telemetry.ArchiveBatch(ctx, s.db, sink, 30)
+	n, err := telemetrypg.ArchiveBatch(ctx, s.db, sink, 30)
 	if err != nil || n != 2 {
 		t.Fatal(n, err)
 	}
@@ -189,7 +191,7 @@ func TestArchiveCoverageIsDeviceScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = telemetry.ArchiveBatch(ctx, s.db, failingSink{}, 30); err == nil {
+	if _, err = telemetrypg.ArchiveBatch(ctx, s.db, failingSink{}, 30); err == nil {
 		t.Fatal("archive failure ignored")
 	}
 	end := start.Add(time.Minute)
@@ -201,21 +203,21 @@ func TestArchiveCoverageIsDeviceScoped(t *testing.T) {
 		}
 	}
 	check(false)
-	if n, err := telemetry.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err != nil || n != 3 {
+	if n, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err != nil || n != 3 {
 		t.Fatal(n, err)
 	}
-	if err := telemetry.ExpireHistory(ctx, s.db, 30, 35, 1); err != nil {
+	if err := telemetrypg.ExpireHistory(ctx, s.db, 30, 35, 1); err != nil {
 		t.Fatal(err)
 	}
 	check(false)
 	check(true)
-	if err := telemetry.CheckRawCoverage(ctx, s.db, "t", "b", start, end, true); err != nil {
+	if err := telemetrypg.CheckRawCoverage(ctx, s.db, "t", "b", start, end, true); err != nil {
 		t.Fatalf("backfill blocked live evidence: %v", err)
 	}
-	if err := telemetry.CheckRawCoverage(ctx, s.db, "t", "b", start, end, false); err == nil {
+	if err := telemetrypg.CheckRawCoverage(ctx, s.db, "t", "b", start, end, false); err == nil {
 		t.Fatal("backfill missing from event coverage")
 	}
-	if err := telemetry.CheckRawCoverage(ctx, s.db, "other", "a", start, end, false); err != nil {
+	if err := telemetrypg.CheckRawCoverage(ctx, s.db, "other", "a", start, end, false); err != nil {
 		t.Fatalf("other tenant blocked: %v", err)
 	}
 	key := &pb.InsightKey{Tenant: "t", Device: "d", Metric: "soc"}
@@ -223,7 +225,7 @@ func TestArchiveCoverageIsDeviceScoped(t *testing.T) {
 		t.Fatal(pts, err)
 	}
 	var speed float64
-	if err := s.ReadVehicleSamples(ctx, "t", "d", start, end, []string{"speedKmh"}, func(v VehicleSample) { speed = *v.Speed }); err != nil || speed != 12 {
+	if err := s.ReadVehicleSamples(ctx, "t", "d", start, end, []string{"speedKmh"}, func(v insight.VehicleSample) { speed = *v.Speed }); err != nil || speed != 12 {
 		t.Fatal(speed, err)
 	}
 	for _, received := range []bool{true, false} {
@@ -253,24 +255,24 @@ func TestPartitionPreparationAndArchiveMonitoring(t *testing.T) {
 	if _, err := s.db.Exec("SELECT 1 FROM " + part); err != nil {
 		t.Fatal(err)
 	}
-	if err := telemetry.RecordArchiveResult(ctx, s.db, true); err != nil {
+	if err := telemetrypg.RecordArchiveResult(ctx, s.db, true); err != nil {
 		t.Fatal(err)
 	}
-	paused, err := telemetry.Storage(ctx, s.db, 0)
+	paused, err := telemetrypg.Storage(ctx, s.db, 0)
 	if err != nil || paused.OverflowRows != 1 || paused.OverdueSeconds != 0 || paused.ArchiveFailed != 0 {
 		t.Fatal(paused, err)
 	}
-	active, err := telemetry.Storage(ctx, s.db, 30)
+	active, err := telemetrypg.Storage(ctx, s.db, 30)
 	if err != nil || active.ArchiveFailed != 1 || active.OverdueSeconds < 149*86400 {
 		t.Fatal(active, err)
 	}
-	if n, err := telemetry.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err != nil || n != 1 {
+	if n, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
-	if err := telemetry.RecordArchiveResult(ctx, s.db, false); err != nil {
+	if err := telemetrypg.RecordArchiveResult(ctx, s.db, false); err != nil {
 		t.Fatal(err)
 	}
-	clean, err := telemetry.Storage(ctx, s.db, 30)
+	clean, err := telemetrypg.Storage(ctx, s.db, 30)
 	if err != nil || clean.OverflowRows != 0 || clean.ArchiveFailed != 0 || clean.OverdueSeconds != 0 || clean.ArchiveBytes == 0 {
 		t.Fatal(clean, err)
 	}
@@ -283,11 +285,11 @@ func TestRejectionRetentionKeepsDecisionAfterPayloadRemoval(t *testing.T) {
         FROM (VALUES ('recent',5),('dedup',40),('expired',91)) v(id,age)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := telemetry.ExpireHistory(ctx, s.db, 30, 30, 1); err == nil {
+	if err := telemetrypg.ExpireHistory(ctx, s.db, 30, 30, 1); err == nil {
 		t.Fatal("invalid retention allowed")
 	}
 	for range 2 {
-		if err := telemetry.ExpireHistory(ctx, s.db, 30, 90, 1); err != nil {
+		if err := telemetrypg.ExpireHistory(ctx, s.db, 30, 90, 1); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -308,7 +310,7 @@ func TestRejectionRetentionKeepsDecisionAfterPayloadRemoval(t *testing.T) {
 	if _, err = s.RecordTelemetryContext(ctx, env); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := telemetry.Storage(ctx, s.db, 30)
+	snapshot, err := telemetrypg.Storage(ctx, s.db, 30)
 	if err != nil || snapshot.RejectionBytes <= 0 {
 		t.Fatal(snapshot, err)
 	}

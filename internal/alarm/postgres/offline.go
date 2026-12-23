@@ -1,10 +1,11 @@
-package alarm
+package postgres
 
 import (
 	"context"
 	"database/sql"
 	"time"
 
+	"iot/internal/alarm"
 	"iot/internal/telemetry"
 )
 
@@ -29,7 +30,7 @@ const pendingOfflineSQL = `FROM fleet_rules r JOIN devices d USING (tenant_id,pr
 
 // Serialize receipts before the first device_state row exists. The device
 // lock also excludes the scanner until the receipt and events commit.
-func reconcileOffline(ctx context.Context, tx *sql.Tx, rec telemetry.Record, rule Rule) error {
+func reconcileOffline(ctx context.Context, tx *sql.Tx, rec telemetry.Record, rule alarm.Rule) error {
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array($1::text,$2::text)::text,0))`, rec.TenantID, rec.DeviceID); err != nil {
 		return err
 	}

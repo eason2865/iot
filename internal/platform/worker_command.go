@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"iot/internal/command"
+	commandtrace "iot/internal/command/observe"
 	"iot/internal/contracts"
 )
 
@@ -121,9 +122,9 @@ func (w *Worker) waitForDownlink(ctx context.Context) error {
 
 func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Command, consumedAt time.Time) (retErr error) {
 	ctx = commandDeliveryContext(ctx, msg.Headers, cmd.TraceParent)
-	ctx, span := startCommandSpan(ctx, "command.kafka.consume", cmd.ID, trace.SpanKindConsumer, trace.WithTimestamp(consumedAt))
-	defer func() { endCommandSpan(span, retErr) }()
-	commandElapsed(span, "iot.command.kafka_age_ms", msg.Time, consumedAt)
+	ctx, span := commandtrace.Start(ctx, "command.kafka.consume", cmd.ID, trace.SpanKindConsumer, trace.WithTimestamp(consumedAt))
+	defer func() { commandtrace.End(span, retErr) }()
+	commandtrace.Elapsed(span, "iot.command.kafka_age_ms", msg.Time, consumedAt)
 	topic, err := contracts.BuildCommandTopic(cmd.TenantID, cmd.DeviceID)
 	if err != nil {
 		span.SetStatus(codes.Error, "invalid command topic")
@@ -194,8 +195,8 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd Comm
 var errCommandPublishUnconfirmed = errors.New("mqtt command publish unconfirmed")
 
 func (w *Worker) publishMQTTCommand(ctx context.Context, id, topic string, payload []byte) (err error) {
-	_, span := startCommandSpan(ctx, "command.mqtt.publish", id, trace.SpanKindProducer)
-	defer func() { endCommandSpan(span, err) }()
+	_, span := commandtrace.Start(ctx, "command.mqtt.publish", id, trace.SpanKindProducer)
+	defer func() { commandtrace.End(span, err) }()
 	if err := ctx.Err(); err != nil {
 		return err
 	}

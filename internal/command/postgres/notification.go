@@ -1,8 +1,10 @@
-package command
+package postgres
 
 import (
 	"context"
 	"database/sql"
+
+	"iot/internal/command"
 )
 
 // ResumeNotices makes a new Kafka publication due without resetting its
@@ -22,7 +24,7 @@ func ResumeNotices(ctx context.Context, tx *sql.Tx, tenant string, ids []string)
 		INSERT INTO command_events(command_id,event_type,detail)
 		SELECT id,'requeued','{"reason":"notification_resumed"}'::jsonb FROM reusable
 	)
-	SELECT id FROM locked EXCEPT SELECT id FROM reusable`, tenant, ids, MaxDispatchAttempts)
+	SELECT id FROM locked EXCEPT SELECT id FROM reusable`, tenant, ids, command.MaxDispatchAttempts)
 	if err != nil {
 		return nil, err
 	}

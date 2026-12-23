@@ -17,8 +17,9 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+
 	"iot/internal/objectstore"
-	"iot/internal/telemetry"
+	telemetrypg "iot/internal/telemetry/postgres"
 )
 
 func main() {
@@ -49,7 +50,7 @@ func main() {
 	if *ship {
 		err = shipBatches(ctx, db, *rawDays, *receiptDays, *batches)
 		statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		statusErr := telemetry.RecordArchiveResult(statusCtx, db, err != nil)
+		statusErr := telemetrypg.RecordArchiveResult(statusCtx, db, err != nil)
 		cancel()
 		if err != nil || statusErr != nil {
 			log.Fatal(errors.Join(err, statusErr))
@@ -61,15 +62,15 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		if err = telemetry.RestoreArchive(ctx, db, store, *tenant, *restore, *out); err != nil {
+		if err = telemetrypg.RestoreArchive(ctx, db, store, *tenant, *restore, *out); err != nil {
 			log.Fatal(err)
 		}
 		return
 	}
-	var stats telemetry.ArchiveStats
+	var stats telemetrypg.ArchiveStats
 	checksum, err := writeArchive(*out, func(w io.Writer) error {
 		var exportErr error
-		stats, exportErr = telemetry.ExportWindow(ctx, db, *tenant, from, to, w)
+		stats, exportErr = telemetrypg.ExportWindow(ctx, db, *tenant, from, to, w)
 		return exportErr
 	})
 	if err != nil {
@@ -83,12 +84,12 @@ func shipBatches(ctx context.Context, db *sql.DB, rawDays, receiptDays, batches 
 	if err != nil {
 		return err
 	}
-	if err = telemetry.ExpireHistory(ctx, db, rawDays, receiptDays, batches); err != nil {
+	if err = telemetrypg.ExpireHistory(ctx, db, rawDays, receiptDays, batches); err != nil {
 		return err
 	}
 	for range batches {
 		op, cancel := context.WithTimeout(ctx, 3*time.Minute)
-		n, err := telemetry.ArchiveBatch(op, db, store, rawDays)
+		n, err := telemetrypg.ArchiveBatch(op, db, store, rawDays)
 		cancel()
 		if err != nil || n == 0 {
 			return err

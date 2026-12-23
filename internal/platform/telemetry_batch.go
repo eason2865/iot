@@ -7,6 +7,7 @@ import (
 
 	"iot/internal/contracts"
 	"iot/internal/telemetry"
+	telemetrypg "iot/internal/telemetry/postgres"
 )
 
 // MQTTAdmission is scoped to one bridge. API and Kafka recovery already
@@ -43,7 +44,7 @@ func (s *PostgresStore) admitBatch(ctx context.Context, records []telemetry.Reco
 		return result
 	}
 	defer tx.Rollback()
-	// Capture the activation before locking, exactly as in telemetry.Admit.
+	// Capture the activation before locking, exactly as in telemetrypg.Admit.
 	rows, err := tx.QueryContext(ctx, `SELECT i,statement_timestamp(),d.activation_version
  FROM unnest($1::text[],$2::text[]) WITH ORDINALITY b(tenant,device,i)
  LEFT JOIN devices d ON (d.tenant_id,d.device_id)=(b.tenant,b.device)
@@ -113,7 +114,7 @@ func (s *PostgresStore) admitBatch(ctx context.Context, records []telemetry.Reco
 			return result
 		}
 	}
-	if !telemetry.InsertLiveBatch(ctx, tx, records, products) || tx.Commit() != nil {
+	if !telemetrypg.InsertLiveBatch(ctx, tx, records, products) || tx.Commit() != nil {
 		return result
 	}
 	for i, r := range records {

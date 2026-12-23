@@ -2,20 +2,18 @@ package adminapi
 
 import (
 	"context"
-	"iot/internal/managementwire"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"iot/internal/core"
-	"iot/internal/observability"
+	"iot/internal/managementwire"
 	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
@@ -23,15 +21,9 @@ import (
 func TestRPCClientConfUsesDirectEndpoints(t *testing.T) {
 	t.Setenv("IOT_CORE_ENDPOINTS", "iot-core:9001,iot-core-2:9001")
 
-	conf := rpcClientConf()
-	if len(conf.Etcd.Hosts) != 0 || conf.Etcd.Key != "" {
-		t.Fatalf("rpc client still configures etcd: %+v", conf.Etcd)
-	}
-	if len(conf.Endpoints) != 2 || conf.Endpoints[0] != "iot-core:9001" || conf.Endpoints[1] != "iot-core-2:9001" {
-		t.Fatalf("direct endpoints = %v", conf.Endpoints)
-	}
-	if conf.Middlewares.Duration {
-		t.Fatal("duration logging can expose device credentials")
+	eps := coreEndpoints()
+	if len(eps) != 2 || eps[0] != "iot-core:9001" || eps[1] != "iot-core-2:9001" {
+		t.Fatal(eps)
 	}
 }
 
@@ -73,12 +65,12 @@ func TestHTTPStatusFromGRPC(t *testing.T) {
 	}
 }
 
-// TestZRPCClientPreservesStatusCode is the reason this mapping is safe: the
-// gateway reaches iot-core through a go-zero zrpc client, and if that client
+// TestKratosClientPreservesStatusCode is the reason this mapping is safe: the
+// gateway reaches iot-core through a Kratos gRPC client, and if that client
 // rewrapped errors such that status.FromError stopped recognising them, every
 // failure would silently collapse into the default branch. This drives a real
-// gRPC server through a real zrpc client to prove the code survives.
-func TestZRPCClientPreservesStatusCode(t *testing.T) {
+// gRPC server through a real gRPC client to prove the code survives.
+func TestKratosClientPreservesStatusCode(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("net.Listen: %v", err)
@@ -88,30 +80,29 @@ func TestZRPCClientPreservesStatusCode(t *testing.T) {
 	go func() { _ = server.Serve(listener) }()
 	defer server.Stop()
 
-	conf := zrpc.NewDirectClientConf([]string{listener.Addr().String()}, "management-api", "")
-	conf.Timeout = 5000
-	client, err := zrpc.NewClient(conf, zrpc.WithUnaryClientInterceptor(observability.UnaryClientRequestIDInterceptor()))
+	t.Setenv("IOT_CORE_ENDPOINTS", listener.Addr().String())
+	client, err := newRPCClient()
 	if err != nil {
-		t.Fatalf("zrpc.NewClient: %v", err)
+		t.Fatalf("gRPC.NewClient: %v", err)
 	}
-	defer client.Conn().Close()
+	defer client.Close()
 
-	rpc := corev1.NewCoreServiceClient(client.Conn())
+	rpc := corev1.NewCoreServiceClient(client)
 
 	_, err = rpc.GetCommand(context.Background(), &corev1.GetCommandRequest{Id: "cmd-1", TenantId: "tenant-a"})
 	if got := status.Code(err); got != codes.NotFound {
-		t.Fatalf("GetCommand() over zrpc: code = %v, want NotFound (err=%v)", got, err)
+		t.Fatalf("GetCommand() over gRPC: code = %v, want NotFound (err=%v)", got, err)
 	}
 	if managementwire.HTTPStatus(err) != http.StatusNotFound {
-		t.Fatalf("GetCommand() over zrpc mapped to %d, want %d", managementwire.HTTPStatus(err), http.StatusNotFound)
+		t.Fatalf("GetCommand() over gRPC mapped to %d, want %d", managementwire.HTTPStatus(err), http.StatusNotFound)
 	}
 
 	_, err = rpc.CreateTenant(context.Background(), &corev1.CreateTenantRequest{Id: "tenant/#", Name: "bad"})
 	if got := status.Code(err); got != codes.InvalidArgument {
-		t.Fatalf("CreateTenant() over zrpc: code = %v, want InvalidArgument (err=%v)", got, err)
+		t.Fatalf("CreateTenant() over gRPC: code = %v, want InvalidArgument (err=%v)", got, err)
 	}
 	if managementwire.HTTPStatus(err) != http.StatusBadRequest {
-		t.Fatalf("CreateTenant() over zrpc mapped to %d, want %d", managementwire.HTTPStatus(err), http.StatusBadRequest)
+		t.Fatalf("CreateTenant() over gRPC mapped to %d, want %d", managementwire.HTTPStatus(err), http.StatusBadRequest)
 	}
 }
 
@@ -145,7 +136,7 @@ func (statusRepoServices) CreateTenant(context.Context, *corev1.CreateTenantRequ
 }
 
 // TestRealCoreStatusCodesThroughGateway drives the real iot-core service, with a
-// stub repository, through a real zrpc client. The stub-server test above proves
+// stub repository, through a real gRPC client. The stub-server test above proves
 // the transport preserves codes; this proves the handlers actually produce them,
 // including the case that used to surface as 502 Bad Gateway.
 func TestRealCoreStatusCodesThroughGateway(t *testing.T) {
@@ -158,14 +149,13 @@ func TestRealCoreStatusCodesThroughGateway(t *testing.T) {
 	go func() { _ = server.Serve(listener) }()
 	defer server.Stop()
 
-	conf := zrpc.NewDirectClientConf([]string{listener.Addr().String()}, "management-api", "")
-	conf.Timeout = 5000
-	client, err := zrpc.NewClient(conf, zrpc.WithUnaryClientInterceptor(observability.UnaryClientRequestIDInterceptor()))
+	t.Setenv("IOT_CORE_ENDPOINTS", listener.Addr().String())
+	client, err := newRPCClient()
 	if err != nil {
-		t.Fatalf("zrpc.NewClient: %v", err)
+		t.Fatalf("gRPC.NewClient: %v", err)
 	}
-	defer client.Conn().Close()
-	rpc := corev1.NewCoreServiceClient(client.Conn())
+	defer client.Close()
+	rpc := corev1.NewCoreServiceClient(client)
 
 	for _, tc := range []struct {
 		name string
@@ -234,7 +224,7 @@ func TestGatewayWriteMetrics(t *testing.T) {
 		if route.Method != http.MethodPost {
 			continue
 		}
-		path := strings.NewReplacer(":tenantId", "t", ":deviceId", "d", ":commandId", "cmd").Replace(route.Path)
+		path := strings.NewReplacer("{tenantId}", "t", "{deviceId}", "d", "{commandId}", "cmd").Replace(route.Path)
 		rec := httptest.NewRecorder()
 		route.Handler(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader("{")))
 		if rec.Code != http.StatusBadRequest {

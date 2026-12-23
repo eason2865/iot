@@ -12,7 +12,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"iot/internal/contracts"
-	"iot/internal/platform"
+	insight "iot/internal/insights/domain"
 	pb "iot/proto/core/v1"
 )
 
@@ -32,7 +32,7 @@ type vehicleDay struct {
 	odo, soc reading
 }
 
-func (day *vehicleDay) observe(s platform.VehicleSample) {
+func (day *vehicleDay) observe(s insight.VehicleSample) {
 	r := day.result
 	for key, v := range map[string]*float64{"speedKmh": s.Speed, "odometerKm": s.Odometer, "tractionBatterySocPct": s.SOC, "fuelLevelPct": s.Fuel} {
 		if v == nil {
@@ -91,7 +91,7 @@ type consumptionHistory struct {
 	pairSOC, pairOdo, km, drop float64
 }
 
-func (h *consumptionHistory) observe(s platform.VehicleSample) {
+func (h *consumptionHistory) observe(s insight.VehicleSample) {
 	if s.SOC != nil {
 		if !h.lastSOC.at.IsZero() && *s.SOC > h.lastSOC.value {
 			h.pairAt = time.Time{}
@@ -181,7 +181,7 @@ func (s *Service) VehicleReport(ctx context.Context, in *pb.VehicleReportRequest
 	if fuel.Unit == "%" {
 		fields = append(fields, fuel.Key)
 	}
-	clean := func(sample platform.VehicleSample) platform.VehicleSample {
+	clean := func(sample insight.VehicleSample) insight.VehicleSample {
 		if sample.Speed != nil && !speed.Contains(*sample.Speed) {
 			sample.Speed = nil
 		}
@@ -198,7 +198,7 @@ func (s *Service) VehicleReport(ctx context.Context, in *pb.VehicleReportRequest
 	}
 	r := &pb.VehicleReportResult{Date: in.Date, ReservePct: reserve, Metrics: make(map[string]*pb.VehicleMetricSummary), ChatEnabled: s.providers.chat.URL != ""}
 	day := vehicleDay{result: r}
-	if err = s.repo.ReadVehicleSamples(ctx, in.Tenant, in.Device, from, to, fields, func(sample platform.VehicleSample) { day.observe(clean(sample)) }); err != nil {
+	if err = s.repo.ReadVehicleSamples(ctx, in.Tenant, in.Device, from, to, fields, func(sample insight.VehicleSample) { day.observe(clean(sample)) }); err != nil {
 		return nil, dbErr(err)
 	}
 	r.Alarms, r.MoreAlarms, err = s.repo.VehicleAlarmWindow(ctx, in.Tenant, in.Device, from, to)
@@ -209,7 +209,7 @@ func (s *Service) VehicleReport(ctx context.Context, in *pb.VehicleReportRequest
 		var h consumptionHistory
 		if soc.Unit == "%" {
 			tripFields := []string{odo.Key, soc.Key}
-			if err = s.repo.ReadVehicleSamples(ctx, in.Tenant, in.Device, now.AddDate(0, 0, -7), now, tripFields, func(sample platform.VehicleSample) { h.observe(clean(sample)) }); err != nil {
+			if err = s.repo.ReadVehicleSamples(ctx, in.Tenant, in.Device, now.AddDate(0, 0, -7), now, tripFields, func(sample insight.VehicleSample) { h.observe(clean(sample)) }); err != nil {
 				return nil, dbErr(err)
 			}
 		}

@@ -4,6 +4,9 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"iot/internal/command"
+	commandapp "iot/internal/command/application"
 )
 
 func TestLockedExpiryDoesNotBlockDispatcher(t *testing.T) {
@@ -21,7 +24,7 @@ func lockedCommandDoesNotBlockDispatcher(t *testing.T, status string) {
 	}
 	attempts := 1
 	if status == "created" {
-		attempts = maxDispatchAttempts
+		attempts = command.MaxDispatchAttempts
 	}
 	if _, err = s.db.Exec(`UPDATE commands SET status=$2, dispatch_attempts=$3,
  deadline_at=NOW()-INTERVAL '1 hour', updated_at=NOW()-INTERVAL '1 hour',
@@ -51,7 +54,7 @@ func lockedCommandDoesNotBlockDispatcher(t *testing.T, status string) {
 		}
 		return nil
 	}}
-	dispatcher := NewCommandDispatcher(s, pub, time.Minute)
+	dispatcher := commandapp.NewDispatcher(s, pub, time.Minute)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan struct{})
@@ -84,7 +87,7 @@ func TestDispatcherCancellationInterruptsDatabaseWait(t *testing.T) {
 	if _, err = lock.ExecContext(t.Context(), `LOCK TABLE commands IN ACCESS EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
 	}
-	dispatcher := NewCommandDispatcher(s, dispatchPublisher{publish: func(context.Context, Command) error {
+	dispatcher := commandapp.NewDispatcher(s, dispatchPublisher{publish: func(context.Context, Command) error {
 		t.Error("published while commands table was locked")
 		return nil
 	}}, time.Minute)

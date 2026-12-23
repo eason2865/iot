@@ -13,15 +13,16 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"iot/internal/contracts"
-	"iot/internal/platform"
+	"iot/internal/device"
+	insight "iot/internal/insights/domain"
 	"iot/internal/productmodel"
 	pb "iot/proto/core/v1"
 )
 
 type Repository interface {
-	ReadVehicleSamples(context.Context, string, string, time.Time, time.Time, []string, func(platform.VehicleSample)) error
+	ReadVehicleSamples(context.Context, string, string, time.Time, time.Time, []string, func(insight.VehicleSample)) error
 	VehicleAlarmWindow(context.Context, string, string, time.Time, time.Time) ([]*pb.VehicleAlarmEvent, bool, error)
-	FleetDevice(context.Context, string, string) (platform.FleetDevice, error)
+	FleetDevice(context.Context, string, string) (device.Profile, error)
 	ProductModel(context.Context, string, string, int) (productmodel.Model, error)
 	InsightProfile(context.Context, *pb.InsightKey) (*pb.InsightProfile, error)
 	SaveInsightProfile(context.Context, *pb.InsightKey, *pb.InsightProfile) error
@@ -40,18 +41,18 @@ func New(repo Repository, p Providers) *Service { return &Service{repo: repo, pr
 func bad(msg string) error                      { return status.Error(codes.InvalidArgument, msg) }
 func dbErr(err error) error {
 	switch {
-	case errors.Is(err, platform.ErrNotFound):
+	case errors.Is(err, contracts.ErrNotFound):
 		return status.Error(codes.NotFound, "设备、配置或预测记录不存在")
-	case errors.Is(err, platform.ErrConfigConflict):
+	case errors.Is(err, contracts.ErrConfigConflict):
 		return status.Error(codes.Aborted, "配置已变更，请刷新")
 	default:
 		return status.Error(codes.Internal, "预测数据读取或写入失败")
 	}
 }
-func (s *Service) metric(ctx context.Context, k *pb.InsightKey) (platform.FleetDevice, productmodel.Metric, error) {
+func (s *Service) metric(ctx context.Context, k *pb.InsightKey) (device.Profile, productmodel.Metric, error) {
 	var field productmodel.Metric
 	if contracts.ValidateDeviceIdentity(k.GetTenant(), k.GetDevice()) != nil || contracts.ValidateStorageField("metric", k.GetMetric(), 64) != nil {
-		return platform.FleetDevice{}, field, bad("设备或测点无效")
+		return device.Profile{}, field, bad("设备或测点无效")
 	}
 	d, err := s.repo.FleetDevice(ctx, k.Tenant, k.Device)
 	if err != nil {
@@ -184,7 +185,7 @@ func (s *Service) CreateRun(ctx context.Context, in *pb.InsightRunRequest) (*pb.
 	if err == nil {
 		return sameRequest(existing, in)
 	}
-	if !errors.Is(err, platform.ErrNotFound) {
+	if !errors.Is(err, contracts.ErrNotFound) {
 		return nil, dbErr(err)
 	}
 	p, err := s.repo.InsightProfile(ctx, k)

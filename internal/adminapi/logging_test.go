@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zeromicro/go-zero/core/logx"
-	"github.com/zeromicro/go-zero/rest/handler"
 	"iot/internal/platform"
 )
 
@@ -37,17 +36,10 @@ func TestFailedRequestDoesNotLogCredentials(t *testing.T) {
 
 func testRequestLogging(t *testing.T, mode string) {
 	var output lockedLogBuffer
-	old := logx.Reset()
-	logx.SetWriter(logx.NewWriter(&output))
+	old := slog.Default()
 	oldStd := log.Writer()
-	log.SetOutput(&output)
-	defer func() {
-		log.SetOutput(oldStd)
-		logx.Reset()
-		if old != nil {
-			logx.SetWriter(old)
-		}
-	}()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	defer func() { slog.SetDefault(old); log.SetOutput(oldStd) }()
 	endpoint := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		if !strings.Contains(string(body), "fictional-device-secret") || r.Header.Get("Authorization") != "Bearer fictional-admin-token" {
@@ -67,11 +59,7 @@ func testRequestLogging(t *testing.T, mode string) {
 			w.WriteHeader(http.StatusInternalServerError)
 		}
 	}))
-	if managementHTTPConf().Middlewares.Log {
-		endpoint = handler.LogHandler(endpoint)
-	} else {
-		endpoint = platform.SafeHTTPLoggingMiddleware(endpoint)
-	}
+	endpoint = platform.SafeHTTPLoggingMiddleware(endpoint)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/tenants/t/devices?token=fictional-query-token", strings.NewReader(`{"deviceId":"d","productId":"p","secret":"fictional-device-secret"}`))
 	req.Header.Set("Authorization", "Bearer fictional-admin-token")
 	req.Header.Set("Cookie", "session=fictional-cookie")

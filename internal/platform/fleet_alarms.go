@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"iot/internal/alarm"
+	alarmpg "iot/internal/alarm/postgres"
 	"iot/internal/contracts"
 	"iot/internal/productmodel"
 )
@@ -38,7 +39,7 @@ func (s *PostgresStore) SaveFleetRule(ctx context.Context, tenant string, replac
 		return err
 	}
 	defer tx.Rollback()
-	if err := alarm.SaveRule(ctx, tx, tenant, replacesID, rule); err != nil {
+	if err := alarmpg.SaveRule(ctx, tx, tenant, replacesID, rule); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrConfigConflict
 		}
@@ -48,11 +49,11 @@ func (s *PostgresStore) SaveFleetRule(ctx context.Context, tenant string, replac
 }
 
 func (s *PostgresStore) FleetRules(ctx context.Context, tenant string, filter alarm.RulePageFilter) ([]alarm.Rule, error) {
-	return alarm.ListRules(ctx, s.db, tenant, filter)
+	return alarmpg.ListRules(ctx, s.db, tenant, filter)
 }
 
 func (s *PostgresStore) EvaluateFleetOffline(ctx context.Context, tenants []string) error {
-	return alarm.EvaluateOffline(ctx, s.db, tenants)
+	return alarmpg.EvaluateOffline(ctx, s.db, tenants)
 }
 
 type FleetAlarm struct {

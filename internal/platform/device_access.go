@@ -11,7 +11,7 @@ import (
 	"iot/internal/ota"
 )
 
-var ErrConfigConflict = errors.New("configuration version conflict")
+var ErrConfigConflict = contracts.ErrConfigConflict
 
 var ErrReadOnlyProtocol = errors.New("device protocol supports telemetry only")
 

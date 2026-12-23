@@ -1,4 +1,4 @@
-package platform
+package rpctls
 
 import (
 	"crypto/tls"
@@ -18,9 +18,9 @@ const (
 	grpcTLSServerNameEnv = "IOT_CORE_TLS_SERVER_NAME"
 )
 
-// GRPCServerTLSCredentials 加载 iot-core gRPC 服务端凭证，要求并校验客户端证书。
+// ServerCredentials 加载 iot-core gRPC 服务端凭证，要求并校验客户端证书。
 // 未配置任何 TLS 环境变量时返回 (nil, nil)，表示保持明文。
-func GRPCServerTLSCredentials() (credentials.TransportCredentials, error) {
+func ServerCredentials() (credentials.TransportCredentials, error) {
 	certPath, keyPath, caPath := grpcTLSPaths()
 	if certPath == "" && keyPath == "" && caPath == "" {
 		return nil, nil
@@ -44,9 +44,9 @@ func GRPCServerTLSCredentials() (credentials.TransportCredentials, error) {
 	}), nil
 }
 
-// GRPCClientTLSCredentials 加载 management-api 侧的客户端凭证，校验服务端证书
+// ClientCredentials 加载 management-api 侧的客户端凭证，校验服务端证书
 // 并出示客户端证书。未配置任何 TLS 环境变量时返回 (nil, nil)，表示保持明文。
-func GRPCClientTLSCredentials() (credentials.TransportCredentials, error) {
+func ClientCredentials() (credentials.TransportCredentials, error) {
 	certPath, keyPath, caPath := grpcTLSPaths()
 	if certPath == "" && keyPath == "" && caPath == "" {
 		return nil, nil

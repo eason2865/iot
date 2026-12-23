@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	insight "iot/internal/insights/domain"
 )
 
 // AttachHistory is called once at Core startup. Only the Worker owns schema creation.
@@ -49,7 +51,7 @@ func (w *TDengineWriter) series(ctx context.Context, tenant, device, metric stri
 	return out, rows.Err()
 }
 
-func (w *TDengineWriter) vehicle(ctx context.Context, tenant, device string, from, to time.Time, fields []string, visit func(VehicleSample)) error {
+func (w *TDengineWriter) vehicle(ctx context.Context, tenant, device string, from, to time.Time, fields []string, visit func(insight.VehicleSample)) error {
 	if len(fields) == 0 {
 		return nil
 	}
@@ -62,7 +64,7 @@ func (w *TDengineWriter) vehicle(ctx context.Context, tenant, device string, fro
 		return err
 	}
 	defer rows.Close()
-	var sample VehicleSample
+	var sample insight.VehicleSample
 	for rows.Next() {
 		var at time.Time
 		var metric string
@@ -75,7 +77,7 @@ func (w *TDengineWriter) vehicle(ctx context.Context, tenant, device string, fro
 			if !sample.At.IsZero() {
 				visit(sample)
 			}
-			sample = VehicleSample{At: at.UTC()}
+			sample = insight.VehicleSample{At: at.UTC()}
 		}
 		switch metric {
 		case "speedKmh":

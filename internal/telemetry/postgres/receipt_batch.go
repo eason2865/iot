@@ -1,14 +1,16 @@
-package telemetry
+package postgres
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
 	"time"
+
+	"iot/internal/telemetry"
 )
 
 // Both lookup and confirmation use the receipt clock to prune partitions.
-func receiptArgs(records []Record) []any {
+func receiptArgs(records []telemetry.Record) []any {
 	times := make([]time.Time, len(records))
 	tenants := make([]string, len(records))
 	devices := make([]string, len(records))
@@ -30,7 +32,7 @@ func receiptArgs(records []Record) []any {
 // ReadPendingBatch is a read-only shortcut for notifications that still match
 // a live inbox row. A miss, replay, or large payload goes through Restore,
 // which also handles a different receive time and archived receipts.
-func ReadPendingBatch(ctx context.Context, db *sql.DB, records []Record) ([]Record, error) {
+func ReadPendingBatch(ctx context.Context, db *sql.DB, records []telemetry.Record) ([]telemetry.Record, error) {
 	if len(records) < 2 {
 		return nil, nil
 	}
@@ -55,10 +57,10 @@ func ReadPendingBatch(ctx context.Context, db *sql.DB, records []Record) ([]Reco
 	return out, nil
 }
 
-func scanPending(rows *sql.Rows) ([]Record, error) {
-	var out []Record
+func scanPending(rows *sql.Rows) ([]telemetry.Record, error) {
+	var out []telemetry.Record
 	for rows.Next() {
-		var r Record
+		var r telemetry.Record
 		var payload, points []byte
 		if err := rows.Scan(&r.ReceiptID, &r.MsgID, &r.TenantID, &r.DeviceID, &r.Ts, &r.Type, &r.Version, &payload, &r.ReceivedAt, &r.Backfill, &r.ActivationVersion, &r.ModelVersion, &points); err != nil {
 			return nil, err

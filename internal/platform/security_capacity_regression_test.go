@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	commandapp "iot/internal/command/application"
 	"iot/internal/contracts"
 )
 
@@ -121,53 +122,6 @@ func TestEscapedTelemetryPaginationFitsWireBudget(t *testing.T) {
 }
 
 // A pending publish must not prevent the independent expiry loop from running.
-type independentScanStore struct {
-	stubDispatchStore
-	scans chan struct{}
-}
-
-func (s *independentScanStore) ExpireCommandsContext(context.Context) (int64, error) {
-	select {
-	case s.scans <- struct{}{}:
-	default:
-	}
-	return 0, nil
-}
-func TestTimeoutScanContinuesDuringSlowPublish(t *testing.T) {
-	s := &independentScanStore{stubDispatchStore: stubDispatchStore{commands: []Command{{ID: "slow", DispatchAttempts: 1}}}, scans: make(chan struct{}, 32)}
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	p := dispatchPublisher{publish: func(ctx context.Context, _ Command) error {
-		close(entered)
-		select {
-		case <-release:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}}
-	d := NewCommandDispatcher(s, p, time.Minute)
-	d.pollEvery = 20 * time.Millisecond
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() { defer close(done); d.Run(ctx, nil) }()
-	defer func() { cancel(); close(release); <-done }()
-	select {
-	case <-entered:
-	case <-time.After(time.Second):
-		t.Fatal("publish not reached")
-	}
-	// Drain initial scan and require a later scan while the publish is still blocked.
-	for len(s.scans) > 0 {
-		<-s.scans
-	}
-	select {
-	case <-s.scans:
-	case <-time.After(150 * time.Millisecond):
-		t.Fatal("expiry stalled behind pending publish")
-	}
-}
-
 func TestExpiryCommitsWhileRealPostgresPublisherIsBlocked(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	exp, err := s.CreateCommandWithKey(t.Context(), "t", "d", "", nil)
@@ -196,8 +150,8 @@ func TestExpiryCommitsWhileRealPostgresPublisherIsBlocked(t *testing.T) {
 			return ctx.Err()
 		}
 	}}
-	d := NewCommandDispatcher(s, p, time.Minute)
-	d.pollEvery = 20 * time.Millisecond
+	d := commandapp.NewDispatcher(s, p, time.Minute)
+	d.PollInterval = 20 * time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { defer close(done); d.Run(ctx, nil) }()

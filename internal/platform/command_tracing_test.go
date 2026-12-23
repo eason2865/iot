@@ -14,6 +14,9 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
+
+	commandapp "iot/internal/command/application"
+	commandtrace "iot/internal/command/observe"
 )
 
 type acceptedCommandPublish struct{ mqtt.Token }
@@ -44,7 +47,7 @@ func TestCommandTraceAcrossDispatchDeliveryAckAndTimeout(t *testing.T) {
 	defer writer.Close()
 	publisher := &KafkaPublisher{commandWriter: writer}
 	publisher.ready.Store(true)
-	dispatcher := NewCommandDispatcher(store, publisher, time.Minute)
+	dispatcher := commandapp.NewDispatcher(store, publisher, time.Minute)
 	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 2 << 20})
 	defer reader.Close()
 	worker := &Worker{store: store, commandReader: reader, mqtt: commandTraceMQTT{}, acks: newWorkerAckState(), ackTimeout: time.Minute}
@@ -64,7 +67,7 @@ func TestCommandTraceAcrossDispatchDeliveryAckAndTimeout(t *testing.T) {
 		}
 		// Drive the real dispatcher once. A background sweep could otherwise
 		// consume the forced timeout before this test inspects its span.
-		dispatcher.dispatchPending(ctx)
+		dispatcher.DispatchPending(ctx)
 		msg, err := reader.FetchMessage(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -137,7 +140,7 @@ func TestCommandDeliveryKeepsStoredTraceOnReplay(t *testing.T) {
 	const parent = "00-11111111111111111111111111111111-2222222222222222-00"
 	for _, v := range []string{"", "invalid", "00-33333333333333333333333333333333-4444444444444444-01", "00-11111111111111111111111111111111-4444444444444444-01"} {
 		ctx := commandDeliveryContext(t.Context(), []kafka.Header{{Key: "traceparent", Value: []byte(v)}}, parent)
-		if got := commandTraceParent(ctx); got != parent || trace.SpanContextFromContext(ctx).IsSampled() {
+		if got := commandtrace.Parent(ctx); got != parent || trace.SpanContextFromContext(ctx).IsSampled() {
 			t.Fatalf("stored parent changed to %q", got)
 		}
 	}

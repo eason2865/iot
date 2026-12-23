@@ -1,11 +1,12 @@
 package platform
 
 import (
+	"log/slog"
 	"net/http"
 	"runtime/debug"
 	"time"
 
-	"github.com/zeromicro/go-zero/core/logx"
+	"go.opentelemetry.io/otel/trace"
 
 	"iot/internal/observability"
 )
@@ -22,18 +23,21 @@ func SafeHTTPLoggingMiddleware(next http.Handler) http.Handler {
 					panic(problem)
 				}
 				response.WriteHeader(http.StatusInternalServerError)
-				logx.Errorw("http handler panic", logx.Field("route", routeLabel(r.URL.Path)), logx.Field("stack", string(debug.Stack())))
+				slog.Error("http handler panic", slog.Any("route", routeLabel(r.URL.Path)), slog.Any("stack", string(debug.Stack())))
 			}
-			fields := []logx.LogField{
-				logx.Field("method", r.Method), logx.Field("route", routeLabel(r.URL.Path)),
-				logx.Field("status", response.status), logx.Field("durationMs", time.Since(start).Milliseconds()),
-				logx.Field("requestId", observability.RequestIDFromContext(r.Context())),
+			fields := []slog.Attr{
+				slog.Any("method", r.Method), slog.Any("route", routeLabel(r.URL.Path)),
+				slog.Any("status", response.status), slog.Any("durationMs", time.Since(start).Milliseconds()),
+				slog.Any("requestId", observability.RequestIDFromContext(r.Context())),
 			}
+			if sc := trace.SpanContextFromContext(r.Context()); sc.IsValid() {
+				fields = append(fields, slog.String("trace", sc.TraceID().String()), slog.String("span", sc.SpanID().String()))
+			}
+			level := slog.LevelInfo
 			if response.status >= 500 {
-				logx.WithContext(r.Context()).Errorw("http request", fields...)
-			} else {
-				logx.WithContext(r.Context()).Infow("http request", fields...)
+				level = slog.LevelError
 			}
+			slog.Default().LogAttrs(r.Context(), level, "http request", fields...)
 		}()
 		next.ServeHTTP(response, r)
 	})

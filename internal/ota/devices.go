@@ -12,7 +12,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
-	"iot/internal/command"
+
+	commandpg "iot/internal/command/postgres"
 	"iot/internal/contracts"
 	"iot/internal/deviceauth"
 	pb "iot/proto/core/v1"
@@ -75,7 +76,7 @@ func (s *Service) PollOTA(ctx context.Context, in *pb.OTAPoll) (*pb.OTAAssignmen
 		return &pb.OTAAssignment{}, tx.Commit()
 	}
 	if phase == "ready" && notification.Valid {
-		if err := command.RevokeIDs(ctx, tx, t, []string{notification.String}, "ota_target_polled"); err != nil {
+		if err := commandpg.RevokeIDs(ctx, tx, t, []string{notification.String}, "ota_target_polled"); err != nil {
 			return nil, err
 		}
 	}

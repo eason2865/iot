@@ -5,13 +5,14 @@ import (
 	"time"
 
 	"iot/internal/command"
+	commandpg "iot/internal/command/postgres"
 	"iot/internal/ota"
 )
 
 // Keep LIMIT visible to PostgreSQL even when it reuses a generic plan.
 const dispatchWindowSQL = "32"
 
-const dispatchReady = command.DispatchCandidateSQL + ` AND ` + ota.DispatchAllowedSQL
+const dispatchReady = commandpg.DispatchCandidateSQL + ` AND ` + ota.DispatchAllowedSQL
 const earlierCommand = `SELECT FROM blockers prior
   WHERE (prior.tenant_id,prior.device_id)=(c.tenant_id,c.device_id)
     AND (prior.created_at,prior.id)<(c.created_at,c.id)`
@@ -22,13 +23,13 @@ const earlierCommand = `SELECT FROM blockers prior
 // Both paths lock the actual commands and recheck eligibility on the row.
 const claimDispatchSQL = `WITH blockers AS NOT MATERIALIZED (
   SELECT tenant_id,device_id,created_at,id FROM commands c
-  WHERE ` + command.DispatchBlockerSQL + ` AND ` + ota.DispatchAllowedSQL + `
+  WHERE ` + commandpg.DispatchBlockerSQL + ` AND ` + ota.DispatchAllowedSQL + `
 ), candidates AS MATERIALIZED (
   SELECT id,created_at FROM commands c WHERE ` + dispatchReady + `
   ORDER BY created_at,id LIMIT ` + dispatchWindowSQL + `
 ), fast AS MATERIALIZED (
   SELECT c.id FROM candidates q JOIN commands c ON c.id=q.id
-  WHERE ` + command.DispatchCandidateSQL + ` AND NOT EXISTS (` + earlierCommand + `)
+  WHERE ` + commandpg.DispatchCandidateSQL + ` AND NOT EXISTS (` + earlierCommand + `)
   ORDER BY q.created_at,q.id LIMIT $1 FOR UPDATE OF c SKIP LOCKED
 ), remaining AS MATERIALIZED (
   SELECT id,created_at FROM commands c
@@ -36,7 +37,7 @@ const claimDispatchSQL = `WITH blockers AS NOT MATERIALIZED (
     AND ` + dispatchReady + ` AND NOT EXISTS (` + earlierCommand + `)
 ), rest AS (
   SELECT c.id FROM remaining q JOIN commands c ON c.id=q.id
-  WHERE ` + command.DispatchCandidateSQL + `
+  WHERE ` + commandpg.DispatchCandidateSQL + `
   ORDER BY q.created_at,q.id
   LIMIT CASE WHEN (SELECT count(*) FROM candidates) < ` + dispatchWindowSQL + `
              THEN 0 ELSE $1-(SELECT count(*) FROM fast) END
@@ -46,7 +47,7 @@ const claimDispatchSQL = `WITH blockers AS NOT MATERIALIZED (
 )
 UPDATE commands c SET dispatch_attempts=c.dispatch_attempts+1,
   dispatch_lease_until=NOW()+$2::interval,updated_at=NOW()
-FROM claimed WHERE c.id=claimed.id RETURNING ` + command.Columns
+FROM claimed WHERE c.id=claimed.id RETURNING ` + commandpg.Columns
 
 func (s *PostgresStore) ClaimCommandsForDispatchContext(ctx context.Context, limit int, lease time.Duration) ([]Command, error) {
 	if limit < 1 {
@@ -55,10 +56,10 @@ func (s *PostgresStore) ClaimCommandsForDispatchContext(ctx context.Context, lim
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	started := time.Now()
-	rows, err := s.db.QueryContext(ctx, claimDispatchSQL, limit, lease.String(), maxDispatchAttempts)
+	rows, err := s.db.QueryContext(ctx, claimDispatchSQL, limit, lease.String(), command.MaxDispatchAttempts)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	return command.Dispatched(rows, started)
+	return commandpg.Dispatched(rows, started)
 }

@@ -1,16 +1,17 @@
-package command
+package postgres
 
 import (
 	"context"
 	"database/sql"
 	"time"
 
+	"iot/internal/command"
 	"iot/internal/contracts"
 )
 
 type LockedResult struct {
-	Record      Record
-	Observation Observation
+	Record      command.Record
+	Observation command.Observation
 	SameResult  bool
 }
 
@@ -19,7 +20,7 @@ type LockedResult struct {
 func LockResult(ctx context.Context, tx *sql.Tx, id, tenant string, encoded []byte, grace time.Duration) (LockedResult, error) {
 	row := tx.QueryRowContext(ctx, `SELECT `+Columns+`,
  statement_timestamp(),delivery_lease_until,delivery_attempt,COALESCE(result=$2::jsonb,false),`+abandonedSQL+`
- FROM commands c WHERE id=$1 AND tenant_id=$3 FOR UPDATE`, id, encoded, tenant, grace.String(), MaxDispatchAttempts)
+ FROM commands c WHERE id=$1 AND tenant_id=$3 FOR UPDATE`, id, encoded, tenant, grace.String(), command.MaxDispatchAttempts)
 	var locked LockedResult
 	var lease sql.NullTime
 	o := &locked.Observation
@@ -31,7 +32,7 @@ func LockResult(ctx context.Context, tx *sql.Tx, id, tenant string, encoded []by
 
 // RecordResult persists only a first result. In a late arrival, the platform
 // timeout must be recorded before the device result, in the same transaction.
-func RecordResult(ctx context.Context, tx *sql.Tx, id string, d Decision, status contracts.CommandStatus, encoded []byte, at time.Time) error {
+func RecordResult(ctx context.Context, tx *sql.Tx, id string, d command.Decision, status contracts.CommandStatus, encoded []byte, at time.Time) error {
 	if d.Before != "" {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO command_events(command_id,event_type,detail)
  VALUES ($1,$2,jsonb_build_object('reason',$3::text))`, id, d.Before, d.Reason); err != nil {

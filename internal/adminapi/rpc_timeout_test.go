@@ -6,10 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"iot/internal/managementwire"
 	pb "iot/proto/core/v1"
 )
 
@@ -47,16 +48,16 @@ func TestRPCDeadlineDefaultsAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Conn().Close()
-	rpc := pb.NewCoreServiceClient(client.Conn())
+	defer client.Close()
+	rpc := pb.NewCoreServiceClient(client)
 	for _, test := range []struct {
 		want time.Duration
 		code codes.Code
 		opts []grpc.CallOption
 	}{
 		{5 * time.Second, codes.OK, nil},
-		{8 * time.Second, codes.OK, []grpc.CallOption{zrpc.WithCallTimeout(8 * time.Second)}},
-		{40 * time.Millisecond, codes.DeadlineExceeded, []grpc.CallOption{zrpc.WithCallTimeout(40 * time.Millisecond)}},
+		{8 * time.Second, codes.OK, []grpc.CallOption{managementwire.WithCallTimeout(8 * time.Second)}},
+		{40 * time.Millisecond, codes.DeadlineExceeded, []grpc.CallOption{managementwire.WithCallTimeout(40 * time.Millisecond)}},
 	} {
 		_, err = rpc.ListTenants(t.Context(), &pb.ListTenantsRequest{}, test.opts...)
 		if status.Code(err) != test.code {

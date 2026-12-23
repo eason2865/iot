@@ -37,13 +37,17 @@ The console at `/console/` combines a tenant overview, device details, command d
 
 ![IoT Platform service architecture showing field devices, application deployments, middleware, data stores, and observability](docs/images/architecture.svg)
 
-- **Management and device control.** `management-api` serves the Vue console and REST API. It calls `iot-core` over gRPC for tenant and device operations and command creation.
+- **Management and device control.** `management-api` serves the Vue console and REST API over Kratos v3 HTTP. It calls `iot-core` over Kratos gRPC for tenant and device operations and command creation.
 - **Device data plane.** `telemetry-ingestor` accepts MQTT telemetry from EMQX. `device-worker` consumes Kafka events, writes the TDengine projection, and handles MQTT commands and acknowledgements. PostgreSQL partitions raw telemetry by receipt month and keeps deduplication receipts and minute counters. Core reads model measurements from TDengine for charts, CSV, forecasts and vehicle reports. Optional S3 archiving verifies each object before eviction.
+- **Device acknowledgements.** The Worker sends `ack-receipt` via EMQX only after recording the execution result in PostgreSQL. Devices retain and retry results until that receipt arrives. An MQTT PUBACK or a dead-letter record cannot replace it.
+- **Firmware delivery.** The console requests a presigned URL from the gateway and uploads directly to S3. The gateway reads back the object to check size and SHA-256. Core verifies the manifest signature and stores metadata. Devices download over HTTPS, optionally through a CDN.
 - **Operations.** The optional `ops-agent` reads command state through the gateway and queries Prometheus and Tempo for evidence. It can use a self-hosted or cloud model through a Chat Completions-compatible endpoint.
 
 The [Helm chart](charts/iot) deploys the application services. EMQX, Kafka, PostgreSQL, TDengine, and the observability stack are managed separately. The Modbus collector runs at the device site.
 
 The business database and the optional console database can share one PostgreSQL instance, each with its own database name and credentials.
+
+See [code dependencies](CONTEXT.md#code-dependencies) for the boundaries inside the services.
 
 ### Runtime flows
 

@@ -6,18 +6,15 @@ import (
 	"strings"
 	"time"
 
-	"iot/internal/device"
-
-	"iot/internal/energy"
-
-	"iot/internal/alarm"
-
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"iot/internal/alarm"
 	"iot/internal/contracts"
+	"iot/internal/device"
+	"iot/internal/energy"
 	"iot/internal/fleetwire"
 	"iot/internal/platform"
 	"iot/internal/productmodel"
@@ -29,8 +26,8 @@ type FleetRepository interface {
 	ListProductModels(context.Context, string, string, string, int) ([]platform.ModelSummary, error)
 	ProductModel(context.Context, string, string, int) (productmodel.Model, error)
 	PublishProductModel(context.Context, string, productmodel.Model) error
-	FleetDevice(context.Context, string, string) (platform.FleetDevice, error)
-	FleetDevices(context.Context, string, string, string, string) ([]platform.FleetDevice, error)
+	FleetDevice(context.Context, string, string) (device.Profile, error)
+	FleetDevices(context.Context, string, string, string, string) ([]device.Profile, error)
 	ImportFleetDevices(context.Context, string, []platform.FleetRegistration) error
 	UpdateFleetDevice(context.Context, string, string, device.Update) error
 	FleetShadow(context.Context, string, string) (contracts.DeviceShadow, error)
@@ -127,7 +124,7 @@ func (s *FleetService) ListFleetDevices(ctx context.Context, req *corev1.ListFle
 	return out, nil
 }
 
-func fleetDeviceToPB(d platform.FleetDevice) *corev1.FleetDevice {
+func fleetDeviceToPB(d device.Profile) *corev1.FleetDevice {
 	var lastSeen *timestamppb.Timestamp
 	if d.LastSeen != nil {
 		lastSeen = timestamppb.New(*d.LastSeen)

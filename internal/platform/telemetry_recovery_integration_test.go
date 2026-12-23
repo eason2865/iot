@@ -15,6 +15,7 @@ import (
 	"iot/internal/contracts"
 	"iot/internal/device"
 	"iot/internal/telemetry"
+	telemetrypg "iot/internal/telemetry/postgres"
 )
 
 func TestKafkaTelemetryRequiresOriginalReceiveTime(t *testing.T) {
@@ -397,19 +398,19 @@ func TestReplayLocatesOriginalMonth(t *testing.T) {
         VALUES ('t','d','across-months',1,'telemetry','v1',date_trunc('month',now(),'UTC')-interval '1 second')`); err != nil {
 		t.Fatal(err)
 	}
-	stored, err := telemetry.ReadReceipt(ctx, s.db, rec)
+	stored, err := telemetrypg.ReadReceipt(ctx, s.db, rec)
 	if err != nil || stored.ReceiptID == 0 || stored.ReceivedAt.UTC().Month() == rec.ReceivedAt.UTC().Month() {
 		t.Fatal(stored, err)
 	}
 	stale := stored
 	stale.ReceivedAt = rec.ReceivedAt
-	if err = telemetry.MarkWritten(ctx, s.db, stale); !errors.Is(err, sql.ErrNoRows) {
+	if err = telemetrypg.MarkWritten(ctx, s.db, stale); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("stale receipt: %v", err)
 	}
-	if err = telemetry.MarkWritten(ctx, s.db, stored); err != nil {
+	if err = telemetrypg.MarkWritten(ctx, s.db, stored); err != nil {
 		t.Fatal(err)
 	}
-	again, err := telemetry.ReadReceipt(ctx, s.db, rec)
+	again, err := telemetrypg.ReadReceipt(ctx, s.db, rec)
 	if err != nil || !again.TDengineWritten {
 		t.Fatal(again, err)
 	}
@@ -424,7 +425,7 @@ func TestBatchCompletionChecksReceiptIdentityAcrossMonths(t *testing.T) {
 	}
 	read := func(id string) telemetry.Record {
 		t.Helper()
-		rec, err := telemetry.ReadReceipt(ctx, s.db, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: id})
+		rec, err := telemetrypg.ReadReceipt(ctx, s.db, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: id})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -433,10 +434,10 @@ func TestBatchCompletionChecksReceiptIdentityAcrossMonths(t *testing.T) {
 	previous, current := read("previous"), read("current")
 	wrong := previous
 	wrong.TenantID = "other"
-	if err := telemetry.MarkWritten(ctx, s.db, current, wrong); !errors.Is(err, sql.ErrNoRows) || read("previous").TDengineWritten {
+	if err := telemetrypg.MarkWritten(ctx, s.db, current, wrong); !errors.Is(err, sql.ErrNoRows) || read("previous").TDengineWritten {
 		t.Fatalf("mismatched identity: %v", err)
 	}
-	if err := telemetry.MarkWritten(ctx, s.db, previous, current); err != nil || !read("previous").TDengineWritten || !read("current").TDengineWritten {
+	if err := telemetrypg.MarkWritten(ctx, s.db, previous, current); err != nil || !read("previous").TDengineWritten || !read("current").TDengineWritten {
 		t.Fatalf("cross-month completion: %v", err)
 	}
 }

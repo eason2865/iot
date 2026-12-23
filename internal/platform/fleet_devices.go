@@ -6,25 +6,14 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"time"
 
-	"iot/internal/alarm"
-	"iot/internal/command"
+	alarmpg "iot/internal/alarm/postgres"
+	commandpg "iot/internal/command/postgres"
 	"iot/internal/contracts"
 	"iot/internal/device"
+	devicepg "iot/internal/device/postgres"
 	"iot/internal/ota"
 )
-
-type FleetDevice struct {
-	Revision     int64      `json:"revision"`
-	DeviceID     string     `json:"deviceId"`
-	ProductID    string     `json:"productId"`
-	SiteID       string     `json:"siteId"`
-	ModelVersion int        `json:"modelVersion"`
-	Lifecycle    string     `json:"lifecycle"`
-	Revoked      bool       `json:"revoked"`
-	LastSeen     *time.Time `json:"lastSeenAt,omitempty"`
-}
 
 type FleetRegistration struct {
 	DeviceID  string `json:"deviceId"`
@@ -77,40 +66,12 @@ func (s *PostgresStore) ImportFleetDevices(ctx context.Context, tenant string, d
 	return tx.Commit()
 }
 
-const fleetDeviceSelect = `SELECT d.device_id,d.product_id,d.site_id,d.model_version,d.lifecycle,d.secret_hash='',st.last_seen_at,d.registry_revision
-    FROM devices d LEFT JOIN device_state st USING (tenant_id,device_id)`
-
-func (s *PostgresStore) FleetDevice(ctx context.Context, tenant, device string) (FleetDevice, error) {
-	d, err := scanFleetDevice(s.db.QueryRowContext(ctx, fleetDeviceSelect+` WHERE d.tenant_id=$1 AND d.device_id=$2`, tenant, device))
-	if errors.Is(err, sql.ErrNoRows) {
-		return FleetDevice{}, ErrNotFound
-	}
-	return d, err
+func (s *PostgresStore) FleetDevice(ctx context.Context, tenant, id string) (device.Profile, error) {
+	return devicepg.Profile(ctx, s.db, tenant, id)
 }
 
-func scanFleetDevice(row interface{ Scan(...any) error }) (FleetDevice, error) {
-	var d FleetDevice
-	err := row.Scan(&d.DeviceID, &d.ProductID, &d.SiteID, &d.ModelVersion, &d.Lifecycle, &d.Revoked, &d.LastSeen, &d.Revision)
-	return d, err
-}
-
-func (s *PostgresStore) FleetDevices(ctx context.Context, tenant, site, product, after string) ([]FleetDevice, error) {
-	rows, err := s.db.QueryContext(ctx, fleetDeviceSelect+`
- WHERE d.tenant_id=$1 AND ($2='' OR d.site_id=$2) AND ($3='' OR d.product_id=$3) AND d.device_id>$4
-		ORDER BY d.device_id LIMIT 101`, tenant, site, product, after)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := []FleetDevice{}
-	for rows.Next() {
-		d, err := scanFleetDevice(rows)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, d)
-	}
-	return result, rows.Err()
+func (s *PostgresStore) FleetDevices(ctx context.Context, tenant, site, product, after string) ([]device.Profile, error) {
+	return devicepg.Profiles(ctx, s.db, tenant, site, product, after)
 }
 
 func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, id string, update device.Update) error {
@@ -123,7 +84,7 @@ func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, id string
 		return err
 	}
 	defer tx.Rollback()
-	if err := change.Apply(ctx, tx, tenant, id); err != nil {
+	if err := devicepg.Apply(ctx, tx, tenant, id, change); err != nil {
 		if errors.Is(err, device.ErrRevisionConflict) {
 			return ErrConfigConflict
 		}
@@ -136,10 +97,10 @@ func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, id string
 		if err := ota.WithdrawDevice(ctx, tx, tenant, id); err != nil {
 			return err
 		}
-		if err := alarm.WithdrawDevice(ctx, tx, tenant, id, update.Lifecycle == "retired"); err != nil {
+		if err := alarmpg.WithdrawDevice(ctx, tx, tenant, id, change.Lifecycle == "retired"); err != nil {
 			return err
 		}
-		if err := command.RevokeDevice(ctx, tx, tenant, id); err != nil {
+		if err := commandpg.RevokeDevice(ctx, tx, tenant, id); err != nil {
 			return err
 		}
 	}

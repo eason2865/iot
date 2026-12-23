@@ -1,4 +1,5 @@
-package platform
+// Package application coordinates command dispatch through storage and publication ports.
+package application
 
 import (
 	"context"
@@ -10,38 +11,46 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"iot/internal/command"
+	commandtrace "iot/internal/command/observe"
 )
 
-const dispatchConcurrency = 4
+const DefaultConcurrency = 4
 
-const maxDispatchAttempts = command.MaxDispatchAttempts
+// Publisher only accepts a leased command. The adapter publishes its notice.
+type Publisher interface {
+	PublishCommand(context.Context, command.Record) error
+}
 
-type CommandDispatchStore interface {
-	ClaimCommandsForDispatchContext(ctx context.Context, limit int, lease time.Duration) ([]Command, error)
+type DispatchStore interface {
+	ClaimCommandsForDispatchContext(ctx context.Context, limit int, lease time.Duration) ([]command.Record, error)
 	MarkCommandPublishedContext(ctx context.Context, id string, attempt int) error
 	RescheduleCommandContext(ctx context.Context, id string, attempt int, retryAfter time.Duration) error
 	ExpireCommandsContext(ctx context.Context) (int64, error)
 	RecoverStaleCommandsContext(ctx context.Context, staleFor time.Duration, maxAttempts int) (int64, int64, error)
 }
 
-type CommandDispatcher struct {
-	store       CommandDispatchStore
-	publisher   MessagePublisher
-	timeout     time.Duration
-	pollEvery   time.Duration
-	lease       time.Duration
-	batchSize   int
-	concurrency int
+type Dispatcher struct {
+	store        DispatchStore
+	publisher    Publisher
+	timeout      time.Duration
+	PollInterval time.Duration
+	lease        time.Duration
+	batchSize    int
+	concurrency  int
 }
 
-func NewCommandDispatcher(store CommandDispatchStore, publisher MessagePublisher, timeout time.Duration) *CommandDispatcher {
+func NewDispatcher(store DispatchStore, publisher Publisher, timeout time.Duration) *Dispatcher {
 	if timeout <= 0 {
 		timeout = 5 * time.Minute
 	}
-	return &CommandDispatcher{store: store, publisher: publisher, timeout: timeout, pollEvery: time.Second, lease: 30 * time.Second, batchSize: 100, concurrency: dispatchConcurrency}
+	return &Dispatcher{
+		store: store, publisher: publisher, timeout: timeout,
+		PollInterval: time.Second, lease: 30 * time.Second,
+		batchSize: 100, concurrency: DefaultConcurrency,
+	}
 }
 
-func (d *CommandDispatcher) Run(ctx context.Context, preparePublisher func(context.Context) error) {
+func (d *Dispatcher) Run(ctx context.Context, preparePublisher func(context.Context) error) {
 	if d == nil || d.store == nil || d.publisher == nil {
 		return
 	}
@@ -49,7 +58,7 @@ func (d *CommandDispatcher) Run(ctx context.Context, preparePublisher func(conte
 	scansDone := make(chan struct{})
 	go func() {
 		defer close(scansDone)
-		ticker := time.NewTicker(d.pollEvery)
+		ticker := time.NewTicker(d.PollInterval)
 		defer ticker.Stop()
 		for {
 			if ctx.Err() != nil {
@@ -75,15 +84,10 @@ func (d *CommandDispatcher) Run(ctx context.Context, preparePublisher func(conte
 	d.dispatch(ctx, true)
 }
 
-func (d *CommandDispatcher) dispatchOnce(ctx context.Context) {
-	d.scanCommands(ctx)
-	d.dispatchPending(ctx)
-}
-
-func (d *CommandDispatcher) scanCommands(ctx context.Context) {
+func (d *Dispatcher) scanCommands(ctx context.Context) {
 	// Requeue commands stranded in 'published' (Kafka event never confirmed by
 	// the worker) and fail commands that exhausted dispatch attempts.
-	if requeued, ended, err := d.store.RecoverStaleCommandsContext(ctx, d.timeout, maxDispatchAttempts); err != nil {
+	if requeued, ended, err := d.store.RecoverStaleCommandsContext(ctx, d.timeout, command.MaxDispatchAttempts); err != nil {
 		log.Printf("command recovery scan error: %v", err)
 	} else if requeued > 0 || ended > 0 {
 		log.Printf("command recovery scan requeued %d, ended %d commands", requeued, ended)
@@ -95,13 +99,14 @@ func (d *CommandDispatcher) scanCommands(ctx context.Context) {
 	}
 }
 
-func (d *CommandDispatcher) dispatchPending(ctx context.Context) {
+// DispatchPending drains one bounded batch without starting periodic maintenance.
+func (d *Dispatcher) DispatchPending(ctx context.Context) {
 	d.dispatch(ctx, false)
 }
 
 // Each lane owns at most one Kafka publish. Do not wait for a slow peer
 // between polls. SQL serializes claims for each device across replicas.
-func (d *CommandDispatcher) dispatch(ctx context.Context, continuous bool) {
+func (d *Dispatcher) dispatch(ctx context.Context, continuous bool) {
 	var lanes sync.WaitGroup
 	width := min(d.concurrency, d.batchSize)
 	for lane := range width {
@@ -112,10 +117,10 @@ func (d *CommandDispatcher) dispatch(ctx context.Context, continuous bool) {
 				select {
 				case <-ctx.Done():
 					return
-				case <-time.After(d.pollEvery * time.Duration(lane) / time.Duration(width)):
+				case <-time.After(d.PollInterval * time.Duration(lane) / time.Duration(width)):
 				}
 			}
-			ticker := time.NewTicker(d.pollEvery)
+			ticker := time.NewTicker(d.PollInterval)
 			defer ticker.Stop()
 			for ctx.Err() == nil {
 				full := d.publishBatch(ctx, lane, width)
@@ -138,7 +143,7 @@ func (d *CommandDispatcher) dispatch(ctx context.Context, continuous bool) {
 	lanes.Wait()
 }
 
-func (d *CommandDispatcher) publishBatch(ctx context.Context, lane, width int) bool {
+func (d *Dispatcher) publishBatch(ctx context.Context, lane, width int) bool {
 	successful := true
 	for i := lane; i < d.batchSize && ctx.Err() == nil; i += width {
 		commands, err := d.store.ClaimCommandsForDispatchContext(ctx, 1, d.lease)
@@ -158,12 +163,12 @@ func (d *CommandDispatcher) publishBatch(ctx context.Context, lane, width int) b
 	return successful
 }
 
-func (d *CommandDispatcher) dispatchClaimed(ctx context.Context, cmd Command) bool {
-	ctx, span := startCommandSpan(withCommandParent(ctx, cmd.TraceParent), "command.dispatch", cmd.ID, trace.SpanKindInternal)
+func (d *Dispatcher) dispatchClaimed(ctx context.Context, cmd command.Record) bool {
+	ctx, span := commandtrace.Start(commandtrace.WithParent(ctx, cmd.TraceParent), "command.dispatch", cmd.ID, trace.SpanKindInternal)
 	span.SetAttributes(attribute.Int("iot.command.attempt", cmd.DispatchAttempts))
-	commandElapsed(span, "iot.command.age_at_dispatch_ms", cmd.CreatedAt, cmd.UpdatedAt)
+	commandtrace.Elapsed(span, "iot.command.age_at_dispatch_ms", cmd.CreatedAt, cmd.UpdatedAt)
 	var err error
-	defer func() { endCommandSpan(span, err) }()
+	defer func() { commandtrace.End(span, err) }()
 	budget := d.lease / 2
 	if !cmd.PublishUntil.IsZero() {
 		budget = min(budget, time.Until(cmd.PublishUntil))

@@ -54,7 +54,7 @@ func (t Transition) Rule() Rule {
 	}
 }
 
-func (t Transition) reason() string {
+func (t Transition) Reason() string {
 	switch t {
 	case Expire:
 		return "dispatch_window_elapsed"
@@ -74,9 +74,9 @@ func TimeoutReason(status contracts.CommandStatus, deadline time.Time) string {
 		return ""
 	}
 	if deadline.IsZero() {
-		return AbandonDelivery.reason()
+		return AbandonDelivery.Reason()
 	}
-	return Timeout.reason()
+	return Timeout.Reason()
 }
 
 func (r Rule) Allows(status contracts.CommandStatus) bool {
@@ -115,12 +115,12 @@ func (o Observation) FirstResult(result contracts.CommandStatus) (Decision, erro
 	case Expire.Rule().Allows(o.Status):
 		if o.Abandoned || !o.ObservedAt.Before(o.ExpiresAt) && !o.ObservedAt.Before(o.LeaseUntil) {
 			rule := AbandonDelivery.Rule()
-			return Decision{Status: rule.To, Before: rule.Event, Reason: AbandonDelivery.reason(), Event: "late_ack"}, nil
+			return Decision{Status: rule.To, Before: rule.Event, Reason: AbandonDelivery.Reason(), Event: "late_ack"}, nil
 		}
 	case Timeout.Rule().Allows(o.Status):
 		if !o.ObservedAt.Before(o.DeadlineAt) {
 			rule := Timeout.Rule()
-			return Decision{Status: rule.To, Before: rule.Event, Reason: Timeout.reason(), Event: "late_ack"}, nil
+			return Decision{Status: rule.To, Before: rule.Event, Reason: Timeout.Reason(), Event: "late_ack"}, nil
 		}
 	case o.Status == contracts.CommandStatusTimeout, o.Status == contracts.CommandStatusExpired, o.Status == contracts.CommandStatusFailed:
 		return Decision{Status: o.Status, Event: "late_ack"}, nil

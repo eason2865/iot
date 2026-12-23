@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	insight "iot/internal/insights/domain"
 	"iot/internal/telemetry"
 )
 
@@ -23,8 +24,8 @@ func TestMeasurementRoundTrip(t *testing.T) {
 			t.Fatalf("series=%v err=%v", pts, err)
 		}
 	}
-	var items []VehicleSample
-	err := w.vehicle(t.Context(), "t", "d", start, start.Add(time.Minute), []string{"speedKmh", "fuelLevelPct"}, func(v VehicleSample) { items = append(items, v) })
+	var items []insight.VehicleSample
+	err := w.vehicle(t.Context(), "t", "d", start, start.Add(time.Minute), []string{"speedKmh", "fuelLevelPct"}, func(v insight.VehicleSample) { items = append(items, v) })
 	if err != nil || len(items) != 1 || *items[0].Speed != 30 || *items[0].Fuel != 50 {
 		t.Fatal(items, err)
 	}

@@ -15,7 +15,6 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/zeromicro/go-zero/rest/router"
 	"google.golang.org/grpc"
 
 	pb "iot/proto/core/v1"
@@ -72,7 +71,7 @@ func TestManagedConsole(t *testing.T) {
 	cfg := config{SessionKey: strings.Repeat("s", 40), Users: map[string]account{"owner": {Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Access: Access{ManageUsers: true, Audit: true, Tenants: map[string]Grant{"t": {}}}}}, Tenants: map[string]credential{"t": {Management: "tenant-credential"}}}
 	makeGateway := func() http.Handler {
 		raw, _ := json.Marshal(cfg)
-		g, err := Wrap(router.NewRouter(), string(raw), "", map[string]string{"tenant-credential": "t"}, db, nil, nil)
+		g, err := Wrap(http.NewServeMux(), string(raw), "", map[string]string{"tenant-credential": "t"}, db, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

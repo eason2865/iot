@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/command"
 	"iot/internal/contracts"
 	"iot/internal/device"
 )
@@ -121,14 +122,14 @@ func TestStaleDeliveryAdmissionRecoveredAndFenced(t *testing.T) {
 		t.Fatal(err)
 	}
 	staleBefore := time.Minute
-	requeued, ended, err := s.RecoverStaleCommandsContext(ctx, staleBefore, maxDispatchAttempts)
+	requeued, ended, err := s.RecoverStaleCommandsContext(ctx, staleBefore, command.MaxDispatchAttempts)
 	if err != nil || requeued != 0 || ended != 0 {
 		t.Fatalf("live lease reaped: requeued=%d ended=%d err=%v", requeued, ended, err)
 	}
 	if _, err = s.db.ExecContext(ctx, `UPDATE commands SET delivery_lease_until=NOW()-interval '1s' WHERE id=$1`, cmd.ID); err != nil {
 		t.Fatal(err)
 	}
-	requeued, ended, err = s.RecoverStaleCommandsContext(ctx, staleBefore, maxDispatchAttempts)
+	requeued, ended, err = s.RecoverStaleCommandsContext(ctx, staleBefore, command.MaxDispatchAttempts)
 	if err != nil || requeued != 1 || ended != 0 {
 		t.Fatalf("abandoned lease not recovered: requeued=%d ended=%d err=%v", requeued, ended, err)
 	}
@@ -179,14 +180,14 @@ func TestRevokedAbandonedDeliveryCannotRetryAfterReactivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale := time.Minute
-	requeued, ended, err := s.RecoverStaleCommandsContext(ctx, stale, maxDispatchAttempts)
+	requeued, ended, err := s.RecoverStaleCommandsContext(ctx, stale, command.MaxDispatchAttempts)
 	if err != nil || requeued != 0 || ended != 0 {
 		t.Fatalf("revoked admission must wait for possible ACK: requeued=%d ended=%d err=%v", requeued, ended, err)
 	}
 	if _, err := s.AdmitCommandDelivery(ctx, cmd, commandDeliveryLease); !IsNotFound(err) {
 		t.Fatalf("revoked admission retried after activation: %v", err)
 	}
-	requeued, ended, err = s.RecoverStaleCommandsContext(ctx, 0, maxDispatchAttempts)
+	requeued, ended, err = s.RecoverStaleCommandsContext(ctx, 0, command.MaxDispatchAttempts)
 	if err != nil || requeued != 0 || ended != 1 {
 		t.Fatalf("revoked admission did not expire: requeued=%d ended=%d err=%v", requeued, ended, err)
 	}
@@ -496,7 +497,7 @@ func TestAbandonedDeliveryResultIndependentOfSweep(t *testing.T) {
 			t.Fatal(err)
 		}
 		sweep := func() {
-			if _, _, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts); err != nil {
+			if _, _, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, command.MaxDispatchAttempts); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -524,7 +525,7 @@ func TestUnclaimedPublicationRetriesWithinDefaultTTL(t *testing.T) {
 	if _, err = s.db.Exec(`UPDATE commands SET status='published',dispatch_attempts=1,updated_at=now()-interval '31 seconds' WHERE id=$1`, cmd.ID); err != nil {
 		t.Fatal(err)
 	}
-	n, ended, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts)
+	n, ended, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, command.MaxDispatchAttempts)
 	if err != nil || n != 1 || ended != 0 {
 		t.Fatal(n, ended, err)
 	}
@@ -563,7 +564,7 @@ func TestDelayedKafkaNotificationSurvivesRedispatch(t *testing.T) {
 	if _, err := s.db.Exec(`UPDATE commands SET updated_at=now()-interval '30 seconds'`); err != nil {
 		t.Fatal(err)
 	}
-	if n, _, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts); err != nil || n != 1 {
+	if n, _, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, command.MaxDispatchAttempts); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
 	next := publishNotice(t, s)
@@ -596,17 +597,17 @@ func TestNotificationBudgetAndDeliveryFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	var notices []Command
-	for i := 0; i < maxDispatchAttempts; i++ {
+	for i := 0; i < command.MaxDispatchAttempts; i++ {
 		notices = append(notices, publishNotice(t, s))
 		if _, err := s.db.Exec("UPDATE commands SET updated_at=now()-interval '31 seconds'"); err != nil {
 			t.Fatal(err)
 		}
-		if _, ended, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts); err != nil || ended != 0 {
+		if _, ended, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, command.MaxDispatchAttempts); err != nil || ended != 0 {
 			t.Fatal(ended, err)
 		}
 	}
 	future := notices[0]
-	future.DispatchAttempts = maxDispatchAttempts + 1
+	future.DispatchAttempts = command.MaxDispatchAttempts + 1
 	if _, err := s.AdmitCommandDelivery(ctx, future, commandDeliveryLease); !IsNotFound(err) {
 		t.Fatal("unknown dispatch admitted", err)
 	}
@@ -629,7 +630,7 @@ func TestNotificationBudgetAndDeliveryFence(t *testing.T) {
 	if _, err := s.db.Exec("UPDATE commands SET delivery_lease_until=now()-interval '1 second'"); err != nil {
 		t.Fatal(err)
 	}
-	if n, ended, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts); err != nil || n != 1 || ended != 0 {
+	if n, ended, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, command.MaxDispatchAttempts); err != nil || n != 1 || ended != 0 {
 		t.Fatal(n, ended, err)
 	}
 	retry := publishNotice(t, s)
@@ -650,10 +651,10 @@ func TestFailedReminderCannotInvalidatePublishedNotice(t *testing.T) {
 	}
 	first := publishNotice(t, s)
 	// Later producer attempts failed. The first publication is still queued.
-	if _, err := s.db.Exec(`UPDATE commands SET status='created',dispatch_attempts=$1,next_dispatch_at=now()-interval '1 minute'`, maxDispatchAttempts); err != nil {
+	if _, err := s.db.Exec(`UPDATE commands SET status='created',dispatch_attempts=$1,next_dispatch_at=now()-interval '1 minute'`, command.MaxDispatchAttempts); err != nil {
 		t.Fatal(err)
 	}
-	if n, ended, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts); err != nil || n != 0 || ended != 0 {
+	if n, ended, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, command.MaxDispatchAttempts); err != nil || n != 0 || ended != 0 {
 		t.Fatal(n, ended, err)
 	}
 	if _, err := s.AdmitCommandDelivery(ctx, first, commandDeliveryLease); err != nil {
@@ -676,10 +677,10 @@ func TestFinalRedispatchSurvivesShortAckWindow(t *testing.T) {
 			if _, err = s.db.Exec(`UPDATE commands SET delivery_lease_until=now()-interval '1s' WHERE id=$1`, cmd.ID); err != nil {
 				t.Fatal(err)
 			}
-			if n, _, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts); err != nil || n != 1 {
+			if n, _, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, command.MaxDispatchAttempts); err != nil || n != 1 {
 				t.Fatal(n, err)
 			}
-			for i := 1; i < maxDispatchAttempts; i++ {
+			for i := 1; i < command.MaxDispatchAttempts; i++ {
 				notice := claimNotice(t, s, cmd.ID)
 				if err := s.RescheduleCommandContext(ctx, cmd.ID, notice.DispatchAttempts, 0); err != nil {
 					t.Fatal(err)
@@ -705,7 +706,7 @@ func TestFinalRedispatchSurvivesShortAckWindow(t *testing.T) {
 			if outcome == "backoff" {
 				want = 1
 			}
-			if _, n, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, maxDispatchAttempts); err != nil || n != want {
+			if _, n, err := s.RecoverStaleCommandsContext(ctx, s.ackTimeout, command.MaxDispatchAttempts); err != nil || n != want {
 				t.Fatalf("timed out=%d want=%d err=%v", n, want, err)
 			}
 			if outcome == "publish" {

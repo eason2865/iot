@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"math"
 	"net/http"
 	"os"
@@ -17,8 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zeromicro/go-zero/core/logx"
-	"github.com/zeromicro/go-zero/core/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 )
@@ -56,26 +55,22 @@ func (w *structuredLogWriter) Write(p []byte) (int, error) {
 
 func ConfigureStdLogger(serviceName string) {
 	log.SetFlags(0)
-	logx.AddGlobalFields(logx.Field("service", serviceName))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", serviceName))
 	log.SetOutput(&structuredLogWriter{
 		service: serviceName,
 		out:     os.Stdout,
 	})
 }
 
-// Framework-managed exporters stay unchanged. File mode is initialized by
-// StartTracing so go-zero cannot replace the bounded writer with append-only I/O.
-func TraceConfig(serviceName string) trace.Config {
-	cfg := traceSettings(serviceName)
-	if cfg.Batcher == "file" {
-		cfg.Disabled = true
-	}
-	return cfg
+type traceConfig struct {
+	Name, Endpoint, Batcher, OtlpHttpPath string
+	Disabled, OtlpHttpSecure              bool
+	Sampler                               float64
 }
 
-func traceSettings(serviceName string) trace.Config {
+func traceSettings(serviceName string) traceConfig {
 	if disabled := strings.EqualFold(os.Getenv("OTEL_DISABLED"), "true"); disabled {
-		return trace.Config{
+		return traceConfig{
 			Name:     serviceName,
 			Disabled: true,
 		}
@@ -94,7 +89,7 @@ func traceSettings(serviceName string) trace.Config {
 		ensureTraceEndpointDir(endpoint)
 	}
 
-	cfg := trace.Config{
+	cfg := traceConfig{
 		Name:     serviceName,
 		Endpoint: endpoint,
 		Batcher:  batcher,
@@ -153,7 +148,7 @@ func ContextWithRequestID(ctx context.Context, requestID string) context.Context
 		requestID = NewRequestID()
 	}
 	ctx = context.WithValue(ctx, requestIDContextKey{}, requestID)
-	return logx.ContextWithFields(ctx, logx.Field("requestId", requestID))
+	return ctx
 }
 
 func EnsureRequestID(ctx context.Context, requestID string) (context.Context, string) {

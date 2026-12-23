@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	commandapp "iot/internal/command/application"
 )
 
 func TestDispatchBeyondBlockedWindow(t *testing.T) {
@@ -70,13 +72,13 @@ func TestConcurrentDispatchClaimsDistinctDeviceHeads(t *testing.T) {
 	const perLane = 12
 	_, err := s.db.ExecContext(ctx, `INSERT INTO commands(id,tenant_id,device_id,status,created_at,next_dispatch_at,expires_at)
 SELECT i::text||'-'||n,'t',i::text,'created',now(),now(),now()+interval '1 hour'
-FROM generate_series(1,$1::int) i CROSS JOIN generate_series(1,2) n`, dispatchConcurrency*perLane)
+FROM generate_series(1,$1::int) i CROSS JOIN generate_series(1,2) n`, commandapp.DefaultConcurrency*perLane)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
 	start := make(chan struct{})
-	var claims [dispatchConcurrency][]Command
+	var claims [commandapp.DefaultConcurrency][]Command
 	for lane := range claims {
 		wg.Go(func() {
 			<-start

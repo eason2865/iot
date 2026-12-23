@@ -4,10 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"iot/internal/telemetry"
-
 	"iot/internal/command"
 	"iot/internal/contracts"
+	"iot/internal/telemetry"
 )
 
 // ErrDuplicateTelemetry marks a telemetry envelope already stored for the
@@ -24,7 +23,7 @@ var errIdentityMismatch = errors.New("envelope identity does not match mqtt topi
 // error: telling a caller that a command exists but belongs to someone else
 // leaks the existence of another tenant's data. Callers map it to a NotFound API
 // error, so the API surface never has to match on message text.
-var ErrNotFound = errors.New("not found")
+var ErrNotFound = contracts.ErrNotFound
 
 // ErrAlreadyExists marks a uniqueness conflict on create (tenant or device),
 // mapped to an AlreadyExists API error.

@@ -1,8 +1,9 @@
 package energy
 
 import (
-	"iot/internal/productmodel"
 	"testing"
+
+	"iot/internal/productmodel"
 )
 
 func TestSiteMetricsAreAdditiveAndModelSpecific(t *testing.T) {
@@ -10,7 +11,7 @@ func TestSiteMetricsAreAdditiveAndModelSpecific(t *testing.T) {
 		productmodel.StorageProduct: {"activePowerKw", "availableEnergyKwh"},
 		productmodel.VPPProduct:     {"activePowerKw", "availableUpKw", "availableDownKw"},
 	} {
-		metrics := emptyMetrics(product)
+		metrics := EmptyMetrics(product)
 		if len(metrics) != len(keys) {
 			t.Fatalf("%s: %+v", product, metrics)
 		}

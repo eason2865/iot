@@ -11,17 +11,16 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
+
 	"iot/internal/contracts"
 	"iot/internal/core"
 	"iot/internal/insights"
 	"iot/internal/platform"
 	pb "iot/proto/core/v1"
-
-	"github.com/zeromicro/go-zero/rest/router"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/status"
 )
 
 func TestConfirmedModelCommand(t *testing.T) {
@@ -131,7 +130,7 @@ func (missingCommandDevice) GetFleetDevice(ctx context.Context, in *pb.FleetDevi
 
 func TestSlowAlertCommandConfirmation(t *testing.T) {
 	db, _ := isolatedConsoleDB(t)
-	routes, err := Wrap(router.NewRouter(), "", "", nil, nil, nil, nil)
+	routes, err := Wrap(http.NewServeMux(), "", "", nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

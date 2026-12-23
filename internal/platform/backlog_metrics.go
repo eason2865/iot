@@ -9,11 +9,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 
-	"iot/internal/alarm"
+	alarmpg "iot/internal/alarm/postgres"
 	"iot/internal/notification"
 	"iot/internal/ota"
 	"iot/internal/runtimeconfig"
-	"iot/internal/telemetry"
+	telemetrypg "iot/internal/telemetry/postgres"
 )
 
 func (m *Metrics) RegisterPool(db *sql.DB, name string) {
@@ -80,7 +80,7 @@ func (s *PostgresStore) MonitorBacklog(ctx context.Context) {
 }
 
 func (b backlogMetrics) sampleStorage(ctx context.Context, db *sql.DB) error {
-	s, err := telemetry.Storage(ctx, db, b.rawDays)
+	s, err := telemetrypg.Storage(ctx, db, b.rawDays)
 	if err != nil {
 		b.storageUp.Set(0)
 		return err
@@ -107,8 +107,8 @@ func (b backlogMetrics) sample(ctx context.Context, s *PostgresStore) (err error
 	}()
 
 	const query = `WITH deliveries AS (` + notification.BacklogSQL + ` ), queues(name,records,oldest_seconds) AS (
- ` + telemetry.BacklogSQL + `
- UNION ALL ` + alarm.OfflineBacklogSQL + `
+ ` + telemetrypg.BacklogSQL + `
+ UNION ALL ` + alarmpg.OfflineBacklogSQL + `
  UNION ALL ` + ota.NotificationBacklogSQL + `
  UNION ALL SELECT 'command',count(*),greatest(0,extract(epoch from now()-min(created_at))) FROM commands WHERE status IN ('created','published')
  UNION ALL SELECT 'webhook',count(*),greatest(0,extract(epoch from now()-min(created_at))) FROM deliveries WHERE NOT exhausted

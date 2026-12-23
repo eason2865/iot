@@ -18,7 +18,7 @@ func TestTraceConfigCreatesFileEndpointDir(t *testing.T) {
 	t.Setenv("OTEL_BATCHER", "file")
 	t.Setenv("OTEL_ENDPOINT", endpoint)
 
-	cfg := TraceConfig("management-api/api")
+	cfg := traceSettings("management-api/api")
 
 	if cfg.Endpoint != endpoint {
 		t.Fatalf("unexpected trace endpoint: got %q want %q", cfg.Endpoint, endpoint)

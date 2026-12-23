@@ -14,28 +14,21 @@ import (
 	"testing"
 	"time"
 
-	"iot/internal/telemetry"
-
-	"github.com/zeromicro/go-zero/rest"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
 	"iot/internal/core"
 	"iot/internal/platform"
+	"iot/internal/telemetry"
 	corev1 "iot/proto/core/v1"
 )
 
 // Exercise the production router/middleware -> real gRPC -> isolated PostgreSQL.
 func contractIntegrationServer(t *testing.T) (http.Handler, *sql.DB, string) {
-	return contractServerWithGateway(t, newManagementHTTPServer())
+	return contractServerWithFleetGateway(t, func(_ grpc.ClientConnInterface, h http.Handler) http.Handler { return h })
 }
 
-func contractServerWithGateway(t *testing.T, server *rest.Server) (http.Handler, *sql.DB, string) {
-	t.Helper()
-	return contractServerWithFleetGateway(t, func(grpc.ClientConnInterface) *rest.Server { return server })
-}
-
-func contractServerWithFleetGateway(t *testing.T, newGateway func(grpc.ClientConnInterface) *rest.Server) (http.Handler, *sql.DB, string) {
+func contractServerWithFleetGateway(t *testing.T, newGateway func(grpc.ClientConnInterface, http.Handler) http.Handler) (http.Handler, *sql.DB, string) {
 	t.Helper()
 	dsn := os.Getenv("IOT_POSTGRES_TEST_DSN")
 	if dsn == "" {
@@ -77,26 +70,8 @@ func contractServerWithFleetGateway(t *testing.T, newGateway func(grpc.ClientCon
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	server := newGateway(conn)
 	api := &Server{rpc: corev1.NewCoreServiceClient(conn)}
-	server.Use(rest.ToMiddleware(limitRequestBodyMiddleware))
-	server.Use(rest.ToMiddleware(platform.BearerTokenMiddlewareWithTenants("admin", map[string]string{"tenant-t": "t"}, nil)))
-	api.registerRoutes(server)
-	var handler http.Handler
-	type bound struct{}
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				if _, ok := r.(bound); !ok {
-					panic(r)
-				}
-			}
-		}()
-		server.StartWithOpts(func(s *http.Server) { handler = s.Handler; panic(bound{}) })
-	}()
-	if handler == nil {
-		t.Fatal("router not bound")
-	}
+	handler := managementServer(newGateway(conn, api.managementHandler(platform.BearerTokenMiddlewareWithTenants("admin", map[string]string{"tenant-t": "t"}, nil))))
 	return handler, admin, schema
 }
 func contractRequest(t *testing.T, h http.Handler, method, path, token, body string, want int) map[string]json.RawMessage {

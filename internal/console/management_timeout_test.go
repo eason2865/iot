@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zeromicro/go-zero/rest/router"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -41,7 +40,7 @@ func (slowDeviceRPC) Invoke(ctx context.Context, method string, in any, reply an
 }
 
 func TestSlowManagementResponses(t *testing.T) {
-	routes, err := Wrap(router.NewRouter(), "", "", nil, nil, slowDeviceRPC{}, nil)
+	routes, err := Wrap(http.NewServeMux(), "", "", nil, nil, slowDeviceRPC{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

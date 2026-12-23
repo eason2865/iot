@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"iot/internal/telemetry"
+	telemetrypg "iot/internal/telemetry/postgres"
 )
 
 func TestMQTTBatchAtomicReceipts(t *testing.T) {
@@ -58,7 +59,7 @@ func TestPendingBatchRequiresMatchingLiveReceipts(t *testing.T) {
 	}
 	var batch []telemetry.Record
 	for _, id := range []string{"b", "a"} {
-		r, err := telemetry.ReadReceipt(ctx, s.db, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: id})
+		r, err := telemetrypg.ReadReceipt(ctx, s.db, telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: id})
 		if err != nil {
 			t.Fatal(err)
 		}

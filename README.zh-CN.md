@@ -37,13 +37,17 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 
 ![IoT 平台的服务部署总图，展示现场设备、应用服务、消息与存储组件和可观测系统](docs/images/architecture.zh-CN.svg)
 
-- **管理与控制。** `management-api` 提供 Vue 控制台和 REST API，通过 gRPC 调用 `iot-core`，处理租户、设备和命令创建等操作。
+- **管理与控制。** `management-api` 使用 Kratos v3 HTTP 提供 Vue 控制台和 REST API，通过 Kratos gRPC 调用 `iot-core`，处理租户、设备和命令创建等操作。
 - **设备数据。** `telemetry-ingestor` 从 EMQX 接收 MQTT 遥测。`device-worker` 消费 Kafka 事件，写入 TDengine，并处理 MQTT 命令及回执。PostgreSQL 按收件月份分区，独立保存去重回执和分钟计数。Core 从 TDengine 读取物模型测点，用于曲线、CSV、预测和车辆日报。可选 S3 归档在回读校验通过后清理在线原文。
+- **设备回执。** Worker 将执行结果写入 PostgreSQL 后，才通过 EMQX 向设备发送 `ack-receipt`。设备在收到业务回执前保留结果并重试。MQTT PUBACK 和死信记录均不能代替业务回执。
+- **固件分发。** 控制台向管理网关申请预签名地址，浏览器直接 PUT 到 S3。网关回读固件并校验大小和 SHA-256，Core 验签并保存元数据。设备通过 HTTPS 下载入口或 CDN 获取固件。
 - **运维诊断。** 可选的 `ops-agent` 经网关读取命令状态，从 Prometheus 和 Tempo 获取指标与链路证据。模型可自部署或使用云端服务，通过兼容 Chat Completions 的 API 接入。
 
 业务库和可选的控制台库可以共用一个 PostgreSQL 实例，各自使用独立数据库和账号。
 
 [Helm Chart](charts/iot) 部署应用服务。EMQX、Kafka、PostgreSQL、TDengine 和监控组件单独管理，Modbus 采集器运行在设备现场。
+
+服务内部的依赖关系见[代码结构图](CONTEXT.md#code-dependencies)。
 
 ### 运行链路图
 

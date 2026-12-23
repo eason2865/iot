@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"iot/internal/command"
+	commandpg "iot/internal/command/postgres"
 )
 
 // DispatchAllowedSQL applies to a dispatch candidate named c. It is a
@@ -42,7 +42,7 @@ func resumeNotifications(ctx context.Context, tx *sql.Tx, tenant, job string) er
 	if err := rows.Err(); err != nil || len(ids) == 0 {
 		return err
 	}
-	replace, err := command.ResumeNotices(ctx, tx, tenant, ids)
+	replace, err := commandpg.ResumeNotices(ctx, tx, tenant, ids)
 	if err != nil || len(replace) == 0 {
 		return err
 	}
@@ -138,5 +138,5 @@ func closeTargets(ctx context.Context, tx *sql.Tx, tenant, job, reason, update s
 	if err := rows.Err(); err != nil {
 		return false, err
 	}
-	return changed, command.RevokeIDs(ctx, tx, tenant, ids, reason)
+	return changed, commandpg.RevokeIDs(ctx, tx, tenant, ids, reason)
 }

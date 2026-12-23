@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"iot/internal/contracts"
+	rollout "iot/internal/ota/domain"
 	pb "iot/proto/core/v1"
 )
 
@@ -186,25 +187,23 @@ func advance(ctx context.Context, tx *sql.Tx, tenant, job string) error {
 	if err != nil {
 		return err
 	}
-	switch {
-	case failed-ack >= limit:
-		state = "paused"
-	case active > 0:
+	progress := rollout.Progress{Batch: batch, Acknowledged: ack, FailureLimit: limit, Failed: failed, Active: active, TotalFailed: totalFailed}
+	if next.Valid {
+		progress.NextBatch = int(next.Int32)
+	}
+	decision, changed := progress.Advance()
+	if !changed {
 		return nil
-	case next.Valid:
-		batch = int(next.Int32)
-		ack = 0
-		if err = activate(ctx, tx, tenant, job, batch); err != nil {
+	}
+	if decision.Batch != batch {
+		if err = activate(ctx, tx, tenant, job, decision.Batch); err != nil {
 			return err
 		}
-	case totalFailed > 0:
-		state = "completed_with_failures"
-	default:
-		state = "completed"
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE ota_rollouts SET status=$3,batch=$4,acknowledged_failures=$5,revision=revision+1 WHERE tenant=$1 AND id=$2`, tenant, job, state, batch, ack)
+	_, err = tx.ExecContext(ctx, `UPDATE ota_rollouts SET status=$3,batch=$4,acknowledged_failures=$5,revision=revision+1 WHERE tenant=$1 AND id=$2`, tenant, job, decision.Status, decision.Batch, decision.Acknowledged)
 	return err
 }
+
 func (s *Service) ControlRollout(ctx context.Context, in *pb.RolloutControl) (*emptypb.Empty, error) {
 	k := in.GetKey()
 	t, j := k.GetTenant(), k.GetId()
@@ -222,14 +221,8 @@ func (s *Service) ControlRollout(ctx context.Context, in *pb.RolloutControl) (*e
 	if rev != in.Revision {
 		return nil, conflict("任务已变化，请刷新")
 	}
-	switch {
-	case in.Action == "pause" && state == "running":
-		state = "paused"
-	case in.Action == "resume" && state == "paused":
-		state = "running"
-	case in.Action == "cancel" && (state == "running" || state == "paused"):
-		state = "cancelled"
-	default:
+	state, ok := rollout.Control(state, in.Action)
+	if !ok {
 		return nil, conflict("当前状态不支持此操作")
 	}
 	if state == "cancelled" {

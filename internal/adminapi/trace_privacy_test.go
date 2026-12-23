@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,40 +9,30 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zeromicro/go-zero/rest"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"google.golang.org/grpc"
+
 	"iot/internal/observability"
 	"iot/internal/platform"
+	corev1 "iot/proto/core/v1"
 )
 
-// Bind the real go-zero middleware chain, then stop immediately before Listen.
+type cursorProbe struct {
+	corev1.CoreServiceClient
+	t *testing.T
+}
+
+func (p cursorProbe) ListTenants(_ context.Context, req *corev1.ListTenantsRequest, _ ...grpc.CallOption) (*corev1.ListTenantsResponse, error) {
+	if req.GetCursor() != "fictional-query-secret" {
+		p.t.Error("tracing changed the request cursor")
+	}
+	return &corev1.ListTenantsResponse{}, nil
+}
+
 func boundManagementHandler(t *testing.T) http.Handler {
 	t.Helper()
-	s := newManagementHTTPServer()
-	s.Use(rest.ToMiddleware(platform.BearerTokenMiddlewareWithTenants("fictional-admin-token", nil, nil)))
-	s.AddRoute(rest.Route{Method: "GET", Path: "/api/v1/tenants", Handler: func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("cursor") != "fictional-query-secret" {
-			t.Error("original query changed")
-		}
-		w.WriteHeader(200)
-	}})
-	var h http.Handler
-	type stopBeforeListen struct{}
-	func() {
-		defer func() {
-			if p := recover(); p != nil {
-				if _, ok := p.(stopBeforeListen); !ok {
-					panic(p)
-				}
-			}
-		}()
-		s.StartWithOpts(func(server *http.Server) { h = server.Handler; panic(stopBeforeListen{}) })
-	}()
-	if h == nil {
-		t.Fatal("middleware chain not bound")
-	}
-	return h
+	return managementServer((&Server{rpc: cursorProbe{t: t}}).managementHandler(platform.BearerTokenMiddlewareWithTenants("fictional-admin-token", nil, nil)))
 }
 
 func TestManagementTracingNeverExportsRawURLSecrets(t *testing.T) {

@@ -29,3 +29,16 @@ func TestInvalidChangeRejectedBeforeTransaction(t *testing.T) {
 		}
 	}
 }
+
+func TestPreparedChangeUsesValidatedSite(t *testing.T) {
+	site := "west"
+	input := device.Update{Revision: 3, SiteID: &site}
+	change, err := input.Prepare()
+	if err != nil {
+		t.Fatal(err)
+	}
+	site = "invalid/site"
+	if change.SiteID == nil || *change.SiteID != "west" || change.Revision != 3 {
+		t.Fatal("prepared site changed after validation")
+	}
+}

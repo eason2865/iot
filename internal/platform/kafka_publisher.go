@@ -10,11 +10,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"iot/internal/kafkaclient"
-	"iot/internal/telemetry"
-
 	"github.com/segmentio/kafka-go"
 	"go.opentelemetry.io/otel/trace"
+
+	commandtrace "iot/internal/command/observe"
+	"iot/internal/kafkaclient"
+	"iot/internal/telemetry"
 )
 
 type KafkaPublisher struct {
@@ -155,15 +156,15 @@ func (p *KafkaPublisher) PublishCommand(ctx context.Context, cmd Command) (retEr
 	if !p.ready.Load() {
 		return errors.New("Kafka topics are not ready")
 	}
-	ctx, span := startCommandSpan(ctx, "command.kafka.publish", cmd.ID, trace.SpanKindProducer)
-	defer func() { endCommandSpan(span, retErr) }()
+	ctx, span := commandtrace.Start(ctx, "command.kafka.publish", cmd.ID, trace.SpanKindProducer)
+	defer func() { commandtrace.End(span, retErr) }()
 	value, err := json.Marshal(cmd.Notice())
 	if err != nil {
 		p.metrics.IncKafkaPublish("command", "error")
 		return err
 	}
 	msg := kafka.Message{Key: []byte(cmd.DeviceID), Value: value}
-	if parent := commandTraceParent(ctx); parent != "" {
+	if parent := commandtrace.Parent(ctx); parent != "" {
 		msg.Headers = []kafka.Header{{Key: "traceparent", Value: []byte(parent)}}
 	}
 	defer p.metrics.observeStage("command_publish", time.Now())

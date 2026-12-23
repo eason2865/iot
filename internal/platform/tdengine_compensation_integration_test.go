@@ -14,6 +14,7 @@ import (
 
 	"iot/internal/contracts"
 	"iot/internal/telemetry"
+	telemetrypg "iot/internal/telemetry/postgres"
 )
 
 func shortRetentionWriter(t *testing.T) *TDengineWriter {
@@ -86,7 +87,7 @@ func TestTimestampRangeRejectionDoesNotBlockCompensation(t *testing.T) {
 	if body := scrapeMetrics(t, s.metrics); !strings.Contains(body, `iot_backlog_records{queue="tdengine_rejected"} 1`) {
 		t.Fatal("compensation quarantine was invisible to alerts")
 	}
-	state, err := telemetry.MarkRejected(t.Context(), s.db, healthyReceipt, "invalid_field")
+	state, err := telemetrypg.MarkRejected(t.Context(), s.db, healthyReceipt, "invalid_field")
 	if err != nil || !state.TDengineWritten || state.Rejection != "" {
 		t.Fatal("stale rejection won over completed receipt", state, err)
 	}
@@ -407,7 +408,7 @@ func TestLiveWriteMarkerFailureRecoversWithoutDeadLetter(t *testing.T) {
 	if !worker.compensateTelemetryRows(ctx, pending, s) {
 		t.Fatal("repair failed")
 	}
-	stored, err := telemetry.ReadReceipt(ctx, s.db, rec)
+	stored, err := telemetrypg.ReadReceipt(ctx, s.db, rec)
 	if err != nil || !stored.TDengineWritten {
 		t.Fatal(stored, err)
 	}
@@ -443,7 +444,7 @@ func TestQuarantinedReceiptRetriesOnlyMissingDeadLetter(t *testing.T) {
 			if err := w.handleTelemetry(ctx, []kafka.Message{msg}); err == nil {
 				t.Fatal("committed without DLQ")
 			}
-			stored, err := telemetry.ReadReceipt(ctx, s.db, rec)
+			stored, err := telemetrypg.ReadReceipt(ctx, s.db, rec)
 			if err != nil || stored.Pending() || stored.Rejection != "timestamp_range" || stored.DeadLetterSent {
 				t.Fatalf("missing durable quarantine: %+v err=%v", stored.SinkState, err)
 			}
@@ -454,7 +455,7 @@ func TestQuarantinedReceiptRetriesOnlyMissingDeadLetter(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	stored, err := telemetry.ReadReceipt(ctx, s.db, rec)
+	stored, err := telemetrypg.ReadReceipt(ctx, s.db, rec)
 	if err != nil || !stored.DeadLetterSent || stored.Rejection != "timestamp_range" {
 		t.Fatalf("missing DLQ confirmation: %+v err=%v", stored.SinkState, err)
 	}

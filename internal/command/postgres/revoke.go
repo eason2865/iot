@@ -1,8 +1,10 @@
-package command
+package postgres
 
 import (
 	"context"
 	"database/sql"
+
+	"iot/internal/command"
 )
 
 func RevokeDevice(ctx context.Context, tx *sql.Tx, tenant, device string) error {
@@ -19,12 +21,12 @@ func RevokeIDs(ctx context.Context, tx *sql.Tx, tenant string, ids []string, rea
 // Decide under the command row lock. An admitted delivery can still receive
 // an ACK, but may never be retried. Preserve its original ACK grace period.
 func revoke(ctx context.Context, tx *sql.Tx, tenant, selector string, target any, reason string) error {
-	rule := FailDispatch.Rule()
+	rule := command.FailDispatch.Rule()
 	_, err := tx.ExecContext(ctx, `WITH changed AS (
         UPDATE commands SET delivery_revoked=true,
           status=CASE WHEN delivery_attempt=0 THEN $3 ELSE status END,
           updated_at=CASE WHEN delivery_attempt=0 THEN statement_timestamp() ELSE updated_at END
-        WHERE tenant_id=$1 AND `+selector+` AND `+rule.SourceSQL()+`
+        WHERE tenant_id=$1 AND `+selector+` AND `+sourceSQL(rule)+`
           AND NOT delivery_revoked AND (delivery_attempt>0 OR expires_at>statement_timestamp())
         RETURNING id,delivery_attempt)
         INSERT INTO command_events(command_id,event_type,detail)

@@ -1,9 +1,11 @@
 package core
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,33 +16,43 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/channelz/grpc_channelz_v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
+	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
 
-func TestRPCServerConfDoesNotRegisterWithEtcd(t *testing.T) {
-	conf := rpcServerConf()
-	if conf.HasEtcd() {
-		t.Fatalf("rpc server still configures etcd: %+v", conf.Etcd)
+func TestCoreBoundary(t *testing.T) {
+	n := 0
+	for _, desc := range []*grpc.ServiceDesc{&corev1.CoreService_ServiceDesc, &corev1.FleetService_ServiceDesc, &corev1.DeviceAccessService_ServiceDesc, &corev1.InsightService_ServiceDesc, &corev1.OTAService_ServiceDesc} {
+		for _, m := range desc.Methods {
+			info := &grpc.UnaryServerInfo{FullMethod: "/" + desc.ServiceName + "/" + m.MethodName}
+			_, err := coreBoundary(t.Context(), nil, info, func(context.Context, any) (any, error) { n++; return nil, nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if n != 54 {
+		t.Fatalf("RPC count %d", n)
+	}
+	_, err := coreBoundary(t.Context(), nil, &grpc.UnaryServerInfo{FullMethod: "/grpc.channelz.v1.Channelz/GetServers"}, nil)
+	if status.Code(err) != codes.Unimplemented {
+		t.Fatal(err)
 	}
 }
 
 func TestRPCStatsNeverLogRequestContent(t *testing.T) {
-	ignored := rpcServerConf().Middlewares.StatConf.IgnoreContentMethods
-	for _, desc := range []*grpc.ServiceDesc{&corev1.CoreService_ServiceDesc, &corev1.FleetService_ServiceDesc, &corev1.DeviceAccessService_ServiceDesc, &corev1.InsightService_ServiceDesc, &corev1.OTAService_ServiceDesc} {
-		for _, method := range desc.Methods {
-			name := "/" + desc.ServiceName + "/" + method.MethodName
-			found := false
-			for _, excluded := range ignored {
-				if name == excluded {
-					found = true
-					break
-				}
-			}
-			if !found {
-				t.Fatalf("RPC method can log request credentials: %s", name)
-			}
-		}
+	var logs strings.Builder
+	old := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(old)
+	_, err := coreBoundary(t.Context(), "sensitive", &grpc.UnaryServerInfo{FullMethod: corev1.CoreService_CreateDevice_FullMethodName}, func(_ context.Context, in any) (any, error) { panic(in) })
+	if status.Code(err) != codes.Internal || strings.Contains(logs.String()+err.Error(), "sensitive") {
+		t.Fatalf("unsafe panic handling: %v", err)
 	}
 }
 
@@ -215,5 +227,60 @@ func TestFailedRuntimeStartupClosesPostgres(t *testing.T) {
 	var n int
 	if err = db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE application_name=$1`, name).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("startup leaked %d database connections: %v", n, err)
+	}
+}
+
+type networkCore struct {
+	corev1.UnimplementedCoreServiceServer
+}
+
+func (networkCore) ListTenants(context.Context, *corev1.ListTenantsRequest) (*corev1.ListTenantsResponse, error) {
+	return &corev1.ListTenantsResponse{}, nil
+}
+
+func TestCoreNetworkBoundary(t *testing.T) {
+	t.Setenv("IOT_CORE_LISTEN_ON", "127.0.0.1:0")
+	for _, key := range []string{"CA", "CERT", "KEY", "SERVER_NAME"} {
+		t.Setenv("IOT_CORE_TLS_"+key, "")
+	}
+	server, err := newRPCServer(platform.NewMetrics())
+	if err != nil {
+		t.Fatal(err)
+	}
+	corev1.RegisterCoreServiceServer(server, networkCore{})
+	endpoint, err := server.Endpoint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- server.Start(t.Context()) }()
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := server.Stop(ctx); err != nil {
+			t.Error(err)
+		}
+		select {
+		case err := <-stopped:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-ctx.Done():
+			t.Error("server still running")
+		}
+	}()
+	conn, err := grpc.NewClient(endpoint.Host, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if _, err := corev1.NewCoreServiceClient(conn).ListTenants(ctx, &corev1.ListTenantsRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = grpc_channelz_v1.NewChannelzClient(conn).GetServers(ctx, &grpc_channelz_v1.GetServersRequest{})
+	if status.Code(err) != codes.Unimplemented {
+		t.Fatalf("channelz accessible: %v", err)
 	}
 }

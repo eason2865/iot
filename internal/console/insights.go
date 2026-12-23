@@ -3,11 +3,9 @@ package console
 import (
 	"context"
 	"net/http"
-
 	"time"
 
-	"github.com/zeromicro/go-zero/zrpc"
-
+	"iot/internal/managementwire"
 	pb "iot/proto/core/v1"
 )
 
@@ -31,13 +29,13 @@ func (g *gateway) registerInsights() {
 	}
 	g.tenantRoute("POST", vehicle+"/report", "", read, func(w http.ResponseWriter, r *http.Request) {
 		if in := vehicleInput(w, r); in != nil {
-			out, err := g.insights.VehicleReport(r.Context(), in, zrpc.WithCallTimeout(20*time.Second))
+			out, err := g.insights.VehicleReport(r.Context(), in, managementwire.WithCallTimeout(20*time.Second))
 			protoResult(w, out, err)
 		}
 	}, 25*time.Second)
 	g.tenantRoute("POST", vehicle+"/questions", "insight.vehicle.question", write, func(w http.ResponseWriter, r *http.Request) {
 		if in := vehicleInput(w, r); in != nil {
-			out, err := g.insights.VehicleQuestion(r.Context(), in, zrpc.WithCallTimeout(55*time.Second))
+			out, err := g.insights.VehicleQuestion(r.Context(), in, managementwire.WithCallTimeout(55*time.Second))
 			protoResult(w, out, err)
 		}
 	}, 60*time.Second)
@@ -59,7 +57,7 @@ func (g *gateway) registerInsights() {
 			return
 		}
 		in.Key = insightKey(r)
-		out, err := g.insights.CreateRun(r.Context(), in, zrpc.WithCallTimeout(45*time.Second))
+		out, err := g.insights.CreateRun(r.Context(), in, managementwire.WithCallTimeout(45*time.Second))
 		protoResult(w, out, err)
 	}, 50*time.Second)
 	readRun := func(r *http.Request) *pb.ReadInsightRun {
@@ -83,7 +81,7 @@ func (g *gateway) registerInsights() {
 		if !decodeTenantRequest(w, r, &in) {
 			return
 		}
-		out, err := g.insights.SuggestScenario(r.Context(), &pb.ScenarioQuestion{Key: insightKey(r), Id: r.PathValue("id"), Question: in.Question, Language: consoleLanguage(r)}, zrpc.WithCallTimeout(45*time.Second))
+		out, err := g.insights.SuggestScenario(r.Context(), &pb.ScenarioQuestion{Key: insightKey(r), Id: r.PathValue("id"), Question: in.Question, Language: consoleLanguage(r)}, managementwire.WithCallTimeout(45*time.Second))
 		protoResult(w, out, err)
 	}, 50*time.Second)
 }

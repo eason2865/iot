@@ -1,4 +1,4 @@
-package telemetry
+package postgres
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"iot/internal/contracts"
+	"iot/internal/telemetry"
 )
 
 // Both paths supply one input per device. Lock devices in the same order
@@ -30,7 +31,7 @@ const liveUpdates = `seen AS (
     )`
 
 // ApplyLiveSample follows alarm evaluation in single-sample admission.
-func ApplyLiveSample(ctx context.Context, tx *sql.Tx, rec Record) error {
+func ApplyLiveSample(ctx context.Context, tx *sql.Tx, rec telemetry.Record) error {
 	points, err := json.Marshal(rec.Measurements)
 	if err != nil {
 		return err
@@ -44,9 +45,9 @@ func ApplyLiveSample(ctx context.Context, tx *sql.Tx, rec Record) error {
 // InsertLiveBatch updates live state directly from the inserted rows. The caller
 // holds identity locks and must roll back on any miss or validation error.
 // Use the regular transaction for any active alarm rule, including offline.
-func InsertLiveBatch(ctx context.Context, tx *sql.Tx, records []Record, products []string) bool {
+func InsertLiveBatch(ctx context.Context, tx *sql.Tx, records []telemetry.Record, products []string) bool {
 	type sample struct {
-		Record
+		telemetry.Record
 		Product string
 		Model   int
 		Points  map[string]float64

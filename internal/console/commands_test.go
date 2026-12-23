@@ -1,15 +1,15 @@
 package console
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/zeromicro/go-zero/core/logx/logtest"
-	"github.com/zeromicro/go-zero/rest/router"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -24,7 +24,7 @@ func (unavailableCommandCore) CreateCommand(context.Context, *pb.CreateCommandRe
 }
 
 func TestCommandRouteLogsUpstreamFailure(t *testing.T) {
-	routes, err := Wrap(router.NewRouter(), "", "", nil, nil, nil, nil)
+	routes, err := Wrap(http.NewServeMux(), "", "", nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,10 @@ func TestCommandRouteLogsUpstreamFailure(t *testing.T) {
 	req.Header.Set("Idempotency-Key", "private-test-key")
 	req.Header.Set("X-Request-Id", "submit-test")
 	out := httptest.NewRecorder()
-	logs := logtest.NewCollector(t)
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer slog.SetDefault(old)
 	g.mux.ServeHTTP(out, req.WithContext(context.WithValue(req.Context(), personKey{}, actor)))
 	if out.Code != http.StatusBadGateway || !strings.Contains(out.Body.String(), "core offline") {
 		t.Fatalf("unexpected response: %d %s", out.Code, out.Body)

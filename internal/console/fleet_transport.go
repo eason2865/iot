@@ -3,13 +3,12 @@ package console
 import (
 	"time"
 
-	"iot/internal/energy"
-
-	"iot/internal/alarm"
-
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"iot/internal/alarm"
 	"iot/internal/contracts"
+	"iot/internal/device"
+	"iot/internal/energy"
 	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
@@ -22,8 +21,8 @@ func fleetTime(at *timestamppb.Timestamp) *time.Time {
 	return &value
 }
 
-func fleetDevice(d *corev1.FleetDevice) platform.FleetDevice {
-	return platform.FleetDevice{
+func fleetDevice(d *corev1.FleetDevice) device.Profile {
+	return device.Profile{
 		DeviceID: d.GetDeviceId(), ProductID: d.GetProductId(), SiteID: d.GetSiteId(), ModelVersion: int(d.GetModelVersion()),
 		Revision: d.GetRevision(), Lifecycle: d.GetLifecycle(), Revoked: d.GetRevoked(), LastSeen: fleetTime(d.GetLastSeenAt()),
 	}

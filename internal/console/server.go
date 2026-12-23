@@ -18,7 +18,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zeromicro/go-zero/rest/httpx"
 	"google.golang.org/grpc"
 
 	"iot/internal/contracts"
@@ -65,7 +64,7 @@ type gateway struct {
 	firmwareKeys   map[string]map[string][]byte
 	uploadOrigin   string
 	ota            corev1.OTAServiceClient
-	httpx.Router
+	http.Handler
 	config
 	db        *sql.DB
 	mux       *http.ServeMux
@@ -83,8 +82,8 @@ type gateway struct {
 const agentRequestTimeout = 55 * time.Second
 const agentWriteTimeout = agentRequestTimeout + 5*time.Second
 
-func Wrap(router httpx.Router, raw, agent string, tokens map[string]string, db *sql.DB, conn grpc.ClientConnInterface, metrics *platform.Metrics) (httpx.Router, error) {
-	g := &gateway{Router: router, db: db, mux: http.NewServeMux(), agent: strings.TrimRight(agent, "/"), client: &http.Client{Timeout: agentRequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *sql.DB, conn grpc.ClientConnInterface, metrics *platform.Metrics) (http.Handler, error) {
+	g := &gateway{Handler: router, db: db, mux: http.NewServeMux(), agent: strings.TrimRight(agent, "/"), client: &http.Client{Timeout: agentRequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if raw != "" {
 		var err error
 		if err = g.configureFirmwareStorage(); err != nil {
@@ -207,7 +206,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path != "/console" && !strings.HasPrefix(r.URL.Path, "/console/") {
-		g.Router.ServeHTTP(w, r)
+		g.Handler.ServeHTTP(w, r)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

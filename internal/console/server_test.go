@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zeromicro/go-zero/rest/router"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -48,7 +47,7 @@ func TestConsoleTenantSession(t *testing.T) {
 	cfg.Users["registrar"] = account{Digest: cfg.Users["reader"].Digest, Access: Access{Tenants: map[string]Grant{"factory": {RegisterDevices: true}}}}
 	raw, _ := json.Marshal(cfg)
 	metrics := platform.NewMetrics()
-	routes, err := Wrap(router.NewRouter(), string(raw), "", map[string]string{"api-only": "factory"}, nil, nil, metrics)
+	routes, err := Wrap(http.NewServeMux(), string(raw), "", map[string]string{"api-only": "factory"}, nil, nil, metrics)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +123,7 @@ func TestAlertReplyOutlivesDefaultWriteDeadline(t *testing.T) {
 		io.WriteString(w, response)
 	}))
 	defer agent.Close()
-	h, err := Wrap(router.NewRouter(), "", agent.URL, nil, nil, nil, nil)
+	h, err := Wrap(http.NewServeMux(), "", agent.URL, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

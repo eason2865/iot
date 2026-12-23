@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
 
+	"iot/internal/command"
 	"iot/internal/contracts"
 )
 
@@ -89,11 +90,11 @@ func TestFinalDispatchLeaseBlocksNextCommandUntilReleased(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = s.db.Exec(`UPDATE commands SET dispatch_attempts=$1 WHERE id=$2`, maxDispatchAttempts-1, first.ID); err != nil {
+			if _, err = s.db.Exec(`UPDATE commands SET dispatch_attempts=$1 WHERE id=$2`, command.MaxDispatchAttempts-1, first.ID); err != nil {
 				t.Fatal(err)
 			}
 			claimed, err := s.ClaimCommandsForDispatchContext(ctx, 1, time.Minute)
-			if err != nil || len(claimed) != 1 || claimed[0].DispatchAttempts != maxDispatchAttempts {
+			if err != nil || len(claimed) != 1 || claimed[0].DispatchAttempts != command.MaxDispatchAttempts {
 				t.Fatalf("final claim=%v err=%v", claimed, err)
 			}
 			second, err := s.CreateCommandWithKey(ctx, "t", "d", "", nil)
@@ -104,7 +105,7 @@ func TestFinalDispatchLeaseBlocksNextCommandUntilReleased(t *testing.T) {
 				t.Fatalf("overtook active final publication: %v err=%v", rows, err)
 			}
 			if outcome == "published" {
-				err = s.MarkCommandPublishedContext(ctx, first.ID, maxDispatchAttempts)
+				err = s.MarkCommandPublishedContext(ctx, first.ID, command.MaxDispatchAttempts)
 			} else {
 				_, err = s.db.Exec(`UPDATE commands SET dispatch_lease_until=statement_timestamp() WHERE id=$1`, first.ID)
 			}

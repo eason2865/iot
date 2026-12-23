@@ -134,9 +134,6 @@ func TestFileTraceSettingsHaveBoundedDefaults(t *testing.T) {
 			t.Fatalf("sampler %q = %v", sample, cfg.Sampler)
 		}
 	}
-	if !TraceConfig("test").Disabled {
-		t.Fatal("go-zero can replace the bounded file exporter")
-	}
 	writer := &traceFileWriter{path: os.Getenv("OTEL_ENDPOINT"), maxBytes: 64, backups: 2}
 	if err := os.WriteFile(writer.path, []byte(strings.Repeat("x", 128)), 0o600); err != nil {
 		t.Fatal(err)

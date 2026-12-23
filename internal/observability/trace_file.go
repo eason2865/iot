@@ -1,113 +1,14 @@
 package observability
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"log"
 	"os"
-	"path/filepath"
 	"sync"
-	"time"
-
-	ztrace "github.com/zeromicro/go-zero/core/trace"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/exporters/stdout/stdouttrace"
-	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/sdk/resource"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	oteltrace "go.opentelemetry.io/otel/trace"
-	"google.golang.org/grpc/metadata"
 )
 
 const traceFileMaxBytes int64 = 8 << 20
 const traceFileBackups = 2
-
-var fileTracing struct {
-	sync.Mutex
-	provider *sdktrace.TracerProvider
-}
-
-func StartTracing(serviceName string) {
-	cfg := traceSettings(serviceName)
-	if cfg.Disabled {
-		return
-	}
-	if cfg.Batcher != "file" {
-		ztrace.StartAgent(cfg)
-		return
-	}
-	fileTracing.Lock()
-	defer fileTracing.Unlock()
-	if fileTracing.provider != nil {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(cfg.Endpoint), 0o755); err != nil {
-		log.Printf("trace directory unavailable: %v", err)
-		return
-	}
-	writer := &traceFileWriter{path: cfg.Endpoint, maxBytes: traceFileMaxBytes, backups: traceFileBackups}
-	// Discard oversized files from the old unbounded exporter on restart.
-	if err := writer.cleanOversized(); err != nil {
-		log.Printf("trace retention setup failed: %v", err)
-		return
-	}
-	exporter, err := stdouttrace.New(stdouttrace.WithWriter(writer))
-	if err != nil {
-		log.Printf("trace exporter unavailable: %v", err)
-		return
-	}
-	provider := sdktrace.NewTracerProvider(
-		sdktrace.WithResource(resource.NewSchemaless(attribute.String("service.name", cfg.Name))),
-		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(cfg.Sampler))),
-		sdktrace.WithBatcher(exporter, sdktrace.WithBatchTimeout(time.Second), sdktrace.WithMaxQueueSize(256), sdktrace.WithMaxExportBatchSize(64)),
-	)
-	fileTracing.provider = provider
-	otel.SetTracerProvider(provider)
-}
-
-func StopTracing() {
-	fileTracing.Lock()
-	provider := fileTracing.provider
-	fileTracing.provider = nil
-	fileTracing.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if provider != nil {
-		_ = provider.Shutdown(ctx)
-		return
-	}
-	done := make(chan struct{})
-	go func() { ztrace.StopAgent(); close(done) }()
-	select {
-	case <-done:
-	case <-ctx.Done():
-	}
-}
-
-// A valid unsampled parent suppresses readiness RPC spans on both sides of
-// the gateway/core boundary, including when root sampling is configured as 1.
-func ProbeContext(ctx context.Context) context.Context {
-	sc := oteltrace.SpanContextFromContext(ctx)
-	if !sc.IsValid() {
-		id := NewRequestID()
-		traceID, _ := oteltrace.TraceIDFromHex(id)
-		spanID, _ := oteltrace.SpanIDFromHex(id[:16])
-		sc = oteltrace.NewSpanContext(oteltrace.SpanContextConfig{TraceID: traceID, SpanID: spanID})
-	}
-	ctx = oteltrace.ContextWithSpanContext(ctx, sc.WithTraceFlags(sc.TraceFlags()&^oteltrace.FlagsSampled))
-	// Readiness must also suppress the core span when the RPC client has no
-	// tracing interceptor configured; overwrite any inherited sampled header.
-	carrier := propagation.MapCarrier{}
-	propagation.TraceContext{}.Inject(ctx, carrier)
-	md, _ := metadata.FromOutgoingContext(ctx)
-	md = md.Copy()
-	for key, value := range carrier {
-		md.Set(key, value)
-	}
-	return metadata.NewOutgoingContext(ctx, md)
-}
 
 // This writer fails a rotation/write instead of appending beyond its budget.
 // File operations are serialized; no descriptor remains open across rotations.

@@ -11,16 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"iot/internal/energy"
-
-	"iot/internal/alarm"
-
-	"github.com/zeromicro/go-zero/rest"
-	"github.com/zeromicro/go-zero/rest/router"
 	"google.golang.org/grpc"
 
+	"iot/internal/alarm"
 	"iot/internal/console"
 	"iot/internal/contracts"
+	"iot/internal/energy"
 	"iot/internal/platform"
 )
 
@@ -43,18 +39,18 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 	}))
 	defer agent.Close()
 	var deviceGateway http.Handler
-	h, db, schema := contractServerWithFleetGateway(t, func(conn grpc.ClientConnInterface) *rest.Server {
+	h, db, schema := contractServerWithFleetGateway(t, func(conn grpc.ClientConnInterface, h http.Handler) http.Handler {
 		cfg := fmt.Sprintf(`{"alertToken":%q,"sessionKey":"local-test-signing-key-12345678901234","users":{"operator":{"keyHash":"%x","tenants":{"t":{"registerDevices":true,"write":true,"diagnose":true}}},"reader":{"keyHash":"%x","tenants":{"t":{}}}},"tenants":{"t":{"management":"tenant-t","operator":"diagnosis-only"}}}`,
 			strings.Repeat("a", 32), sha256.Sum256([]byte(consoleTestKey)), sha256.Sum256([]byte(consoleTestKey)))
-		routes, err := console.Wrap(router.NewRouter(), cfg, agent.URL, map[string]string{"tenant-t": "t"}, nil, conn, nil)
+		routes, err := console.Wrap(h, cfg, agent.URL, map[string]string{"tenant-t": "t"}, nil, conn, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		deviceGateway, err = console.Wrap(router.NewRouter(), "", "", nil, nil, conn, nil)
+		deviceGateway, err = console.Wrap(http.NewServeMux(), "", "", nil, nil, conn, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return managementServer(routes)
+		return routes
 	})
 	contractRequest(t, h, "POST", "/api/v1/tenants", "admin", `{"id":"t","name":"Factory"}`, 201)
 	var cookie *http.Cookie

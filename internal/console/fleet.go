@@ -13,15 +13,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zeromicro/go-zero/zrpc"
-
-	"iot/internal/alarm"
-	"iot/internal/device"
-
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"iot/internal/alarm"
 	"iot/internal/contracts"
+	"iot/internal/device"
 	"iot/internal/fleetwire"
+	"iot/internal/managementwire"
 	"iot/internal/platform"
 	"iot/internal/productmodel"
 	corev1 "iot/proto/core/v1"
@@ -217,7 +215,7 @@ func (g *gateway) fleetHistory(w http.ResponseWriter, r *http.Request) {
 	response, err := g.fleet.GetFleetHistory(ctx, &corev1.GetFleetHistoryRequest{
 		TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device"), Metric: q.Get("metric"),
 		From: timestamppb.New(from), To: timestamppb.New(to), Received: clock == "received",
-	}, zrpc.WithCallTimeout(historyTimeout))
+	}, managementwire.WithCallTimeout(historyTimeout))
 	if err != nil {
 		tenantRPCError(w, err)
 		return

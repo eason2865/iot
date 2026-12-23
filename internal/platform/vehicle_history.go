@@ -4,25 +4,19 @@ import (
 	"context"
 	"time"
 
-	"iot/internal/telemetry"
+	insight "iot/internal/insights/domain"
+	telemetrypg "iot/internal/telemetry/postgres"
 	pb "iot/proto/core/v1"
 )
 
-// VehicleSample combines partial messages with the same event timestamp. A later
-// received value of the same metric wins; absent fields never erase a reading.
-type VehicleSample struct {
-	At                         time.Time
-	Speed, Odometer, SOC, Fuel *float64
-}
-
-func (s *PostgresStore) ReadVehicleSamples(ctx context.Context, tenant, device string, from, to time.Time, fields []string, visit func(VehicleSample)) error {
+func (s *PostgresStore) ReadVehicleSamples(ctx context.Context, tenant, device string, from, to time.Time, fields []string, visit func(insight.VehicleSample)) error {
 	ready, err := s.historyReady(ctx, tenant, device, from, to)
 	if err != nil {
 		return err
 	}
 	if ready {
 		started := false
-		err = s.history.vehicle(ctx, tenant, device, from, to, fields, func(v VehicleSample) { started = true; visit(v) })
+		err = s.history.vehicle(ctx, tenant, device, from, to, fields, func(v insight.VehicleSample) { started = true; visit(v) })
 		if err == nil || started {
 			return err
 		}
@@ -41,10 +35,10 @@ func (s *PostgresStore) ReadVehicleSamples(ctx context.Context, tenant, device s
 		return err
 	}
 	defer rows.Close()
-	var sample VehicleSample
+	var sample insight.VehicleSample
 	for rows.Next() {
 		var ts int64
-		var item VehicleSample
+		var item insight.VehicleSample
 		if err = rows.Scan(&ts, &item.Speed, &item.Odometer, &item.SOC, &item.Fuel); err != nil {
 			return err
 		}
@@ -53,7 +47,7 @@ func (s *PostgresStore) ReadVehicleSamples(ctx context.Context, tenant, device s
 			if !sample.At.IsZero() {
 				visit(sample)
 			}
-			sample = VehicleSample{At: at}
+			sample = insight.VehicleSample{At: at}
 		}
 		if item.Speed != nil {
 			sample.Speed = item.Speed
@@ -74,7 +68,7 @@ func (s *PostgresStore) ReadVehicleSamples(ctx context.Context, tenant, device s
 	if !sample.At.IsZero() {
 		visit(sample)
 	}
-	return telemetry.CheckRawCoverage(ctx, s.db, tenant, device, from, to, false)
+	return telemetrypg.CheckRawCoverage(ctx, s.db, tenant, device, from, to, false)
 }
 
 func (s *PostgresStore) VehicleAlarmWindow(ctx context.Context, tenant, device string, from, to time.Time) ([]*pb.VehicleAlarmEvent, bool, error) {

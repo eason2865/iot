@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
@@ -14,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
+
 	"iot/internal/observability"
 	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
@@ -59,8 +61,8 @@ func TestHTTPTracePropagatesThroughProductionRPCClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Conn().Close()
-	api := &Server{rpc: corev1.NewCoreServiceClient(client.Conn())}
+	defer client.Close()
+	api := &Server{rpc: corev1.NewCoreServiceClient(client)}
 	for _, probe := range []bool{false, true} {
 		path := "/api/v1/tenants"
 		endpoint := http.HandlerFunc(api.listTenantsHandler)
@@ -97,6 +99,48 @@ func TestHTTPTracePropagatesThroughProductionRPCClient(t *testing.T) {
 		}
 		if probe && len(exporter.GetSpans()) != 0 {
 			t.Fatal("probe emitted tracing spans")
+		}
+	}
+}
+
+func TestRPCClientUsesAllCoreEndpoints(t *testing.T) {
+	var addresses []string
+	var servers []*traceCaptureCore
+	for range 2 {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := &traceCaptureCore{received: make(chan metadata.MD, 1)}
+		server := grpc.NewServer()
+		corev1.RegisterCoreServiceServer(server, service)
+		go server.Serve(listener)
+		defer server.Stop()
+		addresses = append(addresses, listener.Addr().String())
+		servers = append(servers, service)
+	}
+	t.Setenv("IOT_CORE_ENDPOINTS", addresses[0]+","+addresses[1])
+	for _, key := range []string{"CA", "CERT", "KEY", "SERVER_NAME"} {
+		t.Setenv("IOT_CORE_TLS_"+key, "")
+	}
+	client, err := newRPCClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	rpc := corev1.NewCoreServiceClient(client)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	var called [2]bool
+	for !called[0] || !called[1] {
+		if _, err := rpc.ListTenants(ctx, &corev1.ListTenantsRequest{}); err != nil {
+			t.Fatalf("reached %v: %v", called, err)
+		}
+		select {
+		case <-servers[0].received:
+			called[0] = true
+		case <-servers[1].received:
+			called[1] = true
 		}
 	}
 }

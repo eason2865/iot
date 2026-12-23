@@ -1,4 +1,4 @@
-package platform
+package rpctls
 
 import (
 	"context"
@@ -89,11 +89,11 @@ func writePEM(t *testing.T, path, blockType string, der []byte) {
 }
 
 func TestGRPCTLSCredentialsDisabledByDefault(t *testing.T) {
-	serverCreds, err := GRPCServerTLSCredentials()
+	serverCreds, err := ServerCredentials()
 	if err != nil || serverCreds != nil {
 		t.Fatalf("未设置环境变量时服务端应返回 (nil, nil)，得到 (%v, %v)", serverCreds, err)
 	}
-	clientCreds, err := GRPCClientTLSCredentials()
+	clientCreds, err := ClientCredentials()
 	if err != nil || clientCreds != nil {
 		t.Fatalf("未设置环境变量时客户端应返回 (nil, nil)，得到 (%v, %v)", clientCreds, err)
 	}
@@ -101,10 +101,10 @@ func TestGRPCTLSCredentialsDisabledByDefault(t *testing.T) {
 
 func TestGRPCTLSCredentialsPartialEnvFails(t *testing.T) {
 	t.Setenv(grpcTLSCertEnv, "cert.pem")
-	if _, err := GRPCServerTLSCredentials(); err == nil {
+	if _, err := ServerCredentials(); err == nil {
 		t.Fatal("只设置部分变量时服务端应报错")
 	}
-	if _, err := GRPCClientTLSCredentials(); err == nil {
+	if _, err := ClientCredentials(); err == nil {
 		t.Fatal("只设置部分变量时客户端应报错")
 	}
 }
@@ -116,7 +116,7 @@ func TestGRPCTLSCredentialsMutualHandshake(t *testing.T) {
 
 	t.Setenv(grpcTLSCertEnv, serverCert)
 	t.Setenv(grpcTLSKeyEnv, serverKey)
-	serverCreds, err := GRPCServerTLSCredentials()
+	serverCreds, err := ServerCredentials()
 	if err != nil {
 		t.Fatalf("加载服务端凭证失败: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestGRPCTLSCredentialsMutualHandshake(t *testing.T) {
 	t.Setenv(grpcTLSCertEnv, clientCert)
 	t.Setenv(grpcTLSKeyEnv, clientKey)
 	t.Setenv(grpcTLSServerNameEnv, "iot-core")
-	clientCreds, err := GRPCClientTLSCredentials()
+	clientCreds, err := ClientCredentials()
 	if err != nil {
 		t.Fatalf("加载客户端凭证失败: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestGRPCTLSCredentialsRejectsClientWithoutCert(t *testing.T) {
 	t.Setenv(grpcTLSCertEnv, serverCert)
 	t.Setenv(grpcTLSKeyEnv, serverKey)
 	t.Setenv(grpcTLSCAEnv, caPath)
-	serverCreds, err := GRPCServerTLSCredentials()
+	serverCreds, err := ServerCredentials()
 	if err != nil {
 		t.Fatalf("加载服务端凭证失败: %v", err)
 	}

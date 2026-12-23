@@ -9,26 +9,29 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
-	"iot/internal/kafkaclient"
-
-	"github.com/zeromicro/go-zero/core/service"
-	"github.com/zeromicro/go-zero/zrpc"
+	"github.com/go-kratos/kratos/v3"
+	kgrpc "github.com/go-kratos/kratos/v3/transport/grpc"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+	"go.opentelemetry.io/otel/propagation"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"iot/internal/bootstrap"
+	commandapp "iot/internal/command/application"
+	"iot/internal/infrastructure/rpctls"
 	"iot/internal/insights"
+	"iot/internal/kafkaclient"
 	"iot/internal/observability"
 	"iot/internal/platform"
 	"iot/internal/runtimeconfig"
 	corev1 "iot/proto/core/v1"
 )
 
-// auxShutdownTimeout bounds how long the auxiliary HTTP endpoints drain. go-zero
-// force-quits the process 5.5s after SIGTERM, so this has to finish well inside
-// that window to be graceful rather than merely faster than the kill.
 const auxShutdownTimeout = 2 * time.Second
 
 func Run() error {
@@ -78,22 +81,15 @@ func Run() error {
 		return err
 	}
 	go otaService.Run(ctx)
-	server := zrpc.MustNewServer(rpcServerConf(), func(grpcServer *grpc.Server) {
-		corev1.RegisterOTAServiceServer(grpcServer, otaService)
-		corev1.RegisterCoreServiceServer(grpcServer, NewService(store, publisher))
-		corev1.RegisterDeviceAccessServiceServer(grpcServer, NewDeviceAccessService(store))
-		corev1.RegisterFleetServiceServer(grpcServer, NewFleetService(store))
-		corev1.RegisterInsightServiceServer(grpcServer, insights.New(store, providers))
-	})
-	server.AddUnaryInterceptors(observability.UnaryServerRequestIDInterceptor(), metrics.UnaryServerInterceptor())
-	tlsCreds, err := platform.GRPCServerTLSCredentials()
+	server, err := newRPCServer(metrics)
 	if err != nil {
 		return err
 	}
-	if tlsCreds != nil {
-		log.Printf("iot-core gRPC mTLS enabled")
-		server.AddOptions(grpc.Creds(tlsCreds))
-	}
+	corev1.RegisterOTAServiceServer(server, otaService)
+	corev1.RegisterCoreServiceServer(server, NewService(store, publisher))
+	corev1.RegisterDeviceAccessServiceServer(server, NewDeviceAccessService(store))
+	corev1.RegisterFleetServiceServer(server, NewFleetService(store))
+	corev1.RegisterInsightServiceServer(server, insights.New(store, providers))
 
 	// The auxiliary HTTP endpoints are bound here, before the gRPC server starts
 	// serving, so that a port conflict fails startup instead of leaving the
@@ -143,23 +139,14 @@ func Run() error {
 	dispatchDone := make(chan struct{})
 	go func() {
 		defer close(dispatchDone)
-		dispatcher := platform.NewCommandDispatcher(store, publisher, store.CommandAckTimeout())
+		dispatcher := commandapp.NewDispatcher(store, publisher, store.CommandAckTimeout())
 		dispatcher.Run(ctx, func(ctx context.Context) error { return metrics.PrepareKafka(ctx, publisher.Prepare) })
 	}()
 	defer func() { stop(); <-dispatchDone }()
-	server.Start()
-
-	// Wait for that drain before returning. go-zero's gRPC GracefulStop can finish
-	// in about a second (it runs one second after the signal), while the drain is
-	// allowed auxShutdownTimeout, so returning immediately would exit the process
-	// underneath an in-flight request. The wait is bounded in case the signal path
-	// never ran, which is what would make it block forever.
-	select {
-	case <-auxDrained:
-	case <-time.After(auxShutdownTimeout + time.Second):
-		log.Printf("iot-core auxiliary servers did not finish draining in time")
-	}
-	return nil
+	err = kratos.New(kratos.Name("iot-core"), kratos.Server(server), kratos.StopTimeout(10*time.Second)).Run()
+	stop()
+	<-auxDrained
+	return err
 }
 
 // auxHTTPServer is one of iot-core's auxiliary HTTP endpoints: the EMQX
@@ -229,28 +216,42 @@ func mqttAuthMux(authenticator platform.DeviceAuthenticator, internalPassword, c
 	return mux
 }
 
-func rpcServerConf() zrpc.RpcServerConf {
-	var ignored []string
-	for _, desc := range []*grpc.ServiceDesc{&corev1.CoreService_ServiceDesc, &corev1.FleetService_ServiceDesc, &corev1.DeviceAccessService_ServiceDesc, &corev1.InsightService_ServiceDesc, &corev1.OTAService_ServiceDesc} {
-		for _, method := range desc.Methods {
-			ignored = append(ignored, "/"+desc.ServiceName+"/"+method.MethodName)
+func newRPCServer(metrics *platform.Metrics) (*kgrpc.Server, error) {
+	creds, err := rpctls.ServerCredentials()
+	if err != nil {
+		return nil, err
+	}
+	tracing := otelgrpc.NewServerHandler(otelgrpc.WithPropagators(propagation.TraceContext{}))
+	opts := []grpc.ServerOption{grpc.StatsHandler(tracing)}
+	if creds != nil {
+		opts = append(opts, grpc.Creds(creds))
+	}
+	return kgrpc.NewServer(
+		kgrpc.Address(rpcListenOn()),
+		kgrpc.Timeout(0),
+		kgrpc.DisableReflection(),
+		kgrpc.CustomHealth(),
+		kgrpc.Options(opts...),
+		kgrpc.UnaryInterceptor(coreBoundary, observability.UnaryServerRequestIDInterceptor(), metrics.UnaryServerInterceptor()),
+		// All Core methods are unary. Block framework-provided admin streams.
+		kgrpc.StreamInterceptor(func(any, grpc.ServerStream, *grpc.StreamServerInfo, grpc.StreamHandler) error {
+			return status.Error(codes.Unimplemented, "unknown service")
+		}),
+	), nil
+}
+
+// Kratos registers auxiliary admin services. Only publish the Core contract.
+func coreBoundary(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (out any, err error) {
+	if !strings.HasPrefix(info.FullMethod, "/core.v1.") {
+		return nil, status.Error(codes.Unimplemented, "unknown service")
+	}
+	defer func() {
+		if recover() != nil {
+			log.Printf("panic handling RPC %s", info.FullMethod)
+			err = status.Error(codes.Internal, "internal server error")
 		}
-	}
-	return zrpc.RpcServerConf{
-		ServiceConf: service.ServiceConf{
-			Name:      "iot-core",
-			Telemetry: observability.TraceConfig("iot-core"),
-		},
-		ListenOn: rpcListenOn(),
-		Middlewares: zrpc.ServerMiddlewaresConf{
-			Trace:      true,
-			Recover:    true,
-			Stat:       true,
-			StatConf:   zrpc.StatConf{IgnoreContentMethods: ignored},
-			Prometheus: true,
-			Breaker:    true,
-		},
-	}
+	}()
+	return next(ctx, req)
 }
 
 func rpcListenOn() string {

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"iot/internal/telemetry"
+	telemetrypg "iot/internal/telemetry/postgres"
 )
 
 func TestTelemetryArchiveWindow(t *testing.T) {
@@ -23,7 +23,7 @@ func TestTelemetryArchiveWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	stats, err := telemetry.ExportWindow(ctx, s.db, "t", from, to, &buf)
+	stats, err := telemetrypg.ExportWindow(ctx, s.db, "t", from, to, &buf)
 	if err != nil || stats.Exported != 1 || stats.Skipped != 2 {
 		t.Fatal(stats, err)
 	}

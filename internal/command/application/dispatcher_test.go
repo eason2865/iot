@@ -1,4 +1,4 @@
-package platform
+package application
 
 import (
 	"context"
@@ -6,16 +6,18 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"iot/internal/command"
 )
 
 type stubDispatchStore struct {
 	mu       sync.Mutex
 	claims   int
-	commands []Command
+	commands []command.Record
 	limits   []int
 }
 
-func (s *stubDispatchStore) ClaimCommandsForDispatchContext(_ context.Context, limit int, _ time.Duration) ([]Command, error) {
+func (s *stubDispatchStore) ClaimCommandsForDispatchContext(_ context.Context, limit int, _ time.Duration) ([]command.Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.claims++
@@ -29,18 +31,17 @@ func (s *stubDispatchStore) ClaimCommandsForDispatchContext(_ context.Context, l
 }
 
 type dispatchPublisher struct {
-	noopPublisher
-	publish func(context.Context, Command) error
+	publish func(context.Context, command.Record) error
 }
 
-func (p dispatchPublisher) PublishCommand(ctx context.Context, c Command) error {
+func (p dispatchPublisher) PublishCommand(ctx context.Context, c command.Record) error {
 	return p.publish(ctx, c)
 }
 
 func TestDispatcherClaimsJustBeforeEachBoundedPublish(t *testing.T) {
-	s := &stubDispatchStore{commands: []Command{{ID: "a", DispatchAttempts: 1}, {ID: "b", DispatchAttempts: 10}}}
+	s := &stubDispatchStore{commands: []command.Record{{ID: "a", DispatchAttempts: 1}, {ID: "b", DispatchAttempts: 10}}}
 	count := 0
-	p := dispatchPublisher{publish: func(ctx context.Context, c Command) error {
+	p := dispatchPublisher{publish: func(ctx context.Context, c command.Record) error {
 		count++
 		if s.claims != count || s.limits[count-1] != 1 {
 			t.Fatalf("batch preclaimed before publish: claims=%d limits=%v", s.claims, s.limits)
@@ -51,11 +52,12 @@ func TestDispatcherClaimsJustBeforeEachBoundedPublish(t *testing.T) {
 		}
 		return nil
 	}}
-	d := NewCommandDispatcher(s, p, time.Minute)
+	d := NewDispatcher(s, p, time.Minute)
 	d.concurrency = 1
 	d.batchSize = 2
 	d.lease = time.Second
-	d.dispatchOnce(t.Context())
+	d.scanCommands(t.Context())
+	d.DispatchPending(t.Context())
 	if count != 2 {
 		t.Fatalf("published=%d", count)
 	}
@@ -79,7 +81,7 @@ func (s *stubDispatchStore) RecoverStaleCommandsContext(context.Context, time.Du
 // context is cancelled instead of polling forever.
 func TestCommandDispatcherRunStopsOnContextCancel(t *testing.T) {
 	store := &stubDispatchStore{}
-	dispatcher := NewCommandDispatcher(store, noopPublisher{}, time.Minute)
+	dispatcher := NewDispatcher(store, dispatchPublisher{}, time.Minute)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -92,69 +94,20 @@ func TestCommandDispatcherRunStopsOnContextCancel(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("CommandDispatcher.Run kept running after the context was cancelled")
+		t.Fatal("Dispatcher.Run kept running after the context was cancelled")
 	}
 
-}
-
-func TestSlowPublishDoesNotBlockOtherDevices(t *testing.T) {
-	s, ctx := isolatedPostgresStore(t), t.Context()
-	if _, err := s.CreateDeviceContext(ctx, Device{TenantID: "t", DeviceID: "other", ProductID: "p", Secret: "example-device-secret"}); err != nil {
-		t.Fatal(err)
-	}
-	create := func(id string) Command {
-		c, err := s.CreateCommandWithKey(ctx, "t", id, "", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return c
-	}
-	first := create("d")
-	next := create("d")
-	release := make(chan struct{})
-	seen := make(chan string, 3)
-	d := NewCommandDispatcher(s, dispatchPublisher{publish: func(ctx context.Context, c Command) error {
-		seen <- c.ID
-		if c.ID == first.ID {
-			select {
-			case <-release:
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-		return nil
-	}}, time.Minute)
-	d.pollEvery = 20 * time.Millisecond
-	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() { defer close(done); d.Run(ctx, nil) }()
-	defer func() { cancel(); <-done }()
-	expect := func(id string) {
-		t.Helper()
-		select {
-		case got := <-seen:
-			if got != id {
-				t.Fatalf("expected %s, got %s", id, got)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatalf("publish stalled: %s", id)
-		}
-	}
-	expect(first.ID)
-	expect(create("other").ID)
-	close(release)
-	expect(next.ID)
 }
 
 func TestDispatchPollOnlyAfterIdleOrUnsuccessfulBatch(t *testing.T) {
 	for _, failed := range []bool{false, true} {
 		synctest.Test(t, func(t *testing.T) {
-			store := &stubDispatchStore{commands: []Command{{ID: "a"}, {ID: "b"}, {ID: "c"}}}
+			store := &stubDispatchStore{commands: []command.Record{{ID: "a"}, {ID: "b"}, {ID: "c"}}}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			start := time.Now()
 			var thirdAt time.Duration
-			d := NewCommandDispatcher(store, dispatchPublisher{publish: func(_ context.Context, cmd Command) error {
+			d := NewDispatcher(store, dispatchPublisher{publish: func(_ context.Context, cmd command.Record) error {
 				if cmd.ID == "c" {
 					thirdAt = time.Since(start)
 				}
@@ -167,13 +120,13 @@ func TestDispatchPollOnlyAfterIdleOrUnsuccessfulBatch(t *testing.T) {
 			done := make(chan struct{})
 			go func() { d.dispatch(ctx, true); close(done) }()
 			if failed {
-				time.Sleep(d.pollEvery)
+				time.Sleep(d.PollInterval)
 			}
 			synctest.Wait()
 			cancel()
 			<-done
 			// Three commands and one empty read. No sleep between successful batches.
-			if (thirdAt >= d.pollEvery) != failed || store.claims != 4 || len(store.commands) != 0 {
+			if (thirdAt >= d.PollInterval) != failed || store.claims != 4 || len(store.commands) != 0 {
 				t.Fatalf("failed=%v: elapsed=%s claims=%d remaining=%d", failed, time.Since(start), store.claims, len(store.commands))
 			}
 		})
@@ -183,7 +136,7 @@ func TestDispatchPollOnlyAfterIdleOrUnsuccessfulBatch(t *testing.T) {
 func TestDispatchStaggersIdlePolls(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := &stubDispatchStore{}
-		d := NewCommandDispatcher(store, dispatchPublisher{}, time.Minute)
+		d := NewDispatcher(store, dispatchPublisher{}, time.Minute)
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		go d.dispatch(ctx, true)
@@ -195,7 +148,54 @@ func TestDispatchStaggersIdlePolls(t *testing.T) {
 			if claims != i {
 				t.Fatalf("poll %d: got %d claims", i, claims)
 			}
-			time.Sleep(d.pollEvery / time.Duration(d.concurrency))
+			time.Sleep(d.PollInterval / time.Duration(d.concurrency))
 		}
 	})
+}
+
+type independentScanStore struct {
+	stubDispatchStore
+	scans chan struct{}
+}
+
+func (s *independentScanStore) ExpireCommandsContext(context.Context) (int64, error) {
+	select {
+	case s.scans <- struct{}{}:
+	default:
+	}
+	return 0, nil
+}
+func TestTimeoutScanContinuesDuringSlowPublish(t *testing.T) {
+	s := &independentScanStore{stubDispatchStore: stubDispatchStore{commands: []command.Record{{ID: "slow", DispatchAttempts: 1}}}, scans: make(chan struct{}, 32)}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	p := dispatchPublisher{publish: func(ctx context.Context, _ command.Record) error {
+		close(entered)
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	d := NewDispatcher(s, p, time.Minute)
+	d.PollInterval = 20 * time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); d.Run(ctx, nil) }()
+	defer func() { cancel(); close(release); <-done }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("publish not reached")
+	}
+	// Drain initial scan and require a later scan while the publish is still blocked.
+	for len(s.scans) > 0 {
+		<-s.scans
+	}
+	select {
+	case <-s.scans:
+	case <-time.After(150 * time.Millisecond):
+		t.Fatal("expiry stalled behind pending publish")
+	}
 }

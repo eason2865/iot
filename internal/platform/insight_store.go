@@ -7,7 +7,8 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
-	"iot/internal/telemetry"
+
+	telemetrypg "iot/internal/telemetry/postgres"
 	pb "iot/proto/core/v1"
 )
 
@@ -122,7 +123,7 @@ func (s *PostgresStore) InsightSeries(ctx context.Context, k *pb.InsightKey, fro
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-	if err = telemetry.CheckRawCoverage(ctx, s.db, k.Tenant, k.Device, from, to, false); err != nil {
+	if err = telemetrypg.CheckRawCoverage(ctx, s.db, k.Tenant, k.Device, from, to, false); err != nil {
 		return nil, err
 	}
 	return out, nil

@@ -7,6 +7,8 @@ import (
 
 	"github.com/segmentio/kafka-go"
 
+	"iot/internal/command"
+	commandapp "iot/internal/command/application"
 	"iot/internal/contracts"
 	"iot/internal/ota"
 	pb "iot/proto/core/v1"
@@ -324,10 +326,10 @@ func TestOTAPausedNoticeResumesAfterOffsetCommit(t *testing.T) {
 		if _, err = s.AdmitCommandDelivery(ctx, event, commandDeliveryLease); !IsNotFound(err) {
 			t.Fatal(err)
 		}
-		for i := 0; i <= maxDispatchAttempts; i++ {
+		for i := 0; i <= command.MaxDispatchAttempts; i++ {
 			_, err = s.db.Exec("UPDATE commands SET updated_at=now()-interval '1 minute'")
 			must(err)
-			_, _, err = s.RecoverStaleCommandsContext(ctx, time.Minute, maxDispatchAttempts)
+			_, _, err = s.RecoverStaleCommandsContext(ctx, time.Minute, command.MaxDispatchAttempts)
 			must(err)
 			claimed, err := s.ClaimCommandsForDispatchContext(ctx, 1, time.Minute)
 			must(err)
@@ -375,7 +377,7 @@ func TestOTAResumePublishesNewKafkaOffset(t *testing.T) {
 	publisher := &KafkaPublisher{commandWriter: NewBusinessKafkaWriter(brokers, topic)}
 	publisher.ready.Store(true)
 	defer publisher.Close()
-	dispatcher := NewCommandDispatcher(s, publisher, time.Minute)
+	dispatcher := commandapp.NewDispatcher(s, publisher, time.Minute)
 	cfg := kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 2 << 20}
 	reader := kafka.NewReader(cfg)
 	defer reader.Close()
@@ -395,13 +397,13 @@ func TestOTAResumePublishesNewKafkaOffset(t *testing.T) {
 	}
 	key := &pb.RolloutKey{Tenant: n.Tenant, Id: n.Job}
 	must(s.notifyOTA(ctx, n))
-	dispatcher.dispatchPending(ctx)
+	dispatcher.DispatchPending(ctx)
 	_, err = service.ControlRollout(ctx, &pb.RolloutControl{Key: key, Action: "pause", Revision: 1})
 	must(err)
 	first := consume()
 	_, err = service.ControlRollout(ctx, &pb.RolloutControl{Key: key, Action: "resume", Revision: 2})
 	must(err)
-	dispatcher.dispatchPending(ctx)
+	dispatcher.DispatchPending(ctx)
 	if consume() <= first {
 		t.Fatal("no fresh offset")
 	}

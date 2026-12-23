@@ -5,22 +5,17 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"time"
 
-	"iot/internal/kafkaclient"
-
-	"github.com/zeromicro/go-zero/core/service"
-	"github.com/zeromicro/go-zero/rest"
-	"github.com/zeromicro/go-zero/rest/httpx"
-	"github.com/zeromicro/go-zero/rest/router"
-	"github.com/zeromicro/go-zero/zrpc"
+	"github.com/go-kratos/kratos/v3"
+	khttp "github.com/go-kratos/kratos/v3/transport/http"
 	"google.golang.org/grpc/status"
 
 	"iot/internal/console"
 	"iot/internal/contracts"
+	"iot/internal/kafkaclient"
 	"iot/internal/managementwire"
 	"iot/internal/observability"
 	"iot/internal/platform"
@@ -55,15 +50,14 @@ func Run() error {
 	if err := kafkaclient.Validate(); err != nil {
 		return err
 	}
+	observability.ConfigureStdLogger("management-api")
+	observability.StartTracing("management-api")
+	defer observability.StopTracing()
 	client, err := newRPCClient()
 	if err != nil {
 		return err
 	}
-	defer client.Conn().Close()
-
-	observability.ConfigureStdLogger("management-api")
-	observability.StartTracing("management-api")
-	defer observability.StopTracing()
+	defer client.Close()
 	metrics := platform.NewMetrics()
 	// MANAGEMENT_API_TOKEN is the global service token. MANAGEMENT_API_TOKENS
 	// optionally adds tenant-bound tokens as a JSON map {"token":"tenantId"};
@@ -97,128 +91,80 @@ func Run() error {
 		}
 		metrics.RegisterPool(consoleDB, "console")
 	}
-	routes, err := console.Wrap(router.NewRouter(), os.Getenv("CONSOLE_CONFIG"), runtimeconfig.EnvOrDefault("CONSOLE_AGENT_URL", "http://ops-agent:8084"), tenantTokens, consoleDB, client.Conn(), metrics)
+	api := &Server{rpc: corev1.NewCoreServiceClient(client), metrics: metrics}
+	routes, err := console.Wrap(api.managementHandler(platform.BearerTokenMiddlewareWithTenants(globalToken, tenantTokens, commandReads)), os.Getenv("CONSOLE_CONFIG"), runtimeconfig.EnvOrDefault("CONSOLE_AGENT_URL", "http://ops-agent:8084"), tenantTokens, consoleDB, client, metrics)
 	if err != nil {
 		return err
 	}
-	httpServer := managementServer(routes)
-	httpServer.Use(rest.ToMiddleware(limitRequestBodyMiddleware))
-	httpServer.Use(rest.ToMiddleware(observability.RequestIDHTTPMiddleware))
-	httpServer.Use(rest.ToMiddleware(platform.SafeHTTPLoggingMiddleware))
-	httpServer.Use(rest.ToMiddleware(metrics.HTTPMiddleware()))
-	httpServer.Use(rest.ToMiddleware(platform.BearerTokenMiddlewareWithTenants(globalToken, tenantTokens, commandReads)))
-	defer httpServer.Stop()
-
-	go serveManagementAPIMetrics(metrics.Handler(), managementAPIMetricsHost(), managementAPIMetricsPort(), runtimeconfig.EnvOrDefault("MANAGEMENT_API_METRICS_PATH", "/metrics"))
-
-	api := &Server{
-		rpc:     corev1.NewCoreServiceClient(client.Conn()),
-		metrics: metrics,
-	}
-	api.registerRoutes(httpServer)
-	httpServer.Start()
-	return nil
-}
-
-func newManagementHTTPServer() *rest.Server {
-	return managementServer(router.NewRouter())
-}
-
-func managementServer(routes httpx.Router) *rest.Server {
-	// The framework installs its raw-URL trace handler on 404 independently of
-	// Middlewares.Trace. Supply a router with a safe fallback as well as the
-	// normal middleware, so unknown paths cannot leak through that second path.
-	routes.SetNotFoundHandler(platform.SafeHTTPTracingMiddleware("management-api")(http.NotFoundHandler()))
-	server := rest.MustNewServer(managementHTTPConf(), rest.WithRouter(routes))
-	server.Use(rest.ToMiddleware(platform.SafeHTTPTracingMiddleware("management-api")))
-	return server
-}
-
-func managementHTTPConf() rest.RestConf {
-	return rest.RestConf{
-		ServiceConf: service.ServiceConf{
-			Name:      "management-api",
-			Telemetry: observability.TraceConfig("management-api"),
-		},
-		Host:    listenHost(),
-		Port:    listenPort(),
-		Timeout: managementwire.RequestTimeout.Milliseconds(),
-		Middlewares: rest.MiddlewaresConf{
-			Trace:      false, // SafeHTTPTracingMiddleware uses an attribute allowlist.
-			Log:        false,
-			Prometheus: true,
-			Recover:    false, // SafeHTTPLoggingMiddleware also handles panics.
-			Metrics:    true,
-			Timeout:    true,
-		},
-		TraceIgnorePaths: []string{"/healthz", "/readyz", "/metrics"},
-	}
-}
-
-func newRPCClient() (zrpc.Client, error) {
-	conf := rpcClientConf()
-	tlsCreds, err := platform.GRPCClientTLSCredentials()
-	if err != nil {
-		return nil, err
-	}
-	clientOpts := []zrpc.ClientOption{zrpc.WithUnaryClientInterceptor(observability.UnaryClientRequestIDInterceptor())}
-	if tlsCreds != nil {
-		clientOpts = append(clientOpts, zrpc.WithTransportCredentials(tlsCreds))
-	}
-	var lastErr error
-	for attempt := 0; attempt < 30; attempt++ {
-		client, err := zrpc.NewClient(conf, clientOpts...)
-		if err == nil {
-			return client, nil
-		}
-		lastErr = err
-		time.Sleep(1 * time.Second)
-	}
-	return nil, lastErr
-}
-
-func rpcClientConf() zrpc.RpcClientConf {
-	conf := zrpc.NewDirectClientConf(
-		runtimeconfig.SplitCSV(runtimeconfig.EnvOrDefault("IOT_CORE_ENDPOINTS", "127.0.0.1:9001")),
-		"management-api",
-		"",
+	srv := managementServer(routes)
+	metricsServer := khttp.NewServer(
+		khttp.Address(fmt.Sprintf("%s:%d", managementAPIMetricsHost(), managementAPIMetricsPort())),
+		khttp.Timeout(0),
+		khttp.NotFoundHandler(http.NotFoundHandler()),
 	)
-	conf.Timeout = managementwire.RPCTimeout.Milliseconds()
-	conf.Middlewares.Timeout = true
-	conf.Middlewares.Trace = true
-	conf.Middlewares.Duration = false // Logs full protobuf bodies, including device secrets.
-	return conf
+	metricsServer.ReadHeaderTimeout = 5 * time.Second
+	metricsServer.Handle(runtimeconfig.EnvOrDefault("MANAGEMENT_API_METRICS_PATH", "/metrics"), metrics.Handler())
+	return kratos.New(kratos.Name("management-api"), kratos.Server(srv, metricsServer), kratos.StopTimeout(10*time.Second)).Run()
 }
 
-func (s *Server) registerRoutes(server *rest.Server) {
-	server.AddRoutes(s.routes())
-	// Let Core finish or return a typed timeout before the REST middleware
-	// cuts off the response. Ordinary reads keep their shorter budget.
-	server.AddRoute(s.commandRoute(), rest.WithTimeout(managementwire.RPCTimeout+time.Second))
+func managementServer(routes http.Handler) *khttp.Server {
+	srv := khttp.NewServer(khttp.Address(fmt.Sprintf("%s:%d", listenHost(), listenPort())), khttp.Timeout(0), khttp.StrictSlash(false))
+	srv.ReadHeaderTimeout = 5 * time.Second
+	srv.ReadTimeout = 10 * time.Second
+	srv.WriteTimeout = managementwire.RPCTimeout + 2*time.Second
+	srv.IdleTimeout = time.Minute
+	srv.HandlePrefix("/", routes)
+	return srv
 }
 
-func (s *Server) commandRoute() rest.Route {
-	return rest.Route{Method: http.MethodPost, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/commands", Handler: s.metrics.ManagementWriteHandler(s.createCommandHandler)}
+type route struct {
+	Method, Path string
+	Handler      http.HandlerFunc
 }
 
-func (s *Server) routes() []rest.Route {
-	return []rest.Route{
+func (s *Server) managementHandler(auth func(http.Handler) http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	bind := func(r route, budget time.Duration) {
+		var h http.Handler = auth(r.Handler)
+		if s.metrics != nil {
+			h = s.metrics.HTTPMiddleware()(h)
+		}
+		h = limitRequestBodyMiddleware(observability.RequestIDHTTPMiddleware(platform.SafeHTTPLoggingMiddleware(h)))
+		mux.HandleFunc(r.Method+" "+r.Path, func(w http.ResponseWriter, req *http.Request) {
+			ctx, cancel := context.WithTimeout(req.Context(), budget)
+			defer cancel()
+			h.ServeHTTP(w, req.WithContext(ctx))
+		})
+	}
+	for _, r := range s.routes() {
+		bind(r, managementwire.RequestTimeout)
+	}
+	bind(s.commandRoute(), managementwire.RPCTimeout+time.Second)
+	return platform.SafeHTTPTracingMiddleware("management-api")(mux)
+}
+
+func (s *Server) commandRoute() route {
+	return route{Method: http.MethodPost, Path: "/api/v1/tenants/{tenantId}/devices/{deviceId}/commands", Handler: s.metrics.ManagementWriteHandler(s.createCommandHandler)}
+}
+
+func (s *Server) routes() []route {
+	return []route{
 		{Method: http.MethodGet, Path: "/healthz", Handler: s.healthHandler},
 		{Method: http.MethodGet, Path: "/readyz", Handler: s.readyHandler},
 		{Method: http.MethodGet, Path: "/schemas/mqtt-envelope.json", Handler: s.mqttEnvelopeSchemaHandler},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/overview", Handler: s.resource(managementwire.Read(managementwire.TenantOverview))},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/{tenantId}/overview", Handler: s.resource(managementwire.Read(managementwire.TenantOverview))},
 		{Method: http.MethodPost, Path: "/api/v1/tenants", Handler: s.metrics.ManagementWriteHandler(s.createTenantHandler)},
 		{Method: http.MethodGet, Path: "/api/v1/tenants", Handler: s.listTenantsHandler},
-		{Method: http.MethodPost, Path: "/api/v1/tenants/:tenantId/devices", Handler: s.metrics.ManagementWriteHandler(s.resource(managementwire.RegisterDevice))},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices", Handler: s.resource(managementwire.Read(managementwire.ListDevices))},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices/:deviceId", Handler: s.resource(managementwire.Read(managementwire.GetDevice))},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/status", Handler: s.resource(managementwire.Read(managementwire.GetDeviceStatus))},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/telemetry", Handler: s.resource(managementwire.Read(managementwire.ListTelemetry))},
-		{Method: http.MethodPost, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/telemetry", Handler: s.metrics.ManagementWriteHandler(s.ingestTelemetryHandler)},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/commands", Handler: s.resource(managementwire.Read(managementwire.ListCommands))},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/commands", Handler: s.resource(managementwire.Read(managementwire.ListCommands))},
-		{Method: http.MethodGet, Path: "/api/v1/tenants/:tenantId/commands/:commandId", Handler: s.resource(managementwire.Read(managementwire.GetCommand))},
-		{Method: http.MethodPost, Path: "/api/v1/tenants/:tenantId/devices/:deviceId/commands/:commandId/acknowledgements", Handler: s.metrics.ManagementWriteHandler(s.ackCommandHandler)},
+		{Method: http.MethodPost, Path: "/api/v1/tenants/{tenantId}/devices", Handler: s.metrics.ManagementWriteHandler(s.resource(managementwire.RegisterDevice))},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/{tenantId}/devices", Handler: s.resource(managementwire.Read(managementwire.ListDevices))},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/{tenantId}/devices/{deviceId}", Handler: s.resource(managementwire.Read(managementwire.GetDevice))},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/{tenantId}/devices/{deviceId}/status", Handler: s.resource(managementwire.Read(managementwire.GetDeviceStatus))},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/{tenantId}/devices/{deviceId}/telemetry", Handler: s.resource(managementwire.Read(managementwire.ListTelemetry))},
+		{Method: http.MethodPost, Path: "/api/v1/tenants/{tenantId}/devices/{deviceId}/telemetry", Handler: s.metrics.ManagementWriteHandler(s.ingestTelemetryHandler)},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/{tenantId}/devices/{deviceId}/commands", Handler: s.resource(managementwire.Read(managementwire.ListCommands))},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/{tenantId}/commands", Handler: s.resource(managementwire.Read(managementwire.ListCommands))},
+		{Method: http.MethodGet, Path: "/api/v1/tenants/{tenantId}/commands/{commandId}", Handler: s.resource(managementwire.Read(managementwire.GetCommand))},
+		{Method: http.MethodPost, Path: "/api/v1/tenants/{tenantId}/devices/{deviceId}/commands/{commandId}/acknowledgements", Handler: s.metrics.ManagementWriteHandler(s.ackCommandHandler)},
 	}
 }
 
@@ -385,16 +331,6 @@ func managementAPIMetricsHost() string {
 
 func managementAPIMetricsPort() int {
 	return runtimeconfig.Int("MANAGEMENT_API_METRICS_PORT", 9100)
-}
-
-func serveManagementAPIMetrics(handler http.Handler, host string, port int, path string) {
-	mux := http.NewServeMux()
-	mux.Handle(path, handler)
-	addr := fmt.Sprintf("%s:%d", host, port)
-	log.Printf("starting management-api metrics server at %s%s", addr, path)
-	if err := http.ListenAndServe(addr, mux); err != nil {
-		log.Printf("management-api metrics server stopped: %v", err)
-	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

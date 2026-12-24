@@ -228,13 +228,13 @@ func (s *PostgresStore) ListCommandsPageContext(ctx context.Context, page readmo
 	defer rows.Close()
 	var out []command.Record
 	next := ""
-	var budget responsePageBudget
+	var budget readmodel.PageBudget
 	for rows.Next() {
 		cmd, err := rows.Record()
 		if err != nil {
 			return nil, "", err
 		}
-		accepted, err := budget.accept(commandListBytes(cmd), len(out), page.Size)
+		accepted, err := budget.Accept(commandListBytes(cmd), len(out), page.Size)
 		if err != nil {
 			return nil, "", err
 		}

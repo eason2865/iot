@@ -23,20 +23,21 @@ import (
 )
 
 type WorkerConfig struct {
-	ShadowStore      MQTTShadowStore
-	KafkaBrokers     []string
-	KafkaGroupID     string
-	KafkaStartOffset int64
-	TelemetryTopic   string
-	CommandTopic     string
-	DLQTopic         string
-	AckTopicFilter   string
-	AckTopicFilters  []string
-	TenantIDs        []string
-	MQTTBrokerURL    string
-	MQTTClientID     string
-	MQTTUsername     string
-	MQTTPassword     string
+	TelemetryConcurrency int
+	ShadowStore          MQTTShadowStore
+	KafkaBrokers         []string
+	KafkaGroupID         string
+	KafkaStartOffset     int64
+	TelemetryTopic       string
+	CommandTopic         string
+	DLQTopic             string
+	AckTopicFilter       string
+	AckTopicFilters      []string
+	TenantIDs            []string
+	MQTTBrokerURL        string
+	MQTTClientID         string
+	MQTTUsername         string
+	MQTTPassword         string
 	// AckTimeout is how long a delivered command waits for the device ACK
 	// before it is marked timeout. It starts only after the MQTT downlink
 	// succeeds (MarkCommandSent).
@@ -67,23 +68,24 @@ type consumerReader interface {
 }
 
 type Worker struct {
-	shadow           MQTTShadowStore
-	shadowSlots      chan struct{}
-	startupErr       error
-	prepareConsumers func(context.Context) error
-	dlqReady         chan struct{}
-	store            WorkerStore
-	compensation     telemetryCompensationStore
-	tdengine         telemetry.Sink
-	mqtt             mqtt.Client
-	telemetryReader  consumerReader
-	commandReader    consumerReader
-	dlqWriter        *kafka.Writer
-	metrics          *instrument.Metrics
-	tenantAllowlist  map[string]struct{}
-	ackTimeout       time.Duration
-	acks             *workerAckState
-	readiness        mqttReadiness
+	telemetryConcurrency int
+	shadow               MQTTShadowStore
+	shadowSlots          chan struct{}
+	startupErr           error
+	prepareConsumers     func(context.Context) error
+	dlqReady             chan struct{}
+	store                WorkerStore
+	compensation         telemetryCompensationStore
+	tdengine             telemetry.Sink
+	mqtt                 mqtt.Client
+	telemetryReader      consumerReader
+	commandReader        consumerReader
+	dlqWriter            *kafka.Writer
+	metrics              *instrument.Metrics
+	tenantAllowlist      map[string]struct{}
+	ackTimeout           time.Duration
+	acks                 *workerAckState
+	readiness            mqttReadiness
 }
 
 func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine telemetry.Sink, metrics *instrument.Metrics) *Worker {
@@ -92,14 +94,15 @@ func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine telemetry.Sink, met
 		ackTimeout = 5 * time.Minute
 	}
 	w := &Worker{
-		store:           store,
-		shadow:          cfg.ShadowStore,
-		shadowSlots:     make(chan struct{}, 32),
-		tdengine:        tdengine,
-		metrics:         metrics,
-		tenantAllowlist: tenantAllowlist(cfg.TenantIDs),
-		ackTimeout:      ackTimeout,
-		acks:            newWorkerAckState(),
+		store:                store,
+		telemetryConcurrency: cfg.TelemetryConcurrency,
+		shadow:               cfg.ShadowStore,
+		shadowSlots:          make(chan struct{}, 32),
+		tdengine:             tdengine,
+		metrics:              metrics,
+		tenantAllowlist:      tenantAllowlist(cfg.TenantIDs),
+		ackTimeout:           ackTimeout,
+		acks:                 newWorkerAckState(),
 	}
 	if tdengine != nil {
 		var ok bool

@@ -64,7 +64,8 @@ func otaOrigin(variable string) (string, error) {
 
 func otaList[T proto.Message](fn func(context.Context, *pb.OTAListRequest, ...grpc.CallOption) (T, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		out, err := fn(r.Context(), &pb.OTAListRequest{Tenant: r.PathValue("tenant"), After: r.URL.Query().Get("after")})
+		q := r.URL.Query()
+		out, err := fn(r.Context(), &pb.OTAListRequest{Tenant: r.PathValue("tenant"), After: q.Get("after"), FirmwareId: q.Get("firmwareId"), DevicePrefix: q.Get("devicePrefix")})
 		protoResult(w, out, err)
 	}
 }

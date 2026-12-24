@@ -318,6 +318,33 @@ func TestCompensationWorkersLeaseDisjointBoundedPages(t *testing.T) {
 	}
 }
 
+func TestReleaseSkipsReassignedLease(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	_, err := s.db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at)
+ SELECT 't','d',i::text,1,'test','v1','{}',now()-interval '3 minutes' FROM generate_series(1,3)i`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func(n int) []telemetry.Record {
+		rows, _, err := s.ClaimUnwrittenTelemetry(t.Context(), 0, 0, nil, 3)
+		if err != nil || len(rows) != n {
+			t.Fatalf("got %d rows, want %d: %v", len(rows), n, err)
+		}
+		return rows
+	}
+	first := claim(3)
+	if _, err = s.db.Exec(`UPDATE telemetry_records SET compensation_until=now() WHERE id=$1`, first[1].ReceiptID); err != nil {
+		t.Fatal(err)
+	}
+	claim(1)
+	if err = s.ReleaseUnattemptedTelemetry(t.Context(), first[1:]); err != nil {
+		t.Fatal(err)
+	}
+	if next := claim(1); next[0].ReceiptID != first[2].ReceiptID {
+		t.Fatal("released another lease")
+	}
+}
+
 func TestSmallPayloadsUseFullCompensationPage(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	if _, err := s.db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,received_at)
@@ -586,7 +613,7 @@ func TestQueuedReceiptsShareOneSinkRequest(t *testing.T) {
 	}
 	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 2 << 20})
 	defer reader.Close()
-	worker := Worker{store: s, compensation: s, tdengine: td, telemetryReader: reader}
+	worker := Worker{store: s, compensation: s, tdengine: td, telemetryReader: reader, metrics: sinkMetrics}
 	for i := range input {
 		msg, err := reader.FetchMessage(ctx)
 		if err != nil {
@@ -605,6 +632,17 @@ func TestQueuedReceiptsShareOneSinkRequest(t *testing.T) {
 		t.Fatalf("confirmed=%d err=%v", count, err)
 	}
 	metrics := scrapeMetrics(t, sinkMetrics)
+	if !strings.Contains(metrics, `iot_device_worker_total{kind="telemetry_batch",result="hit"} 1`+"\n") || !strings.Contains(metrics, `iot_device_worker_total{kind="telemetry_batch_rows",result="hit"} 3`+"\n") {
+		t.Fatal("expected one bulk attempt covering three records")
+	}
+	// Already marked receipts fall back to the ordered path without writing again.
+	if err := worker.handleTelemetry(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	metrics = scrapeMetrics(t, sinkMetrics)
+	if !strings.Contains(metrics, `iot_device_worker_total{kind="telemetry_batch",result="receipt_miss"} 1`+"\n") || !strings.Contains(metrics, `iot_device_worker_total{kind="telemetry_receipt",result="reread"} 3`+"\n") {
+		t.Fatal("expected a single receipt miss and three individual reads")
+	}
 	if !strings.Contains(metrics, `iot_tdengine_write_total{result="ok"} 3`+"\n") {
 		t.Fatal("the throughput dashboard must count all three envelopes")
 	}
@@ -616,7 +654,7 @@ func TestQueuedReceiptsShareOneSinkRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker.metrics = instrument.NewMetrics()
-	if !worker.writePendingBatch(ctx, input) {
+	if worker.writePendingBatch(ctx, input) != "hit" {
 		t.Fatal("failed confirmation must leave the batch for compensation")
 	}
 	got := scrapeMetrics(t, worker.metrics)
@@ -624,5 +662,30 @@ func TestQueuedReceiptsShareOneSinkRequest(t *testing.T) {
 		if !strings.Contains(got, metric+"\n") {
 			t.Errorf("missing %s", metric)
 		}
+	}
+}
+
+func TestCompensateSameMillisecondBatch(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	sink, inspect, database := shortRetentionFixture(t, nil)
+	_, err := s.db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at)
+ SELECT 't','d',i::text,$1,'test','v1','{}',now()-interval '3 minutes' FROM generate_series(1,128)i`, time.Now().UnixMilli())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := s.ClaimUnwrittenTelemetry(t.Context(), 0, 0, nil, 128)
+	if err != nil || len(rows) != 128 {
+		t.Fatalf("claimed=%d err=%v", len(rows), err)
+	}
+	worker := &Worker{store: s, compensation: s, tdengine: sink}
+	if !worker.compensateTelemetryRows(t.Context(), rows, s) {
+		t.Fatal("compensation stalled")
+	}
+	var total, transactions int
+	if err := s.db.QueryRow("SELECT count(*), count(distinct xmin::text) FROM telemetry_records WHERE tdengine_written").Scan(&total, &transactions); err != nil || total != 128 || transactions != 1 {
+		t.Fatalf("written=%d transactions=%d err=%v", total, transactions, err)
+	}
+	if err := inspect.QueryRow("SELECT count(*) FROM " + database + ".telemetry_v2").Scan(&total); err != nil || total != 128 {
+		t.Fatalf("stored=%d err=%v", total, err)
 	}
 }

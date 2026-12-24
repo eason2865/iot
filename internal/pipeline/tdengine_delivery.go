@@ -33,7 +33,11 @@ type tdengineResult struct {
 // Successful writes may be confirmed together. Persist a permanent rejection
 // immediately so its source message can be sent to the DLQ.
 func (w *Worker) writeOrReject(ctx context.Context, rec telemetry.Record, marker telemetryCompletionMarker) tdengineResult {
-	result := tdengineResult{writeErr: w.tdengine.WriteBatch(ctx, []telemetry.Record{rec})}
+	return w.resolveWrite(ctx, rec, marker, w.tdengine.WriteBatch(ctx, []telemetry.Record{rec}))
+}
+
+func (w *Worker) resolveWrite(ctx context.Context, rec telemetry.Record, marker telemetryCompletionMarker, err error) tdengineResult {
+	result := tdengineResult{writeErr: err}
 	if result.writeErr == nil || errors.Is(result.writeErr, telemetry.ErrSinkNotReady) {
 		return result
 	}

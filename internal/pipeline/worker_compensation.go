@@ -72,38 +72,93 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 
 type telemetryCompensationStore interface {
 	telemetryCompletionMarker
+	ReleaseUnattemptedTelemetry(context.Context, []telemetry.Record) error
 	ReadPendingTelemetry(context.Context, []telemetry.Record) ([]telemetry.Record, error)
 	ClaimUnwrittenTelemetry(context.Context, time.Duration, int64, []string, int) ([]telemetry.Record, int64, error)
 }
 
-// False preserves the scan cursor for transient sink failures. Permanent input
-// violations are excluded from automatic retries until explicitly requeued.
+// The claim is bounded by raw bytes. Also bound expansion to TDengine
+// values: each measurement generates an additional child-table clause.
+func compensationBatchSize(rows []telemetry.Record) int {
+	const maxBytes, maxValues = 1 << 20, 512
+	var bytes, values int
+	for i, r := range rows {
+		bytes += len(r.Payload)
+		values += 1 + len(r.Measurements)
+		if i > 0 && (bytes > maxBytes || values > maxValues) {
+			return i
+		}
+	}
+	return len(rows)
+}
+
 func (w *Worker) compensateTelemetryRows(ctx context.Context, rows []telemetry.Record, marker telemetryCompletionMarker) bool {
-	for _, rec := range rows {
-		if ctx.Err() != nil {
+	for len(rows) > 0 && ctx.Err() == nil {
+		n := compensationBatchSize(rows)
+		batch := rows[:n]
+		rows = rows[n:]
+		if len(w.tenantAllowlist) > 0 {
+			allowed := make([]telemetry.Record, 0, n)
+			for _, r := range batch {
+				if w.tenantAllowed(r.TenantID) {
+					allowed = append(allowed, r)
+				}
+			}
+			batch = allowed
+		}
+		if len(batch) > 0 && !w.compensateBatch(ctx, batch, marker) {
+			// A failed write may have partially landed. Keep that entire batch
+			// leased and release only later batches that never reached the sink.
+			w.releaseUnattempted(ctx, rows)
 			return false
 		}
-		if !w.tenantAllowed(rec.TenantID) {
-			continue
+	}
+	if len(rows) > 0 {
+		w.releaseUnattempted(ctx, rows)
+		return false
+	}
+	return true
+}
+
+func (w *Worker) releaseUnattempted(ctx context.Context, rows []telemetry.Record) {
+	if len(rows) == 0 {
+		return
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if err := w.compensation.ReleaseUnattemptedTelemetry(cleanup, rows); err != nil {
+		log.Printf("telemetry lease release error: %v", err)
+		w.metrics.IncDeviceWorker("telemetry_compensate", "release_error")
+	}
+}
+
+// Only permanent input errors warrant bisection. Do not multiply requests
+// during an outage. The timestamp and message ID make partial writes replayable.
+func (w *Worker) compensateBatch(ctx context.Context, rows []telemetry.Record, marker telemetryCompletionMarker) bool {
+	err := w.tdengine.WriteBatch(ctx, rows)
+	status := "ok"
+	switch {
+	case err == nil:
+		if w.markWritten(ctx, marker, rows...) != nil {
+			status = "mark_error"
 		}
-		result := w.writeOrReject(ctx, rec, marker)
-		if result.writeErr == nil && !result.state.TDengineWritten {
-			result.markErr = w.markWritten(ctx, marker, rec)
-		}
+	case w.tdengine.RejectionReason(err) == "":
+		log.Printf(LogTDengineWriteError+": first=%s count=%d err=%v", rows[0].MsgID, len(rows), err)
+		w.metrics.IncDeviceWorker("telemetry_compensate", "transient_error")
+		return false
+	case len(rows) > 1:
+		mid := len(rows) / 2
+		return w.compensateBatch(ctx, rows[:mid], marker) && w.compensateBatch(ctx, rows[mid:], marker)
+	default:
+		result := w.resolveWrite(ctx, rows[0], marker, err)
 		if result.markErr != nil {
-			w.metrics.IncDeviceWorker("telemetry_compensate", "mark_error")
+			status = "mark_error"
+		} else if result.state.Rejection != "" {
+			status = "permanent_error"
 		}
-		switch {
-		case result.markErr != nil:
-			continue
-		case result.state.Rejection != "":
-			w.metrics.IncDeviceWorker("telemetry_compensate", "permanent_error")
-		case result.writeErr != nil:
-			w.metrics.IncDeviceWorker("telemetry_compensate", "transient_error")
-			return false
-		default:
-			w.metrics.IncDeviceWorker("telemetry_compensate", "ok")
-		}
+	}
+	for range rows {
+		w.metrics.IncDeviceWorker("telemetry_compensate", status)
 	}
 	return true
 }

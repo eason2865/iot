@@ -72,7 +72,7 @@ func (s *Service) ListFirmware(ctx context.Context, in *pb.OTAListRequest) (*pb.
 }
 
 func (s *Service) ListInventory(ctx context.Context, in *pb.OTAListRequest) (*pb.OTAInventory, error) {
-	page, err := s.store.ListInventory(ctx, in.Tenant, in.After)
+	page, err := s.store.ListInventory(ctx, domain.InventoryFilter{Tenant: in.Tenant, After: in.After, FirmwareID: in.FirmwareId, DevicePrefix: in.DevicePrefix})
 	if err != nil {
 		return nil, rpcError(err)
 	}

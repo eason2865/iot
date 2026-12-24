@@ -13,19 +13,31 @@ import (
 )
 
 func (w *Worker) consumeTelemetry(ctx context.Context) error {
-	return w.consume(ctx, &w.telemetryReader, "telemetry", 16, w.handleTelemetry)
+	return w.consume(ctx, &w.telemetryReader, "telemetry", telemetryBatchSize, w.handleTelemetry)
 }
 
 // Process a lane in order. Even if a later record fails, mark and commit
 // only its successful prefix.
 func (w *Worker) handleTelemetry(ctx context.Context, batch []kafka.Message) error {
-	if len(batch) > 1 && w.tdengine != nil && w.compensation != nil && w.writePendingBatch(ctx, batch) {
-		return w.telemetryReader.CommitMessages(ctx, batch...)
+	var reread bool
+	if len(batch) > 1 && w.tdengine != nil && w.compensation != nil {
+		outcome := w.writePendingBatch(ctx, batch)
+		w.metrics.ObserveTelemetryBatch(outcome, len(batch))
+		switch outcome {
+		case "hit":
+			return w.telemetryReader.CommitMessages(ctx, batch...)
+		case "read_error", "receipt_miss", "write_error":
+			// All messages have passed decoding and the bulk read was attempted.
+			reread = w.store != nil
+		}
 	}
 	pending := make([]telemetry.Record, 0, len(batch))
 	var err error
 	for i, msg := range batch {
 		if err = ctx.Err(); err == nil {
+			if reread {
+				w.metrics.IncDeviceWorker("telemetry_receipt", "reread")
+			}
 			err = w.deliverTelemetry(ctx, msg, &pending)
 		}
 		if err != nil {
@@ -49,23 +61,23 @@ func (w *Worker) handleTelemetry(ctx context.Context, batch []kafka.Message) err
 // Batch only pending, already durable notifications. On any uncertainty
 // use the ordered single-message path to resolve each result and DLQ offset.
 // TDengine's (timestamp, message ID) key makes partial writes safe to retry.
-func (w *Worker) writePendingBatch(ctx context.Context, batch []kafka.Message) bool {
+func (w *Worker) writePendingBatch(ctx context.Context, batch []kafka.Message) string {
 	if w.tdengine.SchemaPending() {
-		return false
+		return "schema_pending"
 	}
 	started := time.Now()
 	request := make([]telemetry.Record, len(batch))
 	for i, msg := range batch {
 		if len(msg.Value) > 64<<10 {
-			return false
+			return "large_payload"
 		}
 		rec, err := telemetry.Decode(msg.Value)
 		if err != nil || !w.tenantAllowed(rec.TenantID) {
-			return false
+			return "invalid_or_filtered"
 		}
 		for _, prev := range request[:i] {
 			if prev.MsgID == rec.MsgID && prev.DeviceID == rec.DeviceID && prev.TenantID == rec.TenantID {
-				return false
+				return "duplicate"
 			}
 		}
 		request[i] = rec
@@ -73,11 +85,14 @@ func (w *Worker) writePendingBatch(ctx context.Context, batch []kafka.Message) b
 	start := time.Now()
 	rows, err := w.compensation.ReadPendingTelemetry(ctx, request)
 	w.metrics.ObserveStage("telemetry_receipt", start)
-	if err != nil || len(rows) != len(batch) {
-		return false
+	if err != nil {
+		return "read_error"
+	}
+	if len(rows) != len(batch) {
+		return "receipt_miss"
 	}
 	if err := w.tdengine.WriteBatch(ctx, rows); err != nil {
-		return false
+		return "write_error"
 	}
 	w.confirmTelemetry(ctx, rows)
 	for _, msg := range batch {
@@ -85,7 +100,7 @@ func (w *Worker) writePendingBatch(ctx context.Context, batch []kafka.Message) b
 			w.metrics.ObserveDuration("telemetry_kafka_age", started.Sub(msg.Time))
 		}
 	}
-	return true
+	return "hit"
 }
 
 func (w *Worker) deliverTelemetry(ctx context.Context, msg kafka.Message, pending *[]telemetry.Record) error {

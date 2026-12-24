@@ -97,8 +97,6 @@ export default {
   "高于规则的阈值必须小于": "An upper threshold must be below",
   "低于规则的阈值必须大于": "A lower threshold must be above",
   "固件上传失败（HTTP": "Firmware upload failed (HTTP",
-  "为所选": "Deploy to",
-  "台设备分批发布固件": "devices in batches, firmware",
   "修改采样周期 ·": "Change sampling interval ·",
   "至": "to",
   "模型：未配置": "Model: not configured",

@@ -7,6 +7,29 @@ import (
 	"iot/internal/ota/domain"
 )
 
+const pageSize = 50
+
+// Keep each query’s sort key as its cursor. Only the lookahead row
+// distinguishes a full final page from a page with a successor.
+func readPage[T any](rows *sql.Rows, scan func(*sql.Rows) (T, string, error)) (*domain.Page[T], error) {
+	defer rows.Close()
+	var cursor string
+	out := new(domain.Page[T])
+	for rows.Next() {
+		if len(out.Items) == pageSize {
+			out.Next = cursor
+			break
+		}
+		item, id, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out.Items = append(out.Items, item)
+		cursor = id
+	}
+	return out, rows.Err()
+}
+
 const rolloutQuery = `SELECT r.id,f.product,f.version,r.status,r.batch,r.revision,r.created_at,r.firmware FROM ota_rollouts r JOIN ota_firmware f ON (f.tenant,f.id)=(r.tenant,r.firmware) `
 
 func summary(row interface{ Scan(...any) error }) (*domain.Summary, error) {
@@ -18,24 +41,17 @@ func summary(row interface{ Scan(...any) error }) (*domain.Summary, error) {
 }
 
 func (s *Store) ListRollouts(ctx context.Context, tenant, after string) (*domain.Page[domain.Summary], error) {
-	rows, err := s.db.QueryContext(ctx, rolloutQuery+`WHERE r.tenant=$1 AND ($2='' OR (r.created_at,r.id)<(SELECT created_at,id FROM ota_rollouts WHERE tenant=$1 AND id=$2)) ORDER BY r.created_at DESC,r.id DESC LIMIT 51`, tenant, after)
+	rows, err := s.db.QueryContext(ctx, rolloutQuery+`WHERE r.tenant=$1 AND ($2='' OR (r.created_at,r.id)<(SELECT created_at,id FROM ota_rollouts WHERE tenant=$1 AND id=$2)) ORDER BY r.created_at DESC,r.id DESC LIMIT $3`, tenant, after, pageSize+1)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := new(domain.Page[domain.Summary])
-	for rows.Next() {
-		if len(out.Items) == pageSize {
-			out.Next = out.Items[pageSize-1].ID
-			break
-		}
-		v, err := summary(rows)
+	return readPage(rows, func(r *sql.Rows) (domain.Summary, string, error) {
+		v, err := summary(r)
 		if err != nil {
-			return nil, err
+			return domain.Summary{}, "", err
 		}
-		out.Items = append(out.Items, *v)
-	}
-	return out, rows.Err()
+		return *v, v.ID, nil
+	})
 }
 
 func (s *Store) ReadRollout(ctx context.Context, tenant, job string) (*domain.Detail, error) {

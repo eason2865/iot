@@ -1,4 +1,15 @@
+export const messages = {
+  "ota.rollout.confirm": {
+    en: ({ count, version }: RolloutParams) => `Deploy firmware ${version} to ${count} selected device${count === 1 ? "" : "s"} in batches?`,
+    "zh-CN": ({ count, version }: RolloutParams) => `为所选 ${count} 台设备分批发布固件 ${version}？`,
+  },
+};
+type RolloutParams = { count: number; version: string };
+
 export default {
+  "设备 ID 前缀": "Device ID prefix",
+  "筛选兼容设备": "Filter compatible devices",
+  "清空所选设备": "Clear selected devices",
   "正在读取发布任务…": "Loading rollouts…",
   "签名固件清单（JSON）": "Signed firmware manifest (JSON)",
   "同时上传固件文件": "Upload firmware too",

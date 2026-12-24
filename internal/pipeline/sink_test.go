@@ -78,7 +78,7 @@ func TestPartialTDengineBatchLeavesReceiptsPending(t *testing.T) {
 		}
 		batch = append(batch, kafka.Message{Value: raw})
 	}
-	if worker.writePendingBatch(ctx, batch) || !strings.Contains(scrapeMetrics(t, sinkMetrics), `iot_tdengine_write_total{result="error"} 1`+"\n") {
+	if worker.writePendingBatch(ctx, batch) != "write_error" || !strings.Contains(scrapeMetrics(t, sinkMetrics), `iot_tdengine_write_total{result="error"} 1`+"\n") {
 		t.Fatal("partial rows must fail the batch")
 	}
 	var pending []telemetry.Record

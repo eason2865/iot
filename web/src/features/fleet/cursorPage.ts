@@ -39,5 +39,12 @@ export function useCursorPage<T>(
       if (active === controller) active = undefined;
     }
   }
-  return { items, next, load };
+  function reset() {
+    active?.abort();
+    active = undefined;
+    items.value = [];
+    next.value = "";
+    applied = { ...initial };
+  }
+  return { items, next, load, reset };
 }

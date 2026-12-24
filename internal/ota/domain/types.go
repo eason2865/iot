@@ -90,6 +90,8 @@ type Detail struct {
 	Targets []Target
 }
 
+type InventoryFilter struct{ Tenant, After, FirmwareID, DevicePrefix string }
+
 type Page[T any] struct {
 	Items []T
 	Next  string

@@ -1,3 +1,4 @@
+import { messages } from "./locales/ota.ts";
 import { english } from "./english.ts";
 
 const key = "iot.console.language";
@@ -17,4 +18,8 @@ export function tr(message: string) {
   if (locale !== "en") return message;
   const text = message.trim();
   return Object.hasOwn(english, text) ? message.replace(text, english[text]) : message;
+}
+
+export function message(key: keyof typeof messages, params: Parameters<(typeof messages)[typeof key]["en"]>[0]) {
+  return messages[key][locale](params);
 }

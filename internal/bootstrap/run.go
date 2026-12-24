@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -198,6 +199,11 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 		}, publisher, res.metrics)
 		res.bridge = bridge
 	case "device-worker":
+		limit, err := strconv.Atoi(runtimeconfig.EnvOrDefault("DEVICE_WORKER_TELEMETRY_CONCURRENCY", strconv.Itoa(pipeline.DefaultConsumerParallelism)))
+		if err != nil || limit < 1 || limit > 64 {
+			return nil, errors.New("DEVICE_WORKER_TELEMETRY_CONCURRENCY must be 1..64")
+		}
+		parallelism := pipeline.TelemetryConcurrency(limit, store.ConnectionLimit())
 		webhook, err := notification.NewWebhook(os.Getenv("FLEET_WEBHOOK_TENANT"), os.Getenv("FLEET_WEBHOOK_URL"), os.Getenv("FLEET_WEBHOOK_SECRET"), nil)
 		if err != nil {
 			return nil, err
@@ -228,9 +234,10 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 			res.closers = append(res.closers, closer)
 		}
 		res.worker = pipeline.NewWorker(pipeline.WorkerConfig{
-			ShadowStore:  store,
-			KafkaBrokers: runtimeconfig.SplitCSV(runtimeconfig.EnvOrDefault("KAFKA_BROKERS", "localhost:9092")),
-			KafkaGroupID: "iot-device-worker",
+			ShadowStore:          store,
+			TelemetryConcurrency: parallelism,
+			KafkaBrokers:         runtimeconfig.SplitCSV(runtimeconfig.EnvOrDefault("KAFKA_BROKERS", "localhost:9092")),
+			KafkaGroupID:         "iot-device-worker",
 			// FirstOffset: on a fresh consumer group (first deploy, recreated
 			// group) the worker must process the backlog published while it was
 			// down. LastOffset would silently drop those telemetry/command

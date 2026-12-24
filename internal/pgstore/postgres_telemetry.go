@@ -3,7 +3,6 @@ package pgstore
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -122,6 +121,10 @@ func (s *PostgresStore) MarkTelemetryDeadLetterSent(ctx context.Context, rec tel
 	return telemetrypg.MarkDeadLetterSent(ctx, s.db, rec)
 }
 
+func (s *PostgresStore) ReleaseUnattemptedTelemetry(ctx context.Context, rows []telemetry.Record) error {
+	return telemetrypg.ReleaseUnattempted(ctx, s.db, rows)
+}
+
 func (s *PostgresStore) ClaimUnwrittenTelemetry(ctx context.Context, minAge time.Duration, afterID int64, tenantIDs []string, limit int) ([]telemetry.Record, int64, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
@@ -131,61 +134,5 @@ func (s *PostgresStore) ClaimUnwrittenTelemetry(ctx context.Context, minAge time
 func (s *PostgresStore) ListTelemetryPageContext(ctx context.Context, page readmodel.PageRequest) ([]telemetry.Record, string, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	page, err := readmodel.NormalizeListRequest(page, "telemetry")
-	if err != nil {
-		return nil, "", err
-	}
-	afterAt, afterID, err := readmodel.DecodePageCursor(page, "telemetry")
-	if err != nil {
-		return nil, "", err
-	}
-	direction, operator := "DESC", "<"
-	if page.Sort == "asc" {
-		direction, operator = "ASC", ">"
-	}
-	var afterMillis any
-	if page.Cursor != "" {
-		afterMillis = afterAt.UnixMilli()
-	}
-	var startMillis, endMillis any
-	if page.HasStartTime {
-		startMillis = page.StartTime.UnixMilli()
-	}
-	if page.HasEndTime {
-		endMillis = page.EndTime.UnixMilli()
-	}
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT msg_id,tenant_id,device_id,ts,type,version,payload,received_at,backfill
- FROM telemetry_records WHERE tenant_id=$1 AND device_id=$2
- AND ($3::bigint IS NULL OR ts >= $3) AND ($4::bigint IS NULL OR ts < $4)
- AND ($5='' OR type=$5) AND ($6::bigint IS NULL OR (ts,msg_id) %s ($6,$7))
- ORDER BY ts %s,msg_id %s LIMIT $8`, operator, direction, direction), page.TenantID, page.DeviceID, startMillis, endMillis, page.Type, afterMillis, afterID, page.Size+1)
-	if err != nil {
-		return nil, "", err
-	}
-	defer rows.Close()
-	next := ""
-	var budget responsePageBudget
-	var out []telemetry.Record
-	for rows.Next() {
-		var rec telemetry.Record
-		var payload []byte
-		if err := rows.Scan(&rec.MsgID, &rec.TenantID, &rec.DeviceID, &rec.Ts, &rec.Type, &rec.Version, &payload, &rec.ReceivedAt, &rec.Backfill); err != nil {
-			return nil, "", err
-		}
-		rec.Payload = json.RawMessage(payload)
-		accepted, err := budget.accept(telemetryListBytes(rec), len(out), page.Size)
-		if err != nil {
-			return nil, "", err
-		}
-		if !accepted {
-			last := out[len(out)-1]
-			next = readmodel.EncodePageCursor(page, "telemetry", time.UnixMilli(last.Ts), last.MsgID)
-			break
-		}
-		out = append(out, rec)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, "", err
-	}
-	return out, next, nil
+	return telemetrypg.ListPage(ctx, s.db, page)
 }

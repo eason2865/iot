@@ -131,9 +131,7 @@ func TestAuxHTTPServerShutdownDrainsInflightRequests(t *testing.T) {
 // TestShutdownAuxServersReleasesListeners checks the other half: after a graceful
 // shutdown the port is free, so a restart is not blocked by a lingering listener.
 func TestShutdownAuxServersReleasesListeners(t *testing.T) {
-	aux, err := newAuxHTTPServer("metrics", "127.0.0.1:0", metricsMux(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("ok"))
-	}), "/metrics"))
+	aux, err := newAuxHTTPServer("metrics", "127.0.0.1:0", metricsMux(instrument.NewMetrics(), "/metrics", nil))
 	if err != nil {
 		t.Fatalf("newAuxHTTPServer: %v", err)
 	}
@@ -187,13 +185,26 @@ func TestAuxMuxRoutes(t *testing.T) {
 		t.Fatalf("auth route status = %d, want %d", rec.Code, http.StatusMethodNotAllowed)
 	}
 
-	metricsMux := metricsMux(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("metrics-body"))
-	}), "/metrics")
-	rec = httptest.NewRecorder()
-	metricsMux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	if rec.Body.String() != "metrics-body" {
-		t.Fatalf("metrics route body = %q", rec.Body.String())
+	up := true
+	mux := metricsMux(instrument.NewMetrics(), "/custom", func(ctx context.Context) error {
+		if !up {
+			return fmt.Errorf("offline")
+		}
+		return nil
+	})
+	for _, tc := range []struct {
+		path   string
+		online bool
+		want   int
+	}{
+		{"/custom", true, 200}, {"/readyz", true, 200}, {"/readyz", false, 503}, {"/healthz", false, 200}, {"/readyz", true, 200},
+	} {
+		up = tc.online
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rec.Code != tc.want {
+			t.Fatal(tc, rec.Code)
+		}
 	}
 }
 

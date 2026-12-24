@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { useClock } from "./useClock";
 import { locale, tr } from "../../i18n.ts";
 import { slotLabel, slotTime, type Run, type Review } from "./insights";
 
@@ -9,6 +10,8 @@ const props = defineProps<{
   metricLabel: string;
   busy: boolean;
 }>();
+const reviewAt = computed(() => slotTime(props.result, props.result.forecast.length));
+const { now } = useClock(() => reviewAt.value);
 const emit = defineEmits<{ evaluate: [] }>();
 
 const format = (v: number) =>
@@ -94,7 +97,7 @@ const paths = computed(() => {
     <span v-for="i in [0, Math.floor(result.forecast.length / 2), result.forecast.length]" :key="i">{{ slotLabel(i, result) }}</span>
   </div>
   <button
-    :disabled="busy || Date.now() < slotTime(result,result.forecast.length)"
+    :disabled="busy || now < reviewAt"
     @click="emit('evaluate')"
   >
     {{ tr('按目标日实测复盘') }}

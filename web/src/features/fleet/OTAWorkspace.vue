@@ -42,6 +42,7 @@ const {
   options,
   devices,
   eligible,
+  batchByDevice, toggleDevice, devicePrefix,
   batchSize,
   failureLimit,
   timeout,
@@ -60,9 +61,12 @@ function refresh() {
   // Keep the loaded pages and ordered selection together while editing a rollout.
   if (!props.jobId && !selection.value) {
     void manageFirmware(() => loadFirmware());
-    void readInventory(() => loadInventory());
   }
 }
+function searchInventory() {
+  void readInventory(() => loadInventory());
+}
+watch(selection, searchInventory);
 defineExpose({ refreshDisabled });
 onMounted(refresh);
 watch(() => props.refreshKey, refresh);
@@ -161,16 +165,22 @@ watch(() => props.refreshKey, refresh);
       </div>
       <fieldset v-if="selection" :disabled="refreshDisabled">
         <legend>{{ tr('兼容设备（按勾选顺序分批）') }}</legend>
+        <label>{{ tr("设备 ID 前缀") }}
+          <input v-model="devicePrefix" @keydown.enter.prevent="searchInventory" />
+        </label>
+        <button type="button" @click="searchInventory">{{ tr("筛选兼容设备") }}</button>
+        <button v-if="devices.length" type="button" @click="devices = []">{{ tr("清空所选设备") }}</button>
+        <p v-if="devices.length" style="overflow-wrap: anywhere">{{ devices.join(" · ") }}</p>
         <label v-for="d in eligible" :key="d.device"
-          ><input type="checkbox" v-model="devices" :value="d.device" /> {{ d.device }} ·
+          ><input type="checkbox"  :checked="batchByDevice.has(d.device)" :value="d.device" @change="toggleDevice(d.device)" /> {{ d.device }} ·
           {{ d.version }}
-          <small v-if="devices.includes(d.device)"
+          <small v-if="batchByDevice.has(d.device)"
             >{{ tr('第') }}
-            {{ Math.floor(devices.indexOf(d.device) / batchSize) + 1 }}
+            {{ batchByDevice.get(d.device) }}
             {{ tr('批') }}</small
           ></label
         >
-        <p v-if="!eligible.length">{{ tr('本页没有已上报兼容型号与源版本的终端。') }}</p>
+        <p v-if="!inventoryBusy && !inventoryError && !eligible.length">{{ tr('本页没有已上报兼容型号与源版本的终端。') }}</p>
         <button
           v-if="nextInventory"
           type="button"

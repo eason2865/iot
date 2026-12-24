@@ -70,8 +70,8 @@ export function newStorage(currency = "USD"): StorageSettings {
 }
 export const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 export const zones = [...new Set(["UTC",browserZone,...Intl.supportedValuesOf("timeZone")])];
-export function siteDay(timeZone: string, days: number) {
-  const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone }).format(new Date());
+export function siteDay(timeZone: string, days: number, now: number) {
+  const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone }).format(now);
   const day = new Date(localDate + "T00:00:00Z");
   day.setUTCDate(day.getUTCDate() + days);
   return day.toISOString().slice(0, 10);

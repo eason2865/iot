@@ -63,7 +63,7 @@ func TestOfflineBatchesReconnectAndBacklog(t *testing.T) {
 	check(metrics.Sample(ctx, s))
 	w := httptest.NewRecorder()
 	s.metrics.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
-	for _, want := range []string{`iot_backlog_records{queue="offline"} 0`, `iot_backlog_records{queue="webhook"} 1002`, `iot_backlog_records{queue="tdengine"} 1`, `iot_backlog_records{queue="command"} 1`, "iot_devices_online 1\n", "iot_devices_active 1002", "go_sql_wait_count_total", "iot_backlog_sample_up 1"} {
+	for _, want := range []string{`iot_backlog_records{queue="offline"} 0`, `iot_backlog_records{queue="webhook"} 1002`, `iot_backlog_records{queue="tdengine"} 1`, `iot_backlog_records{queue="tdengine_leased"} 0`, `iot_backlog_records{queue="command"} 1`, "iot_devices_online 1\n", "iot_devices_active 1002", "go_sql_wait_count_total", "iot_backlog_sample_up 1"} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Error("missing metric", want)
 		}

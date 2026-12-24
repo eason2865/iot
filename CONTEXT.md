@@ -21,7 +21,7 @@ Core also coordinates firmware releases for devices whose bound product model de
 - ACK: 设备对命令的执行结果（acked/failed、errorCode、payload），状态、结果和审计原子持久化，运行时 topic 为 `tenant/{tenantId}/device/{deviceId}/ack`。
 - Envelope: MQTT 上行消息的 JSON 外壳，包含 `msgId`、`tenantId`、`deviceId`、`ts`、`type`、`version` 和 `payload`。
 - IoT Core: 核心业务 gRPC 服务，负责租户、设备、遥测、命令和 ACK 的业务行为。
-- Management API: 对外 REST 网关，通过固定 gRPC endpoint 调用 IoT Core；在 Kubernetes 内使用 `iot-core` Service DNS。
+- Management API: 对外 REST 网关。在 Kubernetes 中通过无头服务 `dns:///iot-core-grpc:9001` 发现就绪的 Core Pod，按 RPC 轮询。
 - Telemetry Ingestor: MQTT 遥测接入服务，校验信封与设备标识，持久化收件记录并向 Kafka 发布事件。
 - Device Worker: Kafka 消费和下行处理模块，按租户、设备和消息 ID 读取 PostgreSQL 收件记录，缺失时恢复收件，随后完成 TDengine 写入。它也负责命令投递和 ACK 更新。
 - Demo: 本地造流模拟器，负责创建多租户多设备拓扑、发布 telemetry、创建 command 并回 ACK。
@@ -88,9 +88,9 @@ The Insights domain computes storage schedules and compares energy costs at loca
 - `internal/device` 校验设备变更及接入版本。单台注册和批量导入共用 `device/application` 的物模型绑定、设备创建与离线状态初始化流程，任一步骤失败都会回滚整个事务。该应用层也协调协议切换、停用、凭据撤销和退役。只有退役会关闭活动告警。
 - `internal/command` 管理有效期、命令状态转换与回执判定。`command/application` 通过事务和发布接口协调幂等创建、派发、到期扫描、结果登记及故障恢复。
 - 设备、命令、遥测、告警和能源模块的 PostgreSQL 适配器位于各自的 `postgres` 子包。运行 `scripts/check-domain-deps.sh` 可检查领域规则是否反向调用应用服务、领域和应用层是否依赖传输或存储实现，以及存储适配器是否反向依赖服务层或生成的 RPC 类型。
-- `internal/telemetry` 负责遥测校验、收件去重、在线状态与最新测点写入、时序补写任务领取和归档校验和留存清理，`internal/energy` 按当前站点归属汇总能源测点。
+- `internal/telemetry` 负责遥测校验、收件去重、在线状态与最新测点写入、时序补写租约、归档校验和留存清理。原始遥测列表查询由 `telemetry/postgres` 实现。`internal/energy` 按当前站点归属汇总能源测点。
 - `internal/alarm` 负责阈值和离线告警计算、事件入队，`alarm/application` 在替换前绑定并校验规则的物模型版本，`internal/notification` 负责签名 Webhook 投递。
-- `internal/pgstore` 协调跨领域 PostgreSQL 事务，管理收件、命令和死信发件箱的持久化。`internal/readmodel` 定义查询结果、游标及分页规则。
+- `internal/pgstore` 协调跨领域 PostgreSQL 事务，管理收件、命令和死信发件箱的持久化。`internal/readmodel` 定义查询结果、游标、分页规则和响应字节预算。
 - `internal/pipeline` 编排 MQTT 收件、Kafka 发布与消费、Worker 回执和时序补偿。通过接口使用发件箱和时序存储。`internal/telemetry/tdengine` 实现批量写入和历史查询。
 - `internal/httpkit` 提供服务健康检查、鉴权和请求日志。`internal/managementroute` 解析管理路径与参数，`internal/instrument` 记录服务指标。
 - `internal/console` provides authenticated console routes and serves the Vue console. Vue pages live under `web/src/features/` by workspace, including devices, commands, fleet operations, access management and platform monitoring.

@@ -12,6 +12,7 @@ type Config struct {
 	ServiceName    string
 	PingStore      func(context.Context) error
 	Metrics        *instrument.Metrics
+	MetricsPath    string
 	ReadinessCheck func(context.Context) error
 }
 
@@ -33,7 +34,10 @@ func New(cfg Config) *App {
 		cfg.Metrics = instrument.NewMetrics()
 	}
 	app.metrics = cfg.Metrics
-	app.router = app.routes()
+	if cfg.MetricsPath == "" {
+		cfg.MetricsPath = "/metrics"
+	}
+	app.router = app.routes(cfg.MetricsPath)
 	return app
 }
 
@@ -41,10 +45,10 @@ func (a *App) Router() http.Handler {
 	return a.router
 }
 
-func (a *App) routes() http.Handler {
+func (a *App) routes(metricsPath string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", a.healthHandler)
 	mux.HandleFunc("/readyz", a.readyHandler)
-	mux.Handle("/metrics", a.metrics.Handler())
+	mux.Handle(metricsPath, a.metrics.Handler())
 	return observability.RequestIDHTTPMiddleware(a.metrics.HTTPMiddleware()(mux))
 }

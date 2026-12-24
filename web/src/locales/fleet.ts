@@ -1,4 +1,7 @@
 export default {
+  "此草稿的请求已超过 24 小时。请先核对原操作结果，确认要重新创建吗？": "The previous request is over 24 hours old. Check its outcome before creating another. Create a new request?",
+  "已取消重新创建": "New request cancelled",
+  "未确认的草稿过多，请先重试并核对原操作结果": "Too many unresolved drafts. Retry an existing draft and check its outcome first.",
   "告警规则已启用": "Alarm rule enabled",
   "退役关闭": "Closed on retirement",
   "规则替换关闭": "Closed on rule replacement",

@@ -36,7 +36,7 @@ func (a *App) readyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.pingStore != nil {
 		if err := a.pingStore(ctx); err != nil {
-			writeError(w, http.StatusServiceUnavailable, "store unreachable: "+err.Error())
+			writeError(w, http.StatusServiceUnavailable, "store unreachable")
 			return
 		}
 	}

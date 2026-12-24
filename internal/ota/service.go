@@ -25,7 +25,7 @@ type Repository interface {
 	ReadRollout(context.Context, string, string) (*domain.Detail, error)
 	Publish(context.Context, string, string, domain.Firmware) error
 	ListFirmware(context.Context, string, string) (*domain.Page[domain.Release], error)
-	ListInventory(context.Context, string, string) (*domain.Page[domain.Device], error)
+	ListInventory(context.Context, domain.InventoryFilter) (*domain.Page[domain.Device], error)
 	DeviceFirmware(context.Context, string, string) (*domain.DeviceState, error)
 	application.Devices
 	ClaimNotifications(context.Context, int) ([]domain.Notification, error)

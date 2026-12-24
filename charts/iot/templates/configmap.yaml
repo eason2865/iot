@@ -42,6 +42,7 @@ data:
   EMQX_TELEMETRY_INGESTOR_CLIENT_ID: iot-telemetry-ingestor
   EMQX_DEVICE_WORKER_CLIENT_ID: iot-device-worker
   # The worker derives tenant-specific MQTT subscriptions from this list.
+  DEVICE_WORKER_TELEMETRY_CONCURRENCY: {{ .Values.deviceWorker.telemetryConcurrency | quote }}
   DEVICE_WORKER_TENANT_IDS: {{ .Values.deviceWorker.tenantIDs | quote }}
   TDENGINE_TABLE: telemetry_v2
   TDENGINE_WRITE_TIMEOUT: {{ .Values.tdengine.writeTimeout | quote }}

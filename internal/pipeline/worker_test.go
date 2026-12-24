@@ -350,7 +350,7 @@ func TestPartitionConsumptionPreservesOrderWithoutBlockingOtherPartitions(t *tes
 		}
 		msgs = msgs[1:]
 		return m, nil
-	}, 2, func(ctx context.Context, batch []kafka.Message) error {
+	}, 2, DefaultConsumerParallelism, func(ctx context.Context, batch []kafka.Message) error {
 		m := batch[0]
 		if m.Partition == 4 {
 			close(unblock)
@@ -439,7 +439,7 @@ func TestHotPartitionCannotBlockReadyPartitions(t *testing.T) {
 				}
 				<-ctx.Done()
 				return kafka.Message{}, ctx.Err()
-			}, tc.size, func(ctx context.Context, msgs []kafka.Message) error {
+			}, tc.size, DefaultConsumerParallelism, func(ctx context.Context, msgs []kafka.Message) error {
 				if msgs[0].Partition == tc.neighbor {
 					close(ready)
 					return nil

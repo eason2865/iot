@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { locale, tr } from "../../i18n.ts";
 import { computed, ref, watch } from "vue";
+import { createSubmission } from "./submission";
 import { useSiteDate } from "./useSiteDate";
 import { useWorkspaceActions } from "./workspaceActions";
 import type { Request } from "../../request";
@@ -74,24 +75,23 @@ async function save() {
   acceptProfile(saved);
   await load();
 }
-let pending: { body: string; id: string } | undefined;
+const submitForecast = createSubmission(
+  (draft: { date: string; revision: number; scenario: Scenario }) =>
+    ({ id: crypto.randomUUID(), ...draft }),
+  async body => {
+    const run = await request<Run>("/runs", "POST", body);
+    clearRun();
+    result.value = run;
+    selected.value = run.summary.id;
+  },
+);
 async function generate() {
-  const input = {
+  await submitForecast({
     date: submissionDate(),
     revision: profile.value!.revision,
     scenario: profile.value!.storage ? { ...scenario.value } : {},
-  };
-  const body = JSON.stringify(input);
-  if (pending?.body !== body) pending = { body, id: crypto.randomUUID() };
-  const run = await request<Run>("/runs", "POST", {
-    id: pending.id,
-    ...input,
   });
   await load();
-  pending = undefined;
-  clearRun();
-  result.value = run;
-  selected.value = run.summary.id;
 }
 async function openRun() {
   clearRun();

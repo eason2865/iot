@@ -100,6 +100,10 @@ func Run() error {
 	// endpoint silently down. That matters most for the MQTT authentication
 	// callback: it is fail-closed, so an unreachable one rejects every device
 	// while the pod still reports Ready.
+	path := runtimeconfig.EnvOrDefault("IOT_CORE_PROMETHEUS_PATH", "/metrics")
+	if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "{} \t\n") || path == "/readyz" || path == "/healthz" {
+		return errors.New("invalid or reserved IOT_CORE_PROMETHEUS_PATH")
+	}
 	auxServers := make([]*auxHTTPServer, 0, 2)
 	mqttAuth, err := newAuxHTTPServer(
 		"mqtt-auth",
@@ -117,7 +121,7 @@ func Run() error {
 	metricsServer, err := newAuxHTTPServer(
 		"metrics",
 		fmt.Sprintf("%s:%d", iotCorePrometheusHost(), iotCorePrometheusPort()),
-		metricsMux(metrics.Handler(), runtimeconfig.EnvOrDefault("IOT_CORE_PROMETHEUS_PATH", "/metrics")),
+		metricsMux(metrics, path, store.PingContext),
 	)
 	if err != nil {
 		closeAuxServers(auxServers)
@@ -208,10 +212,11 @@ func closeAuxServers(servers []*auxHTTPServer) {
 	}
 }
 
-func metricsMux(handler http.Handler, path string) *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.Handle(path, handler)
-	return mux
+func metricsMux(metrics *instrument.Metrics, path string, ping func(context.Context) error) http.Handler {
+	// Kafka and TDengine outages must not remove Core from service discovery.
+	return httpkit.New(httpkit.Config{
+		ServiceName: "iot-core", Metrics: metrics, MetricsPath: path, PingStore: ping,
+	}).Router()
 }
 
 func mqttAuthMux(authenticator httpkit.DeviceAuthenticator, internalPassword, callbackToken string) *http.ServeMux {

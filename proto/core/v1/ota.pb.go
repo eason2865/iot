@@ -175,9 +175,12 @@ func (x *PublishFirmwareRequest) GetFirmware() *Firmware {
 }
 
 type OTAListRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Tenant        string                 `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
-	After         string                 `protobuf:"bytes,2,opt,name=after,proto3" json:"after,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Tenant string                 `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	After  string                 `protobuf:"bytes,2,opt,name=after,proto3" json:"after,omitempty"`
+	// Inventory only. Match the registered release before applying the page limit.
+	FirmwareId    string `protobuf:"bytes,3,opt,name=firmware_id,json=firmwareId,proto3" json:"firmware_id,omitempty"`
+	DevicePrefix  string `protobuf:"bytes,4,opt,name=device_prefix,json=devicePrefix,proto3" json:"device_prefix,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -222,6 +225,20 @@ func (x *OTAListRequest) GetTenant() string {
 func (x *OTAListRequest) GetAfter() string {
 	if x != nil {
 		return x.After
+	}
+	return ""
+}
+
+func (x *OTAListRequest) GetFirmwareId() string {
+	if x != nil {
+		return x.FirmwareId
+	}
+	return ""
+}
+
+func (x *OTAListRequest) GetDevicePrefix() string {
+	if x != nil {
+		return x.DevicePrefix
 	}
 	return ""
 }
@@ -1290,10 +1307,13 @@ const file_proto_core_v1_ota_proto_rawDesc = "" +
 	"\tsignature\x18\b \x01(\tR\tsignature\"_\n" +
 	"\x16PublishFirmwareRequest\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12-\n" +
-	"\bfirmware\x18\x02 \x01(\v2\x11.core.v1.FirmwareR\bfirmware\">\n" +
+	"\bfirmware\x18\x02 \x01(\v2\x11.core.v1.FirmwareR\bfirmware\"\x84\x01\n" +
 	"\x0eOTAListRequest\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12\x14\n" +
-	"\x05after\x18\x02 \x01(\tR\x05after\"N\n" +
+	"\x05after\x18\x02 \x01(\tR\x05after\x12\x1f\n" +
+	"\vfirmware_id\x18\x03 \x01(\tR\n" +
+	"firmwareId\x12#\n" +
+	"\rdevice_prefix\x18\x04 \x01(\tR\fdevicePrefix\"N\n" +
 	"\rFirmwareEntry\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12-\n" +
 	"\bfirmware\x18\x02 \x01(\v2\x11.core.v1.FirmwareR\bfirmware\"P\n" +

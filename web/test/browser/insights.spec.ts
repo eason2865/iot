@@ -149,6 +149,23 @@ test.describe("site midnight while the forecast stays open", () => {
   const before = new Date("2026-12-16T15:59:00Z");
   const after = new Date("2026-12-16T16:01:00Z");
 
+  for (const wake of ["timer", "focus"]) {
+    test(`review becomes available at the end of the site day via ${wake}`, async ({ page }) => {
+      await page.clock.install({ time: before });
+      await openForecast(page, "2026-12-16", 1);
+      await page.getByLabel("站点目标日期").fill("2026-12-16");
+      await page.getByRole("button", { name: "生成预测" }).click();
+      const review = page.getByRole("button", { name: "按目标日实测复盘" });
+      await expect(review).toBeDisabled();
+      if (wake === "timer") await page.clock.fastForward(120_000);
+      else {
+        await page.clock.setSystemTime(after);
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      }
+      await expect(review).toBeEnabled();
+    });
+  }
+
   test("the default and maximum roll forward and the request uses the new site day", async ({ page }) => {
     await page.clock.install({ time: before });
     await openForecast(page, "2026-12-18", 1);

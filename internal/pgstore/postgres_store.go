@@ -75,6 +75,8 @@ func OpenPostgresStore(dsn string, ttl time.Duration, autoMigrate bool) (*Postgr
 	return store, nil
 }
 
+func (s *PostgresStore) ConnectionLimit() int { return s.db.Stats().MaxOpenConnections }
+
 func (s *PostgresStore) CommandAckTimeout() time.Duration { return s.ackTimeout }
 
 func (s *PostgresStore) Close() error {

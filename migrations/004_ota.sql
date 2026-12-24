@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS ota_inventory (
  tenant text NOT NULL, device text NOT NULL, hardware text NOT NULL, version text NOT NULL,
  PRIMARY KEY(tenant,device), FOREIGN KEY(tenant,device) REFERENCES devices ON DELETE CASCADE
 );
+CREATE INDEX IF NOT EXISTS ota_inventory_compatible ON ota_inventory(tenant,hardware,version,device);
 CREATE TABLE IF NOT EXISTS ota_rollouts (
  tenant text NOT NULL, id text NOT NULL, firmware text NOT NULL, request_hash text NOT NULL,
  status text NOT NULL CHECK (status IN ('running','paused','cancelled','completed','completed_with_failures')),

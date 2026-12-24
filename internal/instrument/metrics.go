@@ -271,6 +271,15 @@ func (m *Metrics) IncMQTTBridge(result string) {
 	incCounterVec(m.mqttBridgeTotal, result)
 }
 
+// Count both attempts and rows so partial batches do not skew fallback rates.
+func (m *Metrics) ObserveTelemetryBatch(outcome string, size int) {
+	if m == nil || m.deviceWorkerTotal == nil {
+		return
+	}
+	m.deviceWorkerTotal.WithLabelValues("telemetry_batch", outcome).Inc()
+	m.deviceWorkerTotal.WithLabelValues("telemetry_batch_rows", outcome).Add(float64(size))
+}
+
 func (m *Metrics) IncDeviceWorker(kind, result string) {
 	if m == nil {
 		return

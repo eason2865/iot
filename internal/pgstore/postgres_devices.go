@@ -48,14 +48,14 @@ func (s *PostgresStore) ListTenantsPageContext(ctx context.Context, page readmod
 	}
 	defer rows.Close()
 	next := ""
-	var budget responsePageBudget
+	var budget readmodel.PageBudget
 	var out []device.Tenant
 	for rows.Next() {
 		var item device.Tenant
 		if err := rows.Scan(&item.ID, &item.Name); err != nil {
 			return nil, "", err
 		}
-		accepted, err := budget.accept(tenantListBytes(item), len(out), page.Size)
+		accepted, err := budget.Accept(tenantListBytes(item), len(out), page.Size)
 		if err != nil {
 			return nil, "", err
 		}
@@ -93,14 +93,14 @@ func (s *PostgresStore) ListDevicesPageContext(ctx context.Context, page readmod
 	}
 	defer rows.Close()
 	next := ""
-	var budget responsePageBudget
+	var budget readmodel.PageBudget
 	var out []device.Device
 	for rows.Next() {
 		var item device.Device
 		if err := rows.Scan(&item.TenantID, &item.DeviceID, &item.ProductID, &item.CreatedAt); err != nil {
 			return nil, "", err
 		}
-		accepted, err := budget.accept(deviceListBytes(item), len(out), page.Size)
+		accepted, err := budget.Accept(deviceListBytes(item), len(out), page.Size)
 		if err != nil {
 			return nil, "", err
 		}

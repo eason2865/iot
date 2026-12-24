@@ -415,8 +415,49 @@ func TestBatchedOTA(t *testing.T) {
 	}
 	call("GET", "/console/api/tenants/t/fleet/devices/gateway-old/firmware", "", 404)
 	call("GET", "/console/api/tenants/t/fleet/devices/gateway-a/firmware", "", 200)
+	for _, tc := range []struct {
+		query string
+		a, b  bool
+	}{
+		{custom, true, true}, {custom + "&after=gateway-a", false, true}, {custom + "&devicePrefix=gateway-b", false, true}, {batteryID, false, false}, {"missing", false, false},
+	} {
+		got := call("GET", base+"/inventory?firmwareId="+tc.query, "", 200)
+		if strings.Contains(got, "gateway-a") != tc.a || strings.Contains(got, "gateway-b") != tc.b || strings.Contains(got, "gateway-old") {
+			t.Fatalf("filter %s: %s", tc.query, got)
+		}
+	}
+	// Unrelated hardware must not consume a slot in either filtered page.
+	if _, err := db.Exec(`WITH registered AS (
+ INSERT INTO devices(tenant_id,device_id,product_id,model_version,secret_hash)
+ SELECT tenant_id,'candidate-'||lpad(i::text,3,'0'),product_id,model_version,secret_hash
+ FROM devices CROSS JOIN generate_series(1,102)i WHERE tenant_id='t' AND device_id='gateway-a'
+ RETURNING tenant_id,device_id)
+ INSERT INTO ota_inventory(tenant,device,hardware,version)
+ SELECT tenant_id,device_id,case when right(device_id,1)::int%2=0 then 'H1' else 'H2' end,'1.0' FROM registered`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		after, next, first string
+		size               int
+	}{
+		{"", "candidate-100", "candidate-002", 50},
+		{"candidate-002", "", "candidate-004", 50},
+		{"candidate-100", "", "candidate-102", 1},
+	} {
+		var page struct {
+			Items []struct{ Device string }
+			Next  string
+		}
+		raw := call("GET", base+"/inventory?firmwareId="+custom+"&devicePrefix=candidate-&after="+tc.after, "", 200)
+		if err := json.Unmarshal([]byte(raw), &page); err != nil || len(page.Items) != tc.size || page.Next != tc.next || page.Items[0].Device != tc.first {
+			t.Fatalf("filtered inventory after %q: %s", tc.after, raw)
+		}
+	}
 	newJob(custom, []string{"gateway-a", "gateway-old"}, 1, 409)
 	job := newJob(custom, []string{"gateway-b", "gateway-a"}, 1, 204)
+	if got := call("GET", base+"/inventory?firmwareId="+custom, "", 200); strings.Contains(got, "gateway-") {
+		t.Fatal("active targets remained selectable", got)
+	}
 	if poll("gateway-a", "1.0", 200).JobId != "" || poll("gateway-b", "1.0", 200).JobId != job {
 		t.Fatal("wrong custom product canary")
 	}

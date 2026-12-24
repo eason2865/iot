@@ -1,28 +1,45 @@
 import { tr } from "../../i18n.ts";
-// Snapshot a JSON draft before the first await. A lost response must not
-// allocate a new version or rollout ID when the same draft is submitted again.
+
+const maxDrafts = 32;
+const retryWindow = 24 * 60 * 60 * 1000;
+
+// Snapshot before the first await. Keep unresolved operations scoped to this
+// workspace. Never silently replace an uncertain request with a fresh ID.
 export function createSubmission<Draft, Body>(
   prepare: (draft: Draft) => Body | Promise<Body>,
   send: (body: Body) => Promise<unknown>,
 ) {
-  let pending: { fingerprint: string; body: Body } | undefined;
+  const pending = new Map<string, { body: Body; created: number }>();
   let busy = false;
   return async (draft: Draft) => {
-    if (busy) throw Error(tr('上一项操作尚未完成，请稍后重试'));
+    if (busy) throw Error(tr("上一项操作尚未完成，请稍后重试"));
+    const fingerprint = JSON.stringify(draft);
     busy = true;
     try {
-      const fingerprint = JSON.stringify(draft);
-      if (pending?.fingerprint !== fingerprint) {
-        pending = { fingerprint, body: await prepare(JSON.parse(fingerprint)) };
+      let entry = pending.get(fingerprint);
+      if (entry && Date.now() - entry.created >= retryWindow) {
+        if (!confirm(tr("此草稿的请求已超过 24 小时。请先核对原操作结果，确认要重新创建吗？")))
+          throw Error(tr("已取消重新创建"));
+        pending.delete(fingerprint);
+        entry = undefined;
       }
-      const { body } = pending;
-      await send(body);
-      pending = undefined;
-      return body;
-    } catch (error) {
-      // A definitive version conflict requires a new, explicit submission.
-      if (error instanceof Error && "status" in error && error.status === 409) pending = undefined;
-      throw error;
+      if (!entry) {
+        if (pending.size >= maxDrafts)
+          throw Error(tr("未确认的草稿过多，请先重试并核对原操作结果"));
+        const body = await prepare(JSON.parse(fingerprint));
+        entry = { body, created: Date.now() };
+        pending.set(fingerprint, entry);
+      }
+      try {
+        await send(entry.body);
+      } catch (error) {
+        if (error instanceof Error && "status" in error && typeof error.status === "number" &&
+            [400, 409, 413, 422].includes(error.status))
+          pending.delete(fingerprint);
+        throw error;
+      }
+      pending.delete(fingerprint);
+      return entry.body;
     } finally {
       busy = false;
     }

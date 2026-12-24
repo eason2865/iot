@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 
 	"iot/internal/ota/domain"
@@ -35,52 +36,45 @@ func (s *Store) Publish(ctx context.Context, tenant, id string, f domain.Firmwar
 	return nil
 }
 
-const pageSize = 50
-
 func (s *Store) ListFirmware(ctx context.Context, tenant, after string) (*domain.Page[domain.Release], error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,manifest FROM ota_firmware WHERE tenant=$1 AND id>$2 ORDER BY id LIMIT 51`, tenant, after)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,manifest FROM ota_firmware WHERE tenant=$1 AND id>$2 ORDER BY id LIMIT $3`, tenant, after, pageSize+1)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := new(domain.Page[domain.Release])
-	for rows.Next() {
-		if len(out.Items) == pageSize {
-			out.Next = out.Items[pageSize-1].ID
-			break
-		}
-		e := domain.Release{}
+	return readPage(rows, func(r *sql.Rows) (domain.Release, string, error) {
+		var e domain.Release
 		var raw []byte
-		if err = rows.Scan(&e.ID, &raw); err != nil {
-			return nil, err
+		if err := r.Scan(&e.ID, &raw); err != nil {
+			return e, "", err
 		}
-		if err = json.Unmarshal(raw, &e.Firmware); err != nil {
-			return nil, err
-		}
-		out.Items = append(out.Items, e)
-	}
-	return out, rows.Err()
+		err := json.Unmarshal(raw, &e.Firmware)
+		return e, e.ID, err
+	})
 }
 
-func (s *Store) ListInventory(ctx context.Context, tenant, after string) (*domain.Page[domain.Device], error) {
-	rows, err := s.db.QueryContext(ctx, otaModels+`SELECT i.device,d.product_id,i.hardware,i.version FROM ota_inventory i JOIN devices d ON (d.tenant_id,d.device_id)=(i.tenant,i.device)`+boundOTAModel+`WHERE i.tenant=$1 AND i.device>$3 AND `+eligibleDevice+` ORDER BY i.device LIMIT 51`, tenant, s.builtinModels, after)
+func (s *Store) ListInventory(ctx context.Context, f domain.InventoryFilter) (*domain.Page[domain.Device], error) {
+	query := otaModels + `SELECT i.device,d.product_id,i.hardware,i.version FROM ota_inventory i
+ JOIN devices d ON (d.tenant_id,d.device_id)=(i.tenant,i.device)` + boundOTAModel
+	args := []any{f.Tenant, s.builtinModels, f.After, f.DevicePrefix, pageSize + 1}
+	if f.FirmwareID != "" {
+		query += ` JOIN ota_firmware f ON (f.tenant,f.id)=(i.tenant,$6)
+   AND (f.product,f.hardware,f.from_version)=(d.product_id,i.hardware,i.version) `
+		args = append(args, f.FirmwareID)
+	}
+	query += ` WHERE i.tenant=$1 AND i.device>$3 AND starts_with(i.device,$4) AND ` + eligibleDevice
+	if f.FirmwareID != "" {
+		query += ` AND NOT EXISTS(SELECT 1 FROM ota_targets t WHERE (t.tenant,t.device)=(i.tenant,i.device)
+  AND t.status IN ('queued','ready','downloading','installing'))`
+	}
+	rows, err := s.db.QueryContext(ctx, query+` ORDER BY i.device LIMIT $5`, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := new(domain.Page[domain.Device])
-	for rows.Next() {
-		if len(out.Items) == pageSize {
-			out.Next = out.Items[pageSize-1].Device
-			break
-		}
-		d := domain.Device{}
-		if err = rows.Scan(&d.Device, &d.Product, &d.Hardware, &d.Version); err != nil {
-			return nil, err
-		}
-		out.Items = append(out.Items, d)
-	}
-	return out, rows.Err()
+	return readPage(rows, func(r *sql.Rows) (domain.Device, string, error) {
+		var d domain.Device
+		err := r.Scan(&d.Device, &d.Product, &d.Hardware, &d.Version)
+		return d, d.Device, err
+	})
 }
 
 func (s *Store) DeviceFirmware(ctx context.Context, tenant, device string) (*domain.DeviceState, error) {

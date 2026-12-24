@@ -62,6 +62,7 @@
 ## 服务发现与连接原则
 
 - Helm 将 `IOT_CORE_ENDPOINTS` 设为 `dns:///iot-core-grpc:9001`。网关每 30 秒请求刷新 DNS，通过 `round_robin` 在已连接的就绪副本间轮询。扩缩容和就绪状态变化需要等待 DNS 缓存和连接状态更新。mTLS 仍校验证书名称 `iot-core`。
+- Core 启动与存活探针检查 gRPC 端口 9001。就绪探针访问 9101 上的 `/readyz`，PostgreSQL 在 2 秒内未响应或连接失败时返回 503。Kafka 或 TDengine 故障期间仍可提供设备认证和查询，需另查积压与写入指标。
 - 排查请求分布时，用 `kubectl -n iot get endpointslices -l kubernetes.io/service-name=iot-core-grpc -o wide` 核对 Pod 地址，再比较各副本的 gRPC 请求量。轮询按请求次数分配，耗时较长的调用仍可能造成 CPU 使用率差异。
 - PostgreSQL、Kafka、TDengine、EMQX 均通过稳定的内部域名或私有网络入口连接；连接凭证使用 Secret 管理，禁止写入镜像、Chart 默认值或仓库。
 
@@ -84,6 +85,7 @@
 - PostgreSQL 和 EMQX 可用时，Kafka 中断期间接入服务仍将有效 MQTT 遥测写入收件表，Worker 根据收件记录补写 TDengine。此时重启 Worker 也能接收已发命令的设备回执。Kafka 启动期间若 PostgreSQL 写入超时，接入服务会重试未确认的遥测。Kafka 恢复后仅派发仍在有效期内的命令。接入服务将格式错误或设备标识不匹配的 MQTT 消息写入 PostgreSQL 后确认收件。Kafka 恢复后，任一接入副本都可接手并投递到 `iot.dlq`，投递语义为至少一次。
 - TDengine 尚未就绪时，Worker 可下发命令、处理回执、检查离线告警和投递 Webhook。已收件遥测在 PostgreSQL 中等待补写，时序表结构验证通过后恢复写入。EMQX 不可用期间重启 Worker，离线设备扫描和通知入队仍会运行。只要 PostgreSQL 和 TDengine 可用，已收件遥测也能完成时序补写。Kafka 可用时，遥测消费和积压监控会独立启动。命令投递需等待 MQTT 连接和回执订阅就绪。
 - 接入服务在最多 15 毫秒内合并最多 16 条来自不同设备的小型实时遥测，共用一次 PostgreSQL 提交。补传、超过 64 KiB 的载荷及已带收件时间的重试直接逐条处理。遇到生效的告警规则、重复消息或锁冲突时，回滚整批再分别处理。查看 `iot_pipeline_duration_seconds_count` 的 `mqtt_batch_commit` 和 `mqtt_batch_fallback` 阶段可比较批次提交和回退次数。
+- 每个 Worker 的实时遥测并发上限由 Helm `deviceWorker.telemetryConcurrency` 或环境变量 `DEVICE_WORKER_TELEMETRY_CONCURRENCY` 设置，范围 1～64，默认 6。实际并发最多为连接池上限减 3，至少 1。命令、回执和后台补偿仍共享连接池，小连接池无法保证各任务独占连接。
 - Worker 按分区顺序处理遥测，每批最多 16 条。未满批次每 20 毫秒进入调度，满批直接进入调度。已处理的 Kafka 位点每 50 毫秒合并提交。命令逐条同步提交位点。命令位点提交遇到暂时故障，或处理消息时 Kafka 协调器发生切换，Worker 会停止受影响消费组的分区处理并从已提交位点重新入组。另一组消费者、设备回执和后台补偿可继续工作。结合 `iot_device_worker_total{kind="command",result="commit_error"}` 和消费组积压判断恢复情况。重新消费的命令仍要通过数据库投递次数和租约检查。位点提交前若进程退出，已完成的遥测可能被再次消费。排查时按租户、设备和消息 ID 核对收件记录，重复的死信按来源主题、分区和位点识别。
 - 需要重放的解码、存储和投递错误记录会写入 `iot.dlq`，成功后才提交原消费位点。人工检查 `stage/error` 后使用 `dlq-replay --limit N` 重放，工具会输出永久不可重放记录的死信分区、位点和原因，并推进重放消费组。`command.topic`、`command.encode` 和 `command.mqtt` 发生在投递准入后，原派发序号已用完，仅供诊断。重放工具会跳过这些记录，符合条件的重试由调度器重新派发。找不到命令、尚无投递尝试或与已存结果冲突的 ACK 会被跳过，已有结果保留。暂时性存储或发布故障会保留位点，`-dry-run` 保留所有位点。
 - 租户和命令列表使用 keyset cursor 分页，单页上限 100；禁止在 REST 层一次性拉取全表。
@@ -179,6 +181,10 @@ Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭�
 仓库中的 EMQX 集群清单将每个订阅会话的等待队列限制为 8,192 条。按同时拥塞的会话数、平均载荷和消息元数据预算内存，先验证高峰期的余量。若 EMQX 出现 `dropped_msg_due_to_mqueue_is_full`，按接入订阅的客户端 ID 核查丢弃数，并与设备消息 ID、数据库收件记录逐条比对。按峰值速率、峰值持续时间和可用内存规划订阅队列。持续过载需扩充接入和数据库处理能力。要求端到端送达的设备应持久保存样本，按原消息 ID 补传，直到设备 API 确认收件或永久拒绝。
 
 若多个接入副本同时重连，即使队列丢弃计数为 0，也要按客户端 ID 检查 EMQX 日志中的 `check_oom_shutdown` 和 `mailbox_overflow`。连接进程邮箱上限 `force_shutdown.max_mailbox_size` 与会话等待队列 `mqtt.max_mqueue_len` 独立。记录触发时的 `value` 和 `max`，按消息 ID 核对缺失，优先排查接入吞吐、PostgreSQL 等待及 Broker 资源。可在[本地压测](load-testing.md#全链路压测)中调整 `CAPACITY_MAILBOX`，在相同负载下对比不同邮箱上限。生产清单中 Core 节点内存上限为 1 GiB，Replicant 节点为 2 GiB，调整前先用实际载荷验证内存余量，保留过载保护。
+
+实时批处理按 `result` 查看 `iot_device_worker_total`。`kind="telemetry_batch"` 统计批数，`hit` 表示批写成功，完成标记另查 `mark_error`。`kind="telemetry_batch_rows"` 统计这些批次覆盖的行数，两者的速率之比是平均批大小。批量读取失败、收件未匹配或批写失败后，`kind="telemetry_receipt",result="reread"` 统计实际回到逐条收件读取的次数。用 `iot_pipeline_duration_seconds_count` 的 `telemetry_receipt` 和 `telemetry_complete` 阶段核对读写操作量，一次操作可包含多条 SQL。
+
+补偿按载荷和测点数量分批写入，成功后批量确认。永久拒绝时二分定位异常样本。临时失败时保留已尝试批次的租约，只释放尚未尝试且租约未变的后续批次。`iot_backlog_records{queue="tdengine_leased"}` 是待写总量中的持租约子集，不能与总量相加。对应的 `iot_backlog_oldest_seconds` 从收件时间起算。
 
 补偿副本分批领取短租约，Worker 退出后，未完成记录在租约到期后可由其他副本接管。按 `result` 查看 `iot_device_worker_total{kind="telemetry_compensate"}`，可分别统计永久写入拒绝、暂时写入失败、扫描失败和完成标记失败的尝试次数。在业务库执行以下查询可获得已达到补偿年龄的实际积压行数和最老记录年龄。服务恢复后重复查询可观察积压清空所需的时间。
 

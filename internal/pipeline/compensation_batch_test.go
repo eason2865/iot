@@ -1,0 +1,71 @@
+package pipeline
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"testing"
+
+	"iot/internal/telemetry"
+)
+
+type batchSink struct {
+	telemetry.Sink
+	writes, marks int
+	recordingTelemetryMarker
+	failAfter int
+}
+
+func (s *batchSink) WriteBatch(_ context.Context, rows []telemetry.Record) error {
+	s.writes++
+	if s.failAfter > 0 && s.writes >= s.failAfter {
+		return errors.New("offline")
+	}
+	return nil
+}
+func (*batchSink) RejectionReason(error) string { return "" }
+func (s *batchSink) MarkTelemetryTDengineWrittenContext(ctx context.Context, rs ...telemetry.Record) error {
+	s.marks++
+	return s.recordingTelemetryMarker.MarkTelemetryTDengineWrittenContext(ctx, rs...)
+}
+func TestCompensationBatchesSmallRows(t *testing.T) {
+	s := &batchSink{recordingTelemetryMarker: recordingTelemetryMarker{}}
+	w := &Worker{tdengine: s}
+	rows := make([]telemetry.Record, telemetry.MaxClaimSize)
+	for i := range rows {
+		rows[i].MsgID = strconv.Itoa(i)
+	}
+	if !w.compensateTelemetryRows(t.Context(), rows, s) || len(s.recordingTelemetryMarker) != len(rows) || s.writes != 1 || s.marks != 1 {
+		t.Fatalf("rows=%d writes=%d confirmations=%d", len(s.recordingTelemetryMarker), s.writes, s.marks)
+	}
+}
+
+type releaseLog struct {
+	telemetryCompensationStore
+	released []telemetry.Record
+}
+
+func (l *releaseLog) ReleaseUnattemptedTelemetry(_ context.Context, rows []telemetry.Record) error {
+	l.released = rows
+	return nil
+}
+func TestCompensationReleasesOnlyUntouchedTail(t *testing.T) {
+	s := &batchSink{recordingTelemetryMarker: recordingTelemetryMarker{}, failAfter: 2}
+	leases := &releaseLog{}
+	w := &Worker{tdengine: s, compensation: leases}
+	rows := make([]telemetry.Record, 3)
+	for i := range rows {
+		rows[i].MsgID = strconv.Itoa(i)
+		rows[i].Payload = make([]byte, 600<<10)
+	}
+	if w.compensateTelemetryRows(t.Context(), rows, s) || len(leases.released) != 1 || leases.released[0].MsgID != "2" || s.marks != 1 || s.writes != 2 {
+		t.Fatalf("writes=%d confirmed=%d released=%d", s.writes, s.marks, len(leases.released))
+	}
+}
+func TestTelemetryCapacityLeavesControlHeadroom(t *testing.T) {
+	for _, tc := range [][3]int{{6, 10, 6}, {16, 10, 7}, {6, 4, 1}, {6, 1, 1}, {2, 10, 2}} {
+		if got := TelemetryConcurrency(tc[0], tc[1]); got != tc[2] {
+			t.Fatal(tc, got)
+		}
+	}
+}

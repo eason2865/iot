@@ -1,4 +1,4 @@
-import { tr } from "../../i18n.ts";
+import { message, tr } from "../../i18n.ts";
 import { computed, ref, shallowRef, type Ref } from "vue";
 import type { Request } from "../../request";
 import { useCursorPage } from "./cursorPage";
@@ -34,7 +34,8 @@ export function useRollout(
   const {
     items: inventory,
     next: nextInventory,
-    load: loadInventory,
+    load: readPage,
+    reset: resetInventory,
   } = useCursorPage<InventoryDevice>(request, "inventory");
   const { items: jobs, next: nextJob, load: loadJobs } = useCursorPage<Job>(request, "jobs");
   const detail = ref<Detail>();
@@ -55,19 +56,24 @@ export function useRollout(
     set(id: string) {
       if (id === selected.value?.id) return;
       selected.value = options.value.find(r => r.id === id);
+      resetInventory();
+      devicePrefix.value = "";
       devices.value = [];
     },
   });
   const picked = computed(() => selected.value?.firmware);
-  const eligible = computed(() =>
-    inventory.value.filter(
-      (d) =>
-        picked.value &&
-        d.product === picked.value.product &&
-        d.hardware === picked.value.hardware &&
-        d.version === picked.value.fromVersion,
-    ),
-  );
+  const devicePrefix = ref("");
+  const batchByDevice = computed(() => new Map(devices.value.map((id, index) =>
+    [id, Math.floor(index / Math.max(1, batchSize.value)) + 1] as const,
+  )));
+  function toggleDevice(id: string) {
+    if (batchByDevice.value.has(id)) devices.value = devices.value.filter(d => d !== id);
+    else devices.value.push(id);
+  }
+  async function loadInventory(more = false) {
+    if (!selection.value) return;
+    await readPage(more, { firmwareId: selection.value, devicePrefix: devicePrefix.value.trim() });
+  }
   type Spec = {
     firmwareId: string;
     devices: string[];
@@ -99,12 +105,9 @@ export function useRollout(
       failureLimit: failureLimit.value,
       batchTimeoutMinutes: timeout.value,
     };
-    if (
-      !confirm(
-        tr('为所选 ') + devices.value.length + tr(' 台设备分批发布固件 ') + picked.value.version + "？",
-      )
-    )
-      return;
+    if (!confirm(message("ota.rollout.confirm", {
+      count: devices.value.length, version: picked.value.version,
+    }))) return;
     const { id } = await submit(spec);
     devices.value = [];
     notice.value = tr('发布任务已创建');
@@ -128,7 +131,8 @@ export function useRollout(
     selection,
     options,
     devices,
-    eligible,
+    eligible: inventory,
+    batchByDevice, toggleDevice, devicePrefix,
     batchSize,
     failureLimit,
     timeout,

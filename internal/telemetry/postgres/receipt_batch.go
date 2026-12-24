@@ -50,19 +50,23 @@ func ReadPendingBatch(ctx context.Context, db *sql.DB, records []telemetry.Recor
 		return nil, err
 	}
 	defer rows.Close()
-	out, err := scanPending(rows)
+	out, err := scanPending(rows, false)
 	if err != nil || len(out) != len(records) {
 		return nil, err
 	}
 	return out, nil
 }
 
-func scanPending(rows *sql.Rows) ([]telemetry.Record, error) {
+func scanPending(rows *sql.Rows, leased bool) ([]telemetry.Record, error) {
 	var out []telemetry.Record
 	for rows.Next() {
 		var r telemetry.Record
 		var payload, points []byte
-		if err := rows.Scan(&r.ReceiptID, &r.MsgID, &r.TenantID, &r.DeviceID, &r.Ts, &r.Type, &r.Version, &payload, &r.ReceivedAt, &r.Backfill, &r.ActivationVersion, &r.ModelVersion, &points); err != nil {
+		fields := []any{&r.ReceiptID, &r.MsgID, &r.TenantID, &r.DeviceID, &r.Ts, &r.Type, &r.Version, &payload, &r.ReceivedAt, &r.Backfill, &r.ActivationVersion, &r.ModelVersion, &points}
+		if leased {
+			fields = append(fields, &r.CompensationUntil)
+		}
+		if err := rows.Scan(fields...); err != nil {
 			return nil, err
 		}
 		r.Payload = payload

@@ -74,10 +74,33 @@ func rejoinConsumer(err error) bool {
 		errors.Is(err, kafka.RebalanceInProgress) || errors.Is(err, kafka.IllegalGeneration) || errors.Is(err, kafka.UnknownMemberId)
 }
 
+const (
+	consumerQueueBytes         = 8 << 20 // per consumer, including active batches
+	DefaultConsumerParallelism = 6
+	telemetryBatchSize         = 16
+	coalesceWindow             = 20 * time.Millisecond
+)
+
+// One consumer slot can hold at most one store connection. Leave room
+// for one compensation operation and two non-telemetry operations.
+func TelemetryConcurrency(requested, connections int) int {
+	if requested <= 0 {
+		requested = DefaultConsumerParallelism
+	}
+	if connections > 0 {
+		requested = min(requested, max(1, connections-3))
+	}
+	return requested
+}
+
 // A partition has at most one batch in flight. Handlers submit offsets only
 // after processing, so a failed record blocks later offsets in its partition
 // even when the reader batches commits. Keep retained payloads bounded.
 func (w *Worker) consumeGeneration(ctx context.Context, reader consumerReader, kind string, batchSize int, handle func(context.Context, []kafka.Message) error) error {
+	parallelism := DefaultConsumerParallelism
+	if kind == "telemetry" && w.telemetryConcurrency > 0 {
+		parallelism = w.telemetryConcurrency
+	}
 	return consumePartitions(ctx, func(ctx context.Context) (kafka.Message, error) {
 		for {
 			msg, err := reader.FetchMessage(ctx)
@@ -88,14 +111,14 @@ func (w *Worker) consumeGeneration(ctx context.Context, reader consumerReader, k
 			w.metrics.IncDeviceWorker(kind, "error")
 			sleepBeforeKafkaRetry(ctx)
 		}
-	}, batchSize, handle)
+	}, batchSize, parallelism, handle)
 }
 
 // One shared byte budget bounds queued and in-flight batches. A hot
 // partition can exert backpressure at the budget, not at a per-lane cap.
-func consumePartitions(ctx context.Context, fetch func(context.Context) (kafka.Message, error), batchSize int, handle func(context.Context, []kafka.Message) error) error {
+func consumePartitions(ctx context.Context, fetch func(context.Context) (kafka.Message, error), batchSize, parallelism int, handle func(context.Context, []kafka.Message) error) error {
 	group, run := errgroup.WithContext(ctx)
-	const capacity = 8 << 20
+	const capacity = consumerQueueBytes
 	queued := semaphore.NewWeighted(capacity)
 	weight := func(msg kafka.Message) int64 {
 		n := len(msg.Key) + len(msg.Value)
@@ -133,7 +156,7 @@ func consumePartitions(ctx context.Context, fetch func(context.Context) (kafka.M
 		schedulePartitions(run, incoming, jobs, finished, batchSize)
 		return nil
 	})
-	for range 6 {
+	for range parallelism {
 		group.Go(func() error {
 			for batch := range jobs {
 				if run.Err() != nil {
@@ -175,7 +198,7 @@ func schedulePartitions(ctx context.Context, incoming <-chan kafka.Message, jobs
 	// bypass the tick. Commands (batchSize=1) never enter the waiting set.
 	var tick <-chan time.Time
 	if batchSize > 1 {
-		ticker := time.NewTicker(20 * time.Millisecond)
+		ticker := time.NewTicker(coalesceWindow)
 		defer ticker.Stop()
 		tick = ticker.C
 	}

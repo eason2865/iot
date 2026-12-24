@@ -9,7 +9,13 @@ import (
 )
 
 // Both live and compensation writes expose unresolved rejections here, even without a Kafka source.
-const BacklogSQL = `SELECT 'tdengine',count(*),greatest(0,extract(epoch from now()-min(received_at))) FROM telemetry_records WHERE NOT tdengine_written AND tdengine_rejection IS NULL
+const BacklogSQL = `SELECT q.name, q.records, greatest(0,extract(epoch from now()-q.oldest))
+ FROM (
+   SELECT count(*) AS pending,min(received_at) AS oldest,
+          count(*) FILTER (WHERE compensation_until>now()) AS leased,
+          min(received_at) FILTER (WHERE compensation_until>now()) AS oldest_leased
+   FROM telemetry_records WHERE NOT tdengine_written AND tdengine_rejection IS NULL
+ ) p CROSS JOIN LATERAL (VALUES ('tdengine',p.pending,p.oldest),('tdengine_leased',p.leased,p.oldest_leased)) q(name,records,oldest)
  UNION ALL SELECT 'tdengine_rejected',count(*),greatest(0,extract(epoch from now()-min(received_at))) FROM telemetry_records WHERE tdengine_rejection IS NOT NULL`
 
 // MarkWritten records that the telemetry row was persisted to
@@ -76,6 +82,24 @@ func MarkDeadLetterSent(ctx context.Context, db *sql.DB, rec telemetry.Record) e
 	return err
 }
 
+// ReleaseUnattempted compares the exact database-issued lease. A late worker
+// cannot clear a replacement lease or resurrect a completed receipt.
+func ReleaseUnattempted(ctx context.Context, db *sql.DB, rows []telemetry.Record) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]int64, len(rows))
+	leases := make([]time.Time, len(rows))
+	for i, r := range rows {
+		ids[i], leases[i] = r.ReceiptID, r.CompensationUntil
+	}
+	_, err := db.ExecContext(ctx, `UPDATE telemetry_records r SET compensation_until=NULL
+ FROM unnest($1::timestamptz[],$2::text[],$3::text[],$4::text[],$7::bigint[],$8::timestamptz[]) AS b(ts,tenant,device,msg,rid,lease)
+ WHERE r.received_at BETWEEN $5 AND $6 AND NOT r.tdengine_written AND r.tdengine_rejection IS NULL
+ AND (r.received_at,r.id,r.tenant_id,r.device_id,r.msg_id,r.compensation_until)=(b.ts,b.rid,b.tenant,b.device,b.msg,b.lease)`, append(receiptArgs(rows), ids, leases)...)
+	return err
+}
+
 // Claim only the prefix fitting the byte budget. Materialize IDs and sizes,
 // so PostgreSQL never returns an oversized page to the worker.
 func ClaimUnwritten(ctx context.Context, db *sql.DB, minAge time.Duration, afterID int64, tenantIDs []string, limit int) ([]telemetry.Record, int64, error) {
@@ -94,14 +118,14 @@ func ClaimUnwritten(ctx context.Context, db *sql.DB, minAge time.Duration, after
  ), claimed AS (
  UPDATE telemetry_records r SET compensation_until=statement_timestamp()+interval '2 minutes'
  FROM budgeted c WHERE (r.received_at,r.id)=(c.received_at,c.id) AND NOT r.tdengine_written AND r.tdengine_rejection IS NULL AND c.total<=$5 RETURNING r.*
- ) SELECT id,msg_id,tenant_id,device_id,ts,type,version,payload,received_at,backfill,activation_version,model_version,measurements FROM claimed ORDER BY id`
+ ) SELECT id,msg_id,tenant_id,device_id,ts,type,version,payload,received_at,backfill,activation_version,model_version,measurements,compensation_until FROM claimed ORDER BY id`
 	args := []any{minAge.String(), afterID, limit, tenantIDs, payloadBudget}
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, afterID, err
 	}
 	defer rows.Close()
-	out, err := scanPending(rows)
+	out, err := scanPending(rows, true)
 	if err != nil || len(out) == 0 {
 		return nil, afterID, err
 	}

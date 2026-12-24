@@ -82,12 +82,19 @@ test("signed firmware selection separates products and preserves batch order", a
     }
     if (path.endsWith("/firmware"))
       return route.fulfill({ json: { items: releases, next: "" } });
-    if (path.endsWith("/inventory"))
+    if (path.endsWith("/inventory")) {
+      const q = new URL(req.url()).searchParams;
+      expect(["gateway", "storage"]).toContain(q.get("firmwareId"));
+      if (q.get("firmwareId") === "storage")
+        return route.fulfill({ json: { items: [devices[2]], next: "" } });
+      if (q.get("devicePrefix") === "gateway-a")
+        return route.fulfill({ json: { items: [devices[0]], next: "" } });
       return route.fulfill({
-        json: new URL(req.url()).searchParams.has("after")
+        json: q.get("after") === "gateway-a"
           ? { items: [devices[1]], next: "" }
-          : { items: devices.filter((d) => d.device !== "gateway-b"), next: "gateway-a" },
+          : { items: [devices[0]], next: "gateway-a" },
       });
+    }
     if (path.endsWith("/jobs") && req.method() === "POST") {
       const spec = req.postDataJSON();
       expect(spec).toMatchObject({
@@ -167,6 +174,10 @@ test("signed firmware selection separates products and preserves batch order", a
     await jobsLoaded;
   }
   await expect(page.getByRole("checkbox", { name: /gateway-b.*第 1 批/ })).toBeChecked();
+  await page.getByLabel("设备 ID 前缀").fill("gateway-a");
+  await page.getByRole("button", { name: "筛选兼容设备" }).click();
+  await expect(page.getByRole("checkbox", { name: /gateway-b/ })).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: /gateway-a.*第 2 批/ })).toBeChecked();
   await page.getByRole("button", { name: "发布到 2 台设备" }).click();
   await expect(
     page.getByRole("row", { name: /gateway-a.*2.*等待批次/ }),

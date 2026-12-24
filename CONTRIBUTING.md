@@ -4,7 +4,9 @@ Thanks for taking the time to improve IoT Platform.
 
 ## Development Setup
 
-Use protoc 37.1 with the plugins installed by `make proto-tools` to regenerate Go bindings. The console uses TypeScript 6.0.3 because vue-tsc 3.4.4 loads `typescript/lib/tsc`, which TypeScript 7 no longer exports.
+Use protoc 37.1 with the plugins installed by `make proto-tools` to regenerate Go bindings.
+
+Run `pnpm run typecheck` in `web/` to check the build configuration and browser tests with TypeScript 7 and the application with `vue-tsc`. The private `tools/vue` workspace isolates the TypeScript 6 API required by Vue's checker. Install from the workspace root with `pnpm install --frozen-lockfile`. Keep pnpm's default release-age checks enabled when updating the lockfile.
 
 Install the Go toolchain specified in `go.mod`. Use Node.js 26 and the pnpm version in [the frontend manifest](web/package.json) for console and binary builds. To run the Go tests:
 

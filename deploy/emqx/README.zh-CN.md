@@ -8,11 +8,10 @@ EMQX 5.9 及以后版本的默认社区许可仅支持单节点。此清单在�
 
 先安装固定版本的 Operator。在终端设置许可证变量 `EMQX_LICENSE_KEY` 和与 Core 一致的认证令牌 `IOT_CORE_MQTT_AUTH_TOKEN`，准备好两个 Secret 后再部署生产集群。
 
-两套清单均使用 Operator 3.0 提供的 `apps.emqx.io/v3beta1` CRD，配置写入 `spec.config.roots`，Core 和 Replicant 分别通过 PodDisruptionBudget 约束自愿驱逐。应用清单前先安装 CRD。
+安装脚本校验 Operator 3.0.0 的发布清单，等待 `apps.emqx.io/v3beta1` CRD 和控制器可用。已安装同版本时直接检查就绪状态。如果 CRD 仍存储 v2 资源或控制器版本不同，脚本会停止。请切换到独立的新集群，或先备份并完成原集群迁移。不要直接删除旧 CRD 或 PVC。
 
 ```bash
-curl -fsSL https://github.com/emqx/emqx-operator/releases/download/3.0.0/install.yaml | kubectl apply --server-side=true -f -
-kubectl wait --for=condition=Established crd/emqxes.apps.emqx.io --timeout=2m
+IOT_KUBE_CONTEXT="$(kubectl config current-context)" scripts/install-emqx-operator.sh
 kubectl create namespace emqx --dry-run=client -o yaml | kubectl apply -f -
 IOT_AUTH_CALLBACK_TOKEN="${IOT_CORE_MQTT_AUTH_TOKEN:?}" python3 scripts/emqx-auth-headers.py | \
   kubectl -n emqx create secret generic iot-runtime-secrets --from-file=EMQX_AUTHN_HEADERS_JSON=/dev/stdin
@@ -27,7 +26,7 @@ kubectl wait --for=condition=Ready emqx/emqx -n emqx --timeout=10m
 
 本地使用同一个 Operator、命名空间、Service DNS、PVC 和 listener Service，但应用 [`cluster.local.yaml`](cluster.local.yaml) 的单 Core 节点。默认社区许可只允许该模式，因此它只用于验证连接、共享订阅、重连和发布流程，不提供生产高可用。
 
-首次部署时，先准备认证回调 Secret，再启动 EMQX。应用部署脚本会从 Pod 检查 Broker 是否可达。完整顺序见[本地部署指南](../../docs/local-development.zh-CN.md#启动依赖与应用)。
+在空集群运行 `scripts/helm-deploy-local.sh --with-emqx`，完整步骤见[本地部署指南](../../docs/local-development.zh-CN.md#启动依赖与应用)。
 
 单节点许可下，滚动更新时如果短暂出现两个 Core，可能报 `SINGLE_NODE_LICENSE`。请安排维护窗口替换该 Core，并保留原 PVC。
 

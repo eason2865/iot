@@ -118,10 +118,11 @@ run_chart() {
     --set "externalDependencies.wait.postgresPort=$POSTGRES_PORT"
 }
 
-if [ "${1:-}" = "--template" ]; then
-  run_chart template "$RELEASE" "$CHART"
-  exit
-fi
+case "${1:-}" in
+  --template) run_chart template "$RELEASE" "$CHART"; exit ;;
+  --with-emqx|'') ;;
+  *) echo "Usage: $0 [--template|--with-emqx]" >&2; exit 2 ;;
+esac
 
 # Pin the context for every operation, including image distribution.
 KUBE_CONTEXT="${IOT_KUBE_CONTEXT:-$(kubectl config current-context)}"
@@ -130,10 +131,39 @@ kubectl() { command kubectl --context "$KUBE_CONTEXT" "$@"; }
 # Validate/encode before mutating the cluster; Python 3 is a local deployment prerequisite.
 EMQX_AUTHN_HEADERS_JSON="$(IOT_AUTH_CALLBACK_TOKEN="$IOT_CORE_MQTT_AUTH_TOKEN" python3 "$(dirname "$0")/emqx-auth-headers.py")"
 
+sync_emqx_secret() {
+  # EMQX consumes the complete headers map from its own namespace.
+  kubectl create namespace emqx --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n emqx create secret generic iot-runtime-secrets \
+    --from-literal=IOT_CORE_MQTT_AUTH_TOKEN="$IOT_CORE_MQTT_AUTH_TOKEN" \
+    --from-literal=EMQX_AUTHN_HEADERS_JSON="$EMQX_AUTHN_HEADERS_JSON" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+}
+
+# Verify the selected cluster is local before changing cluster-wide resources.
 load_local_image
+
+if [ "${1:-}" = "--with-emqx" ]; then
+  if [ "$EMQX_HOST" != emqx-listeners.emqx.svc.cluster.local ] || [ "$NAMESPACE" != iot ]; then
+    echo "The bundled local broker requires the default EMQX host and iot namespace." >&2
+    exit 2
+  fi
+  IOT_KUBE_CONTEXT="$KUBE_CONTEXT" "$PROJECT_ROOT/scripts/install-emqx-operator.sh"
+  replicas=$(kubectl -n emqx get emqx emqx --ignore-not-found -o 'jsonpath={.spec.coreTemplate.spec.replicas}/{.spec.replicantTemplate.spec.replicas}')
+  case "$replicas" in
+    ''|1/|1/0) ;;
+    *) echo "Refusing to replace an existing multi-node EMQX deployment with a local broker." >&2; exit 1 ;;
+  esac
+  sync_emqx_secret
+  kubectl apply -f "$PROJECT_ROOT/deploy/emqx/cluster.local.yaml"
+  kubectl -n emqx wait --for=condition=Ready emqx/emqx --timeout=10m
+fi
 
 if [ "$CHECK_EXTERNAL_DEPS" = "1" ]; then
   wait_for_docker_deps
+fi
+if [ "${1:-}" != "--with-emqx" ]; then
+  sync_emqx_secret
 fi
 
 kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -147,16 +177,6 @@ kubectl -n "$NAMESPACE" create secret generic iot-runtime-secrets \
   --from-literal=POSTGRES_DSN="$POSTGRES_DSN" \
   --from-literal=TDENGINE_READ_DSN="${IOT_TDENGINE_READ_DSN:-$TDENGINE_DSN}" \
   --from-literal=TDENGINE_DSN="$TDENGINE_DSN" \
-  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-# EMQX runs in its own namespace and cannot read secrets across namespaces, so
-# mirror the auth token there for the authentication callback header. EMQX 6
-# env overrides do not accept per-key header overrides (lowercase/hyphenated
-# names are rejected as unknown_env_vars), but do accept overriding the whole
-# headers map with a JSON value, so the secret carries the full JSON document.
-kubectl create namespace emqx --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-kubectl -n emqx create secret generic iot-runtime-secrets \
-  --from-literal=IOT_CORE_MQTT_AUTH_TOKEN="$IOT_CORE_MQTT_AUTH_TOKEN" \
-  --from-literal=EMQX_AUTHN_HEADERS_JSON="$EMQX_AUTHN_HEADERS_JSON" \
   --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 if [ "$GRPC_TLS_ENABLED" = "1" ]; then

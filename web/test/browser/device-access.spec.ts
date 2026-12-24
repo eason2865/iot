@@ -42,7 +42,7 @@ test("reopening device access during a save shows the committed profile", async 
   await toggle.click();
   await expect(protocol).toBeHidden();
   // Wait for the native toggle handler to run before letting the server commit.
-  await toggle.evaluate(summary => new Promise<void>(resolve => {
+  await toggle.evaluate((summary: HTMLElement) => new Promise<void>(resolve => {
     summary.closest("details")!.addEventListener("toggle", () => resolve(), { once: true });
     summary.click();
   }));

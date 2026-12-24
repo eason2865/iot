@@ -8,11 +8,10 @@ The default community license of EMQX 5.9 and later supports only a single node.
 
 Install the pinned Operator first. Set `EMQX_LICENSE_KEY` to the cluster license and `IOT_CORE_MQTT_AUTH_TOKEN` to the same callback token used by Core. Create both Secrets before deploying the production manifest.
 
-Both manifests require the `apps.emqx.io/v3beta1` CRD from Operator 3.0. They use structured configuration roots and separate disruption budgets for Core and Replicant pods. Install the CRD before applying either manifest.
+The installer verifies the Operator 3.0.0 manifest and waits for the `apps.emqx.io/v3beta1` CRD and controller. It reuses a matching installation and stops if the CRD still stores v2 resources or the controller version differs. Use a fresh cluster or back up and migrate the existing installation first. Keep the old CRD and PVCs intact.
 
 ```bash
-curl -fsSL https://github.com/emqx/emqx-operator/releases/download/3.0.0/install.yaml | kubectl apply --server-side=true -f -
-kubectl wait --for=condition=Established crd/emqxes.apps.emqx.io --timeout=2m
+IOT_KUBE_CONTEXT="$(kubectl config current-context)" scripts/install-emqx-operator.sh
 kubectl create namespace emqx --dry-run=client -o yaml | kubectl apply -f -
 IOT_AUTH_CALLBACK_TOKEN="${IOT_CORE_MQTT_AUTH_TOKEN:?}" python3 scripts/emqx-auth-headers.py | \
   kubectl -n emqx create secret generic iot-runtime-secrets --from-file=EMQX_AUTHN_HEADERS_JSON=/dev/stdin
@@ -27,7 +26,7 @@ The production manifest keeps the listener and Dashboard Services private (Clust
 
 Local uses the same Operator, namespace, Service DNS, PVCs, and listener Service, but applies the single-Core-node manifest [`cluster.local.yaml`](cluster.local.yaml). The default community license only permits this mode, so it is used solely to verify connections, shared subscriptions, reconnects, and publish flows — it provides no production HA.
 
-On first install, create the authentication callback Secret and start EMQX before running the application deployment script. The script probes broker connectivity from a Pod. Follow the [local deployment steps](../../docs/local-development.md#start-the-dependencies-and-application) in order.
+Run `scripts/helm-deploy-local.sh --with-emqx` on a fresh cluster. Follow the [local deployment steps](../../docs/local-development.md#start-the-dependencies-and-application).
 
 For a single-node license, schedule core replacement during a maintenance window and keep the existing PVC. A rolling update that briefly starts two cores can fail with `SINGLE_NODE_LICENSE`.
 

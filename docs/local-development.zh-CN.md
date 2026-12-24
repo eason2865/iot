@@ -8,7 +8,7 @@
 
 应用使用当前 SQL 初始化的数据库。已有旧版本联调环境时，将 `IOT_POSTGRES_DSN` 指向一个空的应用数据库。本地预检和 PostgreSQL 初始化容器使用该 DSN 的主机与端口。部署前可运行 `scripts/helm-deploy-local.sh --template` 查看最终清单。
 
-本地 Compose 使用 PostgreSQL 19，将独立数据卷 `iot-postgres-19-data` 挂载到 `/var/lib/postgresql`。原有 PostgreSQL 16 数据卷保留。需要沿用其中的数据时，先将逻辑备份恢复到新库，再启动应用。
+本地 Compose 使用 PostgreSQL 19，将独立数据卷 `iot-postgres-19-data` 挂载到 `/var/lib/postgresql`。原有 PostgreSQL 16 数据卷保留。需要保留数据时，先备份旧库，在独立卷初始化当前表结构，只导入兼容的业务字段。重启新库并核对租户、设备、账号和角色权限后再切换。
 
 准备启用了 Kubernetes 的 Docker Desktop、Docker Compose、kubectl、Helm、Python 3、项目规定的 [Go 工具链](../go.mod)、Node.js 26 和 pnpm 12.30.1。镜像默认使用宿主机 CPU 架构，用 `make image GOARCH=amd64` 或 `make image GOARCH=arm64` 可指定目标架构。Compose 使用外部 `kind` 网络。Kafka 向 Kubernetes 客户端公布 `192.168.65.254:29092`，向宿主机客户端公布 `localhost:9092`。实际网关地址不同时，同时调整 Kafka 公布地址和部署脚本的 `DOCKER_GATEWAY_HOST`。显式指定网关 IP 时，预检 Pod 和四个业务 Deployment 都将 `host.docker.internal` 映射到该 IP。使用域名作为网关时，在 DSN 中填写集群能解析的域名。
 
@@ -23,23 +23,10 @@
 
    `make image` 为同一镜像打上 Chart 应用版本和 `iot-app:local` 两个标签，Compose 模拟器默认使用后者。可通过 `APP_IMAGE` 为 Compose 或 Helm 部署脚本指定镜像。
 
-2. 根据 [EMQX 部署说明](../deploy/emqx/README.zh-CN.md)安装固定版本的 Operator。空集群先准备本地认证回调 Secret，再创建 EMQX。应用部署脚本会用同一令牌更新这个 Secret。
+2. 在空集群上安装 EMQX 并部署应用。脚本校验 Operator 安装清单的 SHA-256，等待 CRD 和控制器就绪，创建回调凭据并启动单节点 Broker。已有可用的 Broker 时，省略 `--with-emqx`。旧版集群的处理见 [EMQX 部署说明](../deploy/emqx/README.zh-CN.md)。
 
    ```sh
-   export IOT_CORE_MQTT_AUTH_TOKEN="${IOT_CORE_MQTT_AUTH_TOKEN:-local-mqtt-auth-token}"
-   kubectl create namespace emqx --dry-run=client -o yaml | kubectl apply -f -
-   kubectl -n emqx create secret generic iot-runtime-secrets \
-     --from-literal=IOT_CORE_MQTT_AUTH_TOKEN="$IOT_CORE_MQTT_AUTH_TOKEN" \
-     --from-literal=EMQX_AUTHN_HEADERS_JSON="$(IOT_AUTH_CALLBACK_TOKEN="$IOT_CORE_MQTT_AUTH_TOKEN" python3 scripts/emqx-auth-headers.py)" \
-     --dry-run=client -o yaml | kubectl apply -f -
-   kubectl apply -f deploy/emqx/cluster.local.yaml
-   kubectl wait --for=condition=Ready emqx/emqx -n emqx --timeout=10m
-   ```
-
-3. 执行部署脚本，打开 API 与监控连接。
-
-   ```sh
-   scripts/helm-deploy-local.sh
+   scripts/helm-deploy-local.sh --with-emqx
    scripts/port-forward-local-monitoring.py
    curl -fsS http://127.0.0.1:18080/readyz
    ```

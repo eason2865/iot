@@ -8,7 +8,7 @@ This setup uses Docker Desktop with kind-based Kubernetes. Docker Compose runs P
 
 The application expects a database initialized from the current SQL. Set `IOT_POSTGRES_DSN` to an empty application database when deploying alongside an older local environment. The local preflight and PostgreSQL init containers use the host and port in the configured DSN. Run `scripts/helm-deploy-local.sh --template` to inspect the rendered manifests before deploying.
 
-Local Compose starts PostgreSQL 19 with a separate `iot-postgres-19-data` volume mounted at `/var/lib/postgresql`. Existing PostgreSQL 16 volumes are left untouched. To keep their records, restore a logical backup into a fresh database before starting the application.
+Local Compose starts PostgreSQL 19 with a separate `iot-postgres-19-data` volume mounted at `/var/lib/postgresql`. Existing PostgreSQL 16 volumes are left untouched. To keep existing records, back up the old database, initialize the current schema on a separate volume and import only compatible fields. Restart and verify tenants, devices, accounts and role grants before switching.
 
 Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, Python 3, and the project's [Go toolchain](../go.mod), Node.js 26 and pnpm 12.30.1. The image targets the host CPU by default. Use `make image GOARCH=amd64` or `make image GOARCH=arm64` to target a different CPU. The Compose file expects an external `kind` Docker network and advertises Kafka at `192.168.65.254:29092` for Kubernetes and `localhost:9092` for host clients. If your cluster uses a different Docker gateway, update both the Kafka advertised listener and the deploy script's `DOCKER_GATEWAY_HOST`. An explicit gateway IP maps `host.docker.internal` to that IP in the preflight Pod and the four application Deployments. For a DNS gateway, use its resolvable hostname in the DSN.
 
@@ -23,23 +23,10 @@ Local Kafka stores data in the `iot-kafka-kraft-data` volume. This starts a fres
 
    `make image` tags the build with the chart’s application version and with `iot-app:local` for the Compose simulator. Set `APP_IMAGE` to use a different image in Compose or the Helm deployment script.
 
-2. Install the pinned EMQX Operator using the [EMQX guide](../deploy/emqx/README.md). On a fresh cluster, seed the local auth callback Secret before creating EMQX. The application deploy script later reconciles that Secret with the same token.
+2. Install EMQX and deploy the application on a fresh cluster. The script checks the Operator manifest digest, waits for the CRD and controller, sets the callback credentials and starts a single broker. Omit `--with-emqx` if the broker is already available. See the [EMQX guide](../deploy/emqx/README.md) for existing clusters.
 
    ```sh
-   export IOT_CORE_MQTT_AUTH_TOKEN="${IOT_CORE_MQTT_AUTH_TOKEN:-local-mqtt-auth-token}"
-   kubectl create namespace emqx --dry-run=client -o yaml | kubectl apply -f -
-   kubectl -n emqx create secret generic iot-runtime-secrets \
-     --from-literal=IOT_CORE_MQTT_AUTH_TOKEN="$IOT_CORE_MQTT_AUTH_TOKEN" \
-     --from-literal=EMQX_AUTHN_HEADERS_JSON="$(IOT_AUTH_CALLBACK_TOKEN="$IOT_CORE_MQTT_AUTH_TOKEN" python3 scripts/emqx-auth-headers.py)" \
-     --dry-run=client -o yaml | kubectl apply -f -
-   kubectl apply -f deploy/emqx/cluster.local.yaml
-   kubectl wait --for=condition=Ready emqx/emqx -n emqx --timeout=10m
-   ```
-
-3. Run the deployment script and open the API and monitoring connections.
-
-   ```sh
-   scripts/helm-deploy-local.sh
+   scripts/helm-deploy-local.sh --with-emqx
    scripts/port-forward-local-monitoring.py
    curl -fsS http://127.0.0.1:18080/readyz
    ```

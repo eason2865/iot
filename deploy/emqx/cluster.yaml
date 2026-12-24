@@ -26,52 +26,44 @@ data:
     {deny, all, subscribe, ["$SYS/#", {eq, "#"}, {eq, "+/#"}]}.
     {deny, all}.
 ---
-apiVersion: apps.emqx.io/v2
+apiVersion: apps.emqx.io/v3beta1
 kind: EMQX
 metadata:
   name: emqx
   namespace: emqx
 spec:
-  image: emqx/emqx-enterprise:6.3.1
+  image: emqx/emqx-enterprise:6.3.3@sha256:54778dba62a5cbcb03ca381c9bceb3d8a87cab9e3da155ed3607d994454df900
   imagePullPolicy: IfNotPresent
   config:
-    data: |
-      # Per subscriber. Size for a bounded burst and monitor queue drops.
-      mqtt.shared_subscription_strategy = round_robin_per_group
-      mqtt.max_mqueue_len = 8192
-      authentication = [
-        {
-          mechanism = password_based
-          backend = http
-          method = post
-          url = "http://iot-core.iot.svc.cluster.local:9090/internal/mqtt/authenticate"
-          headers {
-            "content-type" = "application/json"
-            # Whole map replaced at boot by the env override below; the
-            # literals here are only fallbacks that iot-core will always
-            # reject.
-            "x_iot_auth_token" = "set-via-EMQX_AUTHENTICATION__1__HEADERS"
-          }
-          body {
-            username = "${username}"
-            password = "${password}"
-            clientid = "${clientid}"
-          }
-        }
-      ]
-      authorization.no_match = deny
+    roots:
+      mqtt:
+        shared_subscription_strategy: round_robin_per_group
+        max_mqueue_len: 8192
+      authentication:
+        - mechanism: password_based
+          backend: http
+          method: post
+          url: http://iot-core.iot.svc.cluster.local:9090/internal/mqtt/authenticate
+          # EMQX_AUTHENTICATION__1__HEADERS supplies the callback token from a Secret.
+          headers:
+            content-type: application/json
+          body:
+            username: "${username}"
+            password: "${password}"
+            clientid: "${clientid}"
+      authorization:
+        no_match: deny
   updateStrategy:
-    type: Recreate
-    initialDelaySeconds: 30
+    type: RollingUpdate
     evacuationStrategy:
-      connEvictRate: 100
-      sessEvictRate: 100
+      type: NodeEvacuation
+      connectionEvictionRate: 100
+      sessionEvictionRate: 100
       waitHealthCheck: 15
       waitTakeover: 30
   coreTemplate:
     spec:
       replicas: 3
-      minAvailable: 2
       extraVolumes:
         - name: acl
           configMap:
@@ -100,7 +92,7 @@ spec:
         limits:
           cpu: "1"
           memory: 1Gi
-      volumeClaimTemplates:
+      persistentVolumeClaimSpec:
         storageClassName: standard
         accessModes:
           - ReadWriteOnce
@@ -110,7 +102,6 @@ spec:
   replicantTemplate:
     spec:
       replicas: 2
-      minAvailable: 1
       extraVolumes:
         - name: acl
           configMap:
@@ -145,3 +136,27 @@ spec:
   dashboardServiceTemplate:
     spec:
       type: ClusterIP
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: emqx-core
+  namespace: emqx
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      apps.emqx.io/instance: emqx
+      apps.emqx.io/db-role: core
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: emqx-replicant
+  namespace: emqx
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      apps.emqx.io/instance: emqx
+      apps.emqx.io/db-role: replicant

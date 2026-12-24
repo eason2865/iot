@@ -95,7 +95,7 @@ CAPACITY_RESERVED_CPUS=2 CAPACITY_PARTITIONS=6 CAPACITY_WORKERS=3 \
 
 ## 全链路压测
 
-从仓库根目录运行。准备 Docker、Docker Compose、Make、[项目指定的 Go 工具链](../go.mod)、Node.js 24 和 [pnpm](../web/package.json)。无需预先部署 Kubernetes。已有当前代码构建的本地镜像时，可设置 `APP_IMAGE` 跳过构建。
+从仓库根目录运行。准备 Docker、Docker Compose、Make、[项目指定的 Go 工具链](../go.mod)、Node.js 26 和 [pnpm](../web/package.json)。无需预先部署 Kubernetes。已有当前代码构建的本地镜像时，可设置 `APP_IMAGE` 跳过构建。
 
 ### 先跑小规模测试
 
@@ -205,7 +205,7 @@ Worker 的 Kafka 消费按分区顺序处理，每个消费循环最多并行处
 
 ## 命令写入基准
 
-使用空闲的独立 PostgreSQL 16 实例。下列基准按顺序执行命令创建、派发领取、发布确认、投递领取、下发确认和设备回执入库，包含审计事件。它直接调用数据库接口，跳过网络消息投递。每轮使用独立 schema，结束后删除。
+使用空闲的独立 PostgreSQL 19 实例。下列基准按顺序执行命令创建、派发领取、发布确认、投递领取、下发确认和设备回执入库，包含审计事件。它直接调用数据库接口，跳过网络消息投递。每轮使用独立 schema，结束后删除。
 
 ```sh
 : "${IOT_POSTGRES_TEST_DSN:?请先设置独立 PostgreSQL 测试库的连接串}"
@@ -216,7 +216,7 @@ go test ./internal/pipeline -run '^$' -bench '^BenchmarkCommandLifecycle$' -benc
 
 ## PostgreSQL 混合负载
 
-准备独立的 PostgreSQL 16 测试库，账号需有创建 schema 的权限。将测试库的 PostgreSQL 连接 URL 导出为环境变量 `IOT_POSTGRES_TEST_DSN`。基准会创建单独的 schema，正常结束时自动删除。未设置时 Go 会跳过基准。请勿使用生产库。
+准备独立的 PostgreSQL 19 测试库，账号需有创建 schema 的权限。将测试库的 PostgreSQL 连接 URL 导出为环境变量 `IOT_POSTGRES_TEST_DSN`。基准会创建单独的 schema，正常结束时自动删除。未设置时 Go 会跳过基准。请勿使用生产库。
 
 ```sh
 : "${IOT_POSTGRES_TEST_DSN:?请先设置独立 PostgreSQL 测试库的连接串}"

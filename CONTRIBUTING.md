@@ -4,7 +4,9 @@ Thanks for taking the time to improve IoT Platform.
 
 ## Development Setup
 
-Install the Go toolchain specified in `go.mod`. Use Node.js 24 and the pnpm version in [the frontend manifest](web/package.json) for console and binary builds. To run the Go tests:
+Use protoc 37.1 with the plugins installed by `make proto-tools` to regenerate Go bindings. The console uses TypeScript 6.0.3 because vue-tsc 3.4.4 loads `typescript/lib/tsc`, which TypeScript 7 no longer exports.
+
+Install the Go toolchain specified in `go.mod`. Use Node.js 26 and the pnpm version in [the frontend manifest](web/package.json) for console and binary builds. To run the Go tests:
 
 ```bash
 go test ./...

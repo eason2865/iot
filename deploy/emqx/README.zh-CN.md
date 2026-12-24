@@ -8,8 +8,11 @@ EMQX 5.9 及以后版本的默认社区许可仅支持单节点。此清单在�
 
 先安装固定版本的 Operator。在终端设置许可证变量 `EMQX_LICENSE_KEY` 和与 Core 一致的认证令牌 `IOT_CORE_MQTT_AUTH_TOKEN`，准备好两个 Secret 后再部署生产集群。
 
+两套清单均使用 Operator 3.0 提供的 `apps.emqx.io/v3beta1` CRD，配置写入 `spec.config.roots`，Core 和 Replicant 分别通过 PodDisruptionBudget 约束自愿驱逐。应用清单前先安装 CRD。
+
 ```bash
-curl -fsSL https://github.com/emqx/emqx-operator/releases/download/2.3.0/install.yaml | kubectl apply --server-side=true -f -
+curl -fsSL https://github.com/emqx/emqx-operator/releases/download/3.0.0/install.yaml | kubectl apply --server-side=true -f -
+kubectl wait --for=condition=Established crd/emqxes.apps.emqx.io --timeout=2m
 kubectl create namespace emqx --dry-run=client -o yaml | kubectl apply -f -
 IOT_AUTH_CALLBACK_TOKEN="${IOT_CORE_MQTT_AUTH_TOKEN:?}" python3 scripts/emqx-auth-headers.py | \
   kubectl -n emqx create secret generic iot-runtime-secrets --from-file=EMQX_AUTHN_HEADERS_JSON=/dev/stdin

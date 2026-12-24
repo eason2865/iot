@@ -8,8 +8,11 @@ The default community license of EMQX 5.9 and later supports only a single node.
 
 Install the pinned Operator first. Set `EMQX_LICENSE_KEY` to the cluster license and `IOT_CORE_MQTT_AUTH_TOKEN` to the same callback token used by Core. Create both Secrets before deploying the production manifest.
 
+Both manifests require the `apps.emqx.io/v3beta1` CRD from Operator 3.0. They use structured configuration roots and separate disruption budgets for Core and Replicant pods. Install the CRD before applying either manifest.
+
 ```bash
-curl -fsSL https://github.com/emqx/emqx-operator/releases/download/2.3.0/install.yaml | kubectl apply --server-side=true -f -
+curl -fsSL https://github.com/emqx/emqx-operator/releases/download/3.0.0/install.yaml | kubectl apply --server-side=true -f -
+kubectl wait --for=condition=Established crd/emqxes.apps.emqx.io --timeout=2m
 kubectl create namespace emqx --dry-run=client -o yaml | kubectl apply -f -
 IOT_AUTH_CALLBACK_TOKEN="${IOT_CORE_MQTT_AUTH_TOKEN:?}" python3 scripts/emqx-auth-headers.py | \
   kubectl -n emqx create secret generic iot-runtime-secrets --from-file=EMQX_AUTHN_HEADERS_JSON=/dev/stdin

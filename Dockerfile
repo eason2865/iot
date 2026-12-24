@@ -1,5 +1,5 @@
-FROM --platform=$BUILDPLATFORM alpine:3.22@sha256:d406446bc05b82480756ce8f1287964d28768c23955fa9480d2a74a2eae7a654 AS trust
-RUN apk add --no-cache ca-certificates
+# Alpine ships the CA bundle used by the static binaries.
+FROM --platform=$BUILDPLATFORM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS trust
 
 FROM scratch
 

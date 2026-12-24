@@ -3,7 +3,7 @@ name: iot
 services:
   k8s-forward-ops-agent:
     profiles: ["ops-alerts"]
-    image: rancher/kubectl:v1.34.9
+    image: rancher/kubectl:v1.36.2@sha256:06c7a7a9772737494ae1e0c3af90f1b5385630c147e47c1c7cea92f4bed55fbe
     restart: unless-stopped
     command: ["--kubeconfig=/etc/iot/kubeconfig", "port-forward", "--address=0.0.0.0", "svc/ops-agent", "8084:8084"]
     volumes: &forward-kubeconfig
@@ -15,7 +15,7 @@ services:
     networks: [default, kind]
 
   k8s-forward-management-api:
-    image: rancher/kubectl:v1.34.9
+    image: rancher/kubectl:v1.36.2@sha256:06c7a7a9772737494ae1e0c3af90f1b5385630c147e47c1c7cea92f4bed55fbe
     container_name: iot-k8s-forward-management-api
     restart: unless-stopped
     command: ["--kubeconfig=/etc/iot/kubeconfig", "port-forward", "--address=0.0.0.0", "svc/management-api", "18080:8080"]
@@ -25,7 +25,7 @@ services:
       - "127.0.0.1:18080:18080"
 
   k8s-forward-emqx-listeners:
-    image: rancher/kubectl:v1.34.9
+    image: rancher/kubectl:v1.36.2@sha256:06c7a7a9772737494ae1e0c3af90f1b5385630c147e47c1c7cea92f4bed55fbe
     container_name: iot-k8s-forward-emqx-listeners
     restart: unless-stopped
     command: ["--kubeconfig=/etc/iot/kubeconfig", "port-forward", "--address=0.0.0.0", "svc/emqx-listeners", "1883:1883", "-n", "emqx"]
@@ -39,7 +39,7 @@ services:
   # Docker Desktop cloud-provider-kind 已把 18083 直接发布到宿主机，无需转发容器。
 
   postgres:
-    image: postgres:16-alpine
+    image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     container_name: postgres
     restart: unless-stopped
     ports:
@@ -49,7 +49,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-iot123}
       POSTGRES_DB: ${POSTGRES_DB:-iot}
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - postgres-19-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 10s
@@ -57,7 +57,7 @@ services:
       retries: 12
 
   kafka:
-    image: apache/kafka:4.0.2@sha256:836cafdad9f4825880d7cf1d5a21202915ae2527bd0ef1c3600c526ed7814d1f
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
     container_name: kafka
     restart: unless-stopped
     ports:
@@ -82,7 +82,7 @@ services:
       - kafka-data:/var/lib/kafka/data
 
   tdengine:
-    image: tdengine/tdengine:3.3.6.13@sha256:79d32ce8a42f64c7dbfc33946a36b3e176ea23c0cd695a1bc9e8aa889ca03b88
+    image: tdengine/tsdb:3.4.4.2@sha256:efe0ab6b21e8d04c7726d2e3b6794f1b5b56dc926913107438366a409d9676f4
     container_name: tdengine
     restart: unless-stopped
     ports:
@@ -101,7 +101,7 @@ services:
       - tdengine-corefile:/corefile
 
   prometheus:
-    image: prom/prometheus:v3.14.0@sha256:5ce7540c3c00ef4ab0c9d2c995c6a5b9c421f44b4a115d97a2c7af3b1c21cbb0
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     networks: [default, kind]
     container_name: prometheus
     restart: unless-stopped
@@ -122,7 +122,7 @@ services:
       - prometheus-data:/prometheus
 
   grafana:
-    image: grafana/grafana:13.2.1@sha256:f772d434e8fab0049deb2b1b30abd43342bcfca1537614aa8d36080232cf4283
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
     container_name: grafana
     restart: unless-stopped
     ports:
@@ -136,7 +136,8 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
       - grafana-data:/var/lib/grafana
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
@@ -144,7 +145,7 @@ services:
 
   tempo:
     profiles: ["tracing"]
-    image: grafana/tempo:2.9.0@sha256:65a5789759435f1ef696f1953258b9bbdb18eb571d5ce711ff812d2e128288a4
+    image: grafana/tempo:3.1.2@sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731
     command: ["-config.file=/etc/tempo.yaml"]
     volumes:
       - ./tempo/tempo.yaml:/etc/tempo.yaml:ro
@@ -191,8 +192,8 @@ volumes:
   demo-acks:
   tempo-data:
     name: iot-tempo-data
-  postgres-data:
-    name: iot-postgres-data
+  postgres-19-data:
+    name: iot-postgres-19-data
   kafka-data:
     name: iot-kafka-kraft-data
   tdengine-data:

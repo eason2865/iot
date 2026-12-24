@@ -8,7 +8,9 @@
 
 应用使用当前 SQL 初始化的数据库。已有旧版本联调环境时，将 `IOT_POSTGRES_DSN` 指向一个空的应用数据库。本地预检和 PostgreSQL 初始化容器使用该 DSN 的主机与端口。部署前可运行 `scripts/helm-deploy-local.sh --template` 查看最终清单。
 
-准备启用了 Kubernetes 的 Docker Desktop、Docker Compose、kubectl、Helm、Python 3、项目规定的 [Go 工具链](../go.mod)、Node.js 24 和 pnpm 11.25.0。镜像默认使用宿主机 CPU 架构，用 `make image GOARCH=amd64` 或 `make image GOARCH=arm64` 可指定目标架构。Compose 使用外部 `kind` 网络。Kafka 向 Kubernetes 客户端公布 `192.168.65.254:29092`，向宿主机客户端公布 `localhost:9092`。实际网关地址不同时，同时调整 Kafka 公布地址和部署脚本的 `DOCKER_GATEWAY_HOST`。显式指定网关 IP 时，预检 Pod 和四个业务 Deployment 都将 `host.docker.internal` 映射到该 IP。使用域名作为网关时，在 DSN 中填写集群能解析的域名。
+本地 Compose 使用 PostgreSQL 19，将独立数据卷 `iot-postgres-19-data` 挂载到 `/var/lib/postgresql`。原有 PostgreSQL 16 数据卷保留。需要沿用其中的数据时，先将逻辑备份恢复到新库，再启动应用。
+
+准备启用了 Kubernetes 的 Docker Desktop、Docker Compose、kubectl、Helm、Python 3、项目规定的 [Go 工具链](../go.mod)、Node.js 26 和 pnpm 12.30.1。镜像默认使用宿主机 CPU 架构，用 `make image GOARCH=amd64` 或 `make image GOARCH=arm64` 可指定目标架构。Compose 使用外部 `kind` 网络。Kafka 向 Kubernetes 客户端公布 `192.168.65.254:29092`，向宿主机客户端公布 `localhost:9092`。实际网关地址不同时，同时调整 Kafka 公布地址和部署脚本的 `DOCKER_GATEWAY_HOST`。显式指定网关 IP 时，预检 Pod 和四个业务 Deployment 都将 `host.docker.internal` 映射到该 IP。使用域名作为网关时，在 DSN 中填写集群能解析的域名。
 
 本地 Kafka 使用新卷 `iot-kafka-kraft-data`，首次启动为空库，原有 `iot-kafka-data` 卷保持不变。已有环境切换前应处理完积压，按需导出主题数据和消费位点。
 

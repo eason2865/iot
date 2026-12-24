@@ -237,8 +237,8 @@ collect_metrics() {
     fi
     "${compose[@]}" exec -T postgres psql -XqAt -U iot -d iot -c "
       SET statement_timeout = '2s';
-      SELECT 'postgres_io ' || json_build_object('checkpoints',checkpoints_timed+checkpoints_req,
-        'checkpoint_write_ms',checkpoint_write_time,'checkpoint_sync_ms',checkpoint_sync_time,
+      SELECT 'postgres_io ' || json_build_object('checkpoints',cp.num_done,
+        'checkpoint_write_ms',cp.write_time,'checkpoint_sync_ms',cp.sync_time,
         'wal_bytes',wal_bytes,'wal_fpi',wal_fpi,'wal_buffers_full',wal_buffers_full,
         'wal_unflushed_bytes',greatest(0,pg_wal_lsn_diff(pg_current_wal_insert_lsn(),pg_current_wal_flush_lsn())),
         'wal_write',wal_write,'wal_write_ms',wal_write_time,
@@ -248,7 +248,10 @@ collect_metrics() {
         'active_waits',(SELECT json_object_agg(reason,n) FROM (
           SELECT coalesce(wait_event_type || '/' || wait_event,'running') reason,count(*) n FROM pg_stat_activity
           WHERE state='active' AND pid<>pg_backend_pid() GROUP BY 1) waits))
-      FROM pg_stat_bgwriter CROSS JOIN pg_stat_wal CROSS JOIN pg_stat_user_tables
+      FROM pg_stat_checkpointer cp CROSS JOIN pg_stat_wal CROSS JOIN pg_stat_user_tables
+      CROSS JOIN (SELECT sum(writes) wal_write, sum(write_time) wal_write_time,
+                         sum(fsyncs) wal_sync, sum(fsync_time) wal_sync_time
+                  FROM pg_stat_io WHERE object='wal') io
       WHERE relid='telemetry_receipts'::regclass" || echo 'PostgreSQL counters unavailable' >&2
     collect_metrics
   done

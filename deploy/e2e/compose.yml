@@ -15,7 +15,7 @@ x-env: &env
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     environment:
       POSTGRES_USER: iot
       POSTGRES_PASSWORD: e2e
@@ -26,7 +26,7 @@ services:
       retries: 40
 
   kafka:
-    image: apache/kafka:4.0.2@sha256:836cafdad9f4825880d7cf1d5a21202915ae2527bd0ef1c3600c526ed7814d1f
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
     environment:
       KAFKA_NODE_ID: "1"
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
@@ -45,7 +45,7 @@ services:
       retries: 24
 
   tdengine:
-    image: tdengine/tdengine:3.3.6.13@sha256:79d32ce8a42f64c7dbfc33946a36b3e176ea23c0cd695a1bc9e8aa889ca03b88
+    image: tdengine/tsdb:3.4.4.2@sha256:efe0ab6b21e8d04c7726d2e3b6794f1b5b56dc926913107438366a409d9676f4
     healthcheck:
       test: ["CMD", "taos", "-s", "select server_version()"]
       interval: 3s
@@ -53,7 +53,7 @@ services:
       retries: 40
 
   archive-store:
-    image: chrislusf/seaweedfs@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
     environment:
       AWS_ACCESS_KEY_ID: release-test
       AWS_SECRET_ACCESS_KEY: release-storage-only
@@ -80,22 +80,22 @@ services:
   # Dedicated broker for the worker replacement test, isolated from the
   # application's authenticated broker and its shared subscriptions.
   ack-test-broker:
-    image: emqx/emqx-enterprise:6.3.1
+    image: emqx/emqx-enterprise:6.3.3@sha256:54778dba62a5cbcb03ca381c9bceb3d8a87cab9e3da155ed3607d994454df900
     healthcheck:
-      test: ["CMD", "/opt/emqx/bin/emqx", "ping"]
+      test: ["CMD-SHELL", "/opt/emqx/bin/emqx ctl status | grep -q 'is started'"]
       interval: 4s
       timeout: 5s
       retries: 30
 
   emqx:
-    image: emqx/emqx-enterprise:6.3.1
+    image: emqx/emqx-enterprise:6.3.3@sha256:54778dba62a5cbcb03ca381c9bceb3d8a87cab9e3da155ed3607d994454df900
     configs:
       - source: broker
         target: /opt/emqx/etc/base.hocon
       - source: acl
         target: /opt/emqx/etc/acl.conf
     healthcheck:
-      test: ["CMD", "/opt/emqx/bin/emqx", "ping"]
+      test: ["CMD-SHELL", "/opt/emqx/bin/emqx ctl status | grep -q 'is started'"]
       interval: 4s
       timeout: 5s
       retries: 30

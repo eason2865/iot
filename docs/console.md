@@ -230,7 +230,7 @@ openssl rand -hex 32  # sessionKey
 
 ## 构建和部署
 
-使用 Node.js 24、pnpm 11.25.0 和项目规定的 Go 工具链。`make build` 会先安装锁定的前端依赖，进行 TypeScript 检查并构建，再将页面嵌入网关二进制。直接使用 `go run ./cmd/management-api` 时，先运行 `make web-build`。
+使用 Node.js 26、pnpm 12.30.1 和项目规定的 Go 工具链。`make build` 会先安装锁定的前端依赖，进行 TypeScript 检查并构建，再将页面嵌入网关二进制。直接使用 `go run ./cmd/management-api` 时，先运行 `make web-build`。
 
 ```sh
 make image

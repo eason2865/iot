@@ -40,7 +40,7 @@ wait_for_docker_deps() {
     --rm \
     -i \
     --restart=Never \
-    --image=busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 \
+    --image=busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5 \
     -n "$NAMESPACE" \
     --env="DOCKER_GATEWAY_HOST=$DOCKER_GATEWAY_HOST" \
     --env="DOCKER_GATEWAY_KAFKA_PORT=$DOCKER_GATEWAY_KAFKA_PORT" \

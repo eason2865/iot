@@ -1,4 +1,4 @@
-// Package application coordinates command dispatch through storage and publication ports.
+// Package application coordinates creation, dispatch and device results through transactional ports.
 package application
 
 import (

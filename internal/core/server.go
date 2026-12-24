@@ -90,7 +90,7 @@ func Run() error {
 		return err
 	}
 	corev1.RegisterOTAServiceServer(server, otaService)
-	corev1.RegisterCoreServiceServer(server, NewService(store, publisher))
+	corev1.RegisterCoreServiceServer(server, NewService(StorePorts(store), publisher))
 	corev1.RegisterDeviceAccessServiceServer(server, NewDeviceAccessService(store))
 	corev1.RegisterFleetServiceServer(server, NewFleetService(store))
 	corev1.RegisterInsightServiceServer(server, insights.New(store, providers))

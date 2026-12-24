@@ -7,7 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"net/url"
-	"regexp"
+
 	"strconv"
 	"strings"
 
@@ -20,8 +20,6 @@ import (
 	pb "iot/proto/core/v1"
 )
 
-var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
-
 func manifest(f domain.Firmware) *pb.Firmware {
 	return &pb.Firmware{Product: f.Product, Hardware: f.Hardware, FromVersion: f.FromVersion, Version: f.Version, Url: f.URL, Sha256: f.SHA256, Size: f.Size, Signature: f.Signature}
 }
@@ -32,7 +30,7 @@ func SigningBytes(tenant string, f *pb.Firmware) []byte {
 }
 
 func VerifyManifest(tenant string, f *pb.Firmware, key ed25519.PublicKey) error {
-	if f == nil || !contracts.IsValidTenantID(tenant) || contracts.ValidateProductID(f.Product) != nil || !identifier.MatchString(f.Hardware) || !identifier.MatchString(f.FromVersion) || !identifier.MatchString(f.Version) || f.Version == f.FromVersion || !domain.ValidDigest(f.Sha256) || f.Size <= 0 || f.Size > 4<<30 {
+	if f == nil || !contracts.IsValidTenantID(tenant) || contracts.ValidateProductID(f.Product) != nil || !domain.Identifier(f.Hardware) || !domain.Identifier(f.FromVersion) || !domain.Identifier(f.Version) || f.Version == f.FromVersion || !domain.ValidDigest(f.Sha256) || f.Size <= 0 || f.Size > 4<<30 {
 		return invalid("固件的产品、硬件、版本、长度或摘要无效")
 	}
 	u, err := url.Parse(f.Url)

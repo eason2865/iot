@@ -658,3 +658,54 @@ func TestReverseFleetImportsPreserveCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedCommandRevocationRollsBackRetirement(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	cmd, err := s.CreateCommandWithKey(ctx, "t", "d", "rollback", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`ALTER TABLE command_events ADD CONSTRAINT block_failed_event CHECK(event_type <> 'failed')`); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.FleetDevice(ctx, "t", "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.UpdateFleetDevice(ctx, "t", "d", inventory.Update{Revision: before.Revision, Lifecycle: "retired"})
+	if err == nil || !strings.Contains(err.Error(), "block_failed_event") {
+		t.Fatalf("expected command event constraint failure, got %v", err)
+	}
+	after, err := s.FleetDevice(ctx, "t", "d")
+	if err != nil || after.Revision != before.Revision || after.Lifecycle != before.Lifecycle || after.Revoked {
+		t.Fatal(after, err)
+	}
+	record, err := s.GetCommandContext(ctx, cmd.ID)
+	if err != nil || record.Status != contracts.CommandStatusCreated {
+		t.Fatal(record, err)
+	}
+}
+
+func TestRegistrationRollsBackOnOfflineStateFailure(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	if _, err := s.db.Exec(`ALTER TABLE device_state ADD CONSTRAINT block_initial_state CHECK(device_id <> 'z')`); err != nil {
+		t.Fatal(err)
+	}
+	const secret = "registration-test-secret"
+	_, err := s.CreateDeviceContext(ctx, inventory.Device{TenantID: "t", DeviceID: "z", ProductID: "p", Secret: secret})
+	if err == nil || !strings.Contains(err.Error(), "block_initial_state") {
+		t.Fatalf("single registration: %v", err)
+	}
+	err = s.ImportFleetDevices(ctx, "t", []inventory.Registration{
+		{DeviceID: "a", ProductID: "p", SiteID: "west", Secret: secret},
+		{DeviceID: "z", ProductID: "p", SiteID: "west", Secret: secret},
+	})
+	if err == nil || !strings.Contains(err.Error(), "block_initial_state") {
+		t.Fatalf("batch registration: %v", err)
+	}
+	for _, id := range []string{"a", "z"} {
+		if _, err := s.GetDeviceContext(ctx, "t", id); !errors.Is(err, contracts.ErrNotFound) {
+			t.Fatalf("device %s after rollback: %v", id, err)
+		}
+	}
+}

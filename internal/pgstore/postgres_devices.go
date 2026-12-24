@@ -3,10 +3,11 @@ package pgstore
 import (
 	"context"
 	"database/sql"
-	"fmt"
+	"time"
 
 	"iot/internal/contracts"
 	"iot/internal/device"
+	deviceapp "iot/internal/device/application"
 	"iot/internal/readmodel"
 )
 
@@ -117,53 +118,55 @@ func (s *PostgresStore) ListDevicesPageContext(ctx context.Context, page readmod
 }
 
 func (s *PostgresStore) CreateDeviceContext(ctx context.Context, d device.Device) (device.Device, error) {
-	if err := contracts.ValidateProductID(d.ProductID); err != nil {
-		return device.Device{}, err
-	}
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	if !contracts.IsValidTenantID(d.TenantID) || !contracts.IsValidTopicPart(d.DeviceID) {
-		return device.Device{}, contracts.ErrInvalidTopicPart
-	}
-	hash, err := device.HashSecret(d.Secret)
-	if err != nil {
-		return device.Device{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return device.Device{}, err
-	}
-	defer tx.Rollback()
-	d, err = insertDevice(ctx, tx, d, "", hash)
-	if err != nil {
-		return device.Device{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return device.Device{}, err
-	}
-	return d, nil
+	return deviceapp.Register(ctx, s.withCatalog, d)
 }
 
-// Every registration starts with an offline status in the same transaction.
-func insertDevice(ctx context.Context, tx *sql.Tx, d device.Device, site, hash string) (device.Device, error) {
-	model, err := latestProductModel(ctx, tx, d.TenantID, d.ProductID)
+type registrationTx struct {
+	ctx    context.Context
+	tx     *sql.Tx
+	tenant string
+}
+
+func (s *PostgresStore) withCatalog(ctx context.Context, tenant string, run func(deviceapp.RegistrationTx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return device.Device{}, err
+		return err
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO devices (tenant_id, device_id, product_id, site_id, secret_hash, model_version)
-		SELECT id,$2,$3,$4,$5,$6 FROM tenants WHERE id=$1 RETURNING created_at`,
-		d.TenantID, d.DeviceID, d.ProductID, site, hash, model.Version).Scan(&d.CreatedAt)
-	if err == sql.ErrNoRows {
-		return device.Device{}, fmt.Errorf("tenant %w", contracts.ErrNotFound)
+	defer tx.Rollback()
+	// Product model publication takes an exclusive lock on the same tenant.
+	var id string
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM tenants WHERE id=$1 FOR SHARE`, tenant).Scan(&id); err != nil {
+		if err == sql.ErrNoRows {
+			return contracts.ErrNotFound
+		}
+		return err
 	}
+	if err := run(registrationTx{ctx, tx, id}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r registrationTx) ModelVersion(product string) (int, error) {
+	model, err := latestProductModel(r.ctx, r.tx, r.tenant, product)
+	return model.Version, err
+}
+
+func (r registrationTx) InsertDevice(d device.PreparedRegistration, version int) (time.Time, error) {
+	var created time.Time
+	err := r.tx.QueryRowContext(r.ctx, `INSERT INTO devices (tenant_id,device_id,product_id,site_id,secret_hash,model_version)
+ VALUES ($1,$2,$3,$4,$5,$6) RETURNING created_at`, r.tenant, d.DeviceID, d.ProductID, d.SiteID, d.SecretHash, version).Scan(&created)
 	if err != nil {
-		return device.Device{}, translateSQLError(err, "device")
+		return time.Time{}, translateSQLError(err, "device")
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO device_state (tenant_id, device_id) VALUES ($1,$2)`, d.TenantID, d.DeviceID); err != nil {
-		return device.Device{}, err
-	}
-	d.Secret = ""
-	return d, nil
+	return created, nil
+}
+
+func (r registrationTx) InitializeOffline(id string) error {
+	_, err := r.tx.ExecContext(r.ctx, `INSERT INTO device_state (tenant_id,device_id) VALUES ($1,$2)`, r.tenant, id)
+	return err
 }
 
 func (s *PostgresStore) GetDeviceContext(ctx context.Context, tenantID, deviceID string) (device.Device, error) {

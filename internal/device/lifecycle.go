@@ -20,9 +20,9 @@ type Update struct {
 type Change struct {
 	Revision   int64
 	SiteID     *string
-	Lifecycle  string
+	lifecycle  string
 	SecretHash *string
-	Revoke     bool
+	revoked    bool
 }
 
 // Prepare validates the change and hashes any replacement before opening a transaction.
@@ -52,9 +52,14 @@ func (update Update) Prepare() (Change, error) {
 		value := *update.SiteID
 		site = &value
 	}
-	return Change{Revision: update.Revision, SiteID: site, Lifecycle: update.Lifecycle, SecretHash: nextHash, Revoke: update.Revoke}, nil
+	return Change{Revision: update.Revision, SiteID: site, lifecycle: update.Lifecycle, SecretHash: nextHash, revoked: update.Revoke}, nil
 }
 
 func (c Change) Withdrawn() bool {
-	return c.Revoke || c.Lifecycle == "disabled" || c.Lifecycle == "retired"
+	return c.revoked || c.lifecycle == "disabled" || c.Retires()
 }
+
+// Only permanent retirement closes existing alarms. Temporary withdrawal
+// clears pending threshold timers but leaves active alarms intact.
+func (c Change) Retires() bool     { return c.lifecycle == "retired" }
+func (c Change) Lifecycle() string { return c.lifecycle }

@@ -41,7 +41,7 @@ func GetByKey(ctx context.Context, db *sql.DB, tenant, device, key string) (comm
 	return scanCommandRow(db.QueryRowContext(ctx, `SELECT `+Columns+` FROM commands c WHERE tenant_id=$1 AND device_id=$2 AND idempotency_key=$3`, tenant, device, key))
 }
 
-func FindRequest(ctx context.Context, tx *sql.Tx, tenant, device, key string, payload []byte, ttl int32) (command.Record, bool, error) {
+func findRequest(ctx context.Context, tx *sql.Tx, tenant, device, key string, payload []byte, ttl int32) (command.Record, bool, error) {
 	var matched bool
 	row := tx.QueryRowContext(ctx, `SELECT `+Columns+`,
  (device_id=$3 AND payload=$4::jsonb AND expires_at-created_at=make_interval(secs=>$5::int)) FROM commands c WHERE tenant_id=$1 AND idempotency_key=$2`, tenant, key, device, payload, ttl)

@@ -3,12 +3,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Include new domain, application and persistence subpackages automatically.
-rules=(./internal/{command,contracts,device,telemetry,alarm,energy,readmodel,productmodel})
+domains=(./internal/{command,contracts,device,telemetry,alarm,energy,readmodel,productmodel})
+applications=()
 stores=()
 packages=$(go list ./internal/...)
 while IFS= read -r pkg; do
   case "$pkg/" in
-    */domain/*|*/application/*) rules+=("$pkg") ;;
+    */domain/*) domains+=("$pkg") ;;
+    */application/*) applications+=("$pkg") ;;
+    iot/internal/platform/*) echo "Place code in its owning module instead of internal/platform." >&2; exit 1 ;;
     */postgres/*|*/tdengine/*) stores+=("$pkg") ;;
   esac
 done <<<"$packages"
@@ -25,7 +28,10 @@ check_deps() {
 
 check_deps 'Domain and application code must not depend on transport or persistence adapters.' \
   '^(database/sql|github[.]com/(go-kratos|jackc/pgx|segmentio/kafka-go|eclipse/paho[.]mqtt[.]golang)|google[.]golang[.]org/(grpc|protobuf)|iot/(proto|internal/(instrument|httpkit|pgstore|pipeline|managementroute|infrastructure|bootstrap|.*/tdengine|.*/postgres)))(/|$)' \
-  "${rules[@]}"
+  "${domains[@]}" "${applications[@]}"
+
+check_deps 'Domain rules must not call application services.' \
+  '^iot/internal/.*/application(/|$)' "${domains[@]}"
 
 check_deps 'Storage must not depend on generated API contracts, handlers or runtime wiring.' \
   '^iot/(proto|internal/(bootstrap|adminapi|core|console|pipeline|managementwire))(/|$)' \

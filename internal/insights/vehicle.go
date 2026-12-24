@@ -144,13 +144,13 @@ func (s *Service) VehicleReport(ctx context.Context, in *pb.VehicleReportRequest
 	if in.ReservePct != nil {
 		reserve = *in.ReservePct
 	}
-	if !valid(reserve, 0, 100) || in.PlannedKm != nil && !valid(*in.PlannedKm, 0, 100000) {
+	if !insight.InRange(reserve, 0, 100) || in.PlannedKm != nil && !insight.InRange(*in.PlannedKm, 0, 100000) {
 		return nil, bad("备用电量或计划里程无效")
 	}
 	now := time.Now().UTC()
-	from, to, err := siteDay(in.Date, in.TimeZone)
+	from, to, err := insight.SiteDay(in.Date, in.TimeZone)
 	if err != nil {
-		return nil, err
+		return nil, bad(err.Error())
 	}
 	if from.After(now) {
 		return nil, bad("请选择今天或过去的日期")
@@ -188,10 +188,10 @@ func (s *Service) VehicleReport(ctx context.Context, in *pb.VehicleReportRequest
 		if sample.Odometer != nil && (!odo.Contains(*sample.Odometer) || *sample.Odometer < 0) {
 			sample.Odometer = nil
 		}
-		if sample.SOC != nil && (!soc.Contains(*sample.SOC) || !valid(*sample.SOC, 0, 100)) {
+		if sample.SOC != nil && (!soc.Contains(*sample.SOC) || !insight.InRange(*sample.SOC, 0, 100)) {
 			sample.SOC = nil
 		}
-		if sample.Fuel != nil && (!fuel.Contains(*sample.Fuel) || !valid(*sample.Fuel, 0, 100)) {
+		if sample.Fuel != nil && (!fuel.Contains(*sample.Fuel) || !insight.InRange(*sample.Fuel, 0, 100)) {
 			sample.Fuel = nil
 		}
 		return sample

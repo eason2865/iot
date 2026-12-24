@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"iot/internal/alarm"
+	alarmapp "iot/internal/alarm/application"
 	alarmpg "iot/internal/alarm/postgres"
 	"iot/internal/contracts"
 	"iot/internal/productmodel"
@@ -13,27 +14,15 @@ import (
 )
 
 func (s *PostgresStore) SaveFleetRule(ctx context.Context, tenant string, replacesID int64, rule alarm.Rule) error {
-	version := rule.ModelVersion
-	if version < 0 || replacesID < 0 {
-		return contracts.ErrInvalidPayload
-	}
-	var model productmodel.Model
-	var err error
-	if version == 0 {
-		model, err = latestProductModel(ctx, s.db, tenant, rule.ProductID)
-	} else {
-		model, err = lookupProductModel(ctx, s.db, tenant, rule.ProductID, version)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return contracts.ErrInvalidPayload
-	}
-	if err != nil {
-		return err
-	}
-	rule, err = rule.Bind(model)
-	if err != nil {
-		return err
-	}
+	return alarmapp.SaveRule(ctx, ruleStore{s}, tenant, replacesID, rule)
+}
+
+type ruleStore struct{ *PostgresStore }
+
+func (s ruleStore) Latest(ctx context.Context, tenant, product string) (productmodel.Model, error) {
+	return latestProductModel(ctx, s.db, tenant, product)
+}
+func (s ruleStore) Replace(ctx context.Context, tenant string, replacesID int64, rule alarm.Rule) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

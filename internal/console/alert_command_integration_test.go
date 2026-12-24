@@ -93,7 +93,7 @@ func testCoreConnection(t testing.TB, store *pgstore.PostgresStore, extra ...fun
 	for _, register := range extra {
 		register(server)
 	}
-	pb.RegisterCoreServiceServer(server, core.NewService(store, nil))
+	pb.RegisterCoreServiceServer(server, core.NewService(core.StorePorts(store), nil))
 	pb.RegisterFleetServiceServer(server, core.NewFleetService(store))
 	providers, err := insights.LoadProviders()
 	if err != nil {

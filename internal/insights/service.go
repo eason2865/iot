@@ -92,7 +92,7 @@ func (s *Service) bindings(ctx context.Context, k *pb.InsightKey, p *pb.InsightP
 		return field, err
 	}
 	st := p.Storage
-	if field.Unit != "kW" || d.SiteID == "" || !validateStorage(st) || contracts.ValidateDeviceIdentity(k.Tenant, st.BatteryDevice) != nil || k.Device == st.BatteryDevice {
+	if field.Unit != "kW" || d.SiteID == "" || !storageSettings(st).Valid() || contracts.ValidateDeviceIdentity(k.Tenant, st.BatteryDevice) != nil || k.Device == st.BatteryDevice {
 		return field, bad("储能计划需要独立的 kW 负荷测点、站点和有效电池参数")
 	}
 	battery, err := s.repo.FleetDevice(ctx, k.Tenant, st.BatteryDevice)
@@ -118,8 +118,8 @@ func (s *Service) SaveProfile(ctx context.Context, in *pb.SaveInsightProfile) (*
 	if p == nil || p.Revision < 0 || p.Revision == math.MaxInt32 || (p.IntervalMinutes != 15 && p.IntervalMinutes != 30 && p.IntervalMinutes != 60) || (p.Provider != "local" && p.Provider != "external") {
 		return nil, bad("预测设置无效")
 	}
-	if _, err := siteLocation(p.TimeZone); err != nil {
-		return nil, err
+	if _, err := insight.SiteLocation(p.TimeZone); err != nil {
+		return nil, bad(err.Error())
 	}
 	if p.Provider == "external" && s.providers.forecast.URL == "" {
 		return nil, bad("管理员尚未配置时序模型 API")
@@ -163,7 +163,7 @@ func validScenario(st *pb.StorageSettings, sc *pb.Scenario) bool {
 	if sc == nil || sc.ShutdownHour == nil && sc.ReservePct == nil {
 		return true
 	}
-	return st != nil && (sc.ReservePct == nil || valid(*sc.ReservePct, 0, st.InitialPct) && *sc.ReservePct < st.MaxPct) && (sc.ShutdownHour == nil || *sc.ShutdownHour >= 0 && *sc.ShutdownHour < 24)
+	return st != nil && storageSettings(st).Allows(sc.ReservePct, sc.ShutdownHour)
 }
 func sameRequest(run *pb.InsightRun, in *pb.InsightRunRequest) (*pb.InsightRun, error) {
 	if run.Summary.Date != in.Date || run.Profile.Revision != in.Revision || !proto.Equal(run.Scenario, in.Scenario) {
@@ -203,29 +203,17 @@ func (s *Service) CreateRun(ctx context.Context, in *pb.InsightRunRequest) (*pb.
 	if !validScenario(p.Storage, in.Scenario) {
 		return nil, bad("场景约束超出电池范围")
 	}
-	start, end, err := siteDay(in.Date, p.TimeZone)
-	if err != nil {
-		return nil, err
-	}
 	now := time.Now()
-	if in.Date > calendarDate(now.In(start.Location())).AddDate(0, 0, 1).Format(time.DateOnly) {
-		return nil, bad("目标日期最晚为站点明天")
+	window, err := insight.Window(in.Date, p.TimeZone, p.IntervalMinutes, now)
+	if err != nil {
+		return nil, bad(err.Error())
 	}
-	known := now
-	if start.Before(known) {
-		known = start
-	}
-	stepDuration := time.Duration(p.IntervalMinutes) * time.Minute
-	from := dayStart(calendarDate(start).AddDate(0, 0, -historyDays), start.Location())
-	if end.Sub(start)%stepDuration != 0 || start.Sub(from)%stepDuration != 0 {
-		return nil, bad("时区变化与采样周期不匹配，请使用 15 分钟")
-	}
-	history, err := s.series(ctx, k, p, from, start, known)
+	start := window.Start
+	history, err := s.series(ctx, k, p, window.From, start, window.Known)
 	if err != nil {
 		return nil, err
 	}
-	n := int(end.Sub(start) / stepDuration)
-	values, baseline, err := predict(history, from, start, stepDuration, n)
+	values, baseline, err := window.Predict(history)
 	if err != nil {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
@@ -234,34 +222,22 @@ func (s *Service) CreateRun(ctx context.Context, in *pb.InsightRunRequest) (*pb.
 		if s.providers.forecast.URL == "" {
 			return nil, status.Error(codes.FailedPrecondition, "外部预测服务未配置")
 		}
-		values, err = s.providers.predict(ctx, history, start, p.IntervalMinutes, field.Unit, n)
+		values, err = s.providers.predict(ctx, history, start, p.IntervalMinutes, field.Unit, len(values))
 		if err != nil {
 			return nil, status.Error(codes.Unavailable, "时序模型请求失败或返回数据无效")
 		}
 		model = s.providers.forecast.Name
 	}
 	run := &pb.InsightRun{Summary: &pb.InsightRunSummary{Id: in.Id, Date: in.Date, CreatedAt: now.UTC().Format(time.RFC3339Nano)}, Start: start.Format(time.RFC3339), Profile: p, Scenario: in.Scenario, Unit: field.Unit, Model: model, Forecast: values, BaselineForecast: baseline}
-	for i, v := range values {
-		if !valid(v, -1e15, 1e15) || p.Storage == nil && !field.Contains(v) {
+	for _, v := range values {
+		if !insight.InRange(v, -1e15, 1e15) || p.Storage == nil && !field.Contains(v) {
 			return nil, bad("预测超出测点范围")
-		}
-		if p.Storage != nil && in.Scenario.ShutdownHour != nil && slotHour(start, i, int(p.IntervalMinutes)) >= int(*in.Scenario.ShutdownHour) {
-			values[i] = 0
 		}
 	}
 	if p.Storage != nil {
-		st := proto.CloneOf(p.Storage)
-		if in.Scenario.ReservePct != nil {
-			st.ReservePct = *in.Scenario.ReservePct
-		}
-		step := int(p.IntervalMinutes)
-		run.PowerKw, run.SocPct = schedule(values, st, step, start)
-		flat := make([]float64, n)
-		for i := range flat {
-			flat[i] = st.DischargeKw
-		}
-		run.FixedPowerKw, _ = schedule(flat, st, step, start)
-		run.EstimatedGain = bill(values, run.FixedPowerKw, st, step, start) - bill(values, run.PowerKw, st, step, start)
+		plan := storageSettings(p.Storage).Plan(values, int(p.IntervalMinutes), start, in.Scenario.ReservePct, in.Scenario.ShutdownHour)
+		run.Forecast, run.PowerKw, run.SocPct = plan.Forecast, plan.PowerKW, plan.SOCPct
+		run.FixedPowerKw, run.EstimatedGain = plan.FixedPowerKW, plan.EstimatedGain
 	}
 	if err = s.saveRun(ctx, k, run, now); err != nil {
 		return nil, dbErr(err)
@@ -291,9 +267,9 @@ func (s *Service) ReviewRun(ctx context.Context, in *pb.ReadInsightRun) (*pb.Ins
 	if err != nil {
 		return nil, dbErr(err)
 	}
-	loc, err := siteLocation(run.Profile.TimeZone)
+	loc, err := insight.SiteLocation(run.Profile.TimeZone)
 	if err != nil {
-		return nil, err
+		return nil, bad(err.Error())
 	}
 	start = start.In(loc)
 	end := start.Add(time.Duration(len(run.Forecast)) * time.Duration(run.Profile.IntervalMinutes) * time.Minute)
@@ -314,8 +290,8 @@ func (s *Service) ReviewRun(ctx context.Context, in *pb.ReadInsightRun) (*pb.Ins
 		out.BaselineMae += math.Abs(*v-run.BaselineForecast[i]) / float64(len(series))
 	}
 	if st := run.Profile.Storage; st != nil {
-		out.PlanCost = bill(out.Actual, run.PowerKw, st, int(run.Profile.IntervalMinutes), start)
-		out.FixedCost = bill(out.Actual, run.FixedPowerKw, st, int(run.Profile.IntervalMinutes), start)
+		cost := storageSettings(st).Evaluate(out.Actual, run.PowerKw, run.FixedPowerKw, int(run.Profile.IntervalMinutes), start)
+		out.PlanCost, out.FixedCost = cost.Plan, cost.Fixed
 	}
 	return out, nil
 }

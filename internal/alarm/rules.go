@@ -15,10 +15,12 @@ type Rule struct {
 	DurationSec  int     `json:"durationSeconds"`
 }
 
+func (r Rule) ValidDuration() bool { return r.DurationSec >= 1 && r.DurationSec <= 86400 }
+
 // Bind validates a strict comparison against the same domain used at ingestion.
 // It must succeed before retiring the previous rule or clearing any timers.
 func (r Rule) Bind(model productmodel.Model) (Rule, error) {
-	if model.Version < 1 || r.DurationSec < 1 || r.DurationSec > 86400 {
+	if model.Version < 1 || !r.ValidDuration() {
 		return Rule{}, contracts.ErrInvalidPayload
 	}
 	r.ModelVersion = model.Version

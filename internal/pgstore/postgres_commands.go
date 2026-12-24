@@ -5,17 +5,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"math/rand/v2"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
 	"iot/internal/command"
+	commandapp "iot/internal/command/application"
 	commandtrace "iot/internal/command/observe"
 	commandpg "iot/internal/command/postgres"
 	"iot/internal/contracts"
@@ -38,13 +36,6 @@ func (s *PostgresStore) CreateCommandWithTTL(ctx context.Context, tenantID, devi
 }
 
 func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, key string, payload json.RawMessage, ttlSeconds *int32, bind func(context.Context, *sql.Tx, string) error) (created command.Record, retErr error) {
-	ttl := int32(300)
-	if ttlSeconds != nil {
-		ttl = *ttlSeconds
-	}
-	if ttl < 1 || ttl > 86400 {
-		return command.Record{}, fmt.Errorf("%w: ttlSeconds must be 1..86400", contracts.ErrInvalidPayload)
-	}
 	ctx, span := commandtrace.Start(ctx, "command.create", "", trace.SpanKindInternal)
 	defer func() {
 		if created.ID != "" {
@@ -52,107 +43,50 @@ func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, k
 		}
 		commandtrace.End(span, retErr)
 	}()
-	if err := command.ValidateInput(tenantID, deviceID, payload); err != nil {
+	request, err := command.NewCreation(tenantID, deviceID, key, payload, ttlSeconds)
+	if err != nil {
 		return command.Record{}, err
 	}
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	if err := contracts.ValidateIdempotencyKey(key); err != nil {
-		return command.Record{}, err
-	}
-	// A single device under maintenance must not occupy the whole pool.
-	// Only a failed pre-insert lock can restart here. Keep the caller's
-	// original deadline and recheck the key and device on every attempt.
-	for backoff := 50 * time.Millisecond; ; backoff = min(400*time.Millisecond, 2*backoff) {
-		cmd, err := s.tryCreateCommand(ctx, tenantID, deviceID, key, payload, ttl, bind)
-		if !errors.Is(err, errDeviceLockBusy) {
-			return cmd, err
-		}
-		select {
-		case <-ctx.Done():
-			return command.Record{}, ctx.Err()
-		case <-time.After(backoff/2 + rand.N(backoff/2)):
-		}
-	}
-}
-
-var errDeviceLockBusy = errors.New("device locked during command creation")
-
-func (s *PostgresStore) tryCreateCommand(ctx context.Context, tenantID, deviceID, key string, payload json.RawMessage, ttl int32, bind func(context.Context, *sql.Tx, string) error) (command.Record, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return command.Record{}, err
-	}
-	defer tx.Rollback()
-	if len(payload) == 0 {
-		payload = json.RawMessage(`{}`)
-	}
-	// PostgreSQL expands numeric exponents in JSONB. Check that exact stored
-	// representation before accepting a command the dispatcher cannot deliver.
-	var normalized []byte
-	if err := tx.QueryRowContext(ctx, `SELECT $1::jsonb`, []byte(payload)).Scan(&normalized); err != nil {
-		return command.Record{}, err
-	}
-	if err := command.CheckCapacity(tenantID, deviceID, normalized); err != nil {
-		return command.Record{}, err
-	}
-	payload = normalized
-	if key != "" {
-		if existing, err := findIdempotentCommand(ctx, tx, tenantID, deviceID, key, payload, ttl); !errors.Is(err, sql.ErrNoRows) {
-			return existing, err
-		}
-	}
-	if err := checkDownlink(ctx, tx, tenantID, deviceID, lockDownlinkDevice+" NOWAIT"); err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
-			return command.Record{}, errDeviceLockBusy
-		}
-		// An identical request may have committed before the device was disabled
-		// between the original key lookup and the device check.
-		if key != "" && (contracts.IsNotFound(err) || errors.Is(err, contracts.ErrReadOnlyProtocol)) {
-			if existing, lookupErr := findIdempotentCommand(ctx, tx, tenantID, deviceID, key, payload, ttl); !errors.Is(lookupErr, sql.ErrNoRows) {
-				return existing, lookupErr
-			}
-		}
-		return command.Record{}, err
-	}
-	id, err := uuid.NewV7()
-	if err != nil {
-		return command.Record{}, err
-	}
-	cmd := command.Record{ID: id.String(), TenantID: tenantID, DeviceID: deviceID, Status: contracts.CommandStatusCreated, Payload: payload}
-	// The created event must follow the insert winner, including concurrent
-	// retries. Return both from a single database round trip.
-	err = tx.QueryRowContext(ctx, `WITH inserted AS (
- INSERT INTO commands (id,tenant_id,device_id,status,payload,next_dispatch_at,created_at,updated_at,idempotency_key,trace_parent,expires_at)
- VALUES ($1,$2,$3,$4,$5,statement_timestamp(),statement_timestamp(),statement_timestamp(),NULLIF($7,''),$8,statement_timestamp()+make_interval(secs=>$6::int))
- ON CONFLICT (tenant_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id,created_at,updated_at,expires_at
- ), logged AS (
- INSERT INTO command_events (command_id,event_type) SELECT id,'created' FROM inserted
- )
- SELECT created_at,updated_at,expires_at FROM inserted`, cmd.ID, tenantID, deviceID, cmd.Status, []byte(payload), ttl, key, commandtrace.Parent(ctx)).Scan(&cmd.CreatedAt, &cmd.UpdatedAt, &cmd.ExpiresAt)
-	if err == sql.ErrNoRows {
-		return findIdempotentCommand(ctx, tx, tenantID, deviceID, key, payload, ttl)
-	} else if err != nil {
-		return command.Record{}, err
-	}
-	if bind != nil {
-		if err := bind(ctx, tx, cmd.ID); err != nil {
+	return commandapp.Create(ctx, request, func(run commandapp.CreateAttempt) (command.Record, error) {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
 			return command.Record{}, err
 		}
-	}
-	if err = tx.Commit(); err != nil {
-		return command.Record{}, err
-	}
-	return cmd, nil
+		defer tx.Rollback()
+		scope := &creationTx{Creation: commandpg.Creation{Context: ctx, Tx: tx}, bind: bind}
+		record, err := run(scope)
+		if err != nil {
+			return command.Record{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return command.Record{}, err
+		}
+		return record, nil
+	})
 }
 
-func findIdempotentCommand(ctx context.Context, tx *sql.Tx, tenant, device, key string, payload []byte, ttl int32) (command.Record, error) {
-	existing, matched, err := commandpg.FindRequest(ctx, tx, tenant, device, key, payload, ttl)
-	if err == nil && !matched {
-		return command.Record{}, command.ErrIdempotencyConflict
+type creationTx struct {
+	commandpg.Creation
+	bind func(context.Context, *sql.Tx, string) error
+}
+
+func (t *creationTx) LockDownlink(tenant, device string) error {
+	err := checkDownlink(t.Context, t.Tx, tenant, device, lockDownlinkDevice+" NOWAIT")
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
+		return commandapp.ErrDeviceBusy
 	}
-	return existing, err
+	return err
+}
+
+func (t *creationTx) Insert(request command.Creation) (command.Record, error) {
+	record, err := t.Creation.Insert(request)
+	if err == nil && t.bind != nil {
+		err = t.bind(t.Context, t.Tx, record.ID)
+	}
+	return record, err
 }
 
 func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantID, deviceID string, input contracts.CommandResult) (acked command.Record, retErr error) {
@@ -167,10 +101,6 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 	if err != nil {
 		return command.Record{}, err
 	}
-	encoded, err := json.Marshal(normalized)
-	if err != nil {
-		return command.Record{}, err
-	}
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -178,51 +108,33 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 		return command.Record{}, err
 	}
 	defer tx.Rollback()
-	locked, err := commandpg.LockResult(ctx, tx, id, tenantID, encoded, s.ackTimeout)
-	cmd, observedAt := locked.Record, locked.Observation.ObservedAt
-	if err == sql.ErrNoRows {
-		return command.Record{}, fmt.Errorf("command %w", contracts.ErrNotFound)
-	}
-	if err != nil {
-		return command.Record{}, err
-	}
-	if cmd.TenantID != tenantID || cmd.DeviceID != deviceID {
-		// Deliberately indistinguishable from a command that does not exist:
-		// confirming that the ID belongs to another tenant or device would leak
-		// that tenant's data to the caller.
-		return command.Record{}, fmt.Errorf("command %w", contracts.ErrNotFound)
-	}
-	ctx, span := commandtrace.Start(commandtrace.WithParent(ctx, cmd.TraceParent), "command.ack", cmd.ID, trace.SpanKindInternal, trace.WithTimestamp(receivedAt))
-	defer func() { commandtrace.End(span, retErr) }()
-	span.SetAttributes(attribute.String("iot.command.ack.status", string(normalized.Status)))
-	if cmd.Status == contracts.CommandStatusSent {
-		commandtrace.Elapsed(span, "iot.command.ack_wait_ms", cmd.UpdatedAt, observedAt)
-	}
-	// ACK delivery is at-least-once. Duplicate or late ACKs are harmless and
-	// must not turn a healthy consumer into an error loop.
-	if cmd.Result != nil {
-		if !locked.SameResult {
-			return command.Record{}, fmt.Errorf("%w: different execution result", command.ErrAcknowledgementConflict)
+	scope := commandpg.Results{Context: ctx, Tx: tx, Grace: s.ackTimeout}
+	cmd, decision, err := commandapp.Acknowledge(&scope, id, tenantID, deviceID, normalized)
+	previous, observedAt := scope.Previous, scope.ObservedAt
+	// Keep conflicts and write failures on the original trace without
+	// attaching an unrelated device's result to it.
+	if previous.ID != "" && previous.TenantID == tenantID && previous.DeviceID == deviceID {
+		_, span := commandtrace.Start(commandtrace.WithParent(ctx, previous.TraceParent), "command.ack", previous.ID, trace.SpanKindInternal, trace.WithTimestamp(receivedAt))
+		defer func() { commandtrace.End(span, retErr) }()
+		span.SetAttributes(attribute.String("iot.command.ack.status", string(normalized.Status)))
+		if previous.Status == contracts.CommandStatusSent {
+			commandtrace.Elapsed(span, "iot.command.ack_wait_ms", previous.UpdatedAt, observedAt)
 		}
-		return cmd, tx.Commit()
+
+		if decision.Before != "" {
+			span.SetAttributes(attribute.String("iot.command.timeout_reason", cmd.TimeoutReason()))
+		}
+		if err == nil && decision.Event != "" && normalized.Status == contracts.CommandStatusFailed {
+			span.SetStatus(codes.Error, "device reported failure")
+		}
 	}
-	decision, err := locked.Observation.FirstResult(normalized.Status)
 	if err != nil {
 		return command.Record{}, err
-	}
-	if err = commandpg.RecordResult(ctx, tx, id, decision, normalized.Status, encoded, observedAt); err != nil {
-		return command.Record{}, err
-	}
-	cmd.Status = decision.Status
-	cmd.UpdatedAt = observedAt.UTC()
-	cmd.Result = &normalized
-	if decision.Before != "" {
-		span.SetAttributes(attribute.String("iot.command.timeout_reason", cmd.TimeoutReason()))
 	}
 	if err = tx.Commit(); err != nil {
 		return command.Record{}, err
 	}
-	if s.metrics != nil {
+	if decision.Event != "" && s.metrics != nil {
 		if decision.Before == "timeout" {
 			s.metrics.IncCommandTimeout(cmd.TimeoutReason())
 		}
@@ -232,9 +144,7 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 		}
 		s.metrics.ObserveFirstResult(string(normalized.Status), timing, observedAt.Sub(cmd.CreatedAt))
 	}
-	if normalized.Status == contracts.CommandStatusFailed {
-		span.SetStatus(codes.Error, "device reported failure")
-	}
+
 	return cmd, nil
 }
 

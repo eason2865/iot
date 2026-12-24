@@ -63,7 +63,7 @@ func contractServerWithFleetGateway(t *testing.T, newGateway func(grpc.ClientCon
 		t.Fatal(err)
 	}
 	rpc := grpc.NewServer()
-	corev1.RegisterCoreServiceServer(rpc, core.NewService(store, nil))
+	corev1.RegisterCoreServiceServer(rpc, core.NewService(core.StorePorts(store), nil))
 	corev1.RegisterDeviceAccessServiceServer(rpc, core.NewDeviceAccessService(store))
 	corev1.RegisterFleetServiceServer(rpc, core.NewFleetService(store))
 	go func() { _ = rpc.Serve(listener) }()

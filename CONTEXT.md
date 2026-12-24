@@ -59,29 +59,37 @@ flowchart LR
     Dispatch --> Ports["DispatchStore and Publisher"]
     Store -. implements .-> Ports
     Publisher["pipeline · Kafka publisher"] -. implements .-> Ports
+    Store --> Dispatch
+    Store --> DeviceChanges["device/application"]
+    DeviceChanges --> DeviceRules["device · registration, lifecycle and access"]
+    Store --> AlarmChanges["alarm/application"]
+    AlarmChanges --> AlarmRules["alarm · rule binding"]
     Store --> SQL["command/postgres"]
     SQL --> Rules
     Store --> Adapters["Device, telemetry, alarm and energy PostgreSQL adapters"]
     Adapters --> Domains["Device, telemetry, alarm and energy rules"]
 ```
 
-The query and write paths share storage. Reading a forecast or comparing historical results does not create a new snapshot. Generating a forecast persists the result. The telemetry transaction still records the receipt, updates eligible live state and evaluates alarms together.
+Core receives separate tenant, device, command and telemetry ports. The query and write paths share storage. Command retries compare device, JSONB payload and TTL under a tenant-scoped key. A matching retry returns the original command even after device withdrawal. Only the insert winner writes the creation event. Device withdrawal, OTA cancellation, alarm handling and revocation of pending commands share one transaction. An admitted command can still receive its device result.
+
+The Insights domain computes storage schedules and compares energy costs at local hourly rates. Reading a forecast or comparing historical results does not create a new snapshot. Generating a forecast persists the result. The telemetry transaction still records the receipt, updates eligible live state and evaluates alarms together.
 
 ## Module Ownership
 
 - `internal/contracts`: 外部契约和领域约束，包括 topic、Envelope、命令状态值、REST 响应形状（`CommandResponse`）。发布的 [MQTT Schema](docs/mqtt-envelope.schema.json) 由服务嵌入并通过 HTTP 提供。
 - `internal/productmodel`: 通用数值物模型、测点与指令参数校验、预置行业模板。
 - `internal/edge` 保存现场配置与待确认样本，负责按平台回执补传和回收队列。`internal/protocol/modbus` 负责寄存器采集。
-- `internal/ota` 处理设备鉴权、固件验签和 RPC 转换。`ota/application` 在同一事务内编排批次创建和控制，`ota/domain` 决定计划是否合法、批次何时推进及设备安装结果能否接受。`ota/postgres` 负责领取、锁定、持久化和关联命令撤销。
-- `internal/insights` 处理测点预测、车辆分析及快照编解码。`insights/postgres` 保存版本化配置及不可变预测快照，查询车辆告警。`pgstore` 负责在时序数据与原始记录之间选择历史读取路径。
+- `internal/ota` 处理设备鉴权、固件验签和 RPC 转换。`ota/application` 为批次创建、控制、设备领取和结果上报分别编排事务，`ota/domain` 决定计划是否合法、批次何时推进及设备安装结果能否接受。`ota/postgres` 负责领取、锁定、持久化和关联命令撤销。
+- `internal/insights` 处理测点预测、车辆分析及快照编解码。`insights/domain` 按站点时区确定历史窗口、可用数据截止点和预测基线，并根据站点分时电价计算储能计划与电费。`insights/postgres` 保存版本化配置及不可变预测快照，查询车辆告警。`pgstore` 负责在时序数据与原始记录之间选择历史读取路径。
 - `internal/core`: Kratos v3 gRPC 服务装配与协议转换。
 - `internal/opsagent`: 租户鉴权、固定只读诊断工具、证据汇总、可选模型建议，以及 Grafana 告警队列和钉钉与 HTTPS Webhook 报告投递。
 - `internal/adminapi`: Kratos v3 HTTP 网关和 Core 客户端，负责 HTTP 到 gRPC 的协议转换。双向 TLS 配置在 `internal/infrastructure/rpctls`。
 - `internal/managementwire` 让控制台与管理 API 共用 Core 调用、请求参数和响应格式，各入口独立鉴权。
-- `internal/device` 管理设备凭据和生命周期变更，`internal/command` 管理命令状态转换、重试与回执判定。`internal/command/application` 通过存储与发布接口协调命令派发、到期扫描和故障恢复。
-- 设备、命令、遥测、告警和能源模块的 PostgreSQL 适配器位于各自的 `postgres` 子包。运行 `scripts/check-domain-deps.sh` 可检查领域和应用层是否依赖传输或存储实现，以及存储适配器是否反向依赖服务层或生成的 RPC 类型。
+- `internal/device` 校验设备变更及接入版本。单台注册和批量导入共用 `device/application` 的物模型绑定、设备创建与离线状态初始化流程，任一步骤失败都会回滚整个事务。该应用层也协调协议切换、停用、凭据撤销和退役。只有退役会关闭活动告警。
+- `internal/command` 管理有效期、命令状态转换与回执判定。`command/application` 通过事务和发布接口协调幂等创建、派发、到期扫描、结果登记及故障恢复。
+- 设备、命令、遥测、告警和能源模块的 PostgreSQL 适配器位于各自的 `postgres` 子包。运行 `scripts/check-domain-deps.sh` 可检查领域规则是否反向调用应用服务、领域和应用层是否依赖传输或存储实现，以及存储适配器是否反向依赖服务层或生成的 RPC 类型。
 - `internal/telemetry` 负责遥测校验、收件去重、在线状态与最新测点写入、时序补写任务领取和归档校验和留存清理，`internal/energy` 按当前站点归属汇总能源测点。
-- `internal/alarm` 负责阈值和离线告警计算、事件入队，`internal/notification` 负责签名 Webhook 投递。
+- `internal/alarm` 负责阈值和离线告警计算、事件入队，`alarm/application` 在替换前绑定并校验规则的物模型版本，`internal/notification` 负责签名 Webhook 投递。
 - `internal/pgstore` 协调跨领域 PostgreSQL 事务，管理收件、命令和死信发件箱的持久化。`internal/readmodel` 定义查询结果、游标及分页规则。
 - `internal/pipeline` 编排 MQTT 收件、Kafka 发布与消费、Worker 回执和时序补偿。通过接口使用发件箱和时序存储。`internal/telemetry/tdengine` 实现批量写入和历史查询。
 - `internal/httpkit` 提供服务健康检查、鉴权和请求日志。`internal/managementroute` 解析管理路径与参数，`internal/instrument` 记录服务指标。

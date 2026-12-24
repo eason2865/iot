@@ -8,13 +8,11 @@ import (
 	"fmt"
 
 	"iot/internal/contracts"
+	"iot/internal/device"
+	deviceapp "iot/internal/device/application"
 	otapg "iot/internal/ota/postgres"
+	"iot/internal/productmodel"
 )
-
-type accessConflict string
-
-func (e accessConflict) Error() string { return string(e) }
-func (e accessConflict) Unwrap() error { return contracts.ErrConfigConflict }
 
 func (s *PostgresStore) DeviceAccess(ctx context.Context, tenant, device string) (contracts.AccessProfile, error) {
 	var p contracts.AccessProfile
@@ -37,55 +35,36 @@ func (s *PostgresStore) DeviceAccess(ctx context.Context, tenant, device string)
 }
 
 func (s *PostgresStore) SetDeviceAccess(ctx context.Context, tenant, device string, p contracts.AccessProfile) error {
-	if err := p.Validate(); err != nil {
-		return contracts.ErrInvalidPayload
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var product string
-	var revision int64
-	var version int
-	err = tx.QueryRowContext(ctx, `SELECT access_revision,product_id,model_version FROM devices WHERE tenant_id=$1 AND device_id=$2 AND lifecycle <> 'retired' FOR UPDATE`, tenant, device).Scan(&revision, &product, &version)
+	return deviceapp.Configure(ctx, s.withDevice, tenant, device, p)
+}
+
+func (t deviceTx) LockAccess() (device.Binding, error) {
+	var b device.Binding
+	err := t.tx.QueryRowContext(t.ctx, `SELECT access_revision,product_id,model_version FROM devices WHERE tenant_id=$1 AND device_id=$2 AND lifecycle <> 'retired' FOR UPDATE`, t.tenant, t.id).Scan(&b.Revision, &b.Product, &b.Version)
 	if errors.Is(err, sql.ErrNoRows) {
-		return contracts.ErrNotFound
+		err = contracts.ErrNotFound
 	}
-	if err != nil {
-		return err
-	}
-	if revision != p.Revision {
-		return accessConflict("接入配置已更新，请重新读取后保存")
-	}
-	if p.ProductID != product {
-		return contracts.ErrInvalidPayload
-	}
-	if len(p.Registers) > 0 && version > 0 {
-		model, err := lookupProductModel(ctx, tx, tenant, product, version)
-		if err != nil {
-			return err
-		}
-		for _, reg := range p.Registers {
-			if _, ok := model.FindMetric(reg.Metric); !ok {
-				return contracts.ErrInvalidPayload
-			}
-		}
-	}
+	return b, err
+}
+
+func (t deviceTx) Model(b device.Binding) (productmodel.Model, error) {
+	return lookupProductModel(t.ctx, t.tx, t.tenant, b.Product, b.Version)
+}
+func (t deviceTx) ActiveJob() (string, error) {
+	return otapg.ActiveDeviceJob(t.ctx, t.tx, t.tenant, t.id)
+}
+func (t deviceTx) PendingCommands() (bool, error) {
+	var pending bool
+	err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM commands WHERE tenant_id=$1 AND device_id=$2 AND status IN ('created','published','sent'))`, t.tenant, t.id).Scan(&pending)
+	return pending, err
+}
+
+func (t deviceTx) SaveAccess(p contracts.AccessProfile) error {
+	ctx, tx, tenant, device := t.ctx, t.tx, t.tenant, t.id
+	var err error
 	if p.Protocol == contracts.ProtocolMQTT {
 		_, err = tx.ExecContext(ctx, `DELETE FROM device_modbus_access WHERE tenant_id=$1 AND device_id=$2`, tenant, device)
 	} else {
-		if err := checkOTAAccessChange(ctx, tx, tenant, device); err != nil {
-			return err
-		}
-		var pending bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM commands WHERE tenant_id=$1 AND device_id=$2 AND status IN ('created','published','sent'))`, tenant, device).Scan(&pending)
-		if err != nil {
-			return err
-		}
-		if pending {
-			return accessConflict("设备有待完成的下行命令，请在命令结束后切换协议")
-		}
 		var registers []byte
 		registers, err = json.Marshal(p.Registers)
 		if err != nil {
@@ -100,18 +79,6 @@ func (s *PostgresStore) SetDeviceAccess(ctx context.Context, tenant, device stri
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE devices SET access_revision=access_revision+1 WHERE tenant_id=$1 AND device_id=$2`, tenant, device); err != nil {
 		return err
-	}
-	return tx.Commit()
-}
-
-// Call with the device locked so enrollment and capability changes cannot interleave.
-func checkOTAAccessChange(ctx context.Context, tx *sql.Tx, tenant, device string) error {
-	job, err := otapg.ActiveDeviceJob(ctx, tx, tenant, device)
-	if err != nil {
-		return err
-	}
-	if job != "" {
-		return accessConflict(fmt.Sprintf("OTA 任务 %s 尚未结束", job))
 	}
 	return nil
 }

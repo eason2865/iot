@@ -10,7 +10,7 @@ import (
 )
 
 func TestRPCValidatesIdentityAndListFilters(t *testing.T) {
-	svc := NewService(fakeRepo{}, nil)
+	svc := NewService(Ports{Devices: fakeRepo{}}, nil)
 	for name, call := range map[string]func() error{
 		"device": func() error { _, err := svc.GetDevice(t.Context(), &corev1.GetDeviceRequest{}); return err },
 		"status": func() error {

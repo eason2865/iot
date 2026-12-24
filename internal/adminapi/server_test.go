@@ -147,7 +147,7 @@ func TestRealCoreStatusCodesThroughGateway(t *testing.T) {
 		t.Fatalf("net.Listen: %v", err)
 	}
 	server := grpc.NewServer()
-	corev1.RegisterCoreServiceServer(server, core.NewService(commandLookupRepo{}, nil))
+	corev1.RegisterCoreServiceServer(server, core.NewService(core.Ports{Commands: commandLookupRepo{}}, nil))
 	go func() { _ = server.Serve(listener) }()
 	defer server.Stop()
 
@@ -186,7 +186,7 @@ func TestRealCoreStatusCodesThroughGateway(t *testing.T) {
 }
 
 // commandLookupRepo serves one command owned by tenant-a.
-type commandLookupRepo struct{ core.Repository }
+type commandLookupRepo struct{ core.CommandReader }
 
 func (commandLookupRepo) GetCommandContext(_ context.Context, id string) (command.Record, error) {
 	if id != "cmd-a" {

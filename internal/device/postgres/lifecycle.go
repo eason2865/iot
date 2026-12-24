@@ -18,7 +18,7 @@ func Apply(ctx context.Context, tx *sql.Tx, tenant, id string, c device.Change) 
 		reactivated_at=CASE WHEN `+reactivating+`
 			THEN clock_timestamp() ELSE reactivated_at END,
 		secret_hash=COALESCE($5,secret_hash),updated_at=now()
-		WHERE tenant_id=$1 AND device_id=$2 AND lifecycle<>'retired' AND registry_revision=$6`, tenant, id, c.SiteID, c.Lifecycle, nextHash, c.Revision)
+		WHERE tenant_id=$1 AND device_id=$2 AND lifecycle<>'retired' AND registry_revision=$6`, tenant, id, c.SiteID, c.Lifecycle(), nextHash, c.Revision)
 	if err != nil {
 		return err
 	}

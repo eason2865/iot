@@ -27,8 +27,7 @@ type Repository interface {
 	ListFirmware(context.Context, string, string) (*domain.Page[domain.Release], error)
 	ListInventory(context.Context, string, string) (*domain.Page[domain.Device], error)
 	DeviceFirmware(context.Context, string, string) (*domain.DeviceState, error)
-	Poll(context.Context, string, domain.Device, func(domain.Firmware) bool) (*domain.Assignment, error)
-	Report(context.Context, domain.Report) error
+	application.Devices
 	ClaimNotifications(context.Context, int) ([]domain.Notification, error)
 	FinishNotification(context.Context, domain.Notification, bool) error
 	Expire(context.Context) (bool, error)

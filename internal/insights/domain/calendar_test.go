@@ -1,10 +1,8 @@
-package insights
+package domain
 
 import (
 	"testing"
 	"time"
-
-	pb "iot/proto/core/v1"
 )
 
 func TestCivilDaysAndTariffs(t *testing.T) {
@@ -15,17 +13,21 @@ func TestCivilDaysAndTariffs(t *testing.T) {
 	}{
 		{"2026-03-08", 23, 1}, {"2026-11-01", 25, 2}, {"2026-11-02", 24, 1},
 	} {
-		start, end, err := siteDay(tc.date, "America/Los_Angeles")
+		start, end, err := SiteDay(tc.date, "America/Los_Angeles")
 		if err != nil || end.Sub(start) != time.Duration(tc.hours)*time.Hour || start.Hour() != 0 || end.Hour() != 0 {
 			t.Fatal(start, end, err)
 		}
-		from := start.AddDate(0, 0, -historyDays)
+		window, err := Window(tc.date, "America/Los_Angeles", 60, start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		from := window.From
 		history := make([]*float64, start.Sub(from)/time.Hour)
 		for i := range history {
 			v := float64(slotHour(from, i, 60))
 			history[i] = &v
 		}
-		values, base, err := predict(history, from, start, time.Hour, tc.hours)
+		values, base, err := window.Predict(history)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -34,14 +36,14 @@ func TestCivilDaysAndTariffs(t *testing.T) {
 				t.Fatal(tc, i, v, base[i])
 			}
 		}
-		st := &pb.StorageSettings{HourlyPrices: make([]float64, 24)}
+		st := &StorageSettings{Tariff: Tariff{HourlyPrices: make([]float64, 24)}}
 		st.HourlyPrices[1] = 1
-		if got := bill(values, make([]float64, len(values)), st, 60, start); got != float64(tc.ones) {
+		if got := st.bill(values, make([]float64, len(values)), 60, start); got != float64(tc.ones) {
 			t.Fatal(tc, got)
 		}
 	}
 	for _, zone := range []string{"", "Local", "Bad/Zone", "../etc/passwd"} {
-		if _, err := siteLocation(zone); err == nil {
+		if _, err := SiteLocation(zone); err == nil {
 			t.Fatal(zone)
 		}
 	}
@@ -55,12 +57,12 @@ func TestMidnightTransitions(t *testing.T) {
 		{"America/Sao_Paulo", "2018-11-04", 23},
 		{"America/Havana", "2024-11-03", 25},
 	} {
-		first, end, err := siteDay(tc.date, tc.zone)
+		first, end, err := SiteDay(tc.date, tc.zone)
 		if err != nil || end.Sub(first) != time.Duration(tc.hours)*time.Hour || first.Add(-time.Second).Format(time.DateOnly) == tc.date {
 			t.Fatal(tc, first, end, err)
 		}
 	}
-	if _, _, err := siteDay("2011-12-30", "Pacific/Apia"); err == nil {
+	if _, _, err := SiteDay("2011-12-30", "Pacific/Apia"); err == nil {
 		t.Fatal("accepted a skipped date")
 	}
 }

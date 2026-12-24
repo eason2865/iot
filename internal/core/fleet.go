@@ -264,10 +264,10 @@ func (s *FleetService) ListFleetRules(ctx context.Context, req *corev1.ListFleet
 func (s *FleetService) CreateFleetRule(ctx context.Context, req *corev1.CreateFleetRuleRequest) (*emptypb.Empty, error) {
 	rule := req.GetRule()
 	duration := rule.GetDurationSeconds()
-	if !contracts.IsValidTenantID(req.GetTenantId()) || duration < 1 || duration > 86400 {
+	in := alarm.Rule{ProductID: rule.GetProductId(), ModelVersion: int(rule.GetModelVersion()), Metric: rule.GetMetric(), Threshold: rule.GetThreshold(), Direction: rule.GetDirection(), DurationSec: int(duration)}
+	if !contracts.IsValidTenantID(req.GetTenantId()) || !in.ValidDuration() {
 		return nil, fleetRPCError(productmodel.ErrInvalidInput)
 	}
-	in := alarm.Rule{ProductID: rule.GetProductId(), ModelVersion: int(rule.GetModelVersion()), Metric: rule.GetMetric(), Threshold: rule.GetThreshold(), Direction: rule.GetDirection(), DurationSec: int(duration)}
 	return &emptypb.Empty{}, fleetRPCError(s.repo.SaveFleetRule(ctx, req.GetTenantId(), req.GetReplacesId(), in))
 }
 

@@ -67,7 +67,7 @@ func TestCommandIdempotencyThroughRESTAndGRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	rpcServer := grpc.NewServer()
-	corev1.RegisterCoreServiceServer(rpcServer, core.NewService(store, nil))
+	corev1.RegisterCoreServiceServer(rpcServer, core.NewService(core.StorePorts(store), nil))
 	go func() { _ = rpcServer.Serve(listener) }()
 	t.Cleanup(rpcServer.Stop)
 	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))

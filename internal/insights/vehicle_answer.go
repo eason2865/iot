@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	insight "iot/internal/insights/domain"
 	pb "iot/proto/core/v1"
 )
 
@@ -51,7 +52,7 @@ func renderVehicleAnswer(r *pb.VehicleReportResult, timeZone, content, language 
 	for _, key := range selected.Topics {
 		wanted[key] = true
 	}
-	zone, _ := siteLocation(timeZone)
+	zone, _ := insight.SiteLocation(timeZone)
 	stamp := func(raw string) string {
 		at, err := time.Parse(time.RFC3339Nano, raw)
 		if err != nil {

@@ -56,8 +56,8 @@ type TargetState struct {
 
 // Accept distinguishes an idempotent report from a permitted transition.
 func (s TargetState) Accept(in Report) (bool, error) {
-	if in.Status != "installing" && in.Status != "failed" && in.Status != "succeeded" {
-		return false, Invalid("未知升级阶段")
+	if err := in.Validate(); err != nil {
+		return false, err
 	}
 	if in.Status == "installing" && !in.InstallReady {
 		return false, Conflict("设备必须先确认本地安装条件")

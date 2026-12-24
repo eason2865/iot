@@ -21,8 +21,11 @@ import (
 
 	"iot/internal/contracts"
 	"iot/internal/core"
+	"iot/internal/device"
+	"iot/internal/httpkit"
 	"iot/internal/managementwire"
-	"iot/internal/platform"
+	"iot/internal/pgstore"
+	"iot/internal/readmodel"
 	corev1 "iot/proto/core/v1"
 )
 
@@ -48,15 +51,15 @@ func TestCommandIdempotencyThroughRESTAndGRPC(t *testing.T) {
 	query := scoped.Query()
 	query.Set("search_path", schema)
 	scoped.RawQuery = query.Encode()
-	store, err := platform.OpenPostgresStore(scoped.String(), time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(scoped.String(), time.Minute, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if _, err = store.CreateTenantContext(t.Context(), platform.Tenant{ID: "t", Name: "test"}); err != nil {
+	if _, err = store.CreateTenantContext(t.Context(), device.Tenant{ID: "t", Name: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.CreateDeviceContext(t.Context(), platform.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "example-device-secret"}); err != nil {
+	if _, err = store.CreateDeviceContext(t.Context(), device.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "example-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -149,7 +152,7 @@ func TestCommandIdempotencyThroughRESTAndGRPC(t *testing.T) {
 			}
 		}
 	}
-	handler := platform.BearerTokenMiddlewareWithTenants("admin", map[string]string{"tenant-token": "t"}, nil)(http.HandlerFunc(server.createCommandHandler))
+	handler := httpkit.BearerTokenMiddlewareWithTenants("admin", map[string]string{"tenant-token": "t"}, nil)(http.HandlerFunc(server.createCommandHandler))
 	post := func(key, payload, tenant string) (int, string) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/tenants/"+tenant+"/devices/d/commands", bytes.NewBufferString(fmt.Sprintf(`{"payload":%s}`, payload)))
@@ -200,7 +203,7 @@ func TestCommandIdempotencyThroughRESTAndGRPC(t *testing.T) {
 			req := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
 			req.Header.Set("Authorization", "Bearer "+token)
 			rec := httptest.NewRecorder()
-			h := limitRequestBodyMiddleware(platform.BearerTokenMiddlewareWithTenants("admin", map[string]string{"tenant-token": "t"}, nil)(tc.handler))
+			h := limitRequestBodyMiddleware(httpkit.BearerTokenMiddlewareWithTenants("admin", map[string]string{"tenant-token": "t"}, nil)(tc.handler))
 			h.ServeHTTP(rec, req)
 			if rec.Code != 400 {
 				t.Errorf("token=%s path=%s invalid input status=%d", token, tc.path, rec.Code)
@@ -217,7 +220,7 @@ func TestCommandIdempotencyThroughRESTAndGRPC(t *testing.T) {
 	}
 }
 
-func testByteBoundedRPCPages(t *testing.T, store *platform.PostgresStore, server *Server, admin *sql.DB, schema string) {
+func testByteBoundedRPCPages(t *testing.T, store *pgstore.PostgresStore, server *Server, admin *sql.DB, schema string) {
 	large := strings.Repeat("x", 900000)
 	for i := 0; i < 6; i++ {
 		if _, err := store.CreateCommandWithKey(t.Context(), "t", "d", "", json.RawMessage(`{"x":"`+large+`"}`)); err != nil {
@@ -226,10 +229,10 @@ func testByteBoundedRPCPages(t *testing.T, store *platform.PostgresStore, server
 		if _, err := store.RecordTelemetryContext(t.Context(), contracts.Envelope{MsgID: fmt.Sprintf("large-%d", i), TenantID: "t", DeviceID: "d", Ts: time.Now().UnixMilli(), Type: "temp", Version: "v1", Payload: json.RawMessage(`{"x":"` + large + `"}`)}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.CreateTenantContext(t.Context(), platform.Tenant{ID: fmt.Sprintf("page-%d", i), Name: "historical tenant"}); err != nil {
+		if _, err := store.CreateTenantContext(t.Context(), device.Tenant{ID: fmt.Sprintf("page-%d", i), Name: "historical tenant"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.CreateDeviceContext(t.Context(), platform.Device{TenantID: "t", DeviceID: fmt.Sprintf("large-%d", i), ProductID: "historical-product", Secret: "example-device-secret"}); err != nil {
+		if _, err := store.CreateDeviceContext(t.Context(), device.Device{TenantID: "t", DeviceID: fmt.Sprintf("large-%d", i), ProductID: "historical-product", Secret: "example-device-secret"}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := admin.Exec("UPDATE "+schema+".tenants SET name=$1 WHERE id=$2", large, fmt.Sprintf("page-%d", i)); err != nil {
@@ -248,7 +251,7 @@ func testByteBoundedRPCPages(t *testing.T, store *platform.PostgresStore, server
 			if err != nil {
 				t.Fatalf("%s RPC failed: %v", name, err)
 			}
-			if proto.Size(message) > platform.MaxListResponseBytes {
+			if proto.Size(message) > readmodel.MaxListResponseBytes {
 				t.Fatalf("%s response exceeds byte budget: %d", name, proto.Size(message))
 			}
 			for _, id := range ids {

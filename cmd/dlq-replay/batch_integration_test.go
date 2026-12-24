@@ -14,17 +14,20 @@ import (
 
 	"github.com/segmentio/kafka-go"
 
+	"iot/internal/command"
 	"iot/internal/contracts"
+	"iot/internal/device"
 	"iot/internal/kafkatest"
-	"iot/internal/platform"
+	"iot/internal/pgstore"
+	"iot/internal/pipeline"
 	"iot/internal/runtimeconfig"
 )
 
 // Model one issued notification without racing the release stack's live
 // dispatcher or consuming another test's pending commands.
-func dispatchedFixture(t *testing.T, db *sql.DB, tenant, id string) platform.Command {
+func dispatchedFixture(t *testing.T, db *sql.DB, tenant, id string) command.Record {
 	t.Helper()
-	cmd := platform.Command{ID: id, TenantID: tenant, DeviceID: "d", DispatchAttempts: 1}
+	cmd := command.Record{ID: id, TenantID: tenant, DeviceID: "d", DispatchAttempts: 1}
 	if _, err := db.ExecContext(t.Context(), `INSERT INTO commands(id,tenant_id,device_id,status,next_dispatch_at,dispatch_attempts)
  VALUES ($1,$2,'d','created',now()+interval '1 hour',1)`, cmd.ID, tenant); err != nil {
 		t.Fatal(err)
@@ -67,7 +70,7 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 		{contracts.StageCommandMQTT, recoverable},
 		{contracts.StageCommandDecode, recoverable},
 	} {
-		body, err := json.Marshal(platform.DeadLetter{SourceTopic: target, Stage: record.stage, ValueBase64: base64.StdEncoding.EncodeToString([]byte(record.value))})
+		body, err := json.Marshal(pipeline.DeadLetter{SourceTopic: target, Stage: record.stage, ValueBase64: base64.StdEncoding.EncodeToString([]byte(record.value))})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -108,23 +111,23 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 
 	// Missing, unattempted and conflicting ACKs precede one recoverable ACK
 	// on the same partition.
-	store, err := platform.OpenPostgresStore(os.Getenv("POSTGRES_DSN"), time.Minute, false)
+	store, err := pgstore.OpenPostgresStore(os.Getenv("POSTGRES_DSN"), time.Minute, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
 	tenant := topic
-	if _, err = store.CreateTenantContext(ctx, platform.Tenant{ID: tenant, Name: tenant}); err != nil {
+	if _, err = store.CreateTenantContext(ctx, device.Tenant{ID: tenant, Name: tenant}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.CreateDeviceContext(ctx, platform.Device{TenantID: tenant, DeviceID: "d", ProductID: "p", Secret: "example-device-secret"}); err != nil {
+	if _, err = store.CreateDeviceContext(ctx, device.Device{TenantID: tenant, DeviceID: "d", ProductID: "p", Secret: "example-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
-	rawMissing, err := json.Marshal(platform.CommandAckMessage{CommandID: "missing", TenantID: tenant, DeviceID: "d", Status: "acked"})
+	rawMissing, err := json.Marshal(command.AckMessage{CommandID: "missing", TenantID: tenant, DeviceID: "d", Status: "acked"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	missing, err := json.Marshal(platform.DeadLetter{SourceTopic: "tenant/" + tenant + "/device/d/ack", Stage: contracts.StageCommandAck, ValueBase64: base64.StdEncoding.EncodeToString(rawMissing)})
+	missing, err := json.Marshal(pipeline.DeadLetter{SourceTopic: "tenant/" + tenant + "/device/d/ack", Stage: contracts.StageCommandAck, ValueBase64: base64.StdEncoding.EncodeToString(rawMissing)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,11 +152,11 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		raw, err := json.Marshal(platform.CommandAckMessage{CommandID: cmd.ID, TenantID: tenant, DeviceID: "d", Status: "acked"})
+		raw, err := json.Marshal(command.AckMessage{CommandID: cmd.ID, TenantID: tenant, DeviceID: "d", Status: "acked"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, err := json.Marshal(platform.DeadLetter{SourceTopic: "tenant/" + tenant + "/device/d/ack", Stage: contracts.StageCommandAck, ValueBase64: base64.StdEncoding.EncodeToString(raw)})
+		body, err := json.Marshal(pipeline.DeadLetter{SourceTopic: "tenant/" + tenant + "/device/d/ack", Stage: contracts.StageCommandAck, ValueBase64: base64.StdEncoding.EncodeToString(raw)})
 		if err != nil {
 			t.Fatal(err)
 		}

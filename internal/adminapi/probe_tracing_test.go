@@ -12,7 +12,8 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
-	"iot/internal/platform"
+
+	"iot/internal/httpkit"
 	corev1 "iot/proto/core/v1"
 )
 
@@ -42,7 +43,7 @@ func TestProbesDoNotProduceTraces(t *testing.T) {
 	defer provider.Shutdown(t.Context())
 	api := &Server{rpc: probeRPC{}}
 	for path, endpoint := range map[string]http.HandlerFunc{"/healthz": api.healthHandler, "/readyz": api.readyHandler} {
-		h := platform.SafeHTTPTracingMiddleware("management-api")(endpoint)
+		h := httpkit.SafeHTTPTracingMiddleware("management-api")(endpoint)
 		for i := 0; i < 128; i++ {
 			req := httptest.NewRequest(http.MethodGet, path, nil)
 			req.Header.Set("traceparent", "00-11111111111111111111111111111111-1111111111111111-01")
@@ -56,7 +57,7 @@ func TestProbesDoNotProduceTraces(t *testing.T) {
 	if spans := exporter.GetSpans(); len(spans) != 0 {
 		t.Fatalf("probes exported %d spans", len(spans))
 	}
-	h := platform.SafeHTTPTracingMiddleware("management-api")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	h := httpkit.SafeHTTPTracingMiddleware("management-api")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/business", nil))
 	if len(exporter.GetSpans()) != 1 {
 		t.Fatal("business tracing was disabled")

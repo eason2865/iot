@@ -97,6 +97,10 @@ jobs:
       - name: Test
         run: go test ./...
 
+      - name: Verify authenticated Kafka publish and consumption
+        if: matrix.arch == 'amd64'
+        run: scripts/test-kafka-auth.sh
+
       - name: Verify S3 firmware uploads, archive restore and history fallback
         if: matrix.arch == 'amd64'
         shell: bash
@@ -106,7 +110,7 @@ jobs:
           set -a
           source monitoring/ota/local/s3.env
           set +a
-          IOT_TEST_LOCAL_S3=1 go test -count=1 -v ./internal/objectstore ./internal/platform \
+          IOT_TEST_LOCAL_S3=1 go test -count=1 -v ./internal/objectstore ./internal/pipeline \
             -run '^(TestLocalS3|TestVerifiedArchiveRetainsOnlyReceipt|TestHistorySurvivesVerifiedRawEviction)$' | tee "$RUNNER_TEMP/storage.log"
           for test in TestLocalS3 TestVerifiedArchiveRetainsOnlyReceipt TestHistorySurvivesVerifiedRawEviction; do
             grep -F -- "--- PASS: $test " "$RUNNER_TEMP/storage.log"
@@ -128,7 +132,7 @@ jobs:
 
       - name: Validate Helm profiles
         run: |
-          go test -count=1 ./internal/platform -run "^TestProductionCredentialProjection$"
+          go test -count=1 ./internal/acceptance -run "^TestProductionCredentialProjection$"
           helm lint charts/iot --set alertAssistant.enabled=true,alertAssistant.alerts.enabled=true
           helm lint charts/iot
           helm lint charts/iot -f charts/iot/values-production.yaml

@@ -13,7 +13,7 @@ import (
 
 	"iot/internal/command"
 	"iot/internal/contracts"
-	"iot/internal/platform"
+	"iot/internal/pipeline"
 	pb "iot/proto/core/v1"
 )
 
@@ -25,6 +25,7 @@ type letterRef struct {
 	Offset int64  `json:"offset,string"`
 	Digest string `json:"digest"`
 }
+
 type letterView struct {
 	Ref             letterRef `json:"ref"`
 	Stage           string    `json:"stage"`
@@ -38,6 +39,7 @@ type letterView struct {
 	Impact          string    `json:"impact"`
 	Replayable      bool      `json:"replayable"`
 }
+
 type recoveryRecord struct {
 	letterView
 	quarantineID string
@@ -47,7 +49,7 @@ type recoveryRecord struct {
 }
 
 func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope, tenant string) (recoveryRecord, bool) {
-	var item platform.DeadLetter
+	var item pipeline.DeadLetter
 	if json.Unmarshal(msg.Value, &item) != nil || !slices.Contains(contracts.DeadLetterStages(), item.Stage) || s.Stage != "" && s.Stage != item.Stage {
 		return recoveryRecord{}, false
 	}
@@ -97,11 +99,11 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 		rec.Source = item.SourceTopic
 		switch item.Stage {
 		case contracts.StageMQTTKafka:
-			if message, err := platform.ReplayKafkaMessage(item, value, b.telemetry); err == nil {
+			if message, err := pipeline.ReplayKafkaMessage(item, value, b.telemetry); err == nil {
 				rec.topic, rec.key, rec.value = message.Topic, string(message.Key), message.Value
 			}
 		case contracts.StageCommandAck:
-			ack, result, err := platform.DecodeCommandAck(item.SourceTopic, value)
+			ack, result, err := pipeline.DecodeCommandAck(item.SourceTopic, value)
 			if err == nil {
 				rec.ack = &pb.AckCommandRequest{Id: ack.CommandID, TenantId: owner, DeviceId: device, Result: &pb.CommandResult{Status: string(result.Status), ErrorCode: result.ErrorCode, Payload: result.Payload}}
 			}
@@ -130,7 +132,7 @@ func (b *letterBroker) describe(cluster string, msg kafka.Message, s alertScope,
 		telemetry := item.SourceTopic == b.telemetry && strings.HasPrefix(item.Stage, "telemetry.")
 		isCommand := item.SourceTopic == b.commands && strings.HasPrefix(item.Stage, "command.") && item.Stage != contracts.StageCommandAck
 		if item.Key == env.DeviceID && (telemetry || isCommand) {
-			if message, err := platform.ReplayKafkaMessage(item, value, b.telemetry); err == nil {
+			if message, err := pipeline.ReplayKafkaMessage(item, value, b.telemetry); err == nil {
 				rec.topic, rec.key, rec.value = message.Topic, string(message.Key), message.Value
 			}
 		}

@@ -20,8 +20,9 @@ import (
 	"iot/internal/device"
 	"iot/internal/fleetwire"
 	"iot/internal/managementwire"
-	"iot/internal/platform"
 	"iot/internal/productmodel"
+	"iot/internal/readmodel"
+	"iot/internal/telemetry"
 	corev1 "iot/proto/core/v1"
 )
 
@@ -80,8 +81,8 @@ func (g *gateway) fleetModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	response, err := g.fleet.ListFleetModels(r.Context(), &corev1.ListFleetModelsRequest{TenantId: r.PathValue("tenant"), ProductId: q.Get("product"), AfterProduct: q.Get("afterProduct"), AfterVersion: int32(version)})
-	items := mapItems(response.GetModels(), func(m *corev1.FleetModelSummary) platform.ModelSummary {
-		return platform.ModelSummary{ID: m.Id, Label: m.Label, Version: int(m.Version), MetricLabels: m.GetMetricLabels(), SupportsOTA: m.GetSupportsOta()}
+	items := mapItems(response.GetModels(), func(m *corev1.FleetModelSummary) readmodel.ModelSummary {
+		return readmodel.ModelSummary{ID: m.Id, Label: m.Label, Version: int(m.Version), MetricLabels: m.GetMetricLabels(), SupportsOTA: m.GetSupportsOta()}
 	})
 	tenantResult(w, map[string]any{"items": items, "hasMore": response.GetHasMore()}, err)
 }
@@ -349,7 +350,7 @@ func (g *gateway) analyzeFleetAlarm(w http.ResponseWriter, r *http.Request) {
 	alarm := fleetAlarm(record)
 	// Send numeric evidence for this alarm, never full device payloads or operator notes.
 	alarm.Note, alarm.ConfirmedBy = "", ""
-	var points []platform.FleetPoint
+	var points []telemetry.Point
 	if alarm.Rule.Metric != "offline" {
 		response, err := g.fleet.GetFleetHistory(r.Context(), &corev1.GetFleetHistoryRequest{
 			TenantId: tenant, DeviceId: alarm.DeviceID, Metric: alarm.Rule.Metric, Received: true,

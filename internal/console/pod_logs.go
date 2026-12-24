@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"iot/internal/platform"
+	"iot/internal/pipeline"
 )
 
 const serviceAccountDir = "/var/run/secrets/kubernetes.io/serviceaccount/"
@@ -46,6 +46,7 @@ func newPodLogs() (*podLogs, error) {
 	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	return &podLogs{client: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, base: "https://kubernetes.default.svc", namespace: strings.TrimSpace(string(ns)), token: func() ([]byte, error) { return os.ReadFile(serviceAccountDir + "token") }}, nil
 }
+
 func (p *podLogs) get(ctx context.Context, path string, q url.Values, limit int64) ([]byte, error) {
 	token, err := p.token()
 	if err != nil {
@@ -72,7 +73,7 @@ func (p *podLogs) get(ctx context.Context, path string, q url.Values, limit int6
 func (s alertScope) logEvent(line string) string {
 	for _, marker := range []string{
 		"telemetry decode error", "telemetry store error",
-		platform.LogTDengineInitializationPending, platform.LogTDengineWriteError, platform.LogTDengineReceiptMarkError, platform.LogTDengineCompensationScanError,
+		pipeline.LogTDengineInitializationPending, pipeline.LogTDengineWriteError, pipeline.LogTDengineReceiptMarkError, pipeline.LogTDengineCompensationScanError,
 		"command decode error", "command ack store error after retries", "command ack rejected",
 		"Kafka setup stopped until configuration is corrected and service restarted", "Kafka setup waiting",
 		"mqtt publish error", "mqtt bridge error", "mqtt bridge inbox write error", "mqtt bridge dead-letter error",
@@ -99,6 +100,7 @@ func (s alertScope) logEvent(line string) string {
 	}
 	return ""
 }
+
 func (p *podLogs) read(ctx context.Context, s alertScope) (string, error) {
 	const limit = 40
 	var lines, background []string

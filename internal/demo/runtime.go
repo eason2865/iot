@@ -21,8 +21,10 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	oteltrace "go.opentelemetry.io/otel/trace"
+
+	"iot/internal/command"
+	"iot/internal/instrument"
 	"iot/internal/observability"
-	"iot/internal/platform"
 	"iot/internal/runtimeconfig"
 )
 
@@ -35,7 +37,7 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-	metrics := platform.NewMetrics()
+	metrics := instrument.NewMetrics()
 	outbox, err := bolt.Open(runtimeconfig.EnvOrDefault("DEMO_ACK_DB", "demo-acks.db"), 0600, &bolt.Options{Timeout: time.Second})
 	if err != nil {
 		return err
@@ -126,8 +128,8 @@ func (c *httpManagementAPIClient) CreateDevice(ctx context.Context, tenantID, de
 	}, nil, http.StatusConflict)
 }
 
-func (c *httpManagementAPIClient) CreateCommand(ctx context.Context, tenantID, deviceID string, payload json.RawMessage) (platform.Command, error) {
-	var created platform.Command
+func (c *httpManagementAPIClient) CreateCommand(ctx context.Context, tenantID, deviceID string, payload json.RawMessage) (command.Record, error) {
+	var created command.Record
 	err := c.postJSON(ctx, c.baseURL+"/api/v1/tenants/"+url.PathEscape(tenantID)+"/devices/"+url.PathEscape(deviceID)+"/commands", map[string]any{
 		"payload": json.RawMessage(payload),
 	}, &created)
@@ -317,7 +319,7 @@ func (b *mqttBus) Close() error {
 	return nil
 }
 
-func runHealthServer(ctx context.Context, addr string, metrics *platform.Metrics) error {
+func runHealthServer(ctx context.Context, addr string, metrics *instrument.Metrics) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {

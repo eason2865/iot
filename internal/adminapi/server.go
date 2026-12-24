@@ -15,10 +15,13 @@ import (
 
 	"iot/internal/console"
 	"iot/internal/contracts"
+	"iot/internal/device"
+	"iot/internal/httpkit"
+	"iot/internal/instrument"
 	"iot/internal/kafkaclient"
+	"iot/internal/managementroute"
 	"iot/internal/managementwire"
 	"iot/internal/observability"
-	"iot/internal/platform"
 	"iot/internal/runtimeconfig"
 	corev1 "iot/proto/core/v1"
 )
@@ -31,7 +34,7 @@ const maxRequestBodyBytes = 1 << 20
 
 type Server struct {
 	rpc     corev1.CoreServiceClient
-	metrics *platform.Metrics
+	metrics *instrument.Metrics
 }
 
 // limitRequestBodyMiddleware enforces maxRequestBodyBytes centrally, so no
@@ -58,15 +61,15 @@ func Run() error {
 		return err
 	}
 	defer client.Close()
-	metrics := platform.NewMetrics()
+	metrics := instrument.NewMetrics()
 	// MANAGEMENT_API_TOKEN is the global service token. MANAGEMENT_API_TOKENS
 	// optionally adds tenant-bound tokens as a JSON map {"token":"tenantId"};
 	// such a token may only touch requests naming its own tenant.
-	tenantTokens, err := platform.ParseTenantBoundTokens(runtimeconfig.EnvOrDefault("MANAGEMENT_API_TOKENS", ""))
+	tenantTokens, err := httpkit.ParseTenantBoundTokens(runtimeconfig.EnvOrDefault("MANAGEMENT_API_TOKENS", ""))
 	if err != nil {
 		return fmt.Errorf("invalid MANAGEMENT_API_TOKENS configuration")
 	}
-	commandReads, err := platform.ParseTenantBoundTokens(runtimeconfig.EnvOrDefault("MANAGEMENT_COMMAND_READ_TOKENS", ""))
+	commandReads, err := httpkit.ParseTenantBoundTokens(runtimeconfig.EnvOrDefault("MANAGEMENT_COMMAND_READ_TOKENS", ""))
 	if err != nil {
 		return fmt.Errorf("invalid MANAGEMENT_COMMAND_READ_TOKENS configuration")
 	}
@@ -92,7 +95,7 @@ func Run() error {
 		metrics.RegisterPool(consoleDB, "console")
 	}
 	api := &Server{rpc: corev1.NewCoreServiceClient(client), metrics: metrics}
-	routes, err := console.Wrap(api.managementHandler(platform.BearerTokenMiddlewareWithTenants(globalToken, tenantTokens, commandReads)), os.Getenv("CONSOLE_CONFIG"), runtimeconfig.EnvOrDefault("CONSOLE_AGENT_URL", "http://ops-agent:8084"), tenantTokens, consoleDB, client, metrics)
+	routes, err := console.Wrap(api.managementHandler(httpkit.BearerTokenMiddlewareWithTenants(globalToken, tenantTokens, commandReads)), os.Getenv("CONSOLE_CONFIG"), runtimeconfig.EnvOrDefault("CONSOLE_AGENT_URL", "http://ops-agent:8084"), tenantTokens, consoleDB, client, metrics)
 	if err != nil {
 		return err
 	}
@@ -129,7 +132,7 @@ func (s *Server) managementHandler(auth func(http.Handler) http.Handler) http.Ha
 		if s.metrics != nil {
 			h = s.metrics.HTTPMiddleware()(h)
 		}
-		h = limitRequestBodyMiddleware(observability.RequestIDHTTPMiddleware(platform.SafeHTTPLoggingMiddleware(h)))
+		h = limitRequestBodyMiddleware(observability.RequestIDHTTPMiddleware(httpkit.SafeHTTPLoggingMiddleware(h)))
 		mux.HandleFunc(r.Method+" "+r.Path, func(w http.ResponseWriter, req *http.Request) {
 			ctx, cancel := context.WithTimeout(req.Context(), budget)
 			defer cancel()
@@ -140,7 +143,7 @@ func (s *Server) managementHandler(auth func(http.Handler) http.Handler) http.Ha
 		bind(r, managementwire.RequestTimeout)
 	}
 	bind(s.commandRoute(), managementwire.RPCTimeout+time.Second)
-	return platform.SafeHTTPTracingMiddleware("management-api")(mux)
+	return httpkit.SafeHTTPTracingMiddleware("management-api")(mux)
 }
 
 func (s *Server) commandRoute() route {
@@ -219,7 +222,7 @@ func (s *Server) createTenantHandler(w http.ResponseWriter, r *http.Request) {
 		writeRPCError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, platform.Tenant{ID: resp.GetId(), Name: resp.GetName()})
+	writeJSON(w, http.StatusCreated, device.Tenant{ID: resp.GetId(), Name: resp.GetName()})
 }
 
 func (s *Server) listTenantsHandler(w http.ResponseWriter, r *http.Request) {
@@ -233,9 +236,9 @@ func (s *Server) listTenantsHandler(w http.ResponseWriter, r *http.Request) {
 		writeRPCError(w, err)
 		return
 	}
-	tenants := make([]platform.Tenant, 0, len(resp.GetTenants()))
+	tenants := make([]device.Tenant, 0, len(resp.GetTenants()))
 	for _, tenant := range resp.GetTenants() {
-		tenants = append(tenants, platform.Tenant{ID: tenant.GetId(), Name: tenant.GetName()})
+		tenants = append(tenants, device.Tenant{ID: tenant.GetId(), Name: tenant.GetName()})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": tenants, "nextCursor": resp.GetNextCursor()})
 }
@@ -287,7 +290,7 @@ func (s *Server) createCommandHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func pageFromRequest(r *http.Request) (int, string, error) {
-	params, err := platform.ManagementRequest(r)
+	params, err := managementroute.ManagementRequest(r)
 	if err != nil {
 		return 0, "", err
 	}
@@ -295,11 +298,11 @@ func pageFromRequest(r *http.Request) (int, string, error) {
 	return page.Size, page.Cursor, err
 }
 
-func requestParameters(w http.ResponseWriter, r *http.Request) (platform.ManagementParameters, bool) {
-	params, err := platform.ManagementRequest(r)
+func requestParameters(w http.ResponseWriter, r *http.Request) (managementroute.ManagementParameters, bool) {
+	params, err := managementroute.ManagementRequest(r)
 	if err != nil {
 		code := http.StatusBadRequest
-		if platform.IsNotFound(err) {
+		if contracts.IsNotFound(err) {
 			code = 404
 		}
 		writeError(w, code, err.Error())
@@ -307,6 +310,7 @@ func requestParameters(w http.ResponseWriter, r *http.Request) (platform.Managem
 	}
 	return params, true
 }
+
 func (s *Server) ackCommandHandler(w http.ResponseWriter, r *http.Request) {
 	params, ok := requestParameters(w, r)
 	if !ok {

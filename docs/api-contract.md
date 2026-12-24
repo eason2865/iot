@@ -55,7 +55,9 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
   returns the original deadline. A different device, JSONB payload or effective
   TTL returns 409. The management API allows six seconds for the HTTP handler.
   If Core reports temporary unavailability, the gateway retries a keyed command
-  once within the original five-second RPC budget. It never automatically
+  once within the original five-second RPC budget. After a local circuit
+  rejection it waits 3–3.5 seconds before retrying to let failures age out
+  and stagger concurrent attempts. It never automatically
   retries an unkeyed RPC. While waiting for an exclusive device lock to clear,
   Core releases the database connection and retries the admission check within
   the same deadline. A timeout or truncated response can follow a committed

@@ -17,8 +17,11 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
+	"iot/internal/command"
 	"iot/internal/core"
-	"iot/internal/platform"
+	"iot/internal/device"
+	"iot/internal/httpkit"
+	"iot/internal/pgstore"
 	"iot/internal/telemetry"
 	corev1 "iot/proto/core/v1"
 )
@@ -50,7 +53,7 @@ func contractServerWithFleetGateway(t *testing.T, newGateway func(grpc.ClientCon
 	query := parsed.Query()
 	query.Set("search_path", schema)
 	parsed.RawQuery = query.Encode()
-	store, err := platform.OpenPostgresStore(parsed.String(), time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(parsed.String(), time.Minute, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,9 +74,10 @@ func contractServerWithFleetGateway(t *testing.T, newGateway func(grpc.ClientCon
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	api := &Server{rpc: corev1.NewCoreServiceClient(conn)}
-	handler := managementServer(newGateway(conn, api.managementHandler(platform.BearerTokenMiddlewareWithTenants("admin", map[string]string{"tenant-t": "t"}, nil))))
+	handler := managementServer(newGateway(conn, api.managementHandler(httpkit.BearerTokenMiddlewareWithTenants("admin", map[string]string{"tenant-t": "t"}, nil))))
 	return handler, admin, schema
 }
+
 func contractRequest(t *testing.T, h http.Handler, method, path, token, body string, want int) map[string]json.RawMessage {
 	t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -92,6 +96,7 @@ func contractRequest(t *testing.T, h http.Handler, method, path, token, body str
 	}
 	return response
 }
+
 func TestCanonicalAPIContract(t *testing.T) {
 	h, db, schema := contractIntegrationServer(t)
 	for _, tenant := range []string{"t", "u"} {
@@ -106,7 +111,7 @@ func TestCanonicalAPIContract(t *testing.T) {
 		}
 	}
 	list := contractRequest(t, h, "GET", "/api/v1/tenants/t/devices?pageSize=1", "tenant-t", "", 200)
-	var devices []platform.Device
+	var devices []device.Device
 	_ = json.Unmarshal(list["items"], &devices)
 	if len(devices) != 1 || devices[0].TenantID != "t" {
 		t.Fatalf("tenant listing: %s", list["items"])
@@ -193,20 +198,20 @@ func TestCanonicalAPIContract(t *testing.T) {
 		t.Fatal("stored result not exposed")
 	}
 	body := contractRequest(t, h, "GET", "/api/v1/tenants/t/commands?deviceId=d&status=failed&sort=asc", "tenant-t", "", 200)
-	var cmds []platform.Command
+	var cmds []command.Record
 	_ = json.Unmarshal(body["items"], &cmds)
 	if len(cmds) != 1 || cmds[0].ID != id || cmds[0].Result == nil {
 		t.Fatalf("command filter/result: %s", body["items"])
 	}
 	contractRequest(t, h, "POST", "/api/v1/tenants/t/devices/other/commands", "tenant-t", `{"payload":{}}`, 201)
 	deviceCommands := contractRequest(t, h, "GET", "/api/v1/tenants/t/devices/d/commands", "tenant-t", "", 200)
-	var deviceRows []platform.Command
+	var deviceRows []command.Record
 	_ = json.Unmarshal(deviceCommands["items"], &deviceRows)
 	if len(deviceRows) != 1 || deviceRows[0].ID != id {
 		t.Fatalf("device-scoped commands leaked: %s", deviceCommands["items"])
 	}
 	oldest := contractRequest(t, h, "GET", "/api/v1/tenants/t/commands?endTime=0001-01-01T00:00:00Z", "tenant-t", "", 200)
-	var oldestRows []platform.Command
+	var oldestRows []command.Record
 	_ = json.Unmarshal(oldest["items"], &oldestRows)
 	if len(oldestRows) != 0 {
 		t.Fatal("explicit minimum endTime was treated as absent")

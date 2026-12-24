@@ -12,7 +12,9 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"iot/internal/contracts"
-	"iot/internal/platform"
+	"iot/internal/device"
+	"iot/internal/pgstore"
+	"iot/internal/pipeline"
 )
 
 func TestAckReplayWithDMLOnlyRole(t *testing.T) {
@@ -43,15 +45,15 @@ func TestAckReplayWithDMLOnlyRole(t *testing.T) {
 	query := ownerURL.Query()
 	query.Set("search_path", schema)
 	ownerURL.RawQuery = query.Encode()
-	owner, err := platform.OpenPostgresStore(ownerURL.String(), time.Minute, true)
+	owner, err := pgstore.OpenPostgresStore(ownerURL.String(), time.Minute, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer owner.Close()
-	if _, err = owner.CreateTenantContext(t.Context(), platform.Tenant{ID: "t", Name: "test"}); err != nil {
+	if _, err = owner.CreateTenantContext(t.Context(), device.Tenant{ID: "t", Name: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = owner.CreateDeviceContext(t.Context(), platform.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "example-device-secret"}); err != nil {
+	if _, err = owner.CreateDeviceContext(t.Context(), device.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "example-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
 	command, err := owner.CreateCommandWithKey(t.Context(), "t", "d", "", nil)
@@ -76,9 +78,9 @@ func TestAckReplayWithDMLOnlyRole(t *testing.T) {
 		t.Fatalf("POSTGRES_AUTO_MIGRATE=false still attempted DDL: %v", err)
 	}
 	defer store.Close()
-	item := platform.DeadLetter{SourceTopic: "tenant/t/device/d/ack", Stage: contracts.StageCommandAck}
+	item := pipeline.DeadLetter{SourceTopic: "tenant/t/device/d/ack", Stage: contracts.StageCommandAck}
 	payload := []byte(fmt.Sprintf(`{"status":"acked","commandId":%q,"tenantId":"t","deviceId":"d"}`, command.ID))
-	if err = replayAck(t.Context(), item, payload, store); !platform.IsPermanentAckError(err) {
+	if err = replayAck(t.Context(), item, payload, store); !pipeline.IsPermanentAckError(err) {
 		t.Fatalf("replay without delivery should be rejected permanently: %v", err)
 	}
 	{

@@ -15,7 +15,8 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"iot/internal/contracts"
-	"iot/internal/platform"
+	"iot/internal/device"
+	"iot/internal/pgstore"
 	pb "iot/proto/core/v1"
 )
 
@@ -23,19 +24,19 @@ var fleetDevices = flag.Int("fleet-devices", 50, "devices in the 30-day PostgreS
 
 const perDevice = 30 * 24 * 60
 
-func seedCapacityBenchmark(b *testing.B, capacityDevices int) (*platform.PostgresStore, *sql.DB, time.Time, time.Time) {
+func seedCapacityBenchmark(b *testing.B, capacityDevices int) (*pgstore.PostgresStore, *sql.DB, time.Time, time.Time) {
 	b.Helper()
 	if capacityDevices < 1 || capacityDevices > 2315 {
 		b.Fatal("fleet-devices must be in 1..2315")
 	}
 	db, dsn := isolatedConsoleDB(b)
-	store, err := platform.OpenPostgresStore(dsn, time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(dsn, time.Minute, true)
 	if err != nil {
 		b.Fatal(err)
 	}
 	b.Cleanup(func() { store.Close() })
 	ctx := b.Context()
-	if _, err := store.CreateTenantContext(ctx, platform.Tenant{ID: "t", Name: "benchmark"}); err != nil {
+	if _, err := store.CreateTenantContext(ctx, device.Tenant{ID: "t", Name: "benchmark"}); err != nil {
 		b.Fatal(err)
 	}
 	from := time.Now().Add(-30 * 24 * time.Hour).UTC().Truncate(time.Second)

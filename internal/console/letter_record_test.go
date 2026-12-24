@@ -10,13 +10,13 @@ import (
 	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
-	"iot/internal/platform"
+	"iot/internal/pipeline"
 )
 
 func TestDeadLetterVisibilityAndScope(t *testing.T) {
 	b := letterBroker{topic: "dlq", telemetry: "telemetry", commands: "commands"}
 	at := time.Now().UTC()
-	item := platform.DeadLetter{SourceTopic: b.telemetry, Key: "sensitive-key", Stage: contracts.StageTelemetryDecode, OccurredAt: at.Format(time.RFC3339Nano), Error: "unexpected end of JSON input: private-source", ValueBase64: base64.StdEncoding.EncodeToString([]byte("private-data"))}
+	item := pipeline.DeadLetter{SourceTopic: b.telemetry, Key: "sensitive-key", Stage: contracts.StageTelemetryDecode, OccurredAt: at.Format(time.RFC3339Nano), Error: "unexpected end of JSON input: private-source", ValueBase64: base64.StdEncoding.EncodeToString([]byte("private-data"))}
 	scope := alertScope{Service: "device-worker", Stage: item.Stage, At: at}
 	describe := func() (recoveryRecord, bool) {
 		raw, _ := json.Marshal(item)
@@ -90,7 +90,7 @@ func TestAdmittedCommandLettersAreDiagnostic(t *testing.T) {
 	b := letterBroker{topic: "dlq", telemetry: "telemetry", commands: "commands"}
 	now := time.Now().UTC()
 	for _, stage := range []string{contracts.StageCommandMQTT, contracts.StageCommandTopic, contracts.StageCommandEncode, contracts.StageCommandDecode} {
-		item := platform.DeadLetter{Stage: stage, OccurredAt: now.Format(time.RFC3339Nano), SourceTopic: b.commands, Key: "d", ValueBase64: base64.StdEncoding.EncodeToString([]byte(`{"tenantId":"t","deviceId":"d","id":"cmd","dispatchAttempts":1}`))}
+		item := pipeline.DeadLetter{Stage: stage, OccurredAt: now.Format(time.RFC3339Nano), SourceTopic: b.commands, Key: "d", ValueBase64: base64.StdEncoding.EncodeToString([]byte(`{"tenantId":"t","deviceId":"d","id":"cmd","dispatchAttempts":1}`))}
 		raw, _ := json.Marshal(item)
 		rec, ok := b.describe("cluster", kafka.Message{Time: now, Value: raw}, alertScope{Service: "device-worker", At: now}, "t")
 		if !ok || rec.Replayable != (stage == contracts.StageCommandDecode) || (!rec.Replayable && !strings.Contains(rec.Impact, "仅供诊断")) {
@@ -111,7 +111,7 @@ func TestTDengineBacklogDeadLetterScope(t *testing.T) {
 		{contracts.StageTelemetryDecode, "alpha", false},
 	} {
 		value, _ := json.Marshal(contracts.Envelope{TenantID: tc.tenant, DeviceID: "meter", Payload: json.RawMessage(`{}`)})
-		raw, _ := json.Marshal(platform.DeadLetter{SourceTopic: b.telemetry, Key: "meter", Stage: tc.stage, OccurredAt: scope.At.Format(time.RFC3339Nano), ValueBase64: base64.StdEncoding.EncodeToString(value)})
+		raw, _ := json.Marshal(pipeline.DeadLetter{SourceTopic: b.telemetry, Key: "meter", Stage: tc.stage, OccurredAt: scope.At.Format(time.RFC3339Nano), ValueBase64: base64.StdEncoding.EncodeToString(value)})
 		if _, ok := b.describe("cluster", kafka.Message{Value: raw, Time: scope.At}, scope, "alpha"); ok != tc.visible {
 			t.Errorf("stage=%s tenant=%s visible=%t", tc.stage, tc.tenant, ok)
 		}

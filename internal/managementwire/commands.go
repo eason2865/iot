@@ -4,8 +4,11 @@ package managementwire
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"math/rand/v2"
 	"time"
 
+	"github.com/go-kratos/kratos/v3/middleware/circuitbreaker"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -27,10 +30,19 @@ func SubmitCommand(ctx context.Context, client corev1.CoreServiceClient, tenant,
 	// A lost RPC response may follow a committed insert. Only the same key
 	// can safely retry, and both calls share the original request deadline.
 	if key != "" && status.Code(err) == codes.Unavailable {
+		delay := 100 * time.Millisecond
+		if errors.Is(err, circuitbreaker.ErrNotAllowed) {
+			// Kratos counts local rejections in its three-second failure
+			// window. Give it time to recover and spread out pending callers.
+			delay = 3*time.Second + rand.N(500*time.Millisecond)
+		}
 		select {
 		case <-ctx.Done():
 			return contracts.CommandResponse{}, status.FromContextError(ctx.Err()).Err()
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(delay):
+			if ctx.Err() != nil {
+				return contracts.CommandResponse{}, status.FromContextError(ctx.Err()).Err()
+			}
 			res, err = client.CreateCommand(ctx, input)
 		}
 	}

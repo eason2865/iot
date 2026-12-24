@@ -12,9 +12,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"iot/internal/command"
+	"iot/internal/contracts"
 	"iot/internal/core"
+	"iot/internal/instrument"
 	"iot/internal/managementwire"
-	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
 
@@ -186,11 +188,11 @@ func TestRealCoreStatusCodesThroughGateway(t *testing.T) {
 // commandLookupRepo serves one command owned by tenant-a.
 type commandLookupRepo struct{ core.Repository }
 
-func (commandLookupRepo) GetCommandContext(_ context.Context, id string) (platform.Command, error) {
+func (commandLookupRepo) GetCommandContext(_ context.Context, id string) (command.Record, error) {
 	if id != "cmd-a" {
-		return platform.Command{}, platform.ErrNotFound
+		return command.Record{}, contracts.ErrNotFound
 	}
-	return platform.Command{ID: "cmd-a", TenantID: "tenant-a", DeviceID: "device-a"}, nil
+	return command.Record{ID: "cmd-a", TenantID: "tenant-a", DeviceID: "device-a"}, nil
 }
 
 type captureCommandClient struct {
@@ -202,6 +204,7 @@ func (c *captureCommandClient) CreateCommand(_ context.Context, req *corev1.Crea
 	c.request = req
 	return &corev1.CreateCommandResponse{Command: &corev1.Command{Id: "command-1"}}, nil
 }
+
 func TestCreateCommandForwardsIdempotencyKey(t *testing.T) {
 	client := &captureCommandClient{}
 	s := &Server{rpc: client}
@@ -218,7 +221,7 @@ func TestCreateCommandForwardsIdempotencyKey(t *testing.T) {
 }
 
 func TestGatewayWriteMetrics(t *testing.T) {
-	metrics := platform.NewMetrics()
+	metrics := instrument.NewMetrics()
 	api := Server{metrics: metrics, rpc: &captureCommandClient{}}
 	for _, route := range append(api.routes(), api.commandRoute()) {
 		if route.Method != http.MethodPost {

@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"iot/internal/contracts"
+	"iot/internal/managementroute"
 	"iot/internal/managementwire"
-	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
 
@@ -95,7 +95,7 @@ func (g *gateway) alertConversation(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "命令服务暂不可用", 503)
 			return
 		}
-		cmd, err := managementwire.GetCommand(r.Context(), g.core, platform.ManagementParameters{TenantID: tenant, CommandID: tool.Target})
+		cmd, err := managementwire.GetCommand(r.Context(), g.core, managementroute.ManagementParameters{TenantID: tenant, CommandID: tool.Target})
 		if err != nil {
 			tenantRPCError(w, err)
 			return
@@ -178,6 +178,7 @@ func intervalText(r *http.Request, settings contracts.ShadowSettings) string {
 	}
 	return fmt.Sprintf(localized(r, "%d 秒", "%d s"), *settings.ReportIntervalSeconds)
 }
+
 func syncText(r *http.Request, s contracts.DeviceShadow) string {
 	if s.InSync {
 		return localized(r, "设备已同步。", "In sync.")

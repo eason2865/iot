@@ -3,7 +3,7 @@ package bootstrap
 import (
 	"testing"
 
-	"iot/internal/platform"
+	"iot/internal/pipeline"
 )
 
 func TestMQTTClientIDUsesPodSuffixWhenPresent(t *testing.T) {
@@ -27,7 +27,7 @@ func TestPublisherInitializationFailurePropagates(t *testing.T) {
 	t.Setenv("KAFKA_BROKERS", "127.0.0.1:1")
 	t.Setenv("KAFKA_TOPIC_REPLICATION_FACTOR", "1")
 	t.Setenv("KAFKA_TOPIC_MIN_INSYNC_REPLICAS", "2")
-	p, err := platform.NewPendingKafkaPublisher(KafkaPublisherConfig(), nil)
+	p, err := pipeline.NewPendingKafkaPublisher(KafkaPublisherConfig(), nil)
 	if err == nil || p != nil {
 		t.Fatalf("startup ignored invalid durability config: %v", err)
 	}

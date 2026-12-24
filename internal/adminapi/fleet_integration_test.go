@@ -17,7 +17,8 @@ import (
 	"iot/internal/console"
 	"iot/internal/contracts"
 	"iot/internal/energy"
-	"iot/internal/platform"
+	"iot/internal/readmodel"
+	"iot/internal/telemetry"
 )
 
 func TestFleetGatewayUsesCore(t *testing.T) {
@@ -26,8 +27,8 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 			t.Errorf("unexpected agent request %s", r.URL.Path)
 		}
 		var analysis struct {
-			Alarm        platform.FleetAlarm
-			Measurements []platform.FleetPoint
+			Alarm        readmodel.FleetAlarm
+			Measurements []telemetry.Point
 		}
 		if err := json.NewDecoder(r.Body).Decode(&analysis); err != nil {
 			t.Error(err)

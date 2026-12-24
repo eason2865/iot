@@ -6,32 +6,33 @@ import (
 	"errors"
 	"time"
 
-	"iot/internal/telemetry"
-
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"iot/internal/command"
 	"iot/internal/contracts"
-	"iot/internal/platform"
+	"iot/internal/device"
+	"iot/internal/readmodel"
+	"iot/internal/telemetry"
 	corev1 "iot/proto/core/v1"
 )
 
 type Repository interface {
-	platform.TelemetryInbox
-	platform.CommandResultStore
-	CreateTenantContext(context.Context, platform.Tenant) (platform.Tenant, error)
-	CreateDeviceContext(context.Context, platform.Device) (platform.Device, error)
-	GetDeviceContext(context.Context, string, string) (platform.Device, error)
-	GetDeviceStatusContext(context.Context, string, string) (platform.DeviceStatus, error)
-	CreateCommandWithTTL(context.Context, string, string, string, json.RawMessage, *int32) (platform.Command, error)
-	GetCommandContext(context.Context, string) (platform.Command, error)
-	GetCommandByKeyContext(context.Context, string, string, string) (platform.Command, error)
-	TenantOverview(context.Context, string, time.Time) (platform.TenantOverview, error)
-	ListTenantsPageContext(context.Context, platform.PageRequest) ([]platform.Tenant, string, error)
-	ListDevicesPageContext(context.Context, platform.PageRequest) ([]platform.Device, string, error)
-	ListCommandsPageContext(context.Context, platform.PageRequest) ([]platform.Command, string, error)
-	ListTelemetryPageContext(context.Context, platform.PageRequest) ([]telemetry.Record, string, error)
+	telemetry.Inbox
+	command.ResultStore
+	CreateTenantContext(context.Context, device.Tenant) (device.Tenant, error)
+	CreateDeviceContext(context.Context, device.Device) (device.Device, error)
+	GetDeviceContext(context.Context, string, string) (device.Device, error)
+	GetDeviceStatusContext(context.Context, string, string) (device.DeviceStatus, error)
+	CreateCommandWithTTL(context.Context, string, string, string, json.RawMessage, *int32) (command.Record, error)
+	GetCommandContext(context.Context, string) (command.Record, error)
+	GetCommandByKeyContext(context.Context, string, string, string) (command.Record, error)
+	TenantOverview(context.Context, string, time.Time) (readmodel.TenantOverview, error)
+	ListTenantsPageContext(context.Context, readmodel.PageRequest) ([]device.Tenant, string, error)
+	ListDevicesPageContext(context.Context, readmodel.PageRequest) ([]device.Device, string, error)
+	ListCommandsPageContext(context.Context, readmodel.PageRequest) ([]command.Record, string, error)
+	ListTelemetryPageContext(context.Context, readmodel.PageRequest) ([]telemetry.Record, string, error)
 }
 
 type telemetryPublisher interface {
@@ -70,7 +71,7 @@ func (s *Service) CreateTenant(ctx context.Context, req *corev1.CreateTenantRequ
 	if err := contracts.ValidateTenantName(req.GetName()); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	tenant, err := s.repo.CreateTenantContext(ctx, platform.Tenant{ID: req.GetId(), Name: req.GetName()})
+	tenant, err := s.repo.CreateTenantContext(ctx, device.Tenant{ID: req.GetId(), Name: req.GetName()})
 	if err != nil {
 		return nil, mapRepoError(err)
 	}
@@ -78,7 +79,7 @@ func (s *Service) CreateTenant(ctx context.Context, req *corev1.CreateTenantRequ
 }
 
 func (s *Service) ListTenants(ctx context.Context, req *corev1.ListTenantsRequest) (*corev1.ListTenantsResponse, error) {
-	page, err := platform.NormalizePageRequest(int(req.GetPageSize()), req.GetCursor())
+	page, err := readmodel.NormalizePageRequest(int(req.GetPageSize()), req.GetCursor())
 	if err != nil {
 		return nil, mapRepoError(err)
 	}
@@ -106,7 +107,7 @@ func (s *Service) CreateDevice(ctx context.Context, req *corev1.CreateDeviceRequ
 	if err := contracts.ValidateProductID(req.GetProductId()); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	device, err := s.repo.CreateDeviceContext(ctx, platform.Device{
+	device, err := s.repo.CreateDeviceContext(ctx, device.Device{
 		TenantID:  req.GetTenantId(),
 		DeviceID:  req.GetDeviceId(),
 		ProductID: req.GetProductId(),
@@ -119,7 +120,7 @@ func (s *Service) CreateDevice(ctx context.Context, req *corev1.CreateDeviceRequ
 }
 
 func (s *Service) ListDevices(ctx context.Context, req *corev1.ListDevicesRequest) (*corev1.ListDevicesResponse, error) {
-	page, err := platform.NormalizeListRequest(platform.PageRequest{TenantID: req.GetTenantId(), Size: int(req.GetPageSize()), Cursor: req.GetCursor()}, "devices")
+	page, err := readmodel.NormalizeListRequest(readmodel.PageRequest{TenantID: req.GetTenantId(), Size: int(req.GetPageSize()), Cursor: req.GetCursor()}, "devices")
 	if err != nil {
 		return nil, mapRepoError(err)
 	}
@@ -180,7 +181,7 @@ func (s *Service) IngestTelemetry(ctx context.Context, req *corev1.IngestTelemet
 		return nil, status.Errorf(codes.InvalidArgument, "invalid telemetry envelope: %v", err)
 	}
 	record, err := s.repo.RecordTelemetryContext(ctx, envelope)
-	if err != nil && !platform.IsTelemetryDuplicate(err) {
+	if err != nil && !telemetry.IsDuplicate(err) {
 		return nil, mapRepoError(err)
 	}
 	// Always publish to Kafka so the telemetry reaches device-worker and
@@ -213,7 +214,7 @@ func (s *Service) CreateCommand(ctx context.Context, req *corev1.CreateCommandRe
 	}
 	// CommandDispatcher claims and publishes the stored command asynchronously.
 	command, err := s.repo.CreateCommandWithTTL(ctx, req.GetTenantId(), req.GetDeviceId(), req.GetIdempotencyKey(), req.GetPayload(), req.TtlSeconds)
-	if err != nil && platform.IsTransientStoreError(err) {
+	if errors.Is(err, contracts.ErrStoreUnavailable) {
 		return nil, status.Error(codes.Unavailable, "command storage temporarily unavailable")
 	}
 	if err != nil {
@@ -248,7 +249,7 @@ func (s *Service) GetCommand(ctx context.Context, req *corev1.GetCommandRequest)
 	if !contracts.IsValidTenantID(req.GetTenantId()) {
 		return nil, status.Error(codes.InvalidArgument, "valid tenantId is required")
 	}
-	var command platform.Command
+	var command command.Record
 	var err error
 	if req.DeviceId != "" || req.IdempotencyKey != "" {
 		if req.Id != "" || req.IdempotencyKey == "" || contracts.ValidateDeviceIdentity(req.TenantId, req.DeviceId) != nil || contracts.ValidateIdempotencyKey(req.IdempotencyKey) != nil {
@@ -293,23 +294,23 @@ func (s *Service) AckCommand(ctx context.Context, req *corev1.AckCommandRequest)
 	return &corev1.AckCommandResponse{Command: commandToPB(command)}, nil
 }
 
-func listPageFromRPC(size int, cursor, tenant, device string, start, end *timestamppb.Timestamp, sort, kindFilter, state, kind string) (platform.PageRequest, error) {
-	page := platform.PageRequest{Size: size, Cursor: cursor, TenantID: tenant, DeviceID: device, Sort: sort, Type: kindFilter, Status: state}
+func listPageFromRPC(size int, cursor, tenant, device string, start, end *timestamppb.Timestamp, sort, kindFilter, state, kind string) (readmodel.PageRequest, error) {
+	page := readmodel.PageRequest{Size: size, Cursor: cursor, TenantID: tenant, DeviceID: device, Sort: sort, Type: kindFilter, Status: state}
 	if start != nil {
 		if err := start.CheckValid(); err != nil {
-			return page, platform.ErrInvalidPage
+			return page, readmodel.ErrInvalidPage
 		}
 		page.StartTime = start.AsTime()
 		page.HasStartTime = true
 	}
 	if end != nil {
 		if err := end.CheckValid(); err != nil {
-			return page, platform.ErrInvalidPage
+			return page, readmodel.ErrInvalidPage
 		}
 		page.EndTime = end.AsTime()
 		page.HasEndTime = true
 	}
-	return platform.NormalizeListRequest(page, kind)
+	return readmodel.NormalizeListRequest(page, kind)
 }
 
 func envelopeFromPB(req *corev1.IngestTelemetryRequest) contracts.Envelope {
@@ -324,7 +325,7 @@ func envelopeFromPB(req *corev1.IngestTelemetryRequest) contracts.Envelope {
 	}
 }
 
-func deviceToPB(device platform.Device) *corev1.Device {
+func deviceToPB(device device.Device) *corev1.Device {
 	return &corev1.Device{
 		TenantId:  device.TenantID,
 		DeviceId:  device.DeviceID,
@@ -333,7 +334,7 @@ func deviceToPB(device platform.Device) *corev1.Device {
 	}
 }
 
-func deviceStatusToPB(status platform.DeviceStatus) *corev1.DeviceStatus {
+func deviceStatusToPB(status device.DeviceStatus) *corev1.DeviceStatus {
 	return &corev1.DeviceStatus{
 		TenantId:   status.TenantID,
 		DeviceId:   status.DeviceID,
@@ -356,7 +357,7 @@ func telemetryToPB(record telemetry.Record) *corev1.TelemetryRecord {
 	}
 }
 
-func commandToPB(command platform.Command) *corev1.Command {
+func commandToPB(command command.Record) *corev1.Command {
 	return &corev1.Command{
 		Id:            command.ID,
 		TenantId:      command.TenantID,
@@ -396,25 +397,25 @@ func mapRepoError(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, platform.ErrReadOnlyProtocol), errors.Is(err, platform.ErrListItemTooLarge):
+	case errors.Is(err, contracts.ErrReadOnlyProtocol), errors.Is(err, readmodel.ErrListItemTooLarge):
 		return status.Error(codes.FailedPrecondition, err.Error())
-	case errors.Is(err, platform.ErrInvalidPage):
+	case errors.Is(err, readmodel.ErrInvalidPage):
 		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, contracts.ErrInvalidEnvelope):
 		return status.Error(codes.InvalidArgument, err.Error())
-	case platform.IsNotFound(err):
+	case contracts.IsNotFound(err):
 		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, "database operation timed out")
 	case errors.Is(err, context.Canceled):
 		return status.Error(codes.Canceled, "request canceled")
-	case errors.Is(err, platform.ErrAcknowledgementConflict):
+	case errors.Is(err, command.ErrAcknowledgementConflict):
 		return status.Error(codes.Aborted, err.Error())
-	case errors.Is(err, platform.ErrConfigConflict):
+	case errors.Is(err, contracts.ErrConfigConflict):
 		return status.Error(codes.Aborted, err.Error())
-	case errors.Is(err, platform.ErrIdempotencyConflict):
+	case errors.Is(err, command.ErrIdempotencyConflict):
 		return status.Error(codes.AlreadyExists, err.Error())
-	case platform.IsAlreadyExists(err):
+	case contracts.IsAlreadyExists(err):
 		return status.Error(codes.AlreadyExists, err.Error())
 	default:
 		return status.Error(codes.Internal, err.Error())

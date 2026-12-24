@@ -13,22 +13,25 @@ import (
 	"syscall"
 	"time"
 
-	"iot/internal/kafkaclient"
-
 	"github.com/segmentio/kafka-go"
 
 	"iot/internal/contracts"
+	"iot/internal/httpkit"
+	"iot/internal/instrument"
+	"iot/internal/kafkaclient"
 	"iot/internal/notification"
 	"iot/internal/observability"
-	"iot/internal/platform"
+	"iot/internal/pgstore"
+	"iot/internal/pipeline"
 	"iot/internal/runtimeconfig"
+	"iot/internal/telemetry/tdengine"
 )
 
 type runtimeResources struct {
-	store         *platform.PostgresStore
-	worker        *platform.Worker
-	bridge        *platform.MQTTBridge
-	metrics       *platform.Metrics
+	store         *pgstore.PostgresStore
+	worker        *pipeline.Worker
+	bridge        *pipeline.MQTTBridge
+	metrics       *instrument.Metrics
 	fleetWebhook  *notification.Webhook
 	workerTenants []string
 	closers       []func() error
@@ -116,12 +119,12 @@ func Run(serviceName string) error {
 	}
 }
 
-func newRuntimeApp(serviceName string, resources *runtimeResources) *platform.App {
+func newRuntimeApp(serviceName string, resources *runtimeResources) *httpkit.App {
 	var pingStore func(context.Context) error
 	if resources.store != nil {
 		pingStore = resources.store.PingContext
 	}
-	return platform.New(platform.Config{
+	return httpkit.New(httpkit.Config{
 		ServiceName: serviceName,
 		PingStore:   pingStore,
 		Metrics:     resources.metrics,
@@ -148,7 +151,7 @@ func newRuntimeApp(serviceName string, resources *runtimeResources) *platform.Ap
 func buildRuntime(serviceName string) (*runtimeResources, error) {
 	ttl := 5 * time.Minute
 	res := &runtimeResources{
-		metrics: platform.NewMetrics(),
+		metrics: instrument.NewMetrics(),
 	}
 
 	complete := false
@@ -169,7 +172,7 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 
 	switch serviceName {
 	case "telemetry-ingestor":
-		publisher, err := platform.NewPendingKafkaPublisher(KafkaPublisherConfig(), res.metrics)
+		publisher, err := pipeline.NewPendingKafkaPublisher(KafkaPublisherConfig(), res.metrics)
 		if err != nil {
 			return nil, err
 		}
@@ -178,7 +181,7 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 		}
 		res.closers = append(res.closers, publisher.Close)
 
-		bridge := platform.NewMQTTBridge(platform.MQTTBridgeConfig{
+		bridge := pipeline.NewMQTTBridge(pipeline.MQTTBridgeConfig{
 			DeadLetters:      store,
 			AdmitTelemetry:   store.MQTTAdmission(),
 			PreparePublisher: publisher.Prepare,
@@ -224,7 +227,7 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 		if closer != nil {
 			res.closers = append(res.closers, closer)
 		}
-		res.worker = platform.NewWorker(platform.WorkerConfig{
+		res.worker = pipeline.NewWorker(pipeline.WorkerConfig{
 			ShadowStore:  store,
 			KafkaBrokers: runtimeconfig.SplitCSV(runtimeconfig.EnvOrDefault("KAFKA_BROKERS", "localhost:9092")),
 			KafkaGroupID: "iot-device-worker",
@@ -262,13 +265,13 @@ func mqttClientID(key, fallback string) string {
 	return clientID
 }
 
-func buildTDengineWriter(metrics *platform.Metrics) (*platform.TDengineWriter, func() error, error) {
+func buildTDengineWriter(metrics *instrument.Metrics) (*tdengine.Writer, func() error, error) {
 	dsn := runtimeconfig.EnvOrDefault("TDENGINE_DSN", "root:taosdata@http(127.0.0.1:6041)/iot")
 	timeout, err := runtimeconfig.Duration("TDENGINE_WRITE_TIMEOUT", 5*time.Second)
 	if err != nil {
 		return nil, nil, err
 	}
-	writer, err := platform.OpenTDengineWriter(platform.TDengineConfig{
+	writer, err := tdengine.Open(tdengine.Config{
 		DSN:          dsn,
 		Database:     runtimeconfig.EnvOrDefault("TDENGINE_DATABASE", "iot"),
 		Table:        runtimeconfig.EnvOrDefault("TDENGINE_TABLE", "telemetry_v2"),

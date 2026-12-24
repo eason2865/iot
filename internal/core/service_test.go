@@ -9,14 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"iot/internal/managementwire"
-	"iot/internal/telemetry"
-
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"iot/internal/command"
 	"iot/internal/contracts"
-	"iot/internal/platform"
+	"iot/internal/device"
+	"iot/internal/managementwire"
+	"iot/internal/readmodel"
+	"iot/internal/telemetry"
 	corev1 "iot/proto/core/v1"
 )
 
@@ -148,9 +149,9 @@ func TestRepoErrorsMapToStatusCodes(t *testing.T) {
 		err  error
 		want codes.Code
 	}{
-		{"not found", fmt.Errorf("tenant %w", platform.ErrNotFound), codes.NotFound},
-		{"already exists", fmt.Errorf("tenant %w", platform.ErrAlreadyExists), codes.AlreadyExists},
-		{"invalid page", fmt.Errorf("cursor: %w", platform.ErrInvalidPage), codes.InvalidArgument},
+		{"not found", fmt.Errorf("tenant %w", contracts.ErrNotFound), codes.NotFound},
+		{"already exists", fmt.Errorf("tenant %w", contracts.ErrAlreadyExists), codes.AlreadyExists},
+		{"invalid page", fmt.Errorf("cursor: %w", readmodel.ErrInvalidPage), codes.InvalidArgument},
 		{"unexpected", errors.New("connection reset"), codes.Internal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -171,17 +172,17 @@ func TestRepoErrorsMapToStatusCodes(t *testing.T) {
 
 type fakeRepo struct{ Repository }
 
-func (fakeRepo) GetDeviceContext(context.Context, string, string) (platform.Device, error) {
-	return platform.Device{}, platform.ErrNotFound
+func (fakeRepo) GetDeviceContext(context.Context, string, string) (device.Device, error) {
+	return device.Device{}, contracts.ErrNotFound
 }
 
 type pagedFakeRepo struct{ fakeRepo }
 
-func (pagedFakeRepo) ListCommandsPageContext(_ context.Context, page platform.PageRequest) ([]platform.Command, string, error) {
+func (pagedFakeRepo) ListCommandsPageContext(_ context.Context, page readmodel.PageRequest) ([]command.Record, string, error) {
 	if page.TenantID != "tenant-a" {
 		return nil, "", fmt.Errorf("unexpected tenant filter %q", page.TenantID)
 	}
-	return []platform.Command{{ID: "cmd-a", TenantID: "tenant-a", DeviceID: "device-a", CreatedAt: time.Unix(1, 0).UTC()}}, "next", nil
+	return []command.Record{{ID: "cmd-a", TenantID: "tenant-a", DeviceID: "device-a", CreatedAt: time.Unix(1, 0).UTC()}}, "next", nil
 }
 
 // dupRepo always reports the telemetry as a duplicate, simulating a retry after
@@ -189,7 +190,7 @@ func (pagedFakeRepo) ListCommandsPageContext(_ context.Context, page platform.Pa
 type dupRepo struct{ fakeRepo }
 
 func (dupRepo) RecordTelemetryContext(_ context.Context, env contracts.Envelope) (telemetry.Record, error) {
-	return telemetry.Record{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID}, platform.ErrDuplicateTelemetry
+	return telemetry.Record{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID}, telemetry.ErrDuplicate
 }
 
 // countingPublisher records how many times telemetry was published.
@@ -224,31 +225,34 @@ func TestIngestTelemetryRepublishesOnDuplicate(t *testing.T) {
 // commandRepo serves a single command owned by tenant-a.
 type commandRepo struct{ fakeRepo }
 
-func (commandRepo) GetCommandContext(_ context.Context, id string) (platform.Command, error) {
+func (commandRepo) GetCommandContext(_ context.Context, id string) (command.Record, error) {
 	if id != "cmd-a" {
-		return platform.Command{}, platform.ErrNotFound
+		return command.Record{}, contracts.ErrNotFound
 	}
-	return platform.Command{ID: "cmd-a", TenantID: "tenant-a", DeviceID: "device-a"}, nil
+	return command.Record{ID: "cmd-a", TenantID: "tenant-a", DeviceID: "device-a"}, nil
 }
 
 // conflictRepo always reports a uniqueness conflict.
 type conflictRepo struct{ fakeRepo }
 
-func (conflictRepo) CreateTenantContext(context.Context, platform.Tenant) (platform.Tenant, error) {
-	return platform.Tenant{}, fmt.Errorf("tenant %w", platform.ErrAlreadyExists)
+func (conflictRepo) CreateTenantContext(context.Context, device.Tenant) (device.Tenant, error) {
+	return device.Tenant{}, fmt.Errorf("tenant %w", contracts.ErrAlreadyExists)
 }
 
 type contextualErrorRepo struct{ fakeRepo }
 
-func (contextualErrorRepo) GetDeviceContext(ctx context.Context, _, _ string) (platform.Device, error) {
-	return platform.Device{}, ctx.Err()
+func (contextualErrorRepo) GetDeviceContext(ctx context.Context, _, _ string) (device.Device, error) {
+	return device.Device{}, ctx.Err()
 }
-func (contextualErrorRepo) GetDeviceStatusContext(ctx context.Context, _, _ string) (platform.DeviceStatus, error) {
-	return platform.DeviceStatus{}, ctx.Err()
+
+func (contextualErrorRepo) GetDeviceStatusContext(ctx context.Context, _, _ string) (device.DeviceStatus, error) {
+	return device.DeviceStatus{}, ctx.Err()
 }
-func (contextualErrorRepo) GetCommandContext(ctx context.Context, _ string) (platform.Command, error) {
-	return platform.Command{}, ctx.Err()
+
+func (contextualErrorRepo) GetCommandContext(ctx context.Context, _ string) (command.Record, error) {
+	return command.Record{}, ctx.Err()
 }
+
 func TestLookupsPreserveRequestCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

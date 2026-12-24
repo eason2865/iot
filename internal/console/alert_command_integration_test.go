@@ -18,20 +18,21 @@ import (
 
 	"iot/internal/contracts"
 	"iot/internal/core"
+	"iot/internal/device"
 	"iot/internal/insights"
-	"iot/internal/platform"
+	"iot/internal/pgstore"
 	pb "iot/proto/core/v1"
 )
 
 func TestConfirmedModelCommand(t *testing.T) {
 	db, dsn := isolatedConsoleDB(t)
 	ctx := t.Context()
-	store, err := platform.OpenPostgresStore(dsn, time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(dsn, time.Minute, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	_, err = store.CreateTenantContext(ctx, platform.Tenant{ID: "field", Name: "Field"})
+	_, err = store.CreateTenantContext(ctx, device.Tenant{ID: "field", Name: "Field"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +48,7 @@ func TestConfirmedModelCommand(t *testing.T) {
 	if w.Code != 204 {
 		t.Fatal(w.Code, w.Body)
 	}
-	if err = store.ImportFleetDevices(ctx, "field", []platform.FleetRegistration{{DeviceID: "meter-07", ProductID: "meter", SiteID: "site", Secret: "test-only-device-secret"}}); err != nil {
+	if err = store.ImportFleetDevices(ctx, "field", []device.Registration{{DeviceID: "meter-07", ProductID: "meter", SiteID: "site", Secret: "test-only-device-secret"}}); err != nil {
 		t.Fatal(err)
 	}
 	tool := contracts.AlertTool{Name: contracts.ProposeDeviceCommand, Target: "meter-07", Command: "capture", Parameters: map[string]json.RawMessage{"samples": []byte("10")}}
@@ -86,7 +87,7 @@ func TestConfirmedModelCommand(t *testing.T) {
 	}
 }
 
-func testCoreConnection(t testing.TB, store *platform.PostgresStore, extra ...func(*grpc.Server)) *grpc.ClientConn {
+func testCoreConnection(t testing.TB, store *pgstore.PostgresStore, extra ...func(*grpc.Server)) *grpc.ClientConn {
 	t.Helper()
 	server := grpc.NewServer()
 	for _, register := range extra {

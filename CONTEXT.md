@@ -38,11 +38,18 @@ Arrows show Go imports and interface implementations. For message direction, see
 ```mermaid
 flowchart LR
     Core["core · gRPC composition"] --> Dispatch["command/application"]
-    Core --> Store["platform · PostgresStore"]
+    Core --> Views["readmodel · query contracts"]
+    Bootstrap["bootstrap · explicit wiring"] --> Store["pgstore · transaction coordination"]
+    Bootstrap --> Runtime["pipeline · MQTT and Kafka handlers"]
+    Runtime --> Sink["telemetry · Sink"]
+    Writer["telemetry/tdengine"] -. implements .-> Sink
+    Writer -. implements .-> History["pgstore · HistoryReader"]
+    Store --> History
+    Store --> Views
     Dispatch --> Rules["command · state and policy"]
     Dispatch --> Ports["DispatchStore and Publisher"]
     Store -. implements .-> Ports
-    Publisher["platform · Kafka publisher"] -. implements .-> Ports
+    Publisher["pipeline · Kafka publisher"] -. implements .-> Ports
     Store --> SQL["command/postgres"]
     SQL --> Rules
     Store --> Adapters["Device, telemetry, alarm and energy PostgreSQL adapters"]
@@ -65,7 +72,9 @@ The query and write paths share storage. Reading a forecast or comparing histori
 - 设备、命令、遥测、告警和能源模块的 PostgreSQL 适配器位于各自的 `postgres` 子包。OTA 批次推进规则和车辆分析样本分别位于 `internal/ota/domain` 和 `internal/insights/domain`。运行 `scripts/check-domain-deps.sh` 可检查领域包是否依赖传输或存储实现。
 - `internal/telemetry` 负责遥测校验、收件去重、在线状态与最新测点写入、时序补写任务领取和归档校验和留存清理，`internal/energy` 按当前站点归属汇总能源测点。
 - `internal/alarm` 负责阈值和离线告警计算、事件入队，`internal/notification` 负责签名 Webhook 投递。
-- `internal/platform` 协调跨模块 PostgreSQL 事务，连接 MQTT、Kafka 和 TDengine，运行 Worker 并采集指标。
+- `internal/pgstore` 协调跨领域 PostgreSQL 事务，管理收件、命令和死信发件箱的持久化。`internal/readmodel` 定义查询结果、游标及分页规则。
+- `internal/pipeline` 编排 MQTT 收件、Kafka 发布与消费、Worker 回执和时序补偿。通过接口使用发件箱和时序存储。`internal/telemetry/tdengine` 实现批量写入和历史查询。
+- `internal/httpkit` 提供服务健康检查、鉴权和请求日志。`internal/managementroute` 解析管理路径与参数，`internal/instrument` 记录服务指标。
 - `internal/console` provides authenticated console routes and serves the Vue console. Vue pages live under `web/src/features/` by workspace, including devices, commands, fleet operations, access management and platform monitoring.
 - `internal/bootstrap`: Core、接入服务和 Worker 共用的 PostgreSQL 与 Kafka 启动配置，以及接入服务和 Worker 的运行时装配。
 - `internal/observability`: 跨服务的结构化日志、请求 ID 传播、追踪配置及导出器生命周期。

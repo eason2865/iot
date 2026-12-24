@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -159,6 +160,35 @@ func (f *fleet) findCommand(ctx context.Context, m *meter, key string) (string, 
 	return id, err
 }
 
+// One pacer per stream keeps at most one timer armed. When the last
+// offers are closer together than the timer resolution, wake once for
+// the tail and yield until each actual deadline. Never publish early.
+func waitForOffer(ctx context.Context, timer *time.Timer, scheduled, end time.Time) error {
+	const precision = 2 * time.Millisecond
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		delay := time.Until(scheduled)
+		if delay <= 0 {
+			return nil
+		}
+		if end.Sub(scheduled) <= precision {
+			if delay <= precision {
+				runtime.Gosched()
+				continue
+			}
+			delay -= precision
+		}
+		timer.Reset(delay)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 // Pace by scheduled start, with bounded in-flight work. A saturated producer
 // cannot silently turn an open-loop target into a slower closed-loop test.
 func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
@@ -184,6 +214,8 @@ func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
 	// All containers share a clock. Bound both scans to this stage while
 	// retaining the message prefix and exact tenant/device/ID checks.
 	since := start.Add(-time.Second)
+	timer := time.NewTimer(time.Hour)
+	defer timer.Stop()
 	for i := range offers {
 		slots <- struct{}{}
 		if ctx.Err() != nil {
@@ -204,16 +236,13 @@ func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
 		// Reserve a bounded slot before the scheduled time. Timer jitter at
 		// the window boundary must not discard already scheduled operations.
 		scheduled := start.Add(time.Second * time.Duration(i) / time.Duration(rate))
+		if err := waitForOffer(ctx, timer, scheduled, start.Add(duration)); err != nil {
+			<-slots
+			wg.Wait()
+			return false, err
+		}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			if delay := time.Until(scheduled); delay > 0 {
-				select {
-				case <-ctx.Done():
-					o.err = ctx.Err()
-					return
-				case <-time.After(delay):
-				}
-			}
 			// Anchor the database comparison at send time. A wall clock
 			// adjustment since the start must not alter monotonic queue time.
 			o.start = time.Now()

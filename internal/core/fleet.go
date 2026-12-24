@@ -16,28 +16,30 @@ import (
 	"iot/internal/device"
 	"iot/internal/energy"
 	"iot/internal/fleetwire"
-	"iot/internal/platform"
+	"iot/internal/notification"
 	"iot/internal/productmodel"
+	"iot/internal/readmodel"
+	"iot/internal/telemetry"
 	corev1 "iot/proto/core/v1"
 )
 
 type FleetRepository interface {
-	ListTelemetryArchives(context.Context, string, string) ([]platform.ArchiveEntry, error)
-	ListProductModels(context.Context, string, string, string, int) ([]platform.ModelSummary, error)
+	ListTelemetryArchives(context.Context, string, string) ([]readmodel.ArchiveEntry, error)
+	ListProductModels(context.Context, string, string, string, int) ([]readmodel.ModelSummary, error)
 	ProductModel(context.Context, string, string, int) (productmodel.Model, error)
 	PublishProductModel(context.Context, string, productmodel.Model) error
 	FleetDevice(context.Context, string, string) (device.Profile, error)
 	FleetDevices(context.Context, string, string, string, string) ([]device.Profile, error)
-	ImportFleetDevices(context.Context, string, []platform.FleetRegistration) error
+	ImportFleetDevices(context.Context, string, []device.Registration) error
 	UpdateFleetDevice(context.Context, string, string, device.Update) error
 	FleetShadow(context.Context, string, string) (contracts.DeviceShadow, error)
 	SetDesiredShadow(context.Context, string, string, int64, contracts.ShadowSettings) error
-	FleetHistory(context.Context, string, string, string, time.Time, time.Time, bool) ([]platform.FleetPoint, productmodel.Metric, error)
+	FleetHistory(context.Context, string, string, string, time.Time, time.Time, bool) ([]telemetry.Point, productmodel.Metric, error)
 	EnergySites(context.Context, string, string, string) ([]energy.Site, error)
 	FleetRules(context.Context, string, alarm.RulePageFilter) ([]alarm.Rule, error)
 	SaveFleetRule(context.Context, string, int64, alarm.Rule) error
-	FleetAlarms(context.Context, string, int64, int64) ([]platform.FleetAlarm, error)
-	FailedWebhookDeliveries(context.Context, string, int64) ([]platform.FailedWebhookDelivery, error)
+	FleetAlarms(context.Context, string, int64, int64) ([]readmodel.FleetAlarm, error)
+	FailedWebhookDeliveries(context.Context, string, int64) ([]notification.FailedWebhookDelivery, error)
 	RetryWebhookDelivery(context.Context, string, int64) error
 	ConfirmFleetAlarm(context.Context, string, int64, string, string) error
 }
@@ -53,9 +55,9 @@ func NewFleetService(repo FleetRepository) *FleetService {
 
 func fleetRPCError(err error) error {
 	switch {
-	case errors.Is(err, productmodel.ErrInvalidInput), errors.Is(err, platform.ErrReadOnlyProtocol):
+	case errors.Is(err, productmodel.ErrInvalidInput), errors.Is(err, contracts.ErrReadOnlyProtocol):
 		return status.Error(codes.InvalidArgument, "invalid fleet input")
-	case errors.Is(err, platform.ErrConfigConflict):
+	case errors.Is(err, contracts.ErrConfigConflict):
 		return status.Error(codes.Aborted, "fleet record changed")
 	}
 	if mapped := mapRepoError(err); status.Code(mapped) != codes.Internal {
@@ -105,8 +107,8 @@ func (s *FleetService) PublishFleetModel(ctx context.Context, req *corev1.Publis
 }
 
 func (s *FleetService) ListFleetDevices(ctx context.Context, req *corev1.ListFleetDevicesRequest) (*corev1.ListFleetDevicesResponse, error) {
-	if !contracts.IsValidTenantID(req.GetTenantId()) || !platform.ValidFleetFilter(req.GetSiteId()) ||
-		!platform.ValidFleetFilter(req.GetProductId()) || !platform.ValidFleetFilter(req.GetAfterDeviceId()) {
+	if !contracts.IsValidTenantID(req.GetTenantId()) || !readmodel.ValidFleetFilter(req.GetSiteId()) ||
+		!readmodel.ValidFleetFilter(req.GetProductId()) || !readmodel.ValidFleetFilter(req.GetAfterDeviceId()) {
 		return nil, fleetRPCError(productmodel.ErrInvalidInput)
 	}
 	items, err := s.repo.FleetDevices(ctx, req.GetTenantId(), req.GetSiteId(), req.GetProductId(), req.GetAfterDeviceId())
@@ -150,9 +152,9 @@ func (s *FleetService) ImportFleetDevices(ctx context.Context, req *corev1.Impor
 	if !contracts.IsValidTenantID(req.GetTenantId()) || len(req.GetDevices()) == 0 || len(req.GetDevices()) > 20 {
 		return nil, fleetRPCError(productmodel.ErrInvalidInput)
 	}
-	items := make([]platform.FleetRegistration, 0, len(req.GetDevices()))
+	items := make([]device.Registration, 0, len(req.GetDevices()))
 	for _, d := range req.GetDevices() {
-		items = append(items, platform.FleetRegistration{DeviceID: d.GetDeviceId(), ProductID: d.GetProductId(), SiteID: d.GetSiteId(), Secret: d.GetSecret()})
+		items = append(items, device.Registration{DeviceID: d.GetDeviceId(), ProductID: d.GetProductId(), SiteID: d.GetSiteId(), Secret: d.GetSecret()})
 	}
 	return &emptypb.Empty{}, fleetRPCError(s.repo.ImportFleetDevices(ctx, req.GetTenantId(), items))
 }
@@ -210,7 +212,7 @@ func (s *FleetService) GetFleetHistory(ctx context.Context, req *corev1.GetFleet
 }
 
 func (s *FleetService) ListEnergySites(ctx context.Context, req *corev1.ListEnergySitesRequest) (*corev1.ListEnergySitesResponse, error) {
-	if !contracts.IsValidTenantID(req.GetTenantId()) || !platform.ValidFleetFilter(req.GetAfterSite()) || !platform.ValidFleetFilter(req.GetAfterProduct()) || (req.GetAfterSite() == "") != (req.GetAfterProduct() == "") {
+	if !contracts.IsValidTenantID(req.GetTenantId()) || !readmodel.ValidFleetFilter(req.GetAfterSite()) || !readmodel.ValidFleetFilter(req.GetAfterProduct()) || (req.GetAfterSite() == "") != (req.GetAfterProduct() == "") {
 		return nil, fleetRPCError(productmodel.ErrInvalidInput)
 	}
 	items, err := s.repo.EnergySites(ctx, req.GetTenantId(), req.GetAfterSite(), req.GetAfterProduct())
@@ -297,7 +299,7 @@ func (s *FleetService) GetFleetAlarm(ctx context.Context, req *corev1.FleetAlarm
 		return nil, fleetRPCError(err)
 	}
 	if len(items) == 0 {
-		return nil, fleetRPCError(platform.ErrNotFound)
+		return nil, fleetRPCError(contracts.ErrNotFound)
 	}
 	return fleetAlarmToPB(items[0]), nil
 }
@@ -309,7 +311,7 @@ func (s *FleetService) ConfirmFleetAlarm(ctx context.Context, req *corev1.Confir
 	return &emptypb.Empty{}, fleetRPCError(s.repo.ConfirmFleetAlarm(ctx, req.GetTenantId(), req.GetId(), req.GetActor(), strings.TrimSpace(req.GetNote())))
 }
 
-func fleetAlarmToPB(a platform.FleetAlarm) *corev1.FleetAlarm {
+func fleetAlarmToPB(a readmodel.FleetAlarm) *corev1.FleetAlarm {
 	return &corev1.FleetAlarm{
 		Id: a.ID, DeviceId: a.DeviceID, Rule: fleetRuleToPB(a.Rule), OpenedAt: timestamppb.New(a.Opened), Value: a.Value,
 		ConfirmedAt: fleetTimestamp(a.Confirmed), ConfirmedBy: a.ConfirmedBy, Note: a.Note, RecoveredAt: fleetTimestamp(a.Recovered), RetiredAt: fleetTimestamp(a.Retired),

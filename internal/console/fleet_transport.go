@@ -9,7 +9,8 @@ import (
 	"iot/internal/contracts"
 	"iot/internal/device"
 	"iot/internal/energy"
-	"iot/internal/platform"
+	"iot/internal/readmodel"
+	"iot/internal/telemetry"
 	corev1 "iot/proto/core/v1"
 )
 
@@ -43,8 +44,8 @@ func shadowSettings(s *corev1.FleetShadowSettings) contracts.ShadowSettings {
 	return contracts.ShadowSettings{ReportIntervalSeconds: s.ReportIntervalSeconds}
 }
 
-func fleetPoint(p *corev1.FleetPoint) platform.FleetPoint {
-	return platform.FleetPoint{At: p.GetAt().AsTime(), Value: p.GetValue(), Count: int(p.GetSamples())}
+func fleetPoint(p *corev1.FleetPoint) telemetry.Point {
+	return telemetry.Point{At: p.GetAt().AsTime(), Value: p.GetValue(), Count: int(p.GetSamples())}
 }
 
 func energySite(s *corev1.EnergySite) energy.Site {
@@ -64,8 +65,8 @@ func fleetRule(r *corev1.FleetRule) alarm.Rule {
 	}
 }
 
-func fleetAlarm(a *corev1.FleetAlarm) platform.FleetAlarm {
-	return platform.FleetAlarm{
+func fleetAlarm(a *corev1.FleetAlarm) readmodel.FleetAlarm {
+	return readmodel.FleetAlarm{
 		ID: a.GetId(), DeviceID: a.GetDeviceId(), Rule: fleetRule(a.GetRule()), Opened: a.GetOpenedAt().AsTime(),
 		Value: a.Value, Confirmed: fleetTime(a.GetConfirmedAt()), ConfirmedBy: a.GetConfirmedBy(), Note: a.GetNote(),
 		Recovered: fleetTime(a.GetRecoveredAt()), Retired: fleetTime(a.GetRetiredAt()),

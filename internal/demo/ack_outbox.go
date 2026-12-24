@@ -9,7 +9,7 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
-	"iot/internal/platform"
+	"iot/internal/command"
 )
 
 const ackRetryPageSize = 32
@@ -22,7 +22,7 @@ const confirmedRetention = 7 * 24 * time.Hour
 // independent of the retained execution history.
 type ackOutbox struct{ db *bolt.DB }
 
-func (o ackOutbox) save(ack platform.CommandAckMessage) ([]byte, error) {
+func (o ackOutbox) save(ack command.AckMessage) ([]byte, error) {
 	body, err := json.Marshal(ack)
 	if err != nil {
 		return nil, err
@@ -40,7 +40,7 @@ func (o ackOutbox) save(ack platform.CommandAckMessage) ([]byte, error) {
 			}
 		}
 		if old != nil {
-			var recorded platform.CommandAckMessage
+			var recorded command.AckMessage
 			if err := json.Unmarshal(old, &recorded); err != nil {
 				return err
 			}
@@ -64,7 +64,7 @@ func (o ackOutbox) confirm(tenant, device, id string) error {
 		if raw == nil {
 			return nil
 		}
-		var ack platform.CommandAckMessage
+		var ack command.AckMessage
 		if err := json.Unmarshal(raw, &ack); err != nil {
 			return err
 		}
@@ -97,8 +97,8 @@ func (o ackOutbox) confirm(tenant, device, id string) error {
 	})
 }
 
-func (o ackOutbox) page(tenant, after string) ([]platform.CommandAckMessage, error) {
-	var out []platform.CommandAckMessage
+func (o ackOutbox) page(tenant, after string) ([]command.AckMessage, error) {
+	var out []command.AckMessage
 	err := o.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket([]byte(tenant))
 		if b == nil {
@@ -110,7 +110,7 @@ func (o ackOutbox) page(tenant, after string) ([]platform.CommandAckMessage, err
 			key, raw = c.Next()
 		}
 		for ; key != nil && len(out) < ackRetryPageSize; key, raw = c.Next() {
-			var ack platform.CommandAckMessage
+			var ack command.AckMessage
 			if err := json.Unmarshal(raw, &ack); err != nil {
 				return err
 			}

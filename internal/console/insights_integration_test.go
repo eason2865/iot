@@ -16,7 +16,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
 
-	"iot/internal/platform"
+	"iot/internal/device"
+	"iot/internal/pgstore"
 	"iot/internal/productmodel"
 	pb "iot/proto/core/v1"
 )
@@ -24,7 +25,7 @@ import (
 func TestInsightWorkspace(t *testing.T) {
 	db, dsn := isolatedConsoleDB(t)
 	ctx := t.Context()
-	store, err := platform.OpenPostgresStore(dsn, time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(dsn, time.Minute, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,14 +63,14 @@ func TestInsightWorkspace(t *testing.T) {
 	conn := testCoreConnection(t, store)
 	g := gateway{mux: http.NewServeMux(), db: db, insights: pb.NewInsightServiceClient(conn)}
 	g.registerInsights()
-	if _, err = store.CreateTenantContext(ctx, platform.Tenant{ID: "t", Name: "test"}); err != nil {
+	if _, err = store.CreateTenantContext(ctx, device.Tenant{ID: "t", Name: "test"}); err != nil {
 		t.Fatal(err)
 	}
 	model := productmodel.Model{ID: "custom-meter", Label: "Energy monitor", Version: 1, Metrics: []productmodel.Metric{{Key: "temperatureC", Label: "温度", Unit: "°C", Min: 0, Max: 1000}, {Key: "importKw", Label: "净购电", Unit: "kW", Min: -1000, Max: 1000}}}
 	if err = store.PublishProductModel(ctx, "t", model); err != nil {
 		t.Fatal(err)
 	}
-	if err = store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{{DeviceID: "meter", ProductID: model.ID, SiteID: "site", Secret: "test-only-device-secret"}, {DeviceID: "bat", ProductID: "energy-storage", SiteID: "site", Secret: "test-only-battery-secret"}}); err != nil {
+	if err = store.ImportFleetDevices(ctx, "t", []device.Registration{{DeviceID: "meter", ProductID: model.ID, SiteID: "site", Secret: "test-only-device-secret"}, {DeviceID: "bat", ProductID: "energy-storage", SiteID: "site", Secret: "test-only-battery-secret"}}); err != nil {
 		t.Fatal(err)
 	}
 	// A consistently positive discharge contributes to underlying demand.
@@ -146,7 +147,7 @@ func TestInsightWorkspace(t *testing.T) {
 	if err = store.PublishProductModel(ctx, "t", model); err != nil {
 		t.Fatal(err)
 	}
-	if err = store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{{DeviceID: "terminal-b", ProductID: model.ID, SiteID: "west", Secret: "another-test-only-secret"}}); err != nil {
+	if err = store.ImportFleetDevices(ctx, "t", []device.Registration{{DeviceID: "terminal-b", ProductID: model.ID, SiteID: "west", Secret: "another-test-only-secret"}}); err != nil {
 		t.Fatal(err)
 	}
 	const second = "t/fleet/devices/terminal-b/insights/vehicleSpeed"

@@ -16,8 +16,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
+	"iot/internal/httpkit"
 	"iot/internal/observability"
-	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
 
@@ -71,7 +71,7 @@ func TestHTTPTracePropagatesThroughProductionRPCClient(t *testing.T) {
 			endpoint = api.readyHandler
 			exporter.Reset()
 		}
-		h := observability.RequestIDHTTPMiddleware(platform.SafeHTTPTracingMiddleware("management-api")(endpoint))
+		h := observability.RequestIDHTTPMiddleware(httpkit.SafeHTTPTracingMiddleware("management-api")(endpoint))
 		req := httptest.NewRequest("GET", path, nil)
 		req.Header.Set("X-Request-Id", "trace-regression")
 		req.Header.Set("traceparent", "00-11111111111111111111111111111111-2222222222222222-01")

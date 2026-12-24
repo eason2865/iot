@@ -17,7 +17,7 @@ import (
 	"iot/internal/contracts"
 	"iot/internal/kafkaclient"
 	"iot/internal/kafkatest"
-	"iot/internal/platform"
+	"iot/internal/pipeline"
 	"iot/internal/telemetry"
 )
 
@@ -59,7 +59,7 @@ func TestConcurrentSelectedReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(platform.DeadLetter{Stage: contracts.StageTelemetryTDengine, OccurredAt: at.Add(-7 * time.Minute).Format(time.RFC3339Nano), ValueBase64: base64.StdEncoding.EncodeToString(payload), Key: "meter", SourceTopic: b.telemetry})
+	raw, _ := json.Marshal(pipeline.DeadLetter{Stage: contracts.StageTelemetryTDengine, OccurredAt: at.Add(-7 * time.Minute).Format(time.RFC3339Nano), ValueBase64: base64.StdEncoding.EncodeToString(payload), Key: "meter", SourceTopic: b.telemetry})
 	writer := kafka.Writer{Transport: kafkaclient.Transport(), Addr: client.Addr, Topic: b.topic, RequiredAcks: kafka.RequireAll, BatchSize: 1}
 	if err := writer.WriteMessages(ctx, kafka.Message{Time: at, Value: raw}); err != nil {
 		t.Fatal(err)

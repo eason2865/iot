@@ -2,29 +2,32 @@ package console
 
 import (
 	"fmt"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-	"iot/internal/platform"
-	pb "iot/proto/core/v1"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"iot/internal/device"
+	"iot/internal/pgstore"
+	pb "iot/proto/core/v1"
 )
 
 func TestModbusAddressRequiredAcrossGatewayAndCore(t *testing.T) {
 	_, dsn := isolatedConsoleDB(t)
-	store, err := platform.OpenPostgresStore(dsn, time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(dsn, time.Minute, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
 	ctx := t.Context()
-	if _, err := store.CreateTenantContext(ctx, platform.Tenant{ID: "t", Name: "tenant"}); err != nil {
+	if _, err := store.CreateTenantContext(ctx, device.Tenant{ID: "t", Name: "tenant"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateDeviceContext(ctx, platform.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "test-only-device-secret"}); err != nil {
+	if _, err := store.CreateDeviceContext(ctx, device.Device{TenantID: "t", DeviceID: "d", ProductID: "p", Secret: "test-only-device-secret"}); err != nil {
 		t.Fatal(err)
 	}
 	g := gateway{access: pb.NewDeviceAccessServiceClient(testCoreConnection(t, store))}

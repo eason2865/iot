@@ -21,7 +21,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
-	"iot/internal/platform"
+	"iot/internal/instrument"
 	corev1 "iot/proto/core/v1"
 )
 
@@ -243,7 +243,7 @@ func TestCoreNetworkBoundary(t *testing.T) {
 	for _, key := range []string{"CA", "CERT", "KEY", "SERVER_NAME"} {
 		t.Setenv("IOT_CORE_TLS_"+key, "")
 	}
-	server, err := newRPCServer(platform.NewMetrics())
+	server, err := newRPCServer(instrument.NewMetrics())
 	if err != nil {
 		t.Fatal(err)
 	}

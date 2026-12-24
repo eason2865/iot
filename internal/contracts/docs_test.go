@@ -44,7 +44,7 @@ func TestEmbeddedContractAccessorDoesNotShareState(t *testing.T) {
 }
 
 // TestCommandResponseHidesInternalDispatchFields pins the management API shape
-// for commands. platform.Command carries dispatcher bookkeeping for the Kafka
+// for commands. command.Record carries dispatcher bookkeeping for the Kafka
 // event and the dispatch loop; serialising it directly in a REST response
 // leaked dispatchAttempts and deadlineAt to clients as always-zero values.
 func TestCommandResponseHidesInternalDispatchFields(t *testing.T) {

@@ -13,7 +13,9 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"iot/internal/contracts"
-	"iot/internal/platform"
+	"iot/internal/device"
+	"iot/internal/managementroute"
+	"iot/internal/readmodel"
 	"iot/internal/telemetry"
 	corev1 "iot/proto/core/v1"
 )
@@ -26,10 +28,10 @@ const RequestTimeout = 3 * time.Second
 
 // Resource is invoked after the caller has authorized the tenant and parsed
 // the request. Both gateways use the same typed queries and response format.
-type Resource func(http.ResponseWriter, *http.Request, corev1.CoreServiceClient, platform.ManagementParameters)
+type Resource func(http.ResponseWriter, *http.Request, corev1.CoreServiceClient, managementroute.ManagementParameters)
 
-func Read[T any](query func(context.Context, corev1.CoreServiceClient, platform.ManagementParameters) (T, error)) Resource {
-	return func(w http.ResponseWriter, r *http.Request, client corev1.CoreServiceClient, p platform.ManagementParameters) {
+func Read[T any](query func(context.Context, corev1.CoreServiceClient, managementroute.ManagementParameters) (T, error)) Resource {
+	return func(w http.ResponseWriter, r *http.Request, client corev1.CoreServiceClient, p managementroute.ManagementParameters) {
 		value, err := query(r.Context(), client, p)
 		WriteResult(w, http.StatusOK, value, err)
 	}
@@ -52,7 +54,7 @@ type DeviceRequest struct {
 	Secret    string `json:"secret"`
 }
 
-func RegisterDevice(w http.ResponseWriter, r *http.Request, client corev1.CoreServiceClient, p platform.ManagementParameters) {
+func RegisterDevice(w http.ResponseWriter, r *http.Request, client corev1.CoreServiceClient, p managementroute.ManagementParameters) {
 	var req DeviceRequest
 	if err := contracts.DecodeRequestJSON(http.MaxBytesReader(w, r.Body, 1<<20), &req); err != nil {
 		WriteResult(w, http.StatusBadRequest, map[string]string{"error": err.Error()}, nil)
@@ -62,32 +64,32 @@ func RegisterDevice(w http.ResponseWriter, r *http.Request, client corev1.CoreSe
 	WriteResult(w, http.StatusCreated, device, err)
 }
 
-func CreateDevice(ctx context.Context, client corev1.CoreServiceClient, tenant string, req DeviceRequest) (platform.Device, error) {
+func CreateDevice(ctx context.Context, client corev1.CoreServiceClient, tenant string, req DeviceRequest) (device.Device, error) {
 	device, err := client.CreateDevice(ctx, &corev1.CreateDeviceRequest{
 		TenantId: tenant, DeviceId: req.DeviceID, ProductId: req.ProductID, Secret: req.Secret,
 	})
 	return deviceFromPB(device), err
 }
 
-func TenantOverview(ctx context.Context, client corev1.CoreServiceClient, p platform.ManagementParameters) (platform.TenantOverview, error) {
+func TenantOverview(ctx context.Context, client corev1.CoreServiceClient, p managementroute.ManagementParameters) (readmodel.TenantOverview, error) {
 	o, err := client.GetTenantOverview(ctx, &corev1.TenantOverviewRequest{TenantId: p.TenantID})
 	if err != nil {
-		return platform.TenantOverview{}, err
+		return readmodel.TenantOverview{}, err
 	}
-	return platform.TenantOverview{DeviceCount: o.DeviceCount, CommandCount: o.CommandCount, UnsuccessfulCommands: o.UnsuccessfulCommands, HourlyTelemetry: o.HourlyTelemetry, WindowStart: o.WindowStart.AsTime()}, nil
+	return readmodel.TenantOverview{DeviceCount: o.DeviceCount, CommandCount: o.CommandCount, UnsuccessfulCommands: o.UnsuccessfulCommands, HourlyTelemetry: o.HourlyTelemetry, WindowStart: o.WindowStart.AsTime()}, nil
 }
 
-func GetDevice(ctx context.Context, client corev1.CoreServiceClient, p platform.ManagementParameters) (platform.Device, error) {
+func GetDevice(ctx context.Context, client corev1.CoreServiceClient, p managementroute.ManagementParameters) (device.Device, error) {
 	res, err := client.GetDevice(ctx, &corev1.GetDeviceRequest{TenantId: p.TenantID, DeviceId: p.DeviceID})
 	return deviceFromPB(res.GetDevice()), err
 }
 
-func GetDeviceStatus(ctx context.Context, client corev1.CoreServiceClient, p platform.ManagementParameters) (platform.DeviceStatus, error) {
+func GetDeviceStatus(ctx context.Context, client corev1.CoreServiceClient, p managementroute.ManagementParameters) (device.DeviceStatus, error) {
 	res, err := client.GetDeviceStatus(ctx, &corev1.GetDeviceStatusRequest{TenantId: p.TenantID, DeviceId: p.DeviceID})
 	return deviceStatusFromPB(res.GetStatus()), err
 }
 
-func GetCommand(ctx context.Context, client corev1.CoreServiceClient, p platform.ManagementParameters) (contracts.CommandResponse, error) {
+func GetCommand(ctx context.Context, client corev1.CoreServiceClient, p managementroute.ManagementParameters) (contracts.CommandResponse, error) {
 	res, err := client.GetCommand(ctx, &corev1.GetCommandRequest{Id: p.CommandID, TenantId: p.TenantID})
 	return Command(res.GetCommand()), err
 }
@@ -105,32 +107,32 @@ func pageOf[P, T any](items []P, cursor string, convert func(P) T) Page[T] {
 	return page
 }
 
-func Pagination(p platform.ManagementParameters) (platform.PageRequest, error) {
+func Pagination(p managementroute.ManagementParameters) (readmodel.PageRequest, error) {
 	size := 0
 	if raw := p.Query.Get("pageSize"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil {
-			return platform.PageRequest{}, status.Error(codes.InvalidArgument, err.Error())
+			return readmodel.PageRequest{}, status.Error(codes.InvalidArgument, err.Error())
 		}
 		size = n
 	}
-	page, err := platform.NormalizePageRequest(size, p.Query.Get("cursor"))
+	page, err := readmodel.NormalizePageRequest(size, p.Query.Get("cursor"))
 	if err != nil {
-		return platform.PageRequest{}, status.Error(codes.InvalidArgument, err.Error())
+		return readmodel.PageRequest{}, status.Error(codes.InvalidArgument, err.Error())
 	}
 	return page, nil
 }
 
-func ListDevices(ctx context.Context, client corev1.CoreServiceClient, p platform.ManagementParameters) (Page[platform.Device], error) {
+func ListDevices(ctx context.Context, client corev1.CoreServiceClient, p managementroute.ManagementParameters) (Page[device.Device], error) {
 	page, err := Pagination(p)
 	if err != nil {
-		return Page[platform.Device]{}, err
+		return Page[device.Device]{}, err
 	}
 	res, err := client.ListDevices(ctx, &corev1.ListDevicesRequest{TenantId: p.TenantID, PageSize: int32(page.Size), Cursor: page.Cursor})
 	return pageOf(res.GetDevices(), res.GetNextCursor(), deviceFromPB), err
 }
 
-func ListTelemetry(ctx context.Context, client corev1.CoreServiceClient, p platform.ManagementParameters) (Page[telemetry.Record], error) {
+func ListTelemetry(ctx context.Context, client corev1.CoreServiceClient, p managementroute.ManagementParameters) (Page[telemetry.Record], error) {
 	page, err := Pagination(p)
 	if err != nil {
 		return Page[telemetry.Record]{}, err
@@ -146,7 +148,7 @@ func ListTelemetry(ctx context.Context, client corev1.CoreServiceClient, p platf
 	return pageOf(res.GetRecords(), res.GetNextCursor(), Telemetry), err
 }
 
-func ListCommands(ctx context.Context, client corev1.CoreServiceClient, p platform.ManagementParameters) (Page[contracts.CommandResponse], error) {
+func ListCommands(ctx context.Context, client corev1.CoreServiceClient, p managementroute.ManagementParameters) (Page[contracts.CommandResponse], error) {
 	page, err := Pagination(p)
 	if err != nil {
 		return Page[contracts.CommandResponse]{}, err
@@ -189,23 +191,23 @@ func requestTimes(start, end string) (*timestamppb.Timestamp, *timestamppb.Times
 	return a, b, err
 }
 
-func deviceFromPB(device *corev1.Device) platform.Device {
-	if device == nil {
-		return platform.Device{}
+func deviceFromPB(d *corev1.Device) device.Device {
+	if d == nil {
+		return device.Device{}
 	}
-	return platform.Device{
-		TenantID:  device.GetTenantId(),
-		DeviceID:  device.GetDeviceId(),
-		ProductID: device.GetProductId(),
-		CreatedAt: Timestamp(device.GetCreatedAt()),
+	return device.Device{
+		TenantID:  d.GetTenantId(),
+		DeviceID:  d.GetDeviceId(),
+		ProductID: d.GetProductId(),
+		CreatedAt: Timestamp(d.GetCreatedAt()),
 	}
 }
 
-func deviceStatusFromPB(status *corev1.DeviceStatus) platform.DeviceStatus {
+func deviceStatusFromPB(status *corev1.DeviceStatus) device.DeviceStatus {
 	if status == nil {
-		return platform.DeviceStatus{}
+		return device.DeviceStatus{}
 	}
-	return platform.DeviceStatus{
+	return device.DeviceStatus{
 		TenantID:   status.GetTenantId(),
 		DeviceID:   status.GetDeviceId(),
 		Online:     status.GetOnline(),

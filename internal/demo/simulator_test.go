@@ -15,8 +15,8 @@ import (
 
 	bolt "go.etcd.io/bbolt"
 
+	"iot/internal/command"
 	"iot/internal/contracts"
-	"iot/internal/platform"
 )
 
 func TestServiceSeedsTopologyAndEmitsTraffic(t *testing.T) {
@@ -72,7 +72,7 @@ func TestServiceSeedsTopologyAndEmitsTraffic(t *testing.T) {
 		t.Fatal("tenant bus not created")
 	}
 
-	downlink := platform.CommandDownlink{
+	downlink := command.Downlink{
 		ID:       "cmd-123",
 		TenantID: tenantID,
 		DeviceID: deviceID,
@@ -98,7 +98,7 @@ func TestServiceSeedsTopologyAndEmitsTraffic(t *testing.T) {
 type recordingManagementAPI struct {
 	tenants   []struct{ id, name string }
 	devices   []struct{ tenantID, deviceID, productID string }
-	commands  []platform.Command
+	commands  []command.Record
 	onCommand func()
 }
 
@@ -114,8 +114,8 @@ func (r *recordingManagementAPI) CreateDevice(ctx context.Context, tenantID, dev
 	return nil
 }
 
-func (r *recordingManagementAPI) CreateCommand(ctx context.Context, tenantID, deviceID string, payload json.RawMessage) (platform.Command, error) {
-	cmd := platform.Command{ID: fmt.Sprintf("cmd-%d", len(r.commands)+1), TenantID: tenantID, DeviceID: deviceID, Payload: payload}
+func (r *recordingManagementAPI) CreateCommand(ctx context.Context, tenantID, deviceID string, payload json.RawMessage) (command.Record, error) {
+	cmd := command.Record{ID: fmt.Sprintf("cmd-%d", len(r.commands)+1), TenantID: tenantID, DeviceID: deviceID, Payload: payload}
 	r.commands = append(r.commands, cmd)
 	if r.onCommand != nil {
 		r.onCommand()
@@ -210,7 +210,7 @@ func TestAckOutboxSurvivesRestartAndChecksDevice(t *testing.T) {
 	}
 	db := open()
 	box := ackOutbox{db}
-	ack := platform.CommandAckMessage{TenantID: "t", DeviceID: "d", CommandID: "c", Status: "acked"}
+	ack := command.AckMessage{TenantID: "t", DeviceID: "d", CommandID: "c", Status: "acked"}
 	if _, err := box.save(ack); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func TestAckRetryDoesNotGenerateBusinessTraffic(t *testing.T) {
 		go func() { done <- svc.Run(ctx) }()
 		synctest.Wait()
 		time.Sleep(6 * time.Second) // The first ACK retry has an empty outbox.
-		if _, err := box.save(platform.CommandAckMessage{TenantID: "demo-tenant-0", DeviceID: "d", CommandID: "c", Status: "acked"}); err != nil {
+		if _, err := box.save(command.AckMessage{TenantID: "demo-tenant-0", DeviceID: "d", CommandID: "c", Status: "acked"}); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(55 * time.Second)
@@ -284,7 +284,7 @@ func TestSlowAckRetriesDoNotStallBusinessTraffic(t *testing.T) {
 	box := ackOutbox{db}
 	const tenant = "demo-tenant-0"
 	for i := range 8 {
-		if _, err := box.save(platform.CommandAckMessage{TenantID: tenant, DeviceID: "d", CommandID: fmt.Sprint(i), Status: "acked"}); err != nil {
+		if _, err := box.save(command.AckMessage{TenantID: tenant, DeviceID: "d", CommandID: fmt.Sprint(i), Status: "acked"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -370,7 +370,7 @@ func TestConfirmedCommandRedeliveryReusesExecutionAfterExpiry(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "acks.db")
 	synctest.Test(t, func(t *testing.T) {
 		topic, _ := contracts.BuildCommandTopic("t", "d")
-		downlink := platform.CommandDownlink{ID: "cmd", TenantID: "t", DeviceID: "d", ExpiresAt: time.Now().Add(time.Minute)}
+		downlink := command.Downlink{ID: "cmd", TenantID: "t", DeviceID: "d", ExpiresAt: time.Now().Add(time.Minute)}
 		raw, _ := json.Marshal(downlink)
 		for range 2 {
 			db, err := bolt.Open(path, 0600, nil)
@@ -412,7 +412,7 @@ func TestResultRetentionNeverRemovesPendingAcks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		box := ackOutbox{db}
 		save := func(id, device, status string) ([]byte, error) {
-			return box.save(platform.CommandAckMessage{TenantID: "t", DeviceID: device, CommandID: id, Status: status})
+			return box.save(command.AckMessage{TenantID: "t", DeviceID: device, CommandID: id, Status: status})
 		}
 		confirm := func(id string) {
 			if _, err := save(id, "d", "acked"); err != nil {

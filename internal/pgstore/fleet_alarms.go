@@ -1,0 +1,92 @@
+package pgstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+
+	"iot/internal/alarm"
+	alarmpg "iot/internal/alarm/postgres"
+	"iot/internal/contracts"
+	"iot/internal/productmodel"
+	"iot/internal/readmodel"
+)
+
+func (s *PostgresStore) SaveFleetRule(ctx context.Context, tenant string, replacesID int64, rule alarm.Rule) error {
+	version := rule.ModelVersion
+	if version < 0 || replacesID < 0 {
+		return contracts.ErrInvalidPayload
+	}
+	var model productmodel.Model
+	var err error
+	if version == 0 {
+		model, err = latestProductModel(ctx, s.db, tenant, rule.ProductID)
+	} else {
+		model, err = lookupProductModel(ctx, s.db, tenant, rule.ProductID, version)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return contracts.ErrInvalidPayload
+	}
+	if err != nil {
+		return err
+	}
+	rule, err = rule.Bind(model)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := alarmpg.SaveRule(ctx, tx, tenant, replacesID, rule); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return contracts.ErrConfigConflict
+		}
+		return translateSQLError(err, "fleet rule")
+	}
+	return tx.Commit()
+}
+
+func (s *PostgresStore) FleetRules(ctx context.Context, tenant string, filter alarm.RulePageFilter) ([]alarm.Rule, error) {
+	return alarmpg.ListRules(ctx, s.db, tenant, filter)
+}
+
+func (s *PostgresStore) EvaluateFleetOffline(ctx context.Context, tenants []string) error {
+	return alarmpg.EvaluateOffline(ctx, s.db, tenants)
+}
+
+func (s *PostgresStore) FleetAlarms(ctx context.Context, tenant string, id, before int64) ([]readmodel.FleetAlarm, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id,a.device_id,r.id,r.product_id,r.model_version,r.metric,r.threshold,r.direction,r.duration_seconds,
+		a.opened_at,a.observed_value,a.confirmed_at,COALESCE(a.confirmed_by,''),COALESCE(a.resolution_note,''),a.recovered_at,a.retired_at
+		FROM fleet_alarms a JOIN fleet_rules r ON r.id=a.rule_id WHERE a.tenant_id=$1 AND ($2=0 OR a.id=$2)
+		AND ($3=0 OR a.id<$3) ORDER BY a.id DESC LIMIT 51`, tenant, id, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []readmodel.FleetAlarm{}
+	for rows.Next() {
+		var a readmodel.FleetAlarm
+		if err := rows.Scan(&a.ID, &a.DeviceID, &a.Rule.ID, &a.Rule.ProductID, &a.Rule.ModelVersion, &a.Rule.Metric, &a.Rule.Threshold, &a.Rule.Direction, &a.Rule.DurationSec, &a.Opened, &a.Value, &a.Confirmed, &a.ConfirmedBy, &a.Note, &a.Recovered, &a.Retired); err != nil {
+			return nil, err
+		}
+		result = append(result, a)
+	}
+	return result, rows.Err()
+}
+
+func (s *PostgresStore) ConfirmFleetAlarm(ctx context.Context, tenant string, id int64, actor, note string) error {
+	if len(note) > 1200 {
+		return contracts.ErrInvalidPayload
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE fleet_alarms SET confirmed_at=now(),confirmed_by=$3,resolution_note=$4 WHERE tenant_id=$1 AND id=$2 AND confirmed_at IS NULL`, tenant, id, actor, note)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return contracts.ErrConfigConflict
+	}
+	return err
+}

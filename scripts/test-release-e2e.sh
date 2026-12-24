@@ -21,7 +21,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-for package in internal/platform cmd/dlq-replay scripts/loadtest; do
+for package in internal/acceptance internal/pipeline internal/telemetry/tdengine cmd/dlq-replay scripts/loadtest; do
   GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go test -c -o "$test_dir/${package##*/}.test" "./$package"
 done
 
@@ -48,8 +48,8 @@ require_passes() {
   done
 }
 cold_test() {
-  local name=$1
-  "${compose[@]}" run --rm -T -e IOT_COLD_START=1 -v "$test_dir:/tests:ro" tests /tests/platform.test -test.run "^$name$" -test.v -test.timeout 2m | tee "$test_dir/results.log"
+  local name=$1 suite=${2:-acceptance}
+  "${compose[@]}" run --rm -T -e IOT_COLD_START=1 -v "$test_dir:/tests:ro" tests "/tests/$suite.test" -test.run "^$name$" -test.v -test.timeout 2m | tee "$test_dir/results.log"
   require_passes "$name"
 }
 suite_test() {
@@ -86,7 +86,7 @@ cold_test TestMQTTDuringRunningKafkaOutage
 "${compose[@]}" up -d --wait --wait-timeout 150 tdengine
 cold_test TestColdStartSinkRecovery
 
-suite_test platform TestE2ELoadMultiTenantMultiDevice TestE2ESchemeTelemetryCommandAck \
+suite_test acceptance TestE2ELoadMultiTenantMultiDevice TestE2ESchemeTelemetryCommandAck \
   TestE2EDeviceReceiptsDistinguishRejectedSamples TestE2ETelemetryCompensation TestE2ECompensateLargePayloads
 suite_test dlq-replay TestE2EBatchReplaySkipsPermanentRecords TestE2EAckReplayPostgres
 
@@ -95,7 +95,7 @@ suite_test dlq-replay TestE2EBatchReplaySkipsPermanentRecords TestE2EAckReplayPo
 cold_test TestCompensationWhileMQTTOffline
 
 "${compose[@]}" up -d --wait --wait-timeout 150 ack-test-broker
-cold_test TestMQTTResultRecoveryAfterWorkerReplacement
+cold_test TestMQTTResultRecoveryAfterWorkerReplacement pipeline
 "${compose[@]}" run --rm -T -v "$test_dir:/tests:ro" tests /tests/loadtest.test \
   -test.run '^TestRepeatedDeliveryAcrossMQTTWindows$' -test.v -test.timeout 1m | tee "$test_dir/results.log"
 require_passes TestRepeatedDeliveryAcrossMQTTWindows
@@ -103,10 +103,15 @@ require_passes TestRepeatedDeliveryAcrossMQTTWindows
 # Use the private network and the same isolated schemas as the database tests.
 "${compose[@]}" up -d --wait --wait-timeout 120 archive-store
 storage_tests=(TestVerifiedArchiveRetainsOnlyReceipt TestHistorySurvivesVerifiedRawEviction TestArchiveCoverageIsDeviceScoped TestPartitionPreparationAndArchiveMonitoring
-  TestRejectionRetentionKeepsDecisionAfterPayloadRemoval TestReplayLocatesOriginalMonth TestTDengineTimestampRoundTripIgnoresSessionTimezone)
+  TestRejectionRetentionKeepsDecisionAfterPayloadRemoval TestReplayLocatesOriginalMonth)
 "${compose[@]}" run --rm -T -v "$test_dir:/tests:ro" \
   -e 'IOT_TDENGINE_TEST_DSN=root:taosdata@http(tdengine:6041)/' \
   -e IOT_TEST_LOCAL_S3=1 -e S3_ENDPOINT=http://archive-store:8333 -e S3_ALLOW_HTTP=true \
   -e S3_ARCHIVE_BUCKET=iot-telemetry-archive -e S3_ACCESS_KEY=release-test -e S3_SECRET_KEY=release-storage-only \
-  tests /tests/platform.test -test.run "^($(IFS='|'; echo "${storage_tests[*]}"))$" -test.v -test.timeout 3m | tee "$test_dir/results.log"
+  tests /tests/pipeline.test -test.run "^($(IFS='|'; echo "${storage_tests[*]}"))$" -test.v -test.timeout 3m | tee "$test_dir/results.log"
 require_passes "${storage_tests[@]}"
+
+"${compose[@]}" run --rm -T -v "$test_dir:/tests:ro" \
+  -e 'IOT_TDENGINE_TEST_DSN=root:taosdata@http(tdengine:6041)/' \
+  tests /tests/tdengine.test -test.run '^TestTDengineTimestampRoundTripIgnoresSessionTimezone$' -test.v -test.timeout 1m | tee "$test_dir/results.log"
+require_passes TestTDengineTimestampRoundTripIgnoresSessionTimezone

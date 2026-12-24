@@ -16,7 +16,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"iot/internal/platform"
+	"iot/internal/instrument"
 	pb "iot/proto/core/v1"
 )
 
@@ -46,7 +46,7 @@ func TestConsoleTenantSession(t *testing.T) {
 	cfg := config{SessionKey: strings.Repeat("s", 40), Users: map[string]account{"reader": {Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Access: Access{Tenants: map[string]Grant{"factory": {}}}}}, Tenants: map[string]credential{"factory": {Management: "api-only"}}}
 	cfg.Users["registrar"] = account{Digest: cfg.Users["reader"].Digest, Access: Access{Tenants: map[string]Grant{"factory": {RegisterDevices: true}}}}
 	raw, _ := json.Marshal(cfg)
-	metrics := platform.NewMetrics()
+	metrics := instrument.NewMetrics()
 	routes, err := Wrap(http.NewServeMux(), string(raw), "", map[string]string{"api-only": "factory"}, nil, nil, metrics)
 	if err != nil {
 		t.Fatal(err)

@@ -21,8 +21,8 @@ import (
 	"google.golang.org/grpc"
 
 	"iot/internal/contracts"
+	"iot/internal/instrument"
 	"iot/internal/objectstore"
-	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
 
@@ -34,6 +34,7 @@ type Grant struct {
 	Write           bool `json:"write"`
 	Diagnose        bool `json:"diagnose"`
 }
+
 type Access struct {
 	ManageUsers    bool `json:"manageUsers,omitempty"`
 	Audit          bool `json:"audit,omitempty"`
@@ -42,15 +43,18 @@ type Access struct {
 
 	Tenants map[string]Grant `json:"tenants"`
 }
+
 type account struct {
 	Access
 	Digest   string `json:"keyHash"`
 	Revision int64  `json:"-"`
 }
+
 type credential struct {
 	Management string `json:"management"`
 	Operator   string `json:"operator"`
 }
+
 type config struct {
 	AlertToken string                `json:"alertToken,omitempty"`
 	GrafanaURL string                `json:"grafanaURL,omitempty"`
@@ -58,6 +62,7 @@ type config struct {
 	Users      map[string]account    `json:"users"`
 	Tenants    map[string]credential `json:"tenants"`
 }
+
 type gateway struct {
 	objects        *objectstore.Store
 	downloadOrigin string
@@ -82,7 +87,7 @@ type gateway struct {
 const agentRequestTimeout = 55 * time.Second
 const agentWriteTimeout = agentRequestTimeout + 5*time.Second
 
-func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *sql.DB, conn grpc.ClientConnInterface, metrics *platform.Metrics) (http.Handler, error) {
+func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *sql.DB, conn grpc.ClientConnInterface, metrics *instrument.Metrics) (http.Handler, error) {
 	g := &gateway{Handler: router, db: db, mux: http.NewServeMux(), agent: strings.TrimRight(agent, "/"), client: &http.Client{Timeout: agentRequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	if raw != "" {
 		var err error
@@ -290,6 +295,7 @@ func (g *gateway) authenticate(r *http.Request) (person, error) {
 	}
 	return person{claim.User, a}, nil
 }
+
 func (g *gateway) login(w http.ResponseWriter, r *http.Request) {
 	var in struct{ User, Key string }
 	if contracts.DecodeRequestJSON(http.MaxBytesReader(w, r.Body, 4096), &in) != nil {

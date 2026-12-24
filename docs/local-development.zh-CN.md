@@ -94,7 +94,7 @@ curl --fail-with-body -u "admin:${GRAFANA_ADMIN_PASSWORD}" \
 go build -o bin/dlq-replay ./cmd/dlq-replay
 export PATH="$PWD/bin:$PATH"
 export IOT_E2E_API_URL=http://127.0.0.1:18080
-IOT_E2E=1 IOT_E2E_LOAD=1 go test -count=1 -v -run '^TestE2E' ./internal/platform ./cmd/dlq-replay
+IOT_E2E=1 IOT_E2E_LOAD=1 go test -count=1 -v -run '^TestE2E' ./internal/acceptance ./cmd/dlq-replay
 ```
 
 这些用例覆盖设备回执与物模型拒绝、多租户造流、TDengine 积压补写和批量死信重放。大载荷补写用例会向业务库写入 500 条样本，载荷合计 375 MiB。若就绪检查通过，但命令 POST 在本地端口转发上出现 EOF 或超时，可通过临时 NodePort 访问管理网关，将 `IOT_E2E_API_URL` 改为测试机可达的入口。若前面还有 HTTP 代理，可关闭上下游连接复用后重试。测试完移除临时入口。

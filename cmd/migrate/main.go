@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"time"
 
-	"iot/internal/platform"
+	"iot/internal/pgstore"
 )
 
 func main() {
@@ -22,7 +22,7 @@ func main() {
 	if dsn == "" {
 		log.Fatal("POSTGRES_DSN is required")
 	}
-	store, err := platform.OpenPostgresStore(dsn, 0, false)
+	store, err := pgstore.OpenPostgresStore(dsn, 0, false)
 	if err != nil {
 		log.Fatal("cannot connect to PostgreSQL for migration")
 	}

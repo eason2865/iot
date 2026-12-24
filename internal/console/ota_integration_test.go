@@ -22,22 +22,24 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
+
 	"iot/internal/contracts"
+	inventory "iot/internal/device"
 	"iot/internal/ota"
-	"iot/internal/platform"
+	"iot/internal/pgstore"
 	"iot/internal/productmodel"
 	pb "iot/proto/core/v1"
 )
 
 func TestBatchedOTA(t *testing.T) {
 	db, dsn := isolatedConsoleDB(t)
-	store, err := platform.OpenPostgresStore(dsn, time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(dsn, time.Minute, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
 	ctx := t.Context()
-	_, err = store.CreateTenantContext(ctx, platform.Tenant{ID: "t", Name: "Tests"})
+	_, err = store.CreateTenantContext(ctx, inventory.Tenant{ID: "t", Name: "Tests"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +167,7 @@ func TestBatchedOTA(t *testing.T) {
 		if strings.HasPrefix(d, "battery") {
 			p = productmodel.StorageProduct
 		}
-		err = store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{{DeviceID: d, ProductID: p, Secret: secret, SiteID: "depot"}})
+		err = store.ImportFleetDevices(ctx, "t", []inventory.Registration{{DeviceID: d, ProductID: p, Secret: secret, SiteID: "depot"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -267,7 +269,7 @@ func TestBatchedOTA(t *testing.T) {
 	for _, outcome := range []string{"failed", "expired"} {
 		devices := []string{outcome + "-a", outcome + "-b", outcome + "-c"}
 		for _, device := range devices {
-			if err := store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{{DeviceID: device, ProductID: productmodel.VehicleProduct, Secret: secret, SiteID: "depot"}}); err != nil {
+			if err := store.ImportFleetDevices(ctx, "t", []inventory.Registration{{DeviceID: device, ProductID: productmodel.VehicleProduct, Secret: secret, SiteID: "depot"}}); err != nil {
 				t.Fatal(err)
 			}
 			poll(device, "1.0", 200)
@@ -306,7 +308,7 @@ func TestBatchedOTA(t *testing.T) {
 	}
 	t.Run("download deadline passes while waiting for the target lock", func(t *testing.T) {
 		const device = "car-download-deadline"
-		if err := store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{{DeviceID: device, ProductID: productmodel.VehicleProduct, Secret: secret, SiteID: "depot"}}); err != nil {
+		if err := store.ImportFleetDevices(ctx, "t", []inventory.Registration{{DeviceID: device, ProductID: productmodel.VehicleProduct, Secret: secret, SiteID: "depot"}}); err != nil {
 			t.Fatal(err)
 		}
 		poll(device, "1.0", 200)
@@ -315,7 +317,7 @@ func TestBatchedOTA(t *testing.T) {
 	})
 	t.Run("installation deadline passes while waiting for the rollout lock", func(t *testing.T) {
 		const device = "car-deadline"
-		if err := store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{{DeviceID: device, ProductID: productmodel.VehicleProduct, Secret: secret, SiteID: "depot"}}); err != nil {
+		if err := store.ImportFleetDevices(ctx, "t", []inventory.Registration{{DeviceID: device, ProductID: productmodel.VehicleProduct, Secret: secret, SiteID: "depot"}}); err != nil {
 			t.Fatal(err)
 		}
 		poll(device, "1.0", 200)
@@ -372,7 +374,7 @@ func TestBatchedOTA(t *testing.T) {
 	}
 	enroll := func(device string) {
 		t.Helper()
-		if err := store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{{DeviceID: device, ProductID: product, Secret: secret, SiteID: "depot"}}); err != nil {
+		if err := store.ImportFleetDevices(ctx, "t", []inventory.Registration{{DeviceID: device, ProductID: product, Secret: secret, SiteID: "depot"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -420,7 +422,7 @@ func TestBatchedOTA(t *testing.T) {
 	}
 	modbus := contracts.AccessProfile{ProductID: product, Protocol: contracts.ProtocolModbusTCP, UnitID: 1, Registers: []contracts.RegisterMapping{{Metric: "temperature", Table: "input", Encoding: "uint16", Scale: 1}}}
 	for _, device := range []string{"gateway-a", "gateway-b"} {
-		if err := store.SetDeviceAccess(ctx, "t", device, modbus); !errors.Is(err, platform.ErrConfigConflict) || !strings.Contains(err.Error(), job) {
+		if err := store.SetDeviceAccess(ctx, "t", device, modbus); !errors.Is(err, contracts.ErrConfigConflict) || !strings.Contains(err.Error(), job) {
 			t.Fatalf("OTA %s accepted switch or missed job: %v", device, err)
 		}
 	}

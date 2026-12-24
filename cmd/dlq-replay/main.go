@@ -14,12 +14,13 @@ import (
 	"strings"
 	"time"
 
-	"iot/internal/kafkaclient"
-
 	"github.com/segmentio/kafka-go"
 
+	"iot/internal/command"
 	"iot/internal/contracts"
-	"iot/internal/platform"
+	"iot/internal/kafkaclient"
+	"iot/internal/pgstore"
+	"iot/internal/pipeline"
 	"iot/internal/runtimeconfig"
 )
 
@@ -71,9 +72,9 @@ func run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	writer := platform.NewBusinessKafkaWriter(runtimeconfig.SplitCSV(*brokers), "")
+	writer := pipeline.NewBusinessKafkaWriter(runtimeconfig.SplitCSV(*brokers), "")
 	defer writer.Close()
-	var ackStore *platform.PostgresStore
+	var ackStore *pgstore.PostgresStore
 	defer func() {
 		if ackStore != nil {
 			_ = ackStore.Close()
@@ -98,7 +99,7 @@ func run() error {
 		}
 		scanned++
 
-		var item platform.DeadLetter
+		var item pipeline.DeadLetter
 		err = json.Unmarshal(msg.Value, &item)
 		if err == nil && *stage != "" && item.Stage != *stage {
 			skipped++
@@ -133,7 +134,7 @@ func run() error {
 				}
 			}
 			err = plan.applyAck(ctx, ackStore)
-			if platform.IsPermanentAckError(err) {
+			if pipeline.IsPermanentAckError(err) {
 				log.Printf("skip dlq=%s partition=%d offset=%d stage=%s reason=%v", msg.Topic, msg.Partition, msg.Offset, item.Stage, err)
 				if err := commitReplay(ctx, reader, msg, false); err != nil {
 					return err
@@ -161,12 +162,12 @@ func run() error {
 	return nil
 }
 
-func openAckReplayStore(dsn string) (*platform.PostgresStore, error) {
+func openAckReplayStore(dsn string) (*pgstore.PostgresStore, error) {
 	autoMigrate, err := strconv.ParseBool(runtimeconfig.EnvOrDefault("POSTGRES_AUTO_MIGRATE", "true"))
 	if err != nil {
 		return nil, fmt.Errorf("POSTGRES_AUTO_MIGRATE must be true or false")
 	}
-	return platform.OpenPostgresStore(dsn, 5*time.Minute, autoMigrate)
+	return pgstore.OpenPostgresStore(dsn, 5*time.Minute, autoMigrate)
 }
 
 // replayGroupID keeps one consumer group per stage. A single shared group loses
@@ -195,12 +196,12 @@ func commitReplay(ctx context.Context, reader *kafka.Reader, msg kafka.Message, 
 
 type replayPlan struct {
 	message kafka.Message
-	ack     *platform.CommandAckMessage
+	ack     *command.AckMessage
 	result  contracts.CommandResult
 }
 
 // Planning depends only on the immutable DLQ record. Execution failures retain the offset.
-func planReplay(item platform.DeadLetter) (replayPlan, error) {
+func planReplay(item pipeline.DeadLetter) (replayPlan, error) {
 	var plan replayPlan
 	if !slices.Contains(contracts.DeadLetterStages(), item.Stage) {
 		return plan, fmt.Errorf("unknown DLQ stage %q", item.Stage)
@@ -210,7 +211,7 @@ func planReplay(item platform.DeadLetter) (replayPlan, error) {
 		return plan, err
 	}
 	if item.Stage == contracts.StageCommandAck {
-		ack, result, err := platform.DecodeCommandAck(item.SourceTopic, value)
+		ack, result, err := pipeline.DecodeCommandAck(item.SourceTopic, value)
 		if err != nil {
 			return plan, err
 		}
@@ -218,11 +219,11 @@ func planReplay(item platform.DeadLetter) (replayPlan, error) {
 		plan.result = result
 		return plan, nil
 	}
-	plan.message, err = platform.ReplayKafkaMessage(item, value, runtimeconfig.EnvOrDefault("KAFKA_TELEMETRY_TOPIC", "iot.telemetry"))
+	plan.message, err = pipeline.ReplayKafkaMessage(item, value, runtimeconfig.EnvOrDefault("KAFKA_TELEMETRY_TOPIC", "iot.telemetry"))
 	return plan, err
 }
 
-func (p replayPlan) applyAck(ctx context.Context, store platform.CommandResultStore) error {
+func (p replayPlan) applyAck(ctx context.Context, store command.ResultStore) error {
 	_, err := store.AckCommandResultContext(ctx, p.ack.CommandID, p.ack.TenantID, p.ack.DeviceID, p.result)
 	return err
 }

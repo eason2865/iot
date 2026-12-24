@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"iot/internal/platform"
+	"iot/internal/httpkit"
 )
 
 type lockedLogBuffer struct {
@@ -25,6 +25,7 @@ func (b *lockedLogBuffer) Write(p []byte) (int, error) {
 	defer b.mu.Unlock()
 	return b.Buffer.Write(p)
 }
+
 func (b *lockedLogBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); return b.Buffer.String() }
 func (b *lockedLogBuffer) Len() int       { b.mu.Lock(); defer b.mu.Unlock(); return b.Buffer.Len() }
 
@@ -59,7 +60,7 @@ func testRequestLogging(t *testing.T, mode string) {
 			w.WriteHeader(http.StatusInternalServerError)
 		}
 	}))
-	endpoint = platform.SafeHTTPLoggingMiddleware(endpoint)
+	endpoint = httpkit.SafeHTTPLoggingMiddleware(endpoint)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/tenants/t/devices?token=fictional-query-token", strings.NewReader(`{"deviceId":"d","productId":"p","secret":"fictional-device-secret"}`))
 	req.Header.Set("Authorization", "Bearer fictional-admin-token")
 	req.Header.Set("Cookie", "session=fictional-cookie")

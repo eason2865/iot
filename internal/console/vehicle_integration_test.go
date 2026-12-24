@@ -13,7 +13,8 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"iot/internal/contracts"
-	"iot/internal/platform"
+	"iot/internal/device"
+	"iot/internal/pgstore"
 	"iot/internal/productmodel"
 	pb "iot/proto/core/v1"
 )
@@ -21,7 +22,7 @@ import (
 func TestVehicleAssistant(t *testing.T) {
 	db, dsn := isolatedConsoleDB(t)
 	ctx := t.Context()
-	store, err := platform.OpenPostgresStore(dsn, time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(dsn, time.Minute, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,11 +55,11 @@ func TestVehicleAssistant(t *testing.T) {
 	conn := testCoreConnection(t, store)
 	g := gateway{mux: http.NewServeMux(), db: db, insights: pb.NewInsightServiceClient(conn)}
 	g.registerInsights()
-	_, err = store.CreateTenantContext(ctx, platform.Tenant{ID: "t", Name: "Depot"})
+	_, err = store.CreateTenantContext(ctx, device.Tenant{ID: "t", Name: "Depot"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{
+	err = store.ImportFleetDevices(ctx, "t", []device.Registration{
 		{DeviceID: "ev", ProductID: productmodel.VehicleProduct, SiteID: "depot", Secret: "local-test-secret-1"},
 		{DeviceID: "van", ProductID: productmodel.VehicleProduct, SiteID: "depot", Secret: "local-test-secret-2"},
 		{DeviceID: "battery", ProductID: productmodel.StorageProduct, SiteID: "depot", Secret: "local-test-secret-3"},
@@ -153,12 +154,12 @@ func TestVehicleAssistant(t *testing.T) {
 func TestVehicleReportUsesBoundModelForDayAndEstimate(t *testing.T) {
 	_, dsn := isolatedConsoleDB(t)
 	ctx := t.Context()
-	store, err := platform.OpenPostgresStore(dsn, time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(dsn, time.Minute, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	if _, err := store.CreateTenantContext(ctx, platform.Tenant{ID: "t", Name: "Depot"}); err != nil {
+	if _, err := store.CreateTenantContext(ctx, device.Tenant{ID: "t", Name: "Depot"}); err != nil {
 		t.Fatal(err)
 	}
 	client := pb.NewInsightServiceClient(testCoreConnection(t, store))
@@ -181,7 +182,7 @@ func TestVehicleReportUsesBoundModelForDayAndEstimate(t *testing.T) {
 		if err := store.PublishProductModel(ctx, "t", model); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.ImportFleetDevices(ctx, "t", []platform.FleetRegistration{
+		if err := store.ImportFleetDevices(ctx, "t", []device.Registration{
 			{DeviceID: id, ProductID: model.ID, SiteID: "depot", Secret: "custom-vehicle-secret"},
 		}); err != nil {
 			t.Fatal(err)

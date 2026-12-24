@@ -94,7 +94,7 @@ To use an existing isolated deployment instead, run the following commands. They
 go build -o bin/dlq-replay ./cmd/dlq-replay
 export PATH="$PWD/bin:$PATH"
 export IOT_E2E_API_URL=http://127.0.0.1:18080
-IOT_E2E=1 IOT_E2E_LOAD=1 go test -count=1 -v -run '^TestE2E' ./internal/platform ./cmd/dlq-replay
+IOT_E2E=1 IOT_E2E_LOAD=1 go test -count=1 -v -run '^TestE2E' ./internal/acceptance ./cmd/dlq-replay
 ```
 
 These tests cover device receipts and model rejections, multi-tenant traffic, TDengine backlog recovery and batch dead-letter replay. The large-payload recovery test inserts 500 samples (375 MiB of payload) into the business database. If readiness succeeds but a command POST times out or returns EOF through the local port-forward, expose the gateway via a temporary NodePort and set `IOT_E2E_API_URL` to an address reachable from the test host. If using an HTTP proxy in front of it, retry with upstream and downstream connection reuse disabled. Remove the temporary endpoint after testing.

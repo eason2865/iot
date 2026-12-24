@@ -13,8 +13,8 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"google.golang.org/grpc"
 
+	"iot/internal/httpkit"
 	"iot/internal/observability"
-	"iot/internal/platform"
 	corev1 "iot/proto/core/v1"
 )
 
@@ -32,7 +32,7 @@ func (p cursorProbe) ListTenants(_ context.Context, req *corev1.ListTenantsReque
 
 func boundManagementHandler(t *testing.T) http.Handler {
 	t.Helper()
-	return managementServer((&Server{rpc: cursorProbe{t: t}}).managementHandler(platform.BearerTokenMiddlewareWithTenants("fictional-admin-token", nil, nil)))
+	return managementServer((&Server{rpc: cursorProbe{t: t}}).managementHandler(httpkit.BearerTokenMiddlewareWithTenants("fictional-admin-token", nil, nil)))
 }
 
 func TestManagementTracingNeverExportsRawURLSecrets(t *testing.T) {

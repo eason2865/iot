@@ -5,19 +5,21 @@ import (
 	"net/http"
 	"time"
 
+	"iot/internal/httpkit"
+	"iot/internal/instrument"
+	"iot/internal/managementroute"
 	"iot/internal/managementwire"
 	"iot/internal/observability"
-	"iot/internal/platform"
 )
 
-func (g *gateway) registerManagement(metrics *platform.Metrics) {
+func (g *gateway) registerManagement(metrics *instrument.Metrics) {
 	const base = "/console/api/tenants/{tenant}"
 	register := func(pattern, audit string, handle http.HandlerFunc) {
 		if audit != "" {
 			handle = metrics.ManagementWriteHandler(handle)
 		}
-		logged := platform.SafeHTTPLoggingMiddleware(metrics.HTTPMiddleware()(handle))
-		traced := platform.SafeHTTPTracingMiddleware("management-api")(observability.RequestIDHTTPMiddleware(logged))
+		logged := httpkit.SafeHTTPLoggingMiddleware(metrics.HTTPMiddleware()(handle))
+		traced := httpkit.SafeHTTPTracingMiddleware("management-api")(observability.RequestIDHTTPMiddleware(logged))
 		handle = traced.ServeHTTP
 		if audit != "" && g.db != nil {
 			handle = g.audited(audit, handle)
@@ -54,7 +56,7 @@ func (g *gateway) resource(handle managementwire.Resource) http.HandlerFunc {
 			http.Error(w, "设备服务暂不可用", http.StatusServiceUnavailable)
 			return
 		}
-		params, err := platform.ConsoleManagementRequest(r)
+		params, err := managementroute.ConsoleManagementRequest(r)
 		if err != nil {
 			managementwire.WriteResult(w, http.StatusBadRequest, map[string]string{"error": err.Error()}, nil)
 			return

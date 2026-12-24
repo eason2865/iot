@@ -23,12 +23,15 @@ import (
 
 	"iot/internal/bootstrap"
 	commandapp "iot/internal/command/application"
+	"iot/internal/httpkit"
 	"iot/internal/infrastructure/rpctls"
 	"iot/internal/insights"
+	"iot/internal/instrument"
 	"iot/internal/kafkaclient"
 	"iot/internal/observability"
-	"iot/internal/platform"
+	"iot/internal/pipeline"
 	"iot/internal/runtimeconfig"
+	"iot/internal/telemetry/tdengine"
 	corev1 "iot/proto/core/v1"
 )
 
@@ -41,7 +44,7 @@ func Run() error {
 	observability.ConfigureStdLogger("iot-core")
 	observability.StartTracing("iot-core")
 	defer observability.StopTracing()
-	metrics := platform.NewMetrics()
+	metrics := instrument.NewMetrics()
 
 	// Background workers, not request handlers, are tied to SIGINT/SIGTERM so
 	// they stop between iterations instead of mid-cycle.
@@ -54,7 +57,7 @@ func Run() error {
 	}
 	defer store.Close()
 	if dsn := os.Getenv("TDENGINE_READ_DSN"); dsn != "" {
-		history, err := platform.OpenTDengineWriter(platform.TDengineConfig{DSN: dsn, Database: os.Getenv("TDENGINE_DATABASE"), Table: os.Getenv("TDENGINE_TABLE")}, nil)
+		history, err := tdengine.Open(tdengine.Config{DSN: dsn, Database: os.Getenv("TDENGINE_DATABASE"), Table: os.Getenv("TDENGINE_TABLE")}, nil)
 		if err != nil {
 			return err
 		}
@@ -63,7 +66,7 @@ func Run() error {
 	}
 	store.AttachMetrics(metrics)
 	go store.MonitorBacklog(ctx)
-	publisher, err := platform.NewPendingKafkaPublisher(bootstrap.KafkaPublisherConfig(), metrics)
+	publisher, err := pipeline.NewPendingKafkaPublisher(bootstrap.KafkaPublisherConfig(), metrics)
 	if err != nil {
 		return err
 	}
@@ -140,7 +143,7 @@ func Run() error {
 	go func() {
 		defer close(dispatchDone)
 		dispatcher := commandapp.NewDispatcher(store, publisher, store.CommandAckTimeout())
-		dispatcher.Run(ctx, func(ctx context.Context) error { return metrics.PrepareKafka(ctx, publisher.Prepare) })
+		dispatcher.Run(ctx, func(ctx context.Context) error { return pipeline.PrepareKafka(ctx, metrics, publisher.Prepare) })
 	}()
 	defer func() { stop(); <-dispatchDone }()
 	err = kratos.New(kratos.Name("iot-core"), kratos.Server(server), kratos.StopTimeout(10*time.Second)).Run()
@@ -210,13 +213,13 @@ func metricsMux(handler http.Handler, path string) *http.ServeMux {
 	return mux
 }
 
-func mqttAuthMux(authenticator platform.DeviceAuthenticator, internalPassword, callbackToken string) *http.ServeMux {
+func mqttAuthMux(authenticator httpkit.DeviceAuthenticator, internalPassword, callbackToken string) *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.Handle("/internal/mqtt/authenticate", platform.MQTTAuthenticationHandler(authenticator, internalPassword, callbackToken))
+	mux.Handle("/internal/mqtt/authenticate", httpkit.MQTTAuthenticationHandler(authenticator, internalPassword, callbackToken))
 	return mux
 }
 
-func newRPCServer(metrics *platform.Metrics) (*kgrpc.Server, error) {
+func newRPCServer(metrics *instrument.Metrics) (*kgrpc.Server, error) {
 	creds, err := rpctls.ServerCredentials()
 	if err != nil {
 		return nil, err

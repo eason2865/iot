@@ -10,15 +10,16 @@ import (
 	"sync"
 	"time"
 
+	"iot/internal/command"
 	"iot/internal/contracts"
+	"iot/internal/instrument"
 	"iot/internal/observability"
-	"iot/internal/platform"
 )
 
 type ManagementAPI interface {
 	CreateTenant(ctx context.Context, id, name string) error
 	CreateDevice(ctx context.Context, tenantID, deviceID, productID string) error
-	CreateCommand(ctx context.Context, tenantID, deviceID string, payload json.RawMessage) (platform.Command, error)
+	CreateCommand(ctx context.Context, tenantID, deviceID string, payload json.RawMessage) (command.Record, error)
 }
 
 type Bus interface {
@@ -41,7 +42,7 @@ type Config struct {
 	TelemetryBurstMax int
 	CommandBurstMin   int
 	CommandBurstMax   int
-	Metrics           *platform.Metrics
+	Metrics           *instrument.Metrics
 }
 
 type Service struct {
@@ -50,7 +51,7 @@ type Service struct {
 	managementAPI ManagementAPI
 	factory       BusFactory
 	rng           *rand.Rand
-	metrics       *platform.Metrics
+	metrics       *instrument.Metrics
 
 	mu      sync.RWMutex
 	tenants []demoTenant
@@ -75,7 +76,7 @@ type tenantAgent struct {
 	tenantID string
 	bus      Bus
 	devices  []string
-	metrics  *platform.Metrics
+	metrics  *instrument.Metrics
 }
 
 func newService(cfg Config, outbox ackOutbox, managementAPI ManagementAPI, factory BusFactory, rng *rand.Rand) *Service {
@@ -434,7 +435,7 @@ func (a *tenantAgent) subscribe() error {
 		return err
 	}
 	return a.bus.Subscribe(topic, func(topic string, payload []byte) {
-		var downlink platform.CommandDownlink
+		var downlink command.Downlink
 		if err := json.Unmarshal(payload, &downlink); err != nil {
 			return
 		}
@@ -449,7 +450,7 @@ func (a *tenantAgent) subscribe() error {
 			}
 			return
 		}
-		ack := platform.CommandAckMessage{
+		ack := command.AckMessage{
 			CommandID: downlink.ID,
 			TenantID:  downlink.TenantID,
 			DeviceID:  downlink.DeviceID,

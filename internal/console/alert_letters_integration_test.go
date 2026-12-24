@@ -14,7 +14,7 @@ import (
 	"iot/internal/contracts"
 	"iot/internal/kafkaclient"
 	"iot/internal/kafkatest"
-	"iot/internal/platform"
+	"iot/internal/pipeline"
 	"iot/internal/runtimeconfig"
 )
 
@@ -38,11 +38,11 @@ func TestDeadLetterScanHandlesOutOfOrderTimes(t *testing.T) {
 	if err := kafkatest.WaitForTopic(ctx, client, b.topic); err != nil {
 		t.Fatal(err)
 	}
-	writer := platform.NewBusinessKafkaWriter(brokers, b.topic)
+	writer := pipeline.NewBusinessKafkaWriter(brokers, b.topic)
 	defer writer.Close()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	s := alertScope{Service: "device-worker", At: now}
-	raw, _ := json.Marshal(platform.DeadLetter{SourceTopic: b.telemetry, Stage: contracts.StageTelemetryDecode, OccurredAt: now.Format(time.RFC3339Nano)})
+	raw, _ := json.Marshal(pipeline.DeadLetter{SourceTopic: b.telemetry, Stage: contracts.StageTelemetryDecode, OccurredAt: now.Format(time.RFC3339Nano)})
 	write := func(times ...time.Time) {
 		t.Helper()
 		var batch []kafka.Message
@@ -69,7 +69,7 @@ func TestDeadLetterScanHandlesOutOfOrderTimes(t *testing.T) {
 	for i, id := range []string{"same", "same", "different"} {
 		env := contracts.Envelope{TenantID: "t", DeviceID: "d", MsgID: id}
 		payload, _ := json.Marshal(env)
-		item := platform.DeadLetter{SourceTopic: b.telemetry, SourceOffset: int64(i), Stage: s.Stage, Error: "invalid_field", OccurredAt: now.Format(time.RFC3339Nano), ValueBase64: base64.StdEncoding.EncodeToString(payload)}
+		item := pipeline.DeadLetter{SourceTopic: b.telemetry, SourceOffset: int64(i), Stage: s.Stage, Error: "invalid_field", OccurredAt: now.Format(time.RFC3339Nano), ValueBase64: base64.StdEncoding.EncodeToString(payload)}
 		item.EventID = item.QuarantineID(env)
 		raw, _ = json.Marshal(item)
 		write(now)

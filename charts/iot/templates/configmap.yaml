@@ -28,7 +28,7 @@ data:
   KAFKA_AWS_REGION: {{ $k.awsRegion | quote }}
   KAFKA_BROKERS: {{ .Values.externalDependencies.kafkaBrokers | quote }}
   EMQX_URL: {{ .Values.externalDependencies.emqxUrl | quote }}
-  IOT_CORE_ENDPOINTS: iot-core:9001
+  IOT_CORE_ENDPOINTS: "dns:///iot-core-grpc:9001"
   KAFKA_TELEMETRY_TOPIC: iot.telemetry
   KAFKA_COMMAND_TOPIC: iot.command
   KAFKA_DLQ_TOPIC: iot.dlq

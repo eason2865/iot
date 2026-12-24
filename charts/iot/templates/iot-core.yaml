@@ -18,6 +18,22 @@ spec:
       port: 9090
       targetPort: 9090
 ---
+# Publish only ready Core Pod addresses. Keep the ClusterIP for auth and metrics.
+apiVersion: v1
+kind: Service
+metadata:
+  name: iot-core-grpc
+  labels:
+    {{- include "iot.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    app: iot-core
+  ports:
+    - name: grpc
+      port: 9001
+      targetPort: 9001
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

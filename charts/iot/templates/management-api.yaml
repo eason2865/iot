@@ -69,7 +69,7 @@ spec:
             - sh
             - -c
             - >
-              until nc -z iot-core 9001;
+              until nc -z iot-core-grpc 9001;
               do echo waiting for iot-core; sleep 2; done
       containers:
         - name: management-api

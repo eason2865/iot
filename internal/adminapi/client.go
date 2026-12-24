@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/resolver"
 	"google.golang.org/grpc/status"
 
 	"iot/internal/infrastructure/rpctls"
@@ -32,6 +33,14 @@ func newRPCClient(metrics *instrument.Metrics) (*grpc.ClientConn, error) {
 	if len(endpoints) == 0 {
 		return nil, errors.New("empty IOT_CORE_ENDPOINTS")
 	}
+	target := endpoints[0]
+	if len(endpoints) > 1 {
+		target = "direct:///" + strings.Join(endpoints, ",")
+	}
+	return dialCore(metrics, target, refreshingDNS{resolver.Get("dns"), 30 * time.Second})
+}
+
+func dialCore(metrics *instrument.Metrics, target string, discovery resolver.Builder) (*grpc.ClientConn, error) {
 	creds, err := rpctls.ClientCredentials()
 	if err != nil {
 		return nil, err
@@ -41,9 +50,10 @@ func newRPCClient(metrics *instrument.Metrics) (*grpc.ClientConn, error) {
 	if creds != nil {
 		opts = append(opts, grpc.WithTransportCredentials(creds))
 	}
-	target := endpoints[0]
-	if len(endpoints) > 1 {
-		target = "direct:///" + strings.Join(endpoints, ",")
+	if strings.HasPrefix(target, "dns:///") {
+		// Only explicit DNS targets opt in. Leave local and direct lists on Kratos defaults.
+		opts = append(opts, grpc.WithResolvers(discovery), grpc.WithDisableServiceConfig(),
+			grpc.WithDefaultServiceConfig(`{"loadBalancingConfig":[{"round_robin":{}}]}`))
 	}
 	// Per-call budgets can be longer than the default, so apply them once.
 	return kgrpc.NewClient(context.Background(),

@@ -11,7 +11,7 @@
 - `observability` 命名空间：Prometheus、Grafana、用于命令追踪的 Tempo，以及按需启用的 Alertmanager。
 - 数据与消息平台：PostgreSQL、Kafka、TDengine 由独立平台团队管理，或采用各自的 Operator 管理，不能与业务服务生命周期绑定。
 
-`charts/iot` 部署 `iot` 命名空间中的四个业务服务，并可按需启用 ops-agent。集群控制面的 etcd 由 Kubernetes 平台管理；本项目不再部署业务 etcd。`management-api` 通过 Kubernetes Service DNS `iot-core:9001` 调用 `iot-core`。
+`charts/iot` 部署 `iot` 命名空间中的四个业务服务，并可按需启用 ops-agent。集群控制面的 etcd 由 Kubernetes 平台管理；本项目不再部署业务 etcd。`management-api` 通过无头服务 `iot-core-grpc` 发现已就绪的 Core Pod，按 RPC 轮询。
 
 管理网关同时提供浏览器控制台和业务 REST API。启用持久化人员目录时，为网关配置独立的人员与审计库。它可以和业务库共用一个 PostgreSQL 实例。业务服务的 `POSTGRES_DSN` 与网关的 `CONSOLE_DB_DSN` 可使用同一主机和端口，分别指定库名与运行账号。启用 Grafana 告警分析时，为 ops-agent 配置独立的告警队列库。[系统架构图](images/architecture.zh-CN.svg) · [控制台配置与截图](console.md)
 
@@ -46,8 +46,8 @@
 | API Gateway / Ingress | TLS 终止、认证、限流和对外 API 入口 | 平台网关命名空间 | 由平台统一部署高可用 Gateway 或 Ingress Controller；仅将 `management-api` 暴露为 HTTP API。当前 Chart 不安装网关。 |
 | `ops-agent` | 租户命令诊断、Grafana 告警分析和报告投递 | `iot`，按需启用 | 独立 Deployment/ClusterIP、专用 Secret；可连接外部模型。 |
 | Tempo | 采样链路导入与查询 | 可观测平台 | OTLP 写入、HTTP 查询；按容量设计保留期。 |
-| `management-api` | REST API、鉴权边界、调用核心服务 | `iot` | Kubernetes Deployment；生产至少 2 副本、HPA、PDB、滚动更新和拓扑分散。通过 `iot-core:9001` Service DNS 调用核心服务。 |
-| `iot-core` | 租户、设备、命令、状态等核心 gRPC 业务 | `iot` | Kubernetes Deployment；生产至少 2 副本、HPA、PDB、滚动更新和拓扑分散。仅用 ClusterIP Service 暴露 gRPC 与指标端口。 |
+| `management-api` | REST API、鉴权边界、调用核心服务 | `iot` | Kubernetes Deployment；生产至少 2 副本、HPA、PDB、滚动更新和拓扑分散。通过 `dns:///iot-core-grpc:9001` 调用核心服务。 |
+| `iot-core` | 租户、设备、命令、状态等核心 gRPC 业务 | `iot` | Kubernetes Deployment；生产至少 2 副本、HPA、PDB、滚动更新和拓扑分散。无头服务提供 gRPC 地址，原有 `iot-core` ClusterIP 保留鉴权、指标和 gRPC 端口。 |
 | `telemetry-ingestor` | 校验 MQTT 遥测，写入 PostgreSQL 收件记录并向 Kafka 发布事件 | `iot` | Kubernetes Deployment。通过 EMQX 共享订阅扩容，并为每个 Pod 注入唯一 MQTT Client ID；当前 Chart 默认 2 副本，已具备这两项配置。Chart 已有 PDB、可选 HPA 和拓扑分散，生产应通过 overlay 启用并压测调优。 |
 | `device-worker` | Kafka 消费、状态/时序落库、命令投递、ACK 更新 | `iot` | Kubernetes Deployment。通过 Kafka 分区和消费者组扩容；ACK MQTT 订阅使用共享订阅且 Client ID 由 Pod 名唯一化。当前 Chart 默认 2 副本；Worker 投递前在 PostgreSQL 校验设备下行权限并原子领取投递租约。租约过期后可能再次投递，设备须按命令 ID 去重。进一步扩容前仍需增加 Kafka 分区（`kafka.topicPartitions`，仅在 topic 创建时生效）。 |
 | EMQX | MQTT 接入、会话、订阅和设备长连接 | `emqx` | 独立 EMQX 集群，由 EMQX Operator 管理；至少多节点、反亲和、PDB、滚动升级和 TCP 负载均衡。设备长连接通过 L4 负载均衡进入 EMQX，而不是进入业务 Pod。EMQX 5.9+ 的集群必须配置许可证 Secret。仓库清单见 [`deploy/emqx/cluster.yaml`](../deploy/emqx/cluster.yaml)。 |
@@ -61,8 +61,8 @@
 
 ## 服务发现与连接原则
 
-- 同一 Kubernetes 集群、同一业务域内的同步调用使用 Service DNS，例如 `iot-core.iot.svc.cluster.local:9001`；无需为此额外部署业务 etcd。
-- Service DNS 只负责发现与网络负载均衡，不能替代强一致配置、租约、选主和分布式锁。此类跨集群或协调需求需要专门的注册/协调系统。
+- Helm 将 `IOT_CORE_ENDPOINTS` 设为 `dns:///iot-core-grpc:9001`。网关每 30 秒请求刷新 DNS，通过 `round_robin` 在已连接的就绪副本间轮询。扩缩容和就绪状态变化需要等待 DNS 缓存和连接状态更新。mTLS 仍校验证书名称 `iot-core`。
+- 排查请求分布时，用 `kubectl -n iot get endpointslices -l kubernetes.io/service-name=iot-core-grpc -o wide` 核对 Pod 地址，再比较各副本的 gRPC 请求量。轮询按请求次数分配，耗时较长的调用仍可能造成 CPU 使用率差异。
 - PostgreSQL、Kafka、TDengine、EMQX 均通过稳定的内部域名或私有网络入口连接；连接凭证使用 Secret 管理，禁止写入镜像、Chart 默认值或仓库。
 
 ## 生产上线基线

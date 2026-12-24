@@ -14,6 +14,24 @@ for service in device-worker telemetry-ingestor iot-core management-api; do
   }
 done
 
+# Core discovery must return only ready Pods and keep the existing mTLS identity.
+helm template iot charts/iot -f charts/iot/values-production.yaml |
+  ruby -ryaml -e '
+    objects = YAML.load_stream(STDIN.read).compact.to_h { |d| [[d["kind"], d.dig("metadata", "name")], d] }
+    svc = objects.fetch(["Service", "iot-core-grpc"]).fetch("spec")
+    abort "Expected ready Core Pod addresses" unless svc["clusterIP"] == "None" && !svc["publishNotReadyAddresses"]
+    core = objects.fetch(["Deployment", "iot-core"]).dig("spec", "template")
+    abort "Core selector mismatch" unless svc["selector"] == {"app" => "iot-core"} && core.dig("metadata","labels","app") == "iot-core"
+    abort "Expected only Core gRPC" unless svc["ports"].map { |p| [p["port"],p["targetPort"]] } == [[9001,9001]]
+    abort "Core ClusterIP must remain available" if objects.fetch(["Service", "iot-core"]).dig("spec","clusterIP") == "None"
+    endpoint = objects.fetch(["ConfigMap", "iot-common-config"]).dig("data", "IOT_CORE_ENDPOINTS")
+    abort "Gateway must resolve Pods" unless endpoint == "dns:///iot-core-grpc:9001"
+    gateway = objects.fetch(["Deployment","management-api"]).dig("spec","template","spec")
+    abort "Gateway waits for wrong address" unless gateway.dig("initContainers",0,"command").join(" ").include?("nc -z iot-core-grpc 9001")
+    env = gateway.dig("containers",0,"env")
+    abort "Unexpected Core certificate name" unless env.any? { |v| v["name"] == "IOT_CORE_TLS_SERVER_NAME" && v["value"] == "iot-core" }
+  '
+
 for values in charts/iot/values.yaml charts/iot/values-production.yaml; do
   worker=$(helm template iot charts/iot -f "$values" --show-only templates/device-worker.yaml \
     --set-string externalDependencies.wait.postgresHost=probe-postgres \

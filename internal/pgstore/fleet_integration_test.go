@@ -18,10 +18,10 @@ import (
 	"iot/internal/alarm"
 	"iot/internal/contracts"
 	inventory "iot/internal/device"
+	insight "iot/internal/insights/domain"
 	"iot/internal/notification"
 	"iot/internal/productmodel"
 	"iot/internal/telemetry"
-	pb "iot/proto/core/v1"
 )
 
 func TestFleetWorkspaceLifecycle(t *testing.T) {
@@ -256,7 +256,7 @@ func TestRetirementClosesOfflineAlarm(t *testing.T) {
 	}
 	until := alarms[0].Retired.Add(time.Hour)
 	during, _, err := store.VehicleAlarmWindow(ctx, "t", "car", alarms[0].Opened, until)
-	if err != nil || len(during) != 1 || during[0].Retired == "" || during[0].Recovered != "" {
+	if err != nil || len(during) != 1 || during[0].Closed == nil || during[0].Recovered != nil {
 		t.Fatalf("retirement window: %v, %v", during, err)
 	}
 	after, _, err := store.VehicleAlarmWindow(ctx, "t", "car", *alarms[0].Retired, until)
@@ -525,7 +525,7 @@ func TestModelRejectsUnderflowBeforeHistoryAndForecast(t *testing.T) {
 	if err != nil || len(points) != 1 || points[0].Count != 1 || points[0].Value != 35 {
 		t.Fatal(points, err)
 	}
-	values, err := s.InsightSeries(ctx, &pb.InsightKey{Tenant: "t", Device: "battery", Metric: "soc"}, from, to, to, 2*time.Minute)
+	values, err := s.InsightSeries(ctx, insight.Key{Tenant: "t", Device: "battery", Metric: "soc"}, from, to, to, 2*time.Minute)
 	if err != nil || len(values) != 1 || values[0] == nil || *values[0] != 35 {
 		t.Fatal(values, err)
 	}

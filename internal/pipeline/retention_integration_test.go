@@ -17,7 +17,6 @@ import (
 	"iot/internal/objectstore"
 	"iot/internal/telemetry"
 	telemetrypg "iot/internal/telemetry/postgres"
-	pb "iot/proto/core/v1"
 )
 
 type failingSink struct{}
@@ -220,7 +219,7 @@ func TestArchiveCoverageIsDeviceScoped(t *testing.T) {
 	if err := telemetrypg.CheckRawCoverage(ctx, s.db, "other", "a", start, end, false); err != nil {
 		t.Fatalf("other tenant blocked: %v", err)
 	}
-	key := &pb.InsightKey{Tenant: "t", Device: "d", Metric: "soc"}
+	key := insight.Key{Tenant: "t", Device: "d", Metric: "soc"}
 	if pts, err := s.InsightSeries(ctx, key, start, end, end, time.Minute); err != nil || len(pts) != 1 || pts[0] == nil || *pts[0] != 60 {
 		t.Fatal(pts, err)
 	}

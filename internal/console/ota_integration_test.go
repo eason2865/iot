@@ -49,7 +49,7 @@ func TestBatchedOTA(t *testing.T) {
 	}
 	pub64 := base64.StdEncoding.EncodeToString(pub)
 	keys, _ := json.Marshal(map[string]map[string]string{"t": {productmodel.VehicleProduct: pub64, productmodel.StorageProduct: pub64, "field-gateway": pub64}, "other": {"field-gateway": pub64}})
-	service, err := store.OTAService(string(keys))
+	service, err := ota.New(store.OTA(), string(keys), store.AuthenticateDeviceContext, store.NotifyOTA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestBatchedOTA(t *testing.T) {
 			t.Fatal(err)
 		}
 		keysB, _ := json.Marshal(map[string]map[string]string{"t": {f.Product: base64.StdEncoding.EncodeToString(pubB)}})
-		rotated, err := store.OTAService(string(keysB))
+		rotated, err := ota.New(store.OTA(), string(keysB), store.AuthenticateDeviceContext, store.NotifyOTA)
 		if err != nil {
 			t.Fatal(err)
 		}

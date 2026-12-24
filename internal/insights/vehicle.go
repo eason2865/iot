@@ -201,7 +201,8 @@ func (s *Service) VehicleReport(ctx context.Context, in *pb.VehicleReportRequest
 	if err = s.repo.ReadVehicleSamples(ctx, in.Tenant, in.Device, from, to, fields, func(sample insight.VehicleSample) { day.observe(clean(sample)) }); err != nil {
 		return nil, dbErr(err)
 	}
-	r.Alarms, r.MoreAlarms, err = s.repo.VehicleAlarmWindow(ctx, in.Tenant, in.Device, from, to)
+	alarms, more, err := s.repo.VehicleAlarmWindow(ctx, in.Tenant, in.Device, from, to)
+	r.Alarms, r.MoreAlarms = alarmEvents(alarms), more
 	if err != nil {
 		return nil, dbErr(err)
 	}

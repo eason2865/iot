@@ -56,12 +56,13 @@ func Run() error {
 	observability.ConfigureStdLogger("management-api")
 	observability.StartTracing("management-api")
 	defer observability.StopTracing()
-	client, err := newRPCClient()
+	metrics := instrument.NewMetrics()
+	client, err := newRPCClient(metrics)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
-	metrics := instrument.NewMetrics()
+
 	// MANAGEMENT_API_TOKEN is the global service token. MANAGEMENT_API_TOKENS
 	// optionally adds tenant-bound tokens as a JSON map {"token":"tenantId"};
 	// such a token may only touch requests naming its own tenant.

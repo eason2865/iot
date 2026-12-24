@@ -11,7 +11,7 @@ import (
 	alarmpg "iot/internal/alarm/postgres"
 	"iot/internal/instrument"
 	"iot/internal/notification"
-	"iot/internal/ota"
+	otapg "iot/internal/ota/postgres"
 	"iot/internal/runtimeconfig"
 	telemetrypg "iot/internal/telemetry/postgres"
 )
@@ -105,7 +105,7 @@ func (b BacklogMetrics) Sample(ctx context.Context, s *PostgresStore) (err error
 	const query = `WITH deliveries AS (` + notification.BacklogSQL + ` ), queues(name,records,oldest_seconds) AS (
  ` + telemetrypg.BacklogSQL + `
  UNION ALL ` + alarmpg.OfflineBacklogSQL + `
- UNION ALL ` + ota.NotificationBacklogSQL + `
+ UNION ALL ` + otapg.NotificationBacklogSQL + `
  UNION ALL SELECT 'command',count(*),greatest(0,extract(epoch from now()-min(created_at))) FROM commands WHERE status IN ('created','published')
  UNION ALL SELECT 'webhook',count(*),greatest(0,extract(epoch from now()-min(created_at))) FROM deliveries WHERE NOT exhausted
  UNION ALL SELECT 'webhook_exhausted',count(*),greatest(0,extract(epoch from now()-min(created_at))) FROM deliveries WHERE exhausted

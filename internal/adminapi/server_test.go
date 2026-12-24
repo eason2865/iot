@@ -83,7 +83,7 @@ func TestKratosClientPreservesStatusCode(t *testing.T) {
 	defer server.Stop()
 
 	t.Setenv("IOT_CORE_ENDPOINTS", listener.Addr().String())
-	client, err := newRPCClient()
+	client, err := newRPCClient(nil)
 	if err != nil {
 		t.Fatalf("gRPC.NewClient: %v", err)
 	}
@@ -152,7 +152,7 @@ func TestRealCoreStatusCodesThroughGateway(t *testing.T) {
 	defer server.Stop()
 
 	t.Setenv("IOT_CORE_ENDPOINTS", listener.Addr().String())
-	client, err := newRPCClient()
+	client, err := newRPCClient(nil)
 	if err != nil {
 		t.Fatalf("gRPC.NewClient: %v", err)
 	}

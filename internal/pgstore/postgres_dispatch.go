@@ -6,13 +6,13 @@ import (
 
 	"iot/internal/command"
 	commandpg "iot/internal/command/postgres"
-	"iot/internal/ota"
+	otapg "iot/internal/ota/postgres"
 )
 
 // Keep LIMIT visible to PostgreSQL even when it reuses a generic plan.
 const dispatchWindowSQL = "32"
 
-const dispatchReady = commandpg.DispatchCandidateSQL + ` AND ` + ota.DispatchAllowedSQL
+const dispatchReady = commandpg.DispatchCandidateSQL + ` AND ` + otapg.DispatchAllowedSQL
 const earlierCommand = `SELECT FROM blockers prior
   WHERE (prior.tenant_id,prior.device_id)=(c.tenant_id,c.device_id)
     AND (prior.created_at,prior.id)<(c.created_at,c.id)`
@@ -23,7 +23,7 @@ const earlierCommand = `SELECT FROM blockers prior
 // Both paths lock the actual commands and recheck eligibility on the row.
 const claimDispatchSQL = `WITH blockers AS NOT MATERIALIZED (
   SELECT tenant_id,device_id,created_at,id FROM commands c
-  WHERE ` + commandpg.DispatchBlockerSQL + ` AND ` + ota.DispatchAllowedSQL + `
+  WHERE ` + commandpg.DispatchBlockerSQL + ` AND ` + otapg.DispatchAllowedSQL + `
 ), candidates AS MATERIALIZED (
   SELECT id,created_at FROM commands c WHERE ` + dispatchReady + `
   ORDER BY created_at,id LIMIT ` + dispatchWindowSQL + `

@@ -2,6 +2,7 @@ package insights
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"strings"
@@ -21,15 +22,15 @@ import (
 
 type Repository interface {
 	ReadVehicleSamples(context.Context, string, string, time.Time, time.Time, []string, func(insight.VehicleSample)) error
-	VehicleAlarmWindow(context.Context, string, string, time.Time, time.Time) ([]*pb.VehicleAlarmEvent, bool, error)
+	VehicleAlarmWindow(context.Context, string, string, time.Time, time.Time) ([]insight.VehicleAlarm, bool, error)
 	FleetDevice(context.Context, string, string) (device.Profile, error)
 	ProductModel(context.Context, string, string, int) (productmodel.Model, error)
-	InsightProfile(context.Context, *pb.InsightKey) (*pb.InsightProfile, error)
-	SaveInsightProfile(context.Context, *pb.InsightKey, *pb.InsightProfile) error
-	InsightRecent(context.Context, *pb.InsightKey) ([]*pb.InsightRunSummary, error)
-	InsightRun(context.Context, *pb.InsightKey, string) (*pb.InsightRun, error)
-	SaveInsightRun(context.Context, *pb.InsightKey, *pb.InsightRun) error
-	InsightSeries(context.Context, *pb.InsightKey, time.Time, time.Time, time.Time, time.Duration) ([]*float64, error)
+	InsightProfile(context.Context, insight.Key) (json.RawMessage, error)
+	SaveInsightProfile(context.Context, insight.Key, insight.Profile) error
+	InsightRecent(context.Context, insight.Key) ([]insight.RunSummary, error)
+	InsightRun(context.Context, insight.Key, string) (json.RawMessage, error)
+	SaveInsightRun(context.Context, insight.Key, insight.Run) error
+	InsightSeries(context.Context, insight.Key, time.Time, time.Time, time.Time, time.Duration) ([]*float64, error)
 }
 type Service struct {
 	pb.UnimplementedInsightServiceServer
@@ -72,18 +73,18 @@ func (s *Service) GetProfile(ctx context.Context, k *pb.InsightKey) (*pb.Insight
 	if _, _, err := s.metric(ctx, k); err != nil {
 		return nil, err
 	}
-	p, err := s.repo.InsightProfile(ctx, k)
+	p, err := s.profile(ctx, k)
 	if err != nil {
 		return nil, dbErr(err)
 	}
 	if p == nil {
 		p = &pb.InsightProfile{IntervalMinutes: 15, TimeZone: "UTC", Provider: "local"}
 	}
-	recent, err := s.repo.InsightRecent(ctx, k)
+	recent, err := s.repo.InsightRecent(ctx, keyOf(k))
 	if err != nil {
 		return nil, dbErr(err)
 	}
-	return &pb.InsightWorkspace{Profile: p, Recent: recent, ExternalEnabled: s.providers.forecast.URL != "", ChatEnabled: s.providers.chat.URL != ""}, nil
+	return &pb.InsightWorkspace{Profile: p, Recent: summaries(recent), ExternalEnabled: s.providers.forecast.URL != "", ChatEnabled: s.providers.chat.URL != ""}, nil
 }
 func (s *Service) bindings(ctx context.Context, k *pb.InsightKey, p *pb.InsightProfile) (productmodel.Metric, error) {
 	d, field, err := s.metric(ctx, k)
@@ -128,19 +129,19 @@ func (s *Service) SaveProfile(ctx context.Context, in *pb.SaveInsightProfile) (*
 	}
 	saved := proto.CloneOf(p)
 	saved.Revision++
-	if err := s.repo.SaveInsightProfile(ctx, in.Key, saved); err != nil {
+	if err := s.saveProfile(ctx, in.Key, saved); err != nil {
 		return nil, dbErr(err)
 	}
 	return saved, nil
 }
 func (s *Service) series(ctx context.Context, k *pb.InsightKey, p *pb.InsightProfile, from, to, known time.Time) ([]*float64, error) {
 	step := time.Duration(p.IntervalMinutes) * time.Minute
-	values, err := s.repo.InsightSeries(ctx, k, from, to, known, step)
+	values, err := s.repo.InsightSeries(ctx, keyOf(k), from, to, known, step)
 	if err != nil {
 		return nil, dbErr(err)
 	}
 	if st := p.Storage; st != nil && st.BatteryPowerMetric != "" {
-		battery, err := s.repo.InsightSeries(ctx, &pb.InsightKey{Tenant: k.Tenant, Device: st.BatteryDevice, Metric: st.BatteryPowerMetric}, from, to, known, step)
+		battery, err := s.repo.InsightSeries(ctx, insight.Key{Tenant: k.Tenant, Device: st.BatteryDevice, Metric: st.BatteryPowerMetric}, from, to, known, step)
 		if err != nil {
 			return nil, dbErr(err)
 		}
@@ -181,14 +182,14 @@ func (s *Service) CreateRun(ctx context.Context, in *pb.InsightRunRequest) (*pb.
 	if in.Scenario == nil {
 		in.Scenario = &pb.Scenario{}
 	}
-	existing, err := s.repo.InsightRun(ctx, k, in.Id)
+	existing, err := s.run(ctx, k, in.Id)
 	if err == nil {
 		return sameRequest(existing, in)
 	}
 	if !errors.Is(err, contracts.ErrNotFound) {
 		return nil, dbErr(err)
 	}
-	p, err := s.repo.InsightProfile(ctx, k)
+	p, err := s.profile(ctx, k)
 	if err != nil {
 		return nil, dbErr(err)
 	}
@@ -262,10 +263,10 @@ func (s *Service) CreateRun(ctx context.Context, in *pb.InsightRunRequest) (*pb.
 		run.FixedPowerKw, _ = schedule(flat, st, step, start)
 		run.EstimatedGain = bill(values, run.FixedPowerKw, st, step, start) - bill(values, run.PowerKw, st, step, start)
 	}
-	if err = s.repo.SaveInsightRun(ctx, k, run); err != nil {
+	if err = s.saveRun(ctx, k, run, now); err != nil {
 		return nil, dbErr(err)
 	}
-	stored, err := s.repo.InsightRun(ctx, k, in.Id)
+	stored, err := s.run(ctx, k, in.Id)
 	if err != nil {
 		return nil, dbErr(err)
 	}
@@ -275,7 +276,7 @@ func (s *Service) GetRun(ctx context.Context, in *pb.ReadInsightRun) (*pb.Insigh
 	if _, err := uuid.Parse(in.Id); err != nil || contracts.ValidateDeviceIdentity(in.Key.GetTenant(), in.Key.GetDevice()) != nil || in.Key.GetMetric() == "" {
 		return nil, bad("记录标识无效")
 	}
-	run, err := s.repo.InsightRun(ctx, in.Key, in.Id)
+	run, err := s.run(ctx, in.Key, in.Id)
 	if err != nil {
 		return nil, dbErr(err)
 	}

@@ -8,7 +8,7 @@ import (
 	"fmt"
 
 	"iot/internal/contracts"
-	"iot/internal/ota"
+	otapg "iot/internal/ota/postgres"
 )
 
 type accessConflict string
@@ -106,7 +106,7 @@ func (s *PostgresStore) SetDeviceAccess(ctx context.Context, tenant, device stri
 
 // Call with the device locked so enrollment and capability changes cannot interleave.
 func checkOTAAccessChange(ctx context.Context, tx *sql.Tx, tenant, device string) error {
-	job, err := ota.ActiveDeviceJob(ctx, tx, tenant, device)
+	job, err := otapg.ActiveDeviceJob(ctx, tx, tenant, device)
 	if err != nil {
 		return err
 	}

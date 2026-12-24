@@ -57,7 +57,7 @@ func TestHTTPTracePropagatesThroughProductionRPCClient(t *testing.T) {
 	t.Setenv("IOT_CORE_TLS_CERT", "")
 	t.Setenv("IOT_CORE_TLS_KEY", "")
 	t.Setenv("IOT_CORE_TLS_SERVER_NAME", "")
-	client, err := newRPCClient()
+	client, err := newRPCClient(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestRPCClientUsesAllCoreEndpoints(t *testing.T) {
 	for _, key := range []string{"CA", "CERT", "KEY", "SERVER_NAME"} {
 		t.Setenv("IOT_CORE_TLS_"+key, "")
 	}
-	client, err := newRPCClient()
+	client, err := newRPCClient(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

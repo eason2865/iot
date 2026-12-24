@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"iot/internal/ota/domain"
+	otapg "iot/internal/ota/postgres"
+
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -41,7 +44,7 @@ func TestActivateAndDrainNotifications(t *testing.T) {
 	check(err)
 	var before time.Time
 	check(tx.QueryRowContext(ctx, "SELECT statement_timestamp()").Scan(&before))
-	check(activate(ctx, tx, "t", "j", 1))
+	check(otapg.Activate(ctx, tx, "t", "j", 1))
 	check(tx.Commit())
 	var sameWindow bool
 	check(db.QueryRowContext(ctx, "SELECT min(notify_after)>=$1 AND count(distinct deadline)=1 AND min(deadline-notify_after)=interval '1 minute' FROM ota_targets", before).Scan(&sameWindow))
@@ -51,7 +54,7 @@ func TestActivateAndDrainNotifications(t *testing.T) {
 	var calls, running, peak atomic.Int32
 	gate := make(chan struct{})
 	var failed atomic.Bool
-	s := Service{db: db, notify: func(ctx context.Context, nty Notification) error {
+	s := Service{store: otapg.New(db), notify: func(ctx context.Context, nty domain.Notification) error {
 		n := running.Add(1)
 		defer running.Add(-1)
 		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
@@ -82,7 +85,7 @@ func TestActivateAndDrainNotifications(t *testing.T) {
 	var queue string
 	var count int
 	var age float64
-	check(db.QueryRowContext(ctx, NotificationBacklogSQL).Scan(&queue, &count, &age))
+	check(db.QueryRowContext(ctx, otapg.NotificationBacklogSQL).Scan(&queue, &count, &age))
 	if count != 1 || queue != "ota_notify" || age < 0 {
 		t.Fatal(queue, count, age)
 	}
@@ -90,7 +93,7 @@ func TestActivateAndDrainNotifications(t *testing.T) {
 	check(err)
 	_, err = s.notifyBatch(ctx)
 	check(err)
-	check(db.QueryRowContext(ctx, NotificationBacklogSQL).Scan(&queue, &count, &age))
+	check(db.QueryRowContext(ctx, otapg.NotificationBacklogSQL).Scan(&queue, &count, &age))
 	if count != 0 || calls.Load() != 501 {
 		t.Fatal(count, calls.Load())
 	}

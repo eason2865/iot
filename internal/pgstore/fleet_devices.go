@@ -12,7 +12,7 @@ import (
 	"iot/internal/contracts"
 	"iot/internal/device"
 	devicepg "iot/internal/device/postgres"
-	"iot/internal/ota"
+	otapg "iot/internal/ota/postgres"
 )
 
 func (s *PostgresStore) ImportFleetDevices(ctx context.Context, tenant string, devices []device.Registration) error {
@@ -87,7 +87,7 @@ func (s *PostgresStore) UpdateFleetDevice(ctx context.Context, tenant, id string
 		return err
 	}
 	if change.Withdrawn() {
-		if err := ota.WithdrawDevice(ctx, tx, tenant, id); err != nil {
+		if err := otapg.WithdrawDevice(ctx, tx, tenant, id); err != nil {
 			return err
 		}
 		if err := alarmpg.WithdrawDevice(ctx, tx, tenant, id, change.Lifecycle == "retired"); err != nil {

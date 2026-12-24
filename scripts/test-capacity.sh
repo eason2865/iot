@@ -78,7 +78,7 @@ trap 'exit 143' TERM
 
 # Each MQTT subscriber needs a distinct client ID, including on a single host.
 services=(management-api telemetry-ingestor device-worker)
-targets=(iot-core:9101 device-worker:8080 telemetry-ingestor:8080)
+targets=(management-api:9100 iot-core:9101 device-worker:8080 telemetry-ingestor:8080)
 replicas="$dir/replicas.yml"
 echo "services:" > "$replicas"
 add_replicas() {
@@ -181,6 +181,11 @@ storage_memory() {
   docker exec "$project-$1-1" sh -ec '
     cd /sys/fs/cgroup
     cat memory.current memory.max memory.stat
+    for kind in cpu io; do
+      if [ -r "$kind.pressure" ]; then
+        sed -n "s/^some .*total=/${kind}_some_us /p" "$kind.pressure"
+      fi
+    done
   ' | awk '
     NR == 1 { used=$1 }
     NR == 2 { limit=$1 }
@@ -192,6 +197,8 @@ storage_memory() {
       if (cache < 0) cache=0
       if (cache > used) exit 1
       printf "%.2f anon=%d shmem=%d clean_file=%.0f",100*(used-cache)/limit,m["anon"],m["shmem"],cache
+      if ("cpu_some_us" in m) printf " cpu_some_us=%s",m["cpu_some_us"]
+      if ("io_some_us" in m) printf " io_some_us=%s",m["io_some_us"]
     }'
 }
 collect_metrics() {

@@ -29,6 +29,7 @@ import (
 	"iot/internal/instrument"
 	"iot/internal/kafkaclient"
 	"iot/internal/observability"
+	"iot/internal/ota"
 	"iot/internal/pipeline"
 	"iot/internal/runtimeconfig"
 	"iot/internal/telemetry/tdengine"
@@ -79,7 +80,7 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-	otaService, err := store.OTAService(os.Getenv("OTA_SIGNING_KEYS"))
+	otaService, err := ota.New(store.OTA(), os.Getenv("OTA_SIGNING_KEYS"), store.AuthenticateDeviceContext, store.NotifyOTA)
 	if err != nil {
 		return err
 	}

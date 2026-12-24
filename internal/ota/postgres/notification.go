@@ -1,4 +1,4 @@
-package ota
+package postgres
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"time"
 
 	commandpg "iot/internal/command/postgres"
+	"iot/internal/ota/domain"
 )
 
 // DispatchAllowedSQL applies to a dispatch candidate named c. It is a
@@ -51,17 +52,11 @@ func resumeNotifications(ctx context.Context, tx *sql.Tx, tenant, job string) er
 	return err
 }
 
-// Notification identifies one leased wake-up for the current target.
-type Notification struct {
-	Tenant, Job, Device string
-	Lease               time.Time
-}
-
 var ErrNotificationBound = errors.New("OTA target already has a notification")
 
 // Bind links a newly inserted command in the same transaction. Lock the
 // rollout before the target and check both clocks after acquiring the locks.
-func (n Notification) Bind(ctx context.Context, tx *sql.Tx, id string) error {
+func Bind(ctx context.Context, tx *sql.Tx, n domain.Notification, id string) error {
 	var batch int
 	if err := tx.QueryRowContext(ctx, `SELECT batch FROM ota_rollouts WHERE tenant=$1 AND id=$2 AND status='running' FOR SHARE`, n.Tenant, n.Job).Scan(&batch); err != nil {
 		return err

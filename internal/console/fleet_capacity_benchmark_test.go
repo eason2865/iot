@@ -16,6 +16,7 @@ import (
 
 	"iot/internal/contracts"
 	"iot/internal/device"
+	insight "iot/internal/insights/domain"
 	"iot/internal/pgstore"
 	pb "iot/proto/core/v1"
 )
@@ -177,7 +178,7 @@ func BenchmarkFleetMixedLoad(b *testing.B) {
 		round.Go(func() error {
 			return measure("forecast", &forecast, func() error {
 				end := time.Now().UTC()
-				_, err := store.InsightSeries(ctx, &pb.InsightKey{Tenant: "t", Device: fmt.Sprintf("battery-%d", i%capacityDevices+1), Metric: "soc"}, end.Add(-31*24*time.Hour), end, end, time.Hour)
+				_, err := store.InsightSeries(ctx, insight.Key{Tenant: "t", Device: fmt.Sprintf("battery-%d", i%capacityDevices+1), Metric: "soc"}, end.Add(-31*24*time.Hour), end, end, time.Hour)
 				return err
 			})
 		})

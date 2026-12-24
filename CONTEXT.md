@@ -38,6 +38,15 @@ Arrows show Go imports and interface implementations. For message direction, see
 ```mermaid
 flowchart LR
     Core["core · gRPC composition"] --> Dispatch["command/application"]
+    Core --> OTA["ota · gRPC"]
+    OTA --> Rollouts["ota/application"]
+    Rollouts --> Policy["ota/domain"]
+    Store --> OTAPG["ota/postgres"]
+    OTAPG -. implements .-> Rollouts
+    Core --> Insights["insights · gRPC and snapshot encoding"]
+    Insights --> Records["insights/domain"]
+    Store --> ForecastPG["insights/postgres"]
+    ForecastPG --> Records
     Core --> Views["readmodel · query contracts"]
     Bootstrap["bootstrap · explicit wiring"] --> Store["pgstore · transaction coordination"]
     Bootstrap --> Runtime["pipeline · MQTT and Kafka handlers"]
@@ -63,13 +72,14 @@ The query and write paths share storage. Reading a forecast or comparing histori
 - `internal/contracts`: 外部契约和领域约束，包括 topic、Envelope、命令状态值、REST 响应形状（`CommandResponse`）。发布的 [MQTT Schema](docs/mqtt-envelope.schema.json) 由服务嵌入并通过 HTTP 提供。
 - `internal/productmodel`: 通用数值物模型、测点与指令参数校验、预置行业模板。
 - `internal/edge` 保存现场配置与待确认样本，负责按平台回执补传和回收队列。`internal/protocol/modbus` 负责寄存器采集。
-- `internal/ota` 管理签名清单、升级批次和设备安装结果。`internal/insights` 处理测点预测与车辆分析。
+- `internal/ota` 处理设备鉴权、固件验签和 RPC 转换。`ota/application` 在同一事务内编排批次创建和控制，`ota/domain` 决定计划是否合法、批次何时推进及设备安装结果能否接受。`ota/postgres` 负责领取、锁定、持久化和关联命令撤销。
+- `internal/insights` 处理测点预测、车辆分析及快照编解码。`insights/postgres` 保存版本化配置及不可变预测快照，查询车辆告警。`pgstore` 负责在时序数据与原始记录之间选择历史读取路径。
 - `internal/core`: Kratos v3 gRPC 服务装配与协议转换。
 - `internal/opsagent`: 租户鉴权、固定只读诊断工具、证据汇总、可选模型建议，以及 Grafana 告警队列和钉钉与 HTTPS Webhook 报告投递。
 - `internal/adminapi`: Kratos v3 HTTP 网关和 Core 客户端，负责 HTTP 到 gRPC 的协议转换。双向 TLS 配置在 `internal/infrastructure/rpctls`。
 - `internal/managementwire` 让控制台与管理 API 共用 Core 调用、请求参数和响应格式，各入口独立鉴权。
 - `internal/device` 管理设备凭据和生命周期变更，`internal/command` 管理命令状态转换、重试与回执判定。`internal/command/application` 通过存储与发布接口协调命令派发、到期扫描和故障恢复。
-- 设备、命令、遥测、告警和能源模块的 PostgreSQL 适配器位于各自的 `postgres` 子包。OTA 批次推进规则和车辆分析样本分别位于 `internal/ota/domain` 和 `internal/insights/domain`。运行 `scripts/check-domain-deps.sh` 可检查领域包是否依赖传输或存储实现。
+- 设备、命令、遥测、告警和能源模块的 PostgreSQL 适配器位于各自的 `postgres` 子包。运行 `scripts/check-domain-deps.sh` 可检查领域和应用层是否依赖传输或存储实现，以及存储适配器是否反向依赖服务层或生成的 RPC 类型。
 - `internal/telemetry` 负责遥测校验、收件去重、在线状态与最新测点写入、时序补写任务领取和归档校验和留存清理，`internal/energy` 按当前站点归属汇总能源测点。
 - `internal/alarm` 负责阈值和离线告警计算、事件入队，`internal/notification` 负责签名 Webhook 投递。
 - `internal/pgstore` 协调跨领域 PostgreSQL 事务，管理收件、命令和死信发件箱的持久化。`internal/readmodel` 定义查询结果、游标及分页规则。

@@ -12,6 +12,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"iot/internal/contracts"
+	insightpg "iot/internal/insights/postgres"
 	"iot/internal/instrument"
 	"iot/internal/runtimeconfig"
 	"iot/migrations"
@@ -28,6 +29,7 @@ type rowQuerier interface {
 }
 
 type PostgresStore struct {
+	insightpg.Snapshots
 	history    HistoryReader
 	db         *sql.DB
 	ttl        time.Duration
@@ -139,5 +141,5 @@ func isTransientStoreError(err error) bool {
 
 // New uses the supplied connection pool and command timing policy.
 func New(db *sql.DB, ttl, ackTimeout time.Duration) *PostgresStore {
-	return &PostgresStore{db: db, ttl: ttl, ackTimeout: ackTimeout}
+	return &PostgresStore{Snapshots: insightpg.NewSnapshots(db), db: db, ttl: ttl, ackTimeout: ackTimeout}
 }

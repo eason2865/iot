@@ -44,7 +44,7 @@ func TestRPCDeadlineDefaultsAndOverrides(t *testing.T) {
 	for _, key := range []string{"CA", "KEY", "CERT", "SERVER_NAME"} {
 		t.Setenv("IOT_CORE_TLS_"+key, "")
 	}
-	client, err := newRPCClient()
+	client, err := newRPCClient(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,13 +12,14 @@ import (
 	"iot/internal/contracts"
 	"iot/internal/instrument"
 	"iot/internal/ota"
+	"iot/internal/ota/domain"
 	pb "iot/proto/core/v1"
 )
 
-func notificationFixture(t *testing.T) (*testStore, ota.Notification) {
+func notificationFixture(t *testing.T) (*testStore, domain.Notification) {
 	t.Helper()
 	s := isolatedPostgresStore(t)
-	n := ota.Notification{Tenant: "t", Job: "job", Device: "d"}
+	n := domain.Notification{Tenant: "t", Job: "job", Device: "d"}
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -80,7 +81,7 @@ func TestCancelledRolloutRevokesPublishedNotification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := s.OTAService("")
+	service, err := ota.New(s.OTA(), "", s.AuthenticateDeviceContext, s.NotifyOTA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +116,7 @@ func TestOTANotificationPreservesInFlightACK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := s.OTAService("")
+	service, err := ota.New(s.OTA(), "", s.AuthenticateDeviceContext, s.NotifyOTA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +169,7 @@ func TestOTACancelAndNotificationAuditAreAtomic(t *testing.T) {
 	if _, err := s.db.Exec("ALTER TABLE command_events ADD CONSTRAINT reject_cancel CHECK(event_type <> 'failed')"); err != nil {
 		t.Fatal(err)
 	}
-	service, err := s.OTAService("")
+	service, err := ota.New(s.OTA(), "", s.AuthenticateDeviceContext, s.NotifyOTA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +193,7 @@ func TestOTAExpiryRevokesUnsentNotification(t *testing.T) {
 	if _, err := s.db.Exec("UPDATE ota_targets SET deadline=now()-interval '1 second'"); err != nil {
 		t.Fatal(err)
 	}
-	service, err := s.OTAService("")
+	service, err := ota.New(s.OTA(), "", s.AuthenticateDeviceContext, s.NotifyOTA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +239,7 @@ func checkPauseDuringAdmission(t *testing.T, pauseInProgress bool) {
 		t.Fatal(err)
 	}
 	event := publishNotice(t, s)
-	service, err := s.OTAService("")
+	service, err := ota.New(s.OTA(), "", s.AuthenticateDeviceContext, s.NotifyOTA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +318,7 @@ func TestOTAPausedNoticeResumesAfterOffsetCommit(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		service, err := s.OTAService("")
+		service, err := ota.New(s.OTA(), "", s.AuthenticateDeviceContext, s.NotifyOTA)
 		must(err)
 		must(s.NotifyOTA(ctx, n))
 		event := publishNotice(t, s)
@@ -373,7 +374,7 @@ func TestOTAResumePublishesNewKafkaOffset(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	service, err := s.OTAService("")
+	service, err := ota.New(s.OTA(), "", s.AuthenticateDeviceContext, s.NotifyOTA)
 	must(err)
 	publisher := &KafkaPublisher{commandWriter: NewBusinessKafkaWriter(brokers, topic)}
 	publisher.ready.Store(true)

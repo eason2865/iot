@@ -87,7 +87,7 @@
 - 接入服务在最多 15 毫秒内合并最多 16 条来自不同设备的小型实时遥测，共用一次 PostgreSQL 提交。补传、超过 64 KiB 的载荷及已带收件时间的重试直接逐条处理。遇到生效的告警规则、重复消息或锁冲突时，回滚整批再分别处理。查看 `iot_pipeline_duration_seconds_count` 的 `mqtt_batch_commit` 和 `mqtt_batch_fallback` 阶段可比较批次提交和回退次数。
 - 每个 Worker 的实时遥测并发上限由 Helm `deviceWorker.telemetryConcurrency` 或环境变量 `DEVICE_WORKER_TELEMETRY_CONCURRENCY` 设置，范围 1～64，默认 6。实际并发最多为连接池上限减 3，至少 1。命令、回执和后台补偿仍共享连接池，小连接池无法保证各任务独占连接。
 - Worker 按分区顺序处理遥测，每批最多 16 条。未满批次每 20 毫秒进入调度，满批直接进入调度。已处理的 Kafka 位点每 50 毫秒合并提交。命令逐条同步提交位点。命令位点提交遇到暂时故障，或处理消息时 Kafka 协调器发生切换，Worker 会停止受影响消费组的分区处理并从已提交位点重新入组。另一组消费者、设备回执和后台补偿可继续工作。结合 `iot_device_worker_total{kind="command",result="commit_error"}` 和消费组积压判断恢复情况。重新消费的命令仍要通过数据库投递次数和租约检查。位点提交前若进程退出，已完成的遥测可能被再次消费。排查时按租户、设备和消息 ID 核对收件记录，重复的死信按来源主题、分区和位点识别。
-- 需要重放的解码、存储和投递错误记录会写入 `iot.dlq`，成功后才提交原消费位点。人工检查 `stage/error` 后使用 `dlq-replay --limit N` 重放，工具会输出永久不可重放记录的死信分区、位点和原因，并推进重放消费组。`command.topic`、`command.encode` 和 `command.mqtt` 发生在投递准入后，原派发序号已用完，仅供诊断。重放工具会跳过这些记录，符合条件的重试由调度器重新派发。找不到命令、尚无投递尝试或与已存结果冲突的 ACK 会被跳过，已有结果保留。暂时性存储或发布故障会保留位点，`-dry-run` 保留所有位点。
+- 需要重放的解码、存储和投递错误记录会写入 `iot.dlq`，成功后才提交原消费位点。先按[死信重放](local-development.zh-CN.md#死信重放)核对记录，再执行 `dlq-replay -stage <stage> -limit N`。工具会输出永久不可重放记录的死信分区、位点和原因，并推进重放消费组。`command.topic`、`command.encode` 和 `command.mqtt` 发生在投递准入后，原派发序号已用完，仅供诊断。重放工具会跳过这些记录，符合条件的重试由调度器重新派发。找不到命令、尚无投递尝试或与已存结果冲突的 ACK 会被跳过，已有结果保留。暂时性存储或发布故障会保留位点，`-dry-run` 保留所有位点。
 - 租户和命令列表使用 keyset cursor 分页，单页上限 100；禁止在 REST 层一次性拉取全表。
 - Worker 把消息摘要写入 `telemetry_v2`，把绑定物模型中通过校验的数值测点写入 `telemetry_v2_points`。每个租户、设备和测点使用单独子表，时间戳和消息 ID 构成复合键。摘要按 PostgreSQL 的 `payload::text` 字节计算。Core 使用只读的 `TDENGINE_READ_DSN` 查询曲线、CSV、预测和车辆日报。确认 TDengine 的 KEEP、备份和可恢复范围覆盖业务查询期。
 - 当前源码和构建基线为 `go.mod` 指定的 Go `1.27.5`；生产镜像构建应在 CI 中安装同一工具链并锁定依赖校验和。
@@ -235,7 +235,11 @@ Core 每 30 秒采集存储指标。先确认 `iot_telemetry_storage_sample_up=1
 
 本地默认不创建任务。生产和区域配置会创建 `telemetry-archive` CronJob，初始为 `archive.enabled=true`、`archive.suspend=true`。暂停只影响上传和清理，分区维护继续运行。若已有环境需要保持任务运行，部署前在环境配置中明确设置 `archive.suspend=false`。
 
-创建独立的私有桶，将 `archive.bucket`（`S3_ARCHIVE_BUCKET`）设为实际桶名，并与 `ota.bucket`（`S3_FIRMWARE_BUCKET`）区分。归档目录按对象键定位文件。更换归档桶前按原键复制并校验已有对象，恢复工具也要使用对应的桶名。在 `archive.existingSecret` 指向的 Secret 中提供 `POSTGRES_DSN`、`S3_ENDPOINT`、`S3_REGION`。仅在 `archive.auth=static` 时添加 `S3_ACCESS_KEY` 和 `S3_SECRET_KEY`，临时凭据另需 `S3_SESSION_TOKEN`。归档账号需要业务库归档相关表的读写权限（含 `telemetry_archive_coverage` 和 `telemetry_archive_status`）、桶内条件创建和读取权限。禁止覆盖、删除，桶的生命周期按业务恢复期设置。默认每 15 分钟运行一次，每轮最多 100 批，每批最多一万条，按租户和 UTC 收件日分组。
+创建独立的私有桶，将 `archive.bucket`（`S3_ARCHIVE_BUCKET`）设为实际桶名，并与 `ota.bucket`（`S3_FIRMWARE_BUCKET`）区分。归档目录按对象键定位文件。更换归档桶前按原键复制并校验已有对象，恢复工具也要使用对应的桶名。在 `archive.existingSecret` 指向的 Secret 中提供 `POSTGRES_DSN`、`S3_ENDPOINT`、`S3_REGION`。仅在 `archive.auth=static` 时添加 `S3_ACCESS_KEY` 和 `S3_SECRET_KEY`，临时凭据另需 `S3_SESSION_TOKEN`。归档账号需要业务库归档相关表的读写权限（含 `telemetry_archive_coverage` 和 `telemetry_archive_status`）、桶内条件创建和读取权限。禁止覆盖、删除，桶的生命周期按业务恢复期设置。默认每 15 分钟运行一次，每轮最多 500 批。每批限一个租户、一个 UTC 收件日、10,000 条和约 32 MiB 未压缩 JSONL。按满批估算，每秒上限约 5,556 条。按目标每秒 2,500 条预留一倍余量，每轮至少需要 450 个满批。实际容量取决于平均批量、上传回读耗时和任务运行时间。任务不重叠，超过调度间隔会错过下一轮。
+
+每批先取得 4 分钟租约，在事务外压缩、上传并回读，单批处理期限为 3 分钟。提交时检查租约代次、原文版本及回执数。进程在上传后中断可能留下未登记对象，等待租约过期后重试。手动导出与自动归档使用相同的 JSONL 字段，包含 `measurements`。手动导出保留原文。分钟汇总、回执和拒收记录分别按每批最多 10,000 条清理。
+
+在 Grafana 查看最近一小时平均归档速度和最近任务的 24 小时净增量。`iot_telemetry_archive_net_due_24h` 按完整分钟统计跨过原文保留期的样本减去已核验归档量，包含尚未完成时序写入的样本。正值持续且超期时长增长时，用 `iot_telemetry_archive_batch_seconds` 和任务日志核对耗时与批量。暂停或任务失败时，先检查指标新鲜度。
 
 `-ship` 会清理已核验的在线原文。默认保留 30 天原文、90 天去重回执，按收件时间计算。回执保留期应覆盖最长断网和重放窗口，期满后不能保证旧消息去重。已隔离、未完成或仍被补偿任务占用的记录不会清理。上传后回读并核对字节数和 SHA-256，随后在同一事务登记目录、标记回执并删除对应原文。失败重试复用同内容对象。回退到 PostgreSQL 查询时，按租户、设备和时间口径核对原文。每个 UTC 日保留已归档样本的首末时间，即使去重回执到期也会保留。查询与该范围重叠时保守地报错，避免返回残缺数据。按收件时间分析实时告警时排除历史补传。
 

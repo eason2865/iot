@@ -68,7 +68,7 @@ export function useModelCatalog(request: Request, journal: Journal) {
       const page = await request<Page>("/models?" + new URLSearchParams({ product: draft.id }));
       return { ...draft, version: (page.items[0]?.version ?? 0) + 1 };
     },
-    body => request("/models", "POST", body),
+    journal.post,
     journal,
   );
   async function publish(model: Omit<Model, "version">) {

@@ -71,9 +71,9 @@ export function commandLabel({
 }
 export type Page<T> = { items: T[]; nextCursor?: string };
 export function stamp(value?: string | number) {
-  return value && !String(value).startsWith("0001-")
-    ? new Date(value).toLocaleString(locale, { hour12: false })
-    : "—";
+  if (value === undefined || value === null || value === "" || String(value).startsWith("0001-")) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString(locale, { hour12: false });
 }
 export function messageOf(e: unknown) {
   return e instanceof Error ? e.message : tr('请求失败');

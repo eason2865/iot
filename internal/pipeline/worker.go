@@ -2,13 +2,8 @@ package pipeline
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
-	"io"
 	"log"
-	"sort"
-	"strings"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -16,9 +11,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"iot/internal/command"
-	"iot/internal/contracts"
 	"iot/internal/instrument"
-	"iot/internal/kafkaclient"
 	"iot/internal/telemetry"
 )
 
@@ -112,167 +105,13 @@ func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine telemetry.Sink, met
 			return w
 		}
 	}
-	if len(cfg.KafkaBrokers) > 0 {
-		telemetryTopic := cfg.TelemetryTopic
-		if telemetryTopic == "" {
-			telemetryTopic = "iot.telemetry"
-		}
-		commandTopic := cfg.CommandTopic
-		if commandTopic == "" {
-			commandTopic = "iot.command"
-		}
-		dlqTopic := cfg.DLQTopic
-		if dlqTopic == "" {
-			dlqTopic = "iot.dlq"
-		}
-		w.dlqWriter = newDeadLetterWriter(cfg.KafkaBrokers, dlqTopic)
-		w.dlqReady = make(chan struct{})
-		w.prepareConsumers = func(ctx context.Context) error {
-			if err := ensureKafkaTopicsUntil(ctx, cfg.KafkaBrokers, deadLetterTopicConfig(cfg.DLQTopicConfig), dlqTopic); err != nil {
-				return err
-			}
-			close(w.dlqReady)
-			if err := ensureKafkaTopicsUntil(ctx, cfg.KafkaBrokers, businessTopicConfig(cfg.TopicConfig), telemetryTopic, commandTopic); err != nil {
-				return err
-			}
-			groupID := cfg.KafkaGroupID
-			if groupID == "" {
-				groupID = "iot-device-worker"
-			}
-			// Tenant-scoped workers share the topic subscription but skip (and
-			// commit past) other tenants' messages. If two workers with different
-			// allowlists shared one consumer group, whichever worker got assigned a
-			// partition would commit offsets for messages the other tenant's worker
-			// was supposed to deliver — silent data loss. Deriving the group from
-			// the allowlist gives each tenant subset its own offsets.
-			if len(w.tenantAllowlist) > 0 {
-				groupID = groupID + "-" + tenantSetHash(cfg.TenantIDs)
-			}
-			startOffset := cfg.KafkaStartOffset
-			if startOffset == 0 {
-				startOffset = kafka.FirstOffset
-			}
-			w.telemetryReader = kafka.NewReader(kafka.ReaderConfig{
-				Dialer:  kafkaclient.Dialer(),
-				Brokers: cfg.KafkaBrokers,
-				Topic:   telemetryTopic,
-				GroupID: groupID + "-telemetry",
-				// Batch only completed offsets. The reader retries failed commits
-				// and flushes on shutdown. A crash can replay the unflushed tail,
-				// which is deduplicated against the durable telemetry receipts.
-				CommitInterval: 50 * time.Millisecond,
-				ErrorLogger: kafka.LoggerFunc(func(format string, args ...any) {
-					log.Printf("telemetry Kafka reader: "+format, args...)
-				}),
-				StartOffset:   startOffset,
-				MinBytes:      1,
-				MaxBytes:      10e6,
-				QueueCapacity: 8,
-			})
-			w.commandReader = kafka.NewReader(kafka.ReaderConfig{
-				Dialer:        kafkaclient.Dialer(),
-				Brokers:       cfg.KafkaBrokers,
-				Topic:         commandTopic,
-				GroupID:       groupID + "-command",
-				StartOffset:   startOffset,
-				MinBytes:      1,
-				MaxWait:       time.Second,
-				MaxBytes:      10e6,
-				QueueCapacity: 8,
-			})
-			return nil
-		}
+	if err := w.configureMQTT(cfg); err != nil {
+		w.startupErr = err
+		w.acks.cancel()
+		return w
 	}
-	if cfg.MQTTBrokerURL != "" {
-		opts := mqtt.NewClientOptions().AddBroker(cfg.MQTTBrokerURL).SetWriteTimeout(mqttPublishTimeout)
-		if cfg.MQTTClientID != "" {
-			opts.SetClientID(cfg.MQTTClientID)
-		} else {
-			opts.SetClientID("iot-device-worker")
-		}
-		if cfg.MQTTUsername != "" {
-			opts.SetUsername(cfg.MQTTUsername)
-		}
-		if cfg.MQTTPassword != "" {
-			opts.SetPassword(cfg.MQTTPassword)
-		}
-		opts.SetAutoReconnect(true)
-		// ACK persistence can take several seconds during database retries.
-		// Run callbacks independently so queued ACKs cannot block the MQTT
-		// router from processing PUBACKs for unrelated command downlinks.
-		// PostgreSQL row locks serialize duplicate ACK transitions.
-		opts.SetOrderMatters(false)
-		opts.SetAutoAckDisabled(true)
-		// Keep the worker alive while EMQX is starting or briefly unavailable.
-		opts.SetConnectRetry(true)
-		opts.SetConnectRetryInterval(2 * time.Second)
-		// Physical connection state covers loss; this synchronous callback
-		// invalidates grants before a reconnect can open the next connection.
-		opts.OnReconnecting = func(mqtt.Client, *mqtt.ClientOptions) {
-			w.readiness.reset()
-			w.metrics.SetWorkerComponent("mqtt", false)
-		}
-		ackTopics := normalizeAckTopicFilters(cfg)
-		if len(w.tenantAllowlist) > 0 {
-			ackTopics = scopedAckTopics(ackTopics, w.tenantAllowlist)
-			if len(ackTopics) == 0 {
-				w.startupErr = fmt.Errorf("no ACK subscription matches configured tenants")
-				w.acks.cancel()
-				return w
-			}
-		}
-		opts.OnConnect = func(client mqtt.Client) {
-			w.subscribeDeviceTopics(client, ackTopics)
-		}
-		w.mqtt = mqtt.NewClient(opts)
-	}
+	w.configureKafka(cfg)
 	return w
-}
-
-// Preserve the configured share group and device filter, narrowing only the tenant segment.
-func scopedAckTopics(filters []string, tenants map[string]struct{}) []string {
-	out := make(map[string]struct{})
-	for _, filter := range filters {
-		parts := strings.Split(filter, "/")
-		i := 0
-		if len(parts) == 7 && parts[0] == "$share" {
-			i = 2
-		}
-		if len(parts) != i+5 || parts[i] != "tenant" || parts[i+2] != "device" || parts[i+4] != "ack" {
-			continue
-		}
-		requested := parts[i+1]
-		for t := range tenants {
-			if requested == "+" || requested == t {
-				parts[i+1] = t
-				out[strings.Join(parts, "/")] = struct{}{}
-			}
-		}
-	}
-	topics := make([]string, 0, len(out))
-	for topic := range out {
-		topics = append(topics, topic)
-	}
-	sort.Strings(topics)
-	return topics
-}
-
-func normalizeAckTopicFilters(cfg WorkerConfig) []string {
-	if len(cfg.AckTopicFilters) > 0 {
-		topics := make([]string, 0, len(cfg.AckTopicFilters))
-		for _, topic := range cfg.AckTopicFilters {
-			if topic != "" {
-				topics = append(topics, topic)
-			}
-		}
-		if len(topics) > 0 {
-			return topics
-		}
-	}
-	if cfg.AckTopicFilter != "" {
-		return []string{cfg.AckTopicFilter}
-	}
-	return []string{contracts.AckTopicFilter}
 }
 
 func (w *Worker) Run(ctx context.Context) error {
@@ -324,105 +163,4 @@ func (w *Worker) startDeviceControl(group *errgroup.Group, ctx context.Context) 
 			return err
 		}
 	})
-}
-
-func (w *Worker) connectMQTT(ctx context.Context) error {
-	if w.mqtt == nil {
-		return nil
-	}
-	token := w.mqtt.Connect()
-	for !token.WaitTimeout(100 * time.Millisecond) {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-	}
-	if err := token.Error(); err != nil {
-		return err
-	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-w.acks.ready:
-		return nil
-	}
-}
-
-func (w *Worker) downlinkReady() bool {
-	return w != nil && w.mqtt != nil && w.mqtt.IsConnectionOpen() && w.readiness.ready()
-}
-
-func (w *Worker) CheckReady(context.Context) error {
-	ready := w.downlinkReady()
-	if w != nil {
-		w.metrics.SetWorkerComponent("mqtt", ready)
-	}
-	if !ready {
-		return errors.New("MQTT device subscriptions are not ready")
-	}
-	return nil
-}
-
-// tenantSetHash returns a stable short fingerprint of the tenant allowlist,
-// used to derive a per-subset consumer group suffix. Order and duplicates do
-// not change the hash: the same logical allowlist must map to the same group
-// across restarts and replicas.
-func tenantSetHash(tenantIDs []string) string {
-	seen := make(map[string]struct{}, len(tenantIDs))
-	normalized := make([]string, 0, len(tenantIDs))
-	for _, id := range tenantIDs {
-		if id == "" {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		normalized = append(normalized, id)
-	}
-	sort.Strings(normalized)
-	h := sha256.New()
-	for _, id := range normalized {
-		_, _ = h.Write([]byte(id))
-		_, _ = h.Write([]byte{0})
-	}
-	return fmt.Sprintf("%x", h.Sum(nil))[:32]
-}
-
-func tenantAllowlist(tenantIDs []string) map[string]struct{} {
-	if len(tenantIDs) == 0 {
-		return nil
-	}
-	allowlist := make(map[string]struct{}, len(tenantIDs))
-	for _, tenantID := range tenantIDs {
-		if tenantID != "" {
-			allowlist[tenantID] = struct{}{}
-		}
-	}
-	if len(allowlist) == 0 {
-		return nil
-	}
-	return allowlist
-}
-
-func (w *Worker) tenantAllowed(tenantID string) bool {
-	if w == nil || len(w.tenantAllowlist) == 0 {
-		return true
-	}
-	_, ok := w.tenantAllowlist[tenantID]
-	return ok
-}
-
-func retryConsumerError(err error) bool {
-	return isRetriableKafkaError(err) || errors.Is(err, kafka.RebalanceInProgress) ||
-		errors.Is(err, kafka.IllegalGeneration) || errors.Is(err, kafka.UnknownMemberId) ||
-		errors.Is(err, io.ErrUnexpectedEOF)
-}
-
-func sleepBeforeKafkaRetry(ctx context.Context) {
-	timer := time.NewTimer(500 * time.Millisecond)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-	case <-timer.C:
-	}
 }

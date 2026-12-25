@@ -144,3 +144,28 @@ test("confirmed draft with failed cleanup requires consent and durable replaceme
   await submit()({});
   assert.deepEqual(attempts, ["1", "3"]);
 });
+
+test("leaving a view stops preparation and UI writes but settles issued requests", async () => {
+  for (const phase of ["prepare", "success", "uncertain"]) {
+    const controller = new AbortController();
+    const journal = { ...memory(), signal: controller.signal };
+    let sent = false;
+    const submit = createSubmission(
+      async draft => {
+        if (phase === "prepare") controller.abort();
+        return { ...draft, id: "one" };
+      },
+      async () => {
+        sent = true;
+        controller.abort();
+        if (phase === "uncertain") throw Error("offline");
+        return "committed";
+      },
+      journal,
+      () => assert.fail("updated a detached view"),
+    );
+    await assert.rejects(submit({}), phase === "uncertain" ? /offline/ : { name: "AbortError" });
+    assert.equal(sent, phase !== "prepare");
+    assert.deepEqual(journal.read().map(a => a.id), phase === "uncertain" ? ["one"] : []);
+  }
+});

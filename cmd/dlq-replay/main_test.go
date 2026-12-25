@@ -24,16 +24,9 @@ import (
 // past every earlier record, so a later run for a different stage would never see
 // them; kafka-go only applies StartOffset when the group has no committed offset.
 func TestReplayGroupIDIsPerStage(t *testing.T) {
-	if got := replayGroupID(""); got != "iot-dlq-replay-all" {
-		t.Fatalf("replayGroupID(\"\") = %q, want the all-stages group", got)
-	}
-
 	seen := map[string]string{}
 	for _, stage := range contracts.DeadLetterStages() {
 		group := replayGroupID(stage)
-		if group == "iot-dlq-replay-all" {
-			t.Fatalf("stage %q must not share the all-stages group", stage)
-		}
 		if !strings.Contains(group, stage) {
 			t.Fatalf("group %q should name its stage %q", group, stage)
 		}
@@ -215,5 +208,25 @@ func TestCommandDecodeReplayUsesWorkerDecoder(t *testing.T) {
 				t.Fatalf("changed replay: %+v", plan)
 			}
 		})
+	}
+}
+
+func TestReplayRequiresOneExplicitStage(t *testing.T) {
+	for _, args := range [][]string{
+		nil,
+		{"-stage", "command.ack", "-stage", "command.decode"},
+		{"-stage", "typo"},
+		{"-stage", "telemetry.postgres", "-limit", "0"},
+		{"-stage", "command.ack", "-idle-timeout", "-1s"},
+		{"-stage", "command.ack", "-group", "other"},
+		{"-stage", "command.ack", "extra"},
+		{"-stage", "command.ack", "-brokers", ","},
+	} {
+		if _, err := parseOptions(args); err == nil {
+			t.Errorf("accepted %q", args)
+		}
+	}
+	if o, err := parseOptions([]string{"-stage", "command.ack", "-dry-run"}); err != nil || !o.dryRun || o.stage != "command.ack" {
+		t.Fatalf("%+v %v", o, err)
 	}
 }

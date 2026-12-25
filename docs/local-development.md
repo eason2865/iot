@@ -47,7 +47,7 @@ make ota-local
 
 Prepare a personnel account and session-signing configuration under [Initial accounts and service credentials](console.md#初始账号与服务凭据). Apply it as the `iot-console` Secret using the [console deployment steps](console.md#构建和部署). Set `console.existingSecret: iot-console` in the values overlay and rerun the deploy script with `IOT_VALUES_FILE` set to that file. After rollout, open `http://127.0.0.1:18080/console/` and sign in with the configured personnel account.
 
-For frontend work, use the Vite development server in `web/`. It proxies console API requests to the local gateway on port 18080. [Frontend build and development](console.md#构建和部署)
+For frontend work, use the Vite development server in `web/`. It proxies console API requests to the local gateway on port 18080. For a gateway running from source, run `VITE_API_TARGET=http://127.0.0.1:8080 pnpm dev` in `web/`. [Frontend build and development](console.md#构建和部署)
 
 ## Monitoring and demo
 
@@ -132,6 +132,8 @@ By default telemetry, commands and concurrent status reads run in separate steps
 A missed offered rate or completion P95 above 2 seconds stops that ramp. The status read cutoff is 1 second. These are test guardrails. Check the final verified counts, Kafka lag, oldest pending records and container statistics alongside latency. Compare Worker counts on identical hardware with a fixed partition count (one to twelve, at least one per Worker). Run [database benchmarks](../CONTRIBUTING.md#console-and-database-regression-tests) separately to avoid contention.
 
 ## Dead-letter replay
+
+Specify exactly one known `-stage`. Each stage advances its own `iot-dlq-replay-<stage>` offsets. The CLI has no all-stage group or group override. Both `-limit` and `-idle-timeout` must be positive. Check topic, partition and offset first. Console replay has a separate ledger, so choose one recovery path per record. Check downstream results before retrying after an interrupted offset commit or Kafka offset expiry.
 
 1. Identify the failing stage from the alert. Inspect records with `-dry-run`, which leaves the Kafka consumer offsets untouched.
 

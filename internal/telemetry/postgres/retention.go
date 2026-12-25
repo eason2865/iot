@@ -16,104 +16,158 @@ type ArchiveSink interface {
 	Archive(ctx context.Context, key string, f *os.File, hash string, size int64) error
 }
 
-// ArchiveBatch locks only completed samples. The object name is content-addressed:
-// a crash after upload can retry without overwriting a previously verified object.
+// The CronJob has a single writer. Fence manual runs and restarts with a
+// database-clock lease rather than updating every source row twice. The
+// three-minute batch deadline leaves a minute for recovery and cleanup.
 func ArchiveBatch(ctx context.Context, db *sql.DB, sink ArchiveSink, days int) (int, error) {
 	if days < 7 {
 		return 0, errors.New("raw retention must be at least 7 days")
 	}
-	tx, err := db.BeginTx(ctx, nil)
+	var generation int64
+	err := db.QueryRowContext(ctx, `INSERT INTO telemetry_archive_status AS s(singleton,failed,generation,lease_until)
+ VALUES(true,false,1,clock_timestamp()+interval '4 minutes')
+ ON CONFLICT(singleton) DO UPDATE SET generation=s.generation+1, lease_until=clock_timestamp()+interval '4 minutes'
+ WHERE s.lease_until IS NULL OR s.lease_until<=clock_timestamp() RETURNING generation`).Scan(&generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, errors.New("archive batch already leased")
+	}
 	if err != nil {
 		return 0, err
 	}
-	defer tx.Rollback()
-	// Lock the actual exported identities, not just a range. Late arrivals and
-	// unresolved rows must never be removed by a successful export.
-	rows, err := tx.QueryContext(ctx, `WITH first AS (
+	committed := false
+	defer func() {
+		if !committed {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			// Even if cleanup fails a crashed writer's lease expires automatically.
+			_, _ = db.ExecContext(cleanup, `UPDATE telemetry_archive_status SET lease_until=NULL WHERE generation=$1`, generation)
+		}
+	}()
+	started := time.Now()
+	batch, err := readArchiveBatch(ctx, db, days)
+	if err != nil || len(batch.ids) == 0 {
+		return 0, err
+	}
+	if err = batch.upload(ctx, sink); err != nil {
+		return 0, err
+	}
+	if err = batch.finalize(ctx, db, generation, started); err != nil {
+		return 0, err
+	}
+	committed = true
+	return len(batch.ids), nil
+}
+
+type archiveBatch struct {
+	tenant, key, sum string
+	size             int64
+	ids              []int64
+	times            []time.Time
+	versions         []string
+	lines            [][]byte
+}
+
+// One statement snapshot. Buffer only a bounded page and return the pool
+// connection before compression, object transfer and read-back verification.
+func readArchiveBatch(ctx context.Context, db *sql.DB, days int) (archiveBatch, error) {
+	var b archiveBatch
+	rows, err := db.QueryContext(ctx, `WITH first AS (
  SELECT tenant_id,received_at FROM telemetry_records
  WHERE tdengine_written AND tdengine_rejection IS NULL AND compensation_until IS NULL
  AND received_at<statement_timestamp()-make_interval(days=>$1)
- ORDER BY received_at,id LIMIT 1 FOR UPDATE SKIP LOCKED
- ), locked AS (
+ ORDER BY received_at,id LIMIT 1
+ ), candidates AS (
  SELECT r.id,r.received_at,r.payload_bytes FROM telemetry_records r JOIN first f USING(tenant_id)
  WHERE r.tdengine_written AND r.tdengine_rejection IS NULL AND r.compensation_until IS NULL
  AND r.received_at>=f.received_at AND r.received_at<date_trunc('day',f.received_at,'UTC')+interval '24 hours'
  AND r.received_at<statement_timestamp()-make_interval(days=>$1)
- ORDER BY r.received_at,r.id LIMIT 10000 FOR UPDATE OF r SKIP LOCKED
+ ORDER BY r.received_at,r.id LIMIT 10000
  ), budget AS (
- SELECT id,received_at,sum(payload_bytes) OVER(ORDER BY received_at,id) AS total FROM locked
+ SELECT id,received_at,sum(payload_bytes) OVER(ORDER BY received_at,id) AS total FROM candidates
  ), batch AS (
- SELECT r.* FROM budget JOIN telemetry_records r USING(received_at,id)
+ SELECT r.*,r.xmin::text AS row_version FROM budget JOIN telemetry_records r USING(received_at,id)
  WHERE budget.total<=33554432 OR budget.total=r.payload_bytes
  )
- SELECT id,tenant_id,received_at,json_build_object('tenantId',tenant_id,'deviceId',device_id,'msgId',msg_id,
- 'ts',ts,'type',type,'version',version,'modelVersion',model_version,'measurements',measurements,
- 'receivedAt',to_char(received_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
- 'activationVersion',activation_version,'backfill',backfill,'payload',payload)::text
+ SELECT id,tenant_id,received_at,row_version,`+archiveJSON+`
  FROM batch ORDER BY received_at,id`, days)
 	if err != nil {
-		return 0, err
+		return b, err
 	}
 	defer rows.Close()
+	total := 0
+	for rows.Next() {
+		var id int64
+		var stamp time.Time
+		var version string
+		var line []byte
+		if err = rows.Scan(&id, &b.tenant, &stamp, &version, &line); err != nil {
+			return b, err
+		}
+		total += len(line) + 1
+		if total > 32<<20 && len(b.ids) > 0 {
+			break
+		}
+		b.ids = append(b.ids, id)
+		b.times = append(b.times, stamp)
+		b.versions = append(b.versions, version)
+		b.lines = append(b.lines, line)
+	}
+	if err = rows.Close(); err != nil {
+		return b, err
+	}
+	return b, rows.Err()
+}
+
+func (b *archiveBatch) upload(ctx context.Context, sink ArchiveSink) error {
 	f, err := os.CreateTemp("", "iot-archive-*")
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
 	digest := sha256.New()
-	gzipOut := gzip.NewWriter(io.MultiWriter(f, digest))
-	var tenant string
-	var ids []int64
-	var start, end time.Time
-	var total int64
-	for rows.Next() {
-		var line []byte
-		var id int64
-		if err = rows.Scan(&id, &tenant, &end, &line); err != nil {
-			return 0, err
+	out := gzip.NewWriter(io.MultiWriter(f, digest))
+	for _, line := range b.lines {
+		if _, err = out.Write(line); err != nil {
+			return err
 		}
-		if len(ids) == 0 {
-			start = end
-		}
-		ids = append(ids, id)
-		if _, err = gzipOut.Write(append(line, '\n')); err != nil {
-			return 0, err
-		}
-		total += int64(len(line))
-		if total >= 32<<20 {
-			break
+		if _, err = out.Write([]byte{'\n'}); err != nil {
+			return err
 		}
 	}
-	if err = rows.Close(); err != nil {
-		return 0, err
+	b.lines = nil
+	if err = out.Close(); err != nil {
+		return err
 	}
-	if err = rows.Err(); err != nil {
-		return 0, err
+	if b.size, err = f.Seek(0, io.SeekCurrent); err != nil {
+		return err
 	}
-	if err = gzipOut.Close(); err != nil {
-		return 0, err
-	}
-	if len(ids) == 0 {
-		return 0, nil
-	}
-	size, err := f.Seek(0, io.SeekCurrent)
+	b.sum = fmt.Sprintf("%x", digest.Sum(nil))
+	b.key = fmt.Sprintf("%s/%s/%s.jsonl.gz", b.tenant, b.times[0].UTC().Format("2006/01/02"), b.sum)
+	return sink.Archive(ctx, b.key, f, b.sum, b.size)
+}
+
+func (b *archiveBatch) finalize(ctx context.Context, db *sql.DB, generation int64, started time.Time) error {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	sum := fmt.Sprintf("%x", digest.Sum(nil))
-	key := fmt.Sprintf("%s/%s/%s.jsonl.gz", tenant, start.UTC().Format("2006/01/02"), sum)
-	if err = sink.Archive(ctx, key, f, sum, size); err != nil {
-		return 0, err
+	defer tx.Rollback()
+	var valid bool
+	if err = tx.QueryRowContext(ctx, `SELECT true FROM telemetry_archive_status WHERE generation=$1 AND lease_until>clock_timestamp() FOR UPDATE`, generation).Scan(&valid); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("archive lease lost")
+		}
+		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO telemetry_archives(tenant_id,object_key,sha256,samples,bytes,first_at,last_at)
- VALUES ($1,$2,$3,$4,$5,$6,$7)`, tenant, key, sum, len(ids), size, start, end)
-	if err != nil {
-		return 0, err
-	}
+	start, end := b.times[0], b.times[len(b.times)-1]
+	// Match the exact primary key and snapshot row version. Any update during
+	// upload invalidates the entire batch, including its coverage and receipts.
 	var removed, marked int
 	err = tx.QueryRowContext(ctx, `WITH gone AS (
- DELETE FROM telemetry_records WHERE tenant_id=$1 AND id=ANY($2::bigint[]) AND received_at BETWEEN $3 AND $4
+ DELETE FROM telemetry_records r USING unnest($2::bigint[], $5::timestamptz[], $6::text[]) AS v(row_id,stamp,version_id)
+ WHERE r.tenant_id=$1 AND r.received_at BETWEEN $3 AND $4
+ AND r.id=v.row_id AND r.received_at=v.stamp AND r.xmin::text=v.version_id
  AND tdengine_written AND tdengine_rejection IS NULL AND compensation_until IS NULL
  RETURNING tenant_id,device_id,msg_id,ts,received_at,backfill
  ), stamps AS (
@@ -129,14 +183,23 @@ func ArchiveBatch(ctx context.Context, db *sql.DB, sink ArchiveSink, days int) (
  ), marked AS (
  UPDATE telemetry_receipts a SET archived_at=statement_timestamp() FROM gone g
  WHERE (a.tenant_id,a.device_id,a.msg_id)=(g.tenant_id,g.device_id,g.msg_id) RETURNING 1)
- SELECT (SELECT count(*) FROM gone),count(*) FROM marked`, tenant, ids, start, end).Scan(&removed, &marked)
+ SELECT (SELECT count(*) FROM gone),count(*) FROM marked`, b.tenant, b.ids, start, end, b.times, b.versions).Scan(&removed, &marked)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	if removed != len(ids) || removed != marked {
-		return 0, errors.New("receipt count mismatch")
+	if removed != len(b.ids) || removed != marked {
+		return errors.New("archive snapshot or receipt count mismatch")
 	}
-	return removed, tx.Commit()
+	_, err = tx.ExecContext(ctx, `WITH added AS (
+ INSERT INTO telemetry_archives(tenant_id,object_key,sha256,samples,bytes,first_at,last_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING verified_at,samples,bytes)
+ UPDATE telemetry_archive_status s SET lease_until=NULL,objects=s.objects+1,
+ samples=s.samples+a.samples,bytes=s.bytes+a.bytes,verified_at=a.verified_at,last_batch_seconds=$8 FROM added a`,
+		b.tenant, b.key, b.sum, removed, b.size, start, end, time.Since(started).Seconds())
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ExpireHistory keeps terminal rejection identities and reasons for the full
@@ -146,14 +209,14 @@ func ExpireHistory(ctx context.Context, db *sql.DB, rawDays, receiptDays, batche
 	if rawDays < 7 || receiptDays <= rawDays || batches < 1 {
 		return errors.New("invalid telemetry retention window or batch count")
 	}
-	if _, err := db.ExecContext(ctx, `DELETE FROM telemetry_minutes WHERE minute_at<statement_timestamp()-make_interval(days=>$1)`, receiptDays); err != nil {
-		return err
-	}
 	const limit = 10000
 	for _, task := range []struct {
 		days  int
 		query string
 	}{
+		{receiptDays, `DELETE FROM telemetry_minutes WHERE ctid IN (
+            SELECT ctid FROM telemetry_minutes WHERE minute_at<statement_timestamp()-make_interval(days=>$1)
+            ORDER BY minute_at LIMIT $2 FOR UPDATE SKIP LOCKED)`},
 		{receiptDays, `DELETE FROM telemetry_receipts WHERE ctid IN (
             SELECT ctid FROM telemetry_receipts WHERE archived_at IS NOT NULL AND received_at<statement_timestamp()-make_interval(days=>$1)
             ORDER BY received_at LIMIT $2 FOR UPDATE SKIP LOCKED)`},

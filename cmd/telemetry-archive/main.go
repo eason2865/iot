@@ -18,27 +18,80 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"iot/internal/contracts"
 	"iot/internal/objectstore"
 	telemetrypg "iot/internal/telemetry/postgres"
 )
 
+type options struct {
+	tenant, out, restore          string
+	ship                          bool
+	rawDays, receiptDays, batches int
+	from, to                      time.Time
+}
+
+func parseOptions(args []string) (options, error) {
+	var o options
+	fs := flag.NewFlagSet("telemetry-archive", flag.ContinueOnError)
+	fs.StringVar(&o.tenant, "tenant", "", "tenant ID")
+	start := fs.String("from", "", "inclusive receipt time (RFC3339)")
+	end := fs.String("to", "", "exclusive receipt time (RFC3339, max 31 days)")
+	fs.StringVar(&o.out, "out", "", "new .jsonl.gz file")
+	fs.BoolVar(&o.ship, "ship", false, "archive completed batches to S3 and evict verified raw payloads")
+	fs.IntVar(&o.rawDays, "raw-days", 30, "online payload days, including rejected samples")
+	fs.IntVar(&o.receiptDays, "receipt-days", 90, "deduplication days")
+	fs.IntVar(&o.batches, "batches", 500, "maximum batches per run")
+	fs.StringVar(&o.restore, "restore", "", "download one catalogued object to -out and verify before publishing")
+	if err := fs.Parse(args); err != nil {
+		return o, err
+	}
+	if fs.NArg() != 0 {
+		return o, errors.New("unexpected positional arguments")
+	}
+	supplied := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { supplied[f.Name] = true })
+	switch {
+	case o.ship:
+		if supplied["tenant"] || supplied["out"] || supplied["restore"] || supplied["from"] || supplied["to"] {
+			return o, errors.New("-ship cannot be combined with export or restore options")
+		}
+		if o.rawDays < 7 || o.receiptDays <= o.rawDays || o.batches < 1 {
+			return o, errors.New("require receipt-days > raw-days >= 7 and positive batches")
+		}
+	case supplied["raw-days"] || supplied["receipt-days"] || supplied["batches"]:
+		return o, errors.New("retention and batch options require -ship")
+	case !contracts.IsValidTenantID(o.tenant) || o.out == "":
+		return o, errors.New("valid -tenant and -out required")
+	case supplied["restore"]:
+		if o.restore == "" || supplied["from"] || supplied["to"] {
+			return o, errors.New("-restore requires an object key and no time window")
+		}
+	default:
+		var err error
+		if o.from, err = time.Parse(time.RFC3339, *start); err != nil {
+			return o, fmt.Errorf("-from: %w", err)
+		}
+		if o.to, err = time.Parse(time.RFC3339, *end); err != nil {
+			return o, fmt.Errorf("-to: %w", err)
+		}
+		if err = telemetrypg.ValidateExportWindow(o.tenant, o.from, o.to); err != nil {
+			return o, err
+		}
+	}
+	return o, nil
+}
+
 func main() {
-	tenant := flag.String("tenant", "", "tenant ID")
-	start := flag.String("from", "", "inclusive receipt time (RFC3339)")
-	end := flag.String("to", "", "exclusive receipt time (RFC3339, max 31 days)")
-	out := flag.String("out", "", "new .jsonl.gz file")
-	ship := flag.Bool("ship", false, "archive completed batches to S3 and evict verified raw payloads")
-	rawDays := flag.Int("raw-days", 30, "online payload days, including rejected samples")
-	receiptDays := flag.Int("receipt-days", 90, "deduplication days, longer than maximum replay window")
-	batches := flag.Int("batches", 100, "maximum batches per run")
-	restore := flag.String("restore", "", "download one catalogued object to -out and verify before publishing")
-	flag.Parse()
-	from, err := time.Parse(time.RFC3339, *start)
-	to, endErr := time.Parse(time.RFC3339, *end)
+	o, err := parseOptions(os.Args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
 	dsn := os.Getenv("POSTGRES_DSN")
-	if dsn == "" || flag.NArg() != 0 || (*ship && (*tenant != "" || *out != "" || *restore != "" || *start != "" || *end != "" || *rawDays < 7 || *receiptDays <= *rawDays || *batches < 1)) || (!*ship && (*tenant == "" || *out == "" || (*restore == "" && (err != nil || endErr != nil)))) {
-		flag.Usage()
-		log.Fatal("invalid archive options or missing POSTGRES_DSN")
+	if dsn == "" {
+		log.Fatal("missing POSTGRES_DSN")
 	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -47,8 +100,8 @@ func main() {
 	defer db.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if *ship {
-		err = shipBatches(ctx, db, *rawDays, *receiptDays, *batches)
+	if o.ship {
+		err = shipBatches(ctx, db, o.rawDays, o.receiptDays, o.batches)
 		statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		statusErr := telemetrypg.RecordArchiveResult(statusCtx, db, err != nil)
 		cancel()
@@ -57,20 +110,20 @@ func main() {
 		}
 		return
 	}
-	if *restore != "" {
+	if o.restore != "" {
 		store, err := objectstore.OpenArchive()
 		if err != nil {
 			log.Fatal(err)
 		}
-		if err = telemetrypg.RestoreArchive(ctx, db, store, *tenant, *restore, *out); err != nil {
+		if err = telemetrypg.RestoreArchive(ctx, db, store, o.tenant, o.restore, o.out); err != nil {
 			log.Fatal(err)
 		}
 		return
 	}
 	var stats telemetrypg.ArchiveStats
-	checksum, err := writeArchive(*out, func(w io.Writer) error {
+	checksum, err := writeArchive(o.out, func(w io.Writer) error {
 		var exportErr error
-		stats, exportErr = telemetrypg.ExportWindow(ctx, db, *tenant, from, to, w)
+		stats, exportErr = telemetrypg.ExportWindow(ctx, db, o.tenant, o.from, o.to, w)
 		return exportErr
 	})
 	if err != nil {
@@ -84,19 +137,24 @@ func shipBatches(ctx context.Context, db *sql.DB, rawDays, receiptDays, batches 
 	if err != nil {
 		return err
 	}
-	if err = telemetrypg.ExpireHistory(ctx, db, rawDays, receiptDays, batches); err != nil {
-		return err
-	}
 	for range batches {
+		started := time.Now()
 		op, cancel := context.WithTimeout(ctx, 3*time.Minute)
 		n, err := telemetrypg.ArchiveBatch(op, db, store, rawDays)
 		cancel()
-		if err != nil || n == 0 {
+		if err != nil {
 			return err
 		}
-		log.Printf("verified and archived %d samples", n)
+		if n == 0 {
+			break
+		}
+		elapsed := time.Since(started)
+		log.Printf("verified and archived %d samples elapsed=%v samples_per_second=%.2f", n, elapsed, float64(n)/elapsed.Seconds())
 	}
-	return nil
+	if err = telemetrypg.RefreshArchiveFlow(ctx, db, rawDays); err != nil {
+		return err
+	}
+	return telemetrypg.ExpireHistory(ctx, db, rawDays, receiptDays, batches)
 }
 
 // Publish only a closed, complete gzip stream. Link refuses to overwrite even

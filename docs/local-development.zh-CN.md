@@ -47,7 +47,7 @@ make ota-local
 
 按[初始账号与服务凭据](console.md#初始账号与服务凭据)创建人员账号和会话签名配置，再按[控制台部署步骤](console.md#构建和部署)创建 `iot-console` Secret。在 Helm values 中设置 `console.existingSecret: iot-console`，将该文件通过 `IOT_VALUES_FILE` 传给部署脚本。发布后打开 `http://127.0.0.1:18080/console/`，使用已配置的人员账号登录。
 
-开发前端时在 `web/` 启动 Vite。开发服务器将控制台 API 请求转发到本机 18080 端口。[构建及前端联调](console.md#构建和部署)
+开发前端时在 `web/` 启动 Vite。开发服务器将控制台 API 请求转发到本机 18080 端口。直接从源码运行网关时，在 `web/` 执行 `VITE_API_TARGET=http://127.0.0.1:8080 pnpm dev`。[构建及前端联调](console.md#构建和部署)
 
 ## 监控与模拟器
 
@@ -111,6 +111,8 @@ AI 告警助手需单独联调。用 Grafana 测试规则触发并恢复一次�
 测试场景、运行参数、指标解释及万设备实测数据见[压测指南](load-testing.md)。脚本会创建独立的 Compose 环境，无需启动本地 Kubernetes。请将设备全链路压测与 PostgreSQL 混合基准分开运行。
 
 ## 死信重放
+
+每次必须指定一个已知的 `-stage`。工具固定使用 `iot-dlq-replay-<stage>`，各阶段独立推进位点，不支持全阶段消费或覆盖消费组。`-limit` 和 `-idle-timeout` 必须大于零。先核对主题、分区和偏移。控制台单条重放有独立登记，同一条记录只选一种方式处理。若发布后提交位点前发生中断，或 Kafka 已清除消费组位点，重试前先核对下游结果。
 
 1. 根据告警确定失败阶段，用 `-dry-run` 检查记录。该操作保留 Kafka 消费位点。
 

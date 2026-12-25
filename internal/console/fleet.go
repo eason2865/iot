@@ -242,6 +242,13 @@ func (g *gateway) energySites(w http.ResponseWriter, r *http.Request) {
 	tenantResult(w, map[string]any{"items": mapItems(response.GetSites(), energySite), "hasMore": response.GetHasMore()}, err)
 }
 
+func fleetCursor(id int64) string {
+	if id <= 0 {
+		return ""
+	}
+	return strconv.FormatInt(id, 10)
+}
+
 func (g *gateway) fleetRules(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	req := &corev1.ListFleetRulesRequest{TenantId: r.PathValue("tenant"), ProductId: query.Get("productId"), Metric: query.Get("metric")}
@@ -262,17 +269,14 @@ func (g *gateway) fleetRules(w http.ResponseWriter, r *http.Request) {
 		req.ModelVersion = int32(v)
 	}
 	response, err := g.fleet.ListFleetRules(r.Context(), req)
-	var next string
-	if response.GetNextId() > 0 {
-		next = strconv.FormatInt(response.GetNextId(), 10)
-	}
+	next := fleetCursor(response.GetNextId())
 	tenantResult(w, map[string]any{"items": mapItems(response.GetRules(), fleetRule), "next": next}, err)
 }
 
 func (g *gateway) addFleetRule(w http.ResponseWriter, r *http.Request) {
 	var rule struct {
 		alarm.Rule
-		ReplacesID int64 `json:"replacesId"`
+		ReplacesID int64 `json:"replacesId,string"`
 	}
 	if decodeTenantRequest(w, r, &rule) {
 		if rule.ModelVersion < 0 || rule.ModelVersion > math.MaxInt32 {
@@ -301,7 +305,7 @@ func (g *gateway) fleetAlarms(w http.ResponseWriter, r *http.Request) {
 		before = value
 	}
 	response, err := g.fleet.ListFleetAlarms(r.Context(), &corev1.ListFleetAlarmsRequest{TenantId: r.PathValue("tenant"), BeforeId: before})
-	tenantResult(w, map[string]any{"items": mapItems(response.GetAlarms(), fleetAlarm), "next": response.GetNextId()}, err)
+	tenantResult(w, map[string]any{"items": mapItems(response.GetAlarms(), fleetAlarm), "next": fleetCursor(response.GetNextId())}, err)
 }
 
 func (g *gateway) confirmFleetAlarm(w http.ResponseWriter, r *http.Request) {
@@ -388,10 +392,7 @@ func (g *gateway) failedWebhookDeliveries(w http.ResponseWriter, r *http.Request
 	items := mapItems(page.GetItems(), func(d *corev1.FailedWebhookDelivery) map[string]any {
 		return map[string]any{"id": strconv.FormatInt(d.GetId(), 10), "alarmId": strconv.FormatInt(d.GetAlarmId(), 10), "event": d.GetEvent(), "createdAt": d.GetCreatedAt().AsTime()}
 	})
-	var next string
-	if page.GetNextId() > 0 {
-		next = strconv.FormatInt(page.GetNextId(), 10)
-	}
+	next := fleetCursor(page.GetNextId())
 	tenantResult(w, map[string]any{"items": items, "next": next}, err)
 }
 

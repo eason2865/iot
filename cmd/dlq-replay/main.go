@@ -36,33 +36,65 @@ import (
 //   - A run that does not ask to mutate anything cannot move the consumer group,
 //     so -dry-run is safe to repeat.
 func main() {
-	if err := run(); err != nil {
+	if err := run(); err != nil && !errors.Is(err, flag.ErrHelp) {
 		log.Fatal(err)
 	}
 }
 
+type options struct {
+	brokers      []string
+	topic, stage string
+	limit        int
+	idle         time.Duration
+	dryRun       bool
+}
+
+func parseOptions(args []string) (options, error) {
+	var o options
+	fs := flag.NewFlagSet("dlq-replay", flag.ContinueOnError)
+	brokers := fs.String("brokers", runtimeconfig.EnvOrDefault("KAFKA_BROKERS", "localhost:9092"), "comma-separated Kafka brokers")
+	fs.StringVar(&o.topic, "topic", "iot.dlq", "dead-letter topic")
+	fs.IntVar(&o.limit, "limit", 100, "maximum matching records to replay")
+	fs.Func("stage", "required stage: "+strings.Join(contracts.DeadLetterStages(), ", "), func(stage string) error {
+		if o.stage != "" || stage == "" {
+			return errors.New("specify exactly one nonempty stage")
+		}
+		o.stage = stage
+		return nil
+	})
+	fs.BoolVar(&o.dryRun, "dry-run", false, "inspect without publishing or committing")
+	fs.DurationVar(&o.idle, "idle-timeout", 5*time.Second, "stop after this long without a record")
+	if err := fs.Parse(args); err != nil {
+		return o, err
+	}
+	o.brokers = runtimeconfig.SplitCSV(*brokers)
+	switch {
+	case fs.NArg() != 0:
+		return o, errors.New("unexpected positional arguments")
+	case !slices.Contains(contracts.DeadLetterStages(), o.stage):
+		return o, fmt.Errorf("specify one valid -stage: %s", strings.Join(contracts.DeadLetterStages(), ", "))
+	case o.limit <= 0 || o.idle <= 0:
+		return o, errors.New("-limit and -idle-timeout must be positive")
+	case len(o.brokers) == 0 || strings.TrimSpace(o.topic) == "":
+		return o, errors.New("-brokers and -topic are required")
+	}
+	return o, nil
+}
+
 func run() error {
+	o, err := parseOptions(os.Args[1:])
+	if err != nil {
+		return err
+	}
 	if err := kafkaclient.Validate(); err != nil {
 		return err
 	}
-	brokers := flag.String("brokers", runtimeconfig.EnvOrDefault("KAFKA_BROKERS", "localhost:9092"), "comma-separated Kafka brokers")
-	dlqTopic := flag.String("topic", "iot.dlq", "dead-letter topic")
-	limit := flag.Int("limit", 100, "maximum records to replay")
-	stage := flag.String("stage", "", "only replay records from this stage; empty replays all stages. Known stages: "+strings.Join(contracts.DeadLetterStages(), ", "))
-	group := flag.String("group", "", "consumer group to resume from; defaults to one group per stage")
-	dryRun := flag.Bool("dry-run", false, "inspect matching records without republishing or committing anything")
-	idleTimeout := flag.Duration("idle-timeout", 5*time.Second, "stop successfully when no record arrives within this window")
-	flag.Parse()
-
-	groupID := *group
-	if groupID == "" {
-		groupID = replayGroupID(*stage)
-	}
+	groupID := replayGroupID(o.stage)
 
 	reader := kafka.NewReader(kafka.ReaderConfig{
 		Dialer:      kafkaclient.Dialer(),
-		Brokers:     runtimeconfig.SplitCSV(*brokers),
-		Topic:       *dlqTopic,
+		Brokers:     o.brokers,
+		Topic:       o.topic,
 		GroupID:     groupID,
 		StartOffset: kafka.FirstOffset,
 		MaxBytes:    10e6,
@@ -72,7 +104,7 @@ func run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	writer := pipeline.NewBusinessKafkaWriter(runtimeconfig.SplitCSV(*brokers), "")
+	writer := pipeline.NewBusinessKafkaWriter(o.brokers, "")
 	defer writer.Close()
 	var ackStore *pgstore.PostgresStore
 	defer func() {
@@ -81,11 +113,11 @@ func run() error {
 		}
 	}()
 	var scanned, replayed, skipped, planned int
-	for planned < *limit {
+	for planned < o.limit {
 		// Bound each fetch so reaching the end of the topic ends the run
 		// successfully, instead of blocking until the overall timeout and then
 		// exiting non-zero as if something had failed.
-		fetchCtx, cancelFetch := context.WithTimeout(ctx, *idleTimeout)
+		fetchCtx, cancelFetch := context.WithTimeout(ctx, o.idle)
 		msg, err := reader.FetchMessage(fetchCtx)
 		cancelFetch()
 		if err != nil {
@@ -101,7 +133,7 @@ func run() error {
 
 		var item pipeline.DeadLetter
 		err = json.Unmarshal(msg.Value, &item)
-		if err == nil && *stage != "" && item.Stage != *stage {
+		if err == nil && item.Stage != o.stage {
 			skipped++
 			continue
 		}
@@ -111,13 +143,13 @@ func run() error {
 		}
 		if err != nil {
 			log.Printf("skip dlq=%s partition=%d offset=%d stage=%q reason=%v", msg.Topic, msg.Partition, msg.Offset, item.Stage, err)
-			if err := commitReplay(ctx, reader, msg, *dryRun); err != nil {
+			if err := commitReplay(ctx, reader, msg, o.dryRun); err != nil {
 				return err
 			}
 			skipped++
 			continue
 		}
-		if *dryRun {
+		if o.dryRun {
 			planned++
 			log.Printf("dry-run dlq=%s partition=%d offset=%d stage=%s source=%s", msg.Topic, msg.Partition, msg.Offset, item.Stage, item.SourceTopic)
 			continue
@@ -158,7 +190,7 @@ func run() error {
 	}
 
 	log.Printf("dlq-replay done: group=%s stage=%q scanned=%d planned=%d replayed=%d skipped=%d dryRun=%t",
-		groupID, *stage, scanned, planned, replayed, skipped, *dryRun)
+		groupID, o.stage, scanned, planned, replayed, skipped, o.dryRun)
 	return nil
 }
 
@@ -176,9 +208,6 @@ func openAckReplayStore(dsn string) (*pgstore.PostgresStore, error) {
 // them. Per-stage groups also keep "already replayed" durable within a stage,
 // since a run only ever commits records of its own stage.
 func replayGroupID(stage string) string {
-	if stage == "" {
-		return "iot-dlq-replay-all"
-	}
 	return "iot-dlq-replay-" + stage
 }
 

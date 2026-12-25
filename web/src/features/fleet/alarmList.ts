@@ -1,18 +1,18 @@
 import { ref } from "vue";
 import type { Alarm } from "./types";
 
-type AlarmPage = { items: Alarm[]; next: number };
+type AlarmPage = { items: Alarm[]; next: string };
 
 export function useAlarmList(request: <T>(path: string) => Promise<T>) {
   const alarms = ref<Alarm[]>([]);
-  const nextAlarm = ref(0);
+  const nextAlarm = ref("");
   const openedAlarm = ref<Alarm>();
 
-  const readPage = (before: number) =>
+  const readPage = (before: string) =>
     request<AlarmPage>("/alarms" + (before ? "?before=" + before : ""));
 
   async function loadAlarms(more = false) {
-    const page = await readPage(more ? nextAlarm.value : 0);
+    const page = await readPage(more ? nextAlarm.value : "");
     alarms.value = more ? [...alarms.value, ...page.items] : page.items;
     nextAlarm.value = page.next;
   }
@@ -26,7 +26,7 @@ export function useAlarmList(request: <T>(path: string) => Promise<T>) {
 
   async function refreshLoadedAlarms() {
     const previousCount = alarms.value.length;
-    let { items, next } = await readPage(0);
+    let { items, next } = await readPage("");
     if (next && previousCount > items.length) {
       const second = await readPage(next);
       items = [...items, ...second.items];

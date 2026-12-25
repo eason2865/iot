@@ -78,17 +78,17 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	run := func(want string, args ...string) {
+	run := func(stage, want string, args ...string) {
 		t.Helper()
-		cmd := exec.CommandContext(ctx, "dlq-replay", append([]string{"-brokers", broker, "-topic", topic, "-limit", "1", "-idle-timeout", "6s"}, args...)...)
+		cmd := exec.CommandContext(ctx, "dlq-replay", append([]string{"-stage", stage, "-brokers", broker, "-topic", topic, "-limit", "1", "-idle-timeout", "6s"}, args...)...)
 		out, err := cmd.CombinedOutput()
 		if err != nil || !strings.Contains(string(out), want) {
 			t.Fatalf("CLI output=%s err=%v want=%s", out, err, want)
 		}
 	}
-	run("planned=1 replayed=0 skipped=5 dryRun=true", "-dry-run")
-	run("planned=1 replayed=1 skipped=5 dryRun=false")
-	run("scanned=0 planned=0 replayed=0")
+	run(contracts.StageCommandDecode, "planned=1 replayed=0 skipped=5 dryRun=true", "-dry-run")
+	run(contracts.StageCommandDecode, "planned=1 replayed=1 skipped=5 dryRun=false")
+	run(contracts.StageCommandDecode, "scanned=0 planned=0 replayed=0")
 	partition := (&kafka.Hash{}).Balance(kafka.Message{Key: []byte("meter")}, 0, 1, 2)
 	if partition == 0 {
 		t.Fatal("fixture must exercise a nonzero partition")
@@ -165,8 +165,8 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 		}
 		ids = append(ids, cmd.ID)
 	}
-	run("planned=1 replayed=1 skipped=3 dryRun=false")
-	run("scanned=0 planned=0 replayed=0")
+	run(contracts.StageCommandAck, "planned=1 replayed=1 skipped=9 dryRun=false")
+	run(contracts.StageCommandAck, "scanned=0 planned=0 replayed=0")
 	pending, err := store.GetCommandContext(ctx, ids[0])
 	if err != nil || pending.Result != nil || pending.Status != contracts.CommandStatusCreated {
 		t.Fatalf("unexpected result before admission: %v err=%v", pending, err)

@@ -27,6 +27,13 @@ set +a
 GOOS=linux CGO_ENABLED=0 go build -o "$root/local/ota-tool" ./cmd/ota-tool
 "${stack[@]}" up -d --wait --wait-timeout 120
 
+if [[ ${1:-} == --benchmark-archive ]]; then
+  : "${IOT_POSTGRES_TEST_DSN:?set a disposable PostgreSQL test DSN}"
+  IOT_TEST_LOCAL_S3=1 go test -count=1 -run '^$' -bench '^BenchmarkArchiveDuringWrites$' \
+    -benchtime=10x ./internal/pipeline
+  exit
+fi
+
 # TestLocalS3 reads the CA relative to the package directory.
 go test -c -o "$dir/internal/objectstore/storage.test" ./internal/objectstore
 (cd "$dir/internal/objectstore" && IOT_TEST_LOCAL_S3=1 ./storage.test -test.v=test2json -test.run '^TestLocalS3$') |

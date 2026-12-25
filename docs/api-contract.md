@@ -2,6 +2,8 @@
 
 ## Resources and identity
 
+The browser console encodes alarm, alarm rule, audit event and failed delivery IDs as decimal strings. Use strings for `replacesId` and for alarm, rule and delivery pagination cursors. An empty `next` ends pagination. Preserve the digits verbatim, including values above JavaScript’s safe integer range.
+
 Management REST resources under `/api/v1/tenants` require `Authorization: Bearer <token>`. The gateway serves `/healthz`, `/readyz` and `/schemas/mqtt-envelope.json` publicly. The browser console uses a session cookie. Field collectors use device credentials for the separate profile API. A tenant token must match the tenant in the path;
 the global administration token can access every tenant. Path identities are
 parsed once for authorization and reused by the handlers. `tenantId` is never

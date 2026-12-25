@@ -32,8 +32,8 @@ const workspace = ref<InsightWorkspace>(),
   profile = ref<Profile>(),
   result = ref<Run>(),
   review = ref<Review>();
-const { entries, journal } = useJournal(props.base + "/runs");
-const { request, busy, failure: error, run: act } = useWorkspaceActions(props.api, props.base);
+const { request, busy, failure: error, run: act, signal } = useWorkspaceActions(props.api, props.base);
+const { entries, journal } = useJournal(props.base + "/runs", props.api, signal);
 const { target, maxDate: tomorrow, submissionDate } = useSiteDate(() => profile.value?.timeZone, 1);
 const question = ref(""),
   selected = ref("");
@@ -81,13 +81,13 @@ async function save() {
 const submitForecast = createSubmission(
   (draft: { date: string; revision: number; scenario: Scenario }) =>
     ({ id: crypto.randomUUID(), ...draft }),
-  async body => {
-    const run = await request<Run>("/runs", "POST", body);
+  body => journal.post<Run>(body),
+  journal,
+  run => {
     clearRun();
     result.value = run;
     selected.value = run.summary.id;
   },
-  journal,
 );
 async function generate() {
   await submitForecast({

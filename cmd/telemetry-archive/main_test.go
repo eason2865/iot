@@ -42,3 +42,21 @@ func TestArchivePublication(t *testing.T) {
 		t.Fatal(string(out), err)
 	}
 }
+
+func TestExclusiveArchiveModes(t *testing.T) {
+	for _, args := range [][]string{
+		{"-ship", "-tenant=t"}, {"-ship", "-restore=object"}, {"-ship", "-batches=0"},
+		{"-tenant=t", "-restore=object", "-out=f", "-from=2025-01-01T00:00:00Z"},
+		{"-tenant=t", "-restore=object", "-out=f", "-receipt-days=90"},
+		{"-tenant=t", "-out=f", "-from=2025-01-01T00:00:00Z", "-to=2024-01-01T00:00:00Z"},
+	} {
+		if _, err := parseOptions(args); err == nil {
+			t.Errorf("accepted %q", args)
+		}
+	}
+	for _, args := range [][]string{{"-ship"}, {"-tenant=t", "-restore=object", "-out=f"}, {"-tenant=t", "-out=f", "-from=2025-01-01T00:00:00Z", "-to=2025-01-02T00:00:00Z"}} {
+		if _, err := parseOptions(args); err != nil {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+}

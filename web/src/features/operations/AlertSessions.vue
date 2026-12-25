@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { locale, tr } from "../../i18n.ts";
+import { stamp } from "../../workspace";
+import { tr } from "../../i18n.ts";
 import ActionConfirmation, { type ActionPreview } from "./ActionConfirmation.vue";
 import type { Request } from "../../request";
 import RecordButton from "../../RecordButton.vue";
@@ -159,7 +160,7 @@ function onEnter(event: KeyboardEvent) {
           </td>
           <td>{{ item.service }}</td>
           <td>
-            {{ new Date(item.at).toLocaleString(locale, { hour12: false }) }}
+            {{ stamp(item.at) }}
           </td>
           <td>{{ item.status === "resolved" ? tr('恢复') : tr('触发') }}</td>
           <td>{{ deliveryLabel[item.delivery] }}</td>
@@ -182,7 +183,7 @@ function onEnter(event: KeyboardEvent) {
         </div>
         <div class="scope">{{ tr('操作租户') }} {{ tenant }} · {{ selected.service }}<span v-if="selected.stage"> / {{ selected.stage }}</span></div>
         <div class="context-time">
-          {{ report.window ? tr('取证窗口') : tr('事件时间') }} · {{ report.window || new Date(selected.at).toLocaleString(locale, { hour12: false }) }}
+          {{ report.window ? tr('取证窗口') : tr('事件时间') }} · {{ report.window || stamp(selected.at) }}
         </div>
       </div>
 
@@ -208,8 +209,8 @@ function onEnter(event: KeyboardEvent) {
             <p>{{ turn.content }}</p>
             <details v-for="row in turn.records" :key="row.ref.digest + ':' + row.ref.partition + ':' + row.ref.offset" class="letter">
               <summary>{{ row.stage }} {{ tr('· 分区') }} {{ row.ref.partition }} {{ tr('/ 偏移') }} {{ row.ref.offset }}</summary>
-              <div>{{ tr('写入死信') }} {{ new Date(row.writtenAt).toLocaleString(locale) }}</div>
-              <div>{{ tr('原始错误') }} {{ new Date(row.at).toLocaleString(locale) }} · {{ row.device || tr('租户未识别') }}</div>
+              <div>{{ tr('写入死信') }} {{ stamp(row.writtenAt) }}</div>
+              <div>{{ tr('原始错误') }} {{ stamp(row.at) }} · {{ row.device || tr('租户未识别') }}</div>
               <div>{{ tr('来源') }} {{ row.source }}<span v-if="!row.source.includes('/')"> · {{ row.sourcePartition }} / {{ row.sourceOffset }}</span></div>
               <div v-if="row.reason">{{ row.reason }}</div><p>{{ row.impact }}</p>
               <button v-if="row.replayable" :disabled="!!pending" type="button" @click="ask(tr('预览重放 · 分区 ') + row.ref.partition + tr(' / 偏移 ') + row.ref.offset, 'replay-previews', row)">{{ tr('预览单条重放') }}</button>

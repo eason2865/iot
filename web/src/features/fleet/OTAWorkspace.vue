@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { stamp } from "../../workspace";
 import PendingSubmissions from "./PendingSubmissions.vue";
 import { useJournal } from "./useJournal";
-import { locale, tr } from "../../i18n.ts";
+import { tr } from "../../i18n.ts";
 import { computed, onMounted, watch } from "vue";
 import { maxDevices, maxBatchMinutes, otaStates as states } from "./ota";
 import type { Request } from "../../request";
@@ -21,7 +22,6 @@ const props = withDefaults(
   { modelLabel: (id: string) => id },
 );
 
-const { entries, journal } = useJournal(props.base + "/ota/jobs");
 const {
   request,
   busy,
@@ -30,6 +30,7 @@ const {
   message: notice,
   signal,
 } = useWorkspaceActions(props.api, props.base + "/ota/");
+const { entries, journal } = useJournal(props.base + "/ota/jobs", props.api, signal);
 const {
   busy: firmwareBusy, run: manageFirmware, failure: firmwareError, message: firmwareNotice,
 } = useAction(signal);
@@ -215,7 +216,7 @@ watch(() => props.refreshKey, refresh);
               {{ modelLabel(j.product) }} · {{ j.version }}
             </button>
           </td>
-          <td>{{ new Date(j.createdAt).toLocaleString(locale) }}</td>
+          <td>{{ stamp(j.createdAt) }}</td>
           <td>{{ j.batch }}</td>
           <td>{{ states[j.status] }}</td>
         </tr>

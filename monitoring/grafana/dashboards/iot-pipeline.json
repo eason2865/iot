@@ -1278,6 +1278,72 @@
           "range": true
         }
       ]
+    },
+    {
+      "id": 34,
+      "type": "timeseries",
+      "title": "已核验归档速度（最近一小时平均）",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 122,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(delta(iot_telemetry_archive_samples{job=\"iot-core\"}[1h])) / 3600",
+          "legendFormat": "样本/秒",
+          "refId": "A",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 35,
+      "type": "timeseries",
+      "title": "到期样本减去归档量（最近任务的 24 小时窗口）",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 122,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(iot_telemetry_archive_net_due_24h{job=\"iot-core\"})",
+          "legendFormat": "样本净增量",
+          "refId": "A",
+          "range": true
+        }
+      ]
     }
   ],
   "refresh": "10s",

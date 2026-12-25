@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import PendingSubmissions from "./PendingSubmissions.vue";
 import { useJournal } from "./useJournal";
-import { locale, tr } from "../../i18n.ts";
+import { tr } from "../../i18n.ts";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useCursorPage } from "./cursorPage";
 import { Archive, Activity, BellRing, Cpu, Download, Layers3 } from "@lucide/vue";
+import FleetArchives from "./FleetArchives.vue";
+import FleetDeviceList from "./FleetDeviceList.vue";
 import DevicePanels from "./DevicePanels.vue";
 import DeviceFirmware from "./DeviceFirmware.vue";
 import OTAWorkspace from "./OTAWorkspace.vue";
-import type { Alarm, Model, Site } from "./types";
+import type { Alarm, ArchiveEntry, Model, Site } from "./types";
 import { refreshAfterCommit, useWorkspaceActions } from "./workspaceActions";
 import { useDeviceList } from "./useDeviceList";
 import { useDeviceSelection } from "./useDeviceSelection";
@@ -31,11 +33,9 @@ const props = defineProps<{
 const emit = defineEmits<{ navigate: [device: string, tab: string] }>();
 const root = "/tenants/" + encodeURIComponent(props.tenant) + "/fleet";
 const tab = ref<"archives" | "sites" | "models" | "devices" | "alarms" | "ota">("devices");
-const { entries, journal } = useJournal(root + "/models");
 const { request, run, busy, failure, message, signal } = useWorkspaceActions(props.api, root);
-const { items: archives, next: nextArchive, load: loadArchives } = useCursorPage<{
-  key: string; samples: string; bytes: string; firstAt: string; lastAt: string; verifiedAt: string;
-}>(request, "/archives");
+const { entries, journal } = useJournal(root + "/models", props.api, signal);
+const { items: archives, next: nextArchive, load: loadArchives } = useCursorPage<ArchiveEntry>(request, "/archives");
 const { models, hasMore, definition, ensureModels, loadMore, refreshModels, publish } =
   useModelCatalog(request, journal);
 const {
@@ -74,9 +74,6 @@ const otaPanel = ref<InstanceType<typeof OTAWorkspace>>();
 const visitedAlarms = ref(false);
 const sites = ref<Site[]>([]);
 const confirm = (text: string) => globalThis.confirm(text);
-const labels: Record<string, string> = { active: tr('启用'), disabled: tr('停用'), retired: tr('退役') };
-const date = (value?: string) =>
-  value ? new Date(value).toLocaleString(locale, { hour12: false }) : "—";
 const modelLabel = (id: string, version?: number) => modelLabelFor(models.value, id, version);
 const alarmsBusy = computed(() => alarmPanel.value?.refreshDisabled);
 defineExpose({
@@ -187,25 +184,11 @@ async function openAlarmHistory(alarm: Alarm) {
   <p v-if="failure" role="alert" class="error">{{ failure }}</p>
   <p v-if="message" role="status">{{ message }}</p>
 
-  <section v-if="tab === 'archives'">
-    <h2>{{ tr('已核验的遥测归档') }}</h2>
-    <p v-if="!archives.length && !busy && !failure">{{ tr('当前租户暂无归档记录') }}</p>
-    <div v-if="archives.length" style="overflow-x: auto">
-      <table>
-        <thead><tr><th>{{ tr('收件时间范围') }}</th><th>{{ tr('样本数') }}</th><th>{{ tr('压缩大小') }}</th><th>{{ tr('核验时间') }}</th><th>{{ tr('对象路径') }}</th></tr></thead>
-        <tbody>
-          <tr v-for="row in archives" :key="row.key">
-            <td>{{ new Date(row.firstAt).toLocaleString(locale) }} – {{ new Date(row.lastAt).toLocaleString(locale) }}</td>
-            <td>{{ Number(row.samples).toLocaleString(locale) }}</td>
-            <td>{{ (Number(row.bytes) / 1024).toFixed(1) }} KiB</td>
-            <td>{{ new Date(row.verifiedAt).toLocaleString(locale) }}</td>
-            <td><code style="overflow-wrap: anywhere">{{ row.key }}</code></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <button v-if="nextArchive" :disabled="busy" @click="run(() => loadArchives(true))">{{ tr('加载更多') }}</button>
-  </section>
+  <FleetArchives
+    v-if="tab === 'archives'"
+    :archives="archives" :next-archive="nextArchive" :busy="busy" :failure="failure"
+    @more="run(() => loadArchives(true))"
+  />
   <OTAWorkspace
     ref="otaPanel"
     v-if="tab === 'ota'"
@@ -272,39 +255,11 @@ async function openAlarmHistory(alarm: Alarm) {
       <button :disabled="busy || !csv">{{ tr('导入') }}</button>
       <small class="muted">{{ tr('表头 deviceId,productId,siteId,secret · 每次最多 20 台') }}</small>
     </form>
-    <section class="grid">
-      <table v-if="devices.length">
-        <thead>
-          <tr>
-            <th>{{ tr('设备') }}</th>
-            <th>{{ tr('产品') }}</th>
-            <th>{{ tr('站点') }}</th>
-            <th>{{ tr('状态') }}</th>
-            <th>{{ tr('最近上报') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="d in devices" :key="d.deviceId">
-            <td>
-              <button class="record-button" :disabled="busy" @click="run(async () => { await selectDevice(d); emit('navigate', d.deviceId, 'devices'); })">
-                {{ d.deviceId }}
-              </button>
-            </td>
-            <td>
-              {{ modelLabel(d.productId, d.modelVersion)
-              }}<span v-if="d.modelVersion"> · v{{ d.modelVersion }}</span>
-            </td>
-            <td>{{ d.siteId || "—" }}</td>
-            <td>{{ labels[d.lifecycle] }}{{ d.revoked ? tr(' · 凭据已吊销') : "" }}</td>
-            <td>{{ date(d.lastSeenAt) }}</td>
-          </tr>
-        </tbody>
-      </table>
-      <p v-else class="empty">{{ tr('暂无匹配的设备') }}</p>
-      <button v-if="hasNext" :disabled="busy" @click="run(() => loadDevices(true))">
-        {{ tr('加载更多') }}
-      </button>
-    </section>
+    <FleetDeviceList
+      :devices="devices" :busy="busy" :has-next="hasNext" :model-label="modelLabel"
+      @select="(d) => run(async () => { await selectDevice(d); emit('navigate', d.deviceId, 'devices'); })"
+      @more="run(() => loadDevices(true))"
+    />
 
     <section v-if="selected">
       <h2>{{ selected.deviceId }}</h2>

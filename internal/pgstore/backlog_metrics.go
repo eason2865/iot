@@ -23,6 +23,7 @@ func (s *PostgresStore) AttachMetrics(metrics *instrument.Metrics) {
 }
 
 type BacklogMetrics struct {
+	objects, samples, batchSeconds, netDueDay   prometheus.Gauge
 	rawDays                                     int
 	overflow, overdue, archiveFailed, storageUp prometheus.Gauge
 	storage                                     *prometheus.GaugeVec
@@ -33,6 +34,10 @@ type BacklogMetrics struct {
 
 func NewBacklogMetrics(m *instrument.Metrics) BacklogMetrics {
 	b := BacklogMetrics{
+		objects:       prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_objects", Help: "Cumulative verified archive objects."}),
+		samples:       prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_samples", Help: "Cumulative samples evicted after archive verification."}),
+		batchSeconds:  prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_batch_seconds", Help: "Duration of the latest nonempty archive batch through eviction, excluding commit."}),
+		netDueDay:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_net_due_24h", Help: "Samples aging past retention minus verified evictions over 24 hours at the last completed job."}),
 		rawDays:       runtimeconfig.Int("TELEMETRY_ARCHIVE_RAW_DAYS", 0),
 		overflow:      prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_overflow_records", Help: "Rows in the default receipt partition, capped at 10001."}),
 		overdue:       prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_overdue_seconds", Help: "Age past the raw retention target of the oldest eligible sample, zero when suspended."}),
@@ -47,7 +52,7 @@ func NewBacklogMetrics(m *instrument.Metrics) BacklogMetrics {
 		sampledAt:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_backlog_snapshot_timestamp_seconds", Help: "Database time of the latest successful snapshot."}),
 		up:            prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_backlog_sample_up", Help: "Whether the latest PostgreSQL backlog snapshot succeeded."}),
 	}
-	m.Registry().MustRegister(b.overflow, b.overdue, b.archiveFailed, b.storageUp, b.storage, b.verifiedAt, b.size, b.age, b.online, b.active, b.up, b.sampledAt)
+	m.Registry().MustRegister(b.objects, b.samples, b.batchSeconds, b.netDueDay, b.overflow, b.overdue, b.archiveFailed, b.storageUp, b.storage, b.verifiedAt, b.size, b.age, b.online, b.active, b.up, b.sampledAt)
 	return b
 }
 
@@ -86,6 +91,10 @@ func (b BacklogMetrics) sampleStorage(ctx context.Context, db *sql.DB) error {
 	b.storage.WithLabelValues("rejections").Set(s.RejectionBytes)
 	b.storage.WithLabelValues("archives").Set(s.ArchiveBytes)
 	b.verifiedAt.Set(s.VerifiedAt)
+	b.objects.Set(s.ArchiveObjects)
+	b.samples.Set(s.ArchiveSamples)
+	b.batchSeconds.Set(s.BatchSeconds)
+	b.netDueDay.Set(s.NetDueDay)
 	b.overflow.Set(s.OverflowRows)
 	b.overdue.Set(s.OverdueSeconds)
 	b.archiveFailed.Set(s.ArchiveFailed)

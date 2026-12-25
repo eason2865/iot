@@ -25,7 +25,7 @@ func (failingSink) Archive(context.Context, string, *os.File, string, int64) err
 	return errors.New("object verification failed")
 }
 
-func testArchiveStore(t *testing.T) *objectstore.Store {
+func testArchiveStore(t testing.TB) *objectstore.Store {
 	t.Helper()
 	if os.Getenv("IOT_TEST_LOCAL_S3") != "1" {
 		t.Skip("requires isolated S3")
@@ -312,5 +312,144 @@ func TestRejectionRetentionKeepsDecisionAfterPayloadRemoval(t *testing.T) {
 	snapshot, err := telemetrypg.Storage(ctx, s.db, 30)
 	if err != nil || snapshot.RejectionBytes <= 0 {
 		t.Fatal(snapshot, err)
+	}
+}
+
+type archiveHook func(context.Context, *os.File) error
+
+func (f archiveHook) Archive(ctx context.Context, _ string, file *os.File, _ string, _ int64) error {
+	return f(ctx, file)
+}
+
+func TestArchiveLeaseFencesLateWriters(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	s.db.SetMaxOpenConns(1)
+	var start time.Time
+	if err := s.db.QueryRowContext(ctx, `INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,received_at,measurements,tdengine_written)
+ VALUES ('t','d','old',1,'telemetry','1',now()-interval '40 days','{"soc":12}',true) RETURNING received_at`).Scan(&start); err != nil {
+		t.Fatal(err)
+	}
+	var manual bytes.Buffer
+	if _, err := telemetrypg.ExportWindow(ctx, s.db, "t", start, start.Add(time.Minute), &manual); err != nil {
+		t.Fatal(err)
+	}
+	// With one connection, a DB transaction surviving into object storage
+	// would deadlock both normal writes and a competing job.
+	interrupted := archiveHook(func(ctx context.Context, f *os.File) error {
+		if _, err := f.Seek(0, 0); err != nil {
+			return err
+		}
+		gz, err := gzip.NewReader(f)
+		if err != nil {
+			return err
+		}
+		defer gz.Close()
+		data, err := io.ReadAll(gz)
+		if err != nil || !bytes.Equal(data, manual.Bytes()) || !bytes.Contains(data, []byte("measurements")) {
+			t.Fatal("different export formats", err)
+		}
+		if _, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err == nil || !strings.Contains(err.Error(), "leased") {
+			t.Fatalf("competing lease: %v", err)
+		}
+		_, err = s.db.ExecContext(ctx, `INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,received_at,tdengine_written)
+ SELECT 't','d','late',2,'telemetry','1',received_at,true FROM telemetry_records WHERE msg_id='old';
+ UPDATE telemetry_archive_status SET lease_until=now()-interval '1 second'`)
+		if err != nil {
+			return err
+		}
+		if n, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err != nil || n != 2 {
+			t.Fatal("takeover", n, err)
+		}
+		return nil
+	})
+	if n, err := telemetrypg.ArchiveBatch(ctx, s.db, interrupted, 30); err == nil || !strings.Contains(err.Error(), "lease lost") || n != 0 {
+		t.Fatal(n, err)
+	}
+	snapshot, err := telemetrypg.Storage(ctx, s.db, 30)
+	if err != nil || snapshot.ArchiveObjects != 1 || snapshot.ArchiveSamples != 2 || snapshot.BatchSeconds <= 0 {
+		t.Fatal(snapshot, err)
+	}
+}
+
+func TestArchiveFlowAndMinuteBudget(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	if _, err := s.db.Exec(`INSERT INTO telemetry_minutes(tenant_id,minute_at,shard,samples)
+ SELECT 't',now()-interval '100 days'-n*interval '1 minute',0,1 FROM generate_series(1,10001) n;
+ INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,received_at,tdengine_written)
+ VALUES ('t','d','archive',1,'telemetry','1',now()-interval '30 days 1 hour',true)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := telemetrypg.ExpireHistory(ctx, s.db, 30, 90, 1); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := s.db.QueryRow("SELECT count(*) FROM telemetry_minutes WHERE minute_at<now()-interval '90 days'").Scan(&left); err != nil || left != 1 {
+		t.Fatal(left, err)
+	}
+	changed := archiveHook(func(ctx context.Context, _ *os.File) error {
+		_, err := s.db.ExecContext(ctx, "UPDATE telemetry_records SET payload='{\"corrected\":true}' WHERE msg_id='archive'")
+		return err
+	})
+	if n, err := telemetrypg.ArchiveBatch(ctx, s.db, changed, 30); err == nil || !strings.Contains(err.Error(), "mismatch") || n != 0 {
+		t.Fatal(n, err)
+	}
+	if err := telemetrypg.RefreshArchiveFlow(ctx, s.db, 30); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := telemetrypg.Storage(ctx, s.db, 30)
+	if err != nil || snapshot.NetDueDay != 1 || snapshot.ArchiveObjects != 0 {
+		t.Fatal(snapshot, err)
+	}
+	if n, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+}
+
+func TestArchiveWhileTelemetryArrives(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,received_at,tdengine_written)
+ SELECT 't','d','old-'||i,1,'telemetry','1',now()-interval '40 days',true FROM generate_series(1,10001) i`); err != nil {
+		t.Fatal(err)
+	}
+	uploading, release := make(chan struct{}), make(chan struct{})
+	sink := archiveHook(func(ctx context.Context, _ *os.File) error {
+		close(uploading)
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	done := make(chan error, 1)
+	var count int
+	go func() {
+		var err error
+		count, err = telemetrypg.ArchiveBatch(ctx, s.db, sink, 30)
+		done <- err
+	}()
+	select {
+	case <-uploading:
+	case err := <-done:
+		t.Fatalf("ended before upload: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	_, writeErr := s.db.ExecContext(ctx, `INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,received_at,tdengine_written)
+ SELECT 't','d','live-'||i,1,'telemetry','1',now(),true FROM generate_series(1,1000) i`)
+	close(release)
+	if err := <-done; err != nil || count != 10000 || writeErr != nil {
+		t.Fatal(count, err, writeErr)
+	}
+	if n, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	var live, archived int
+	if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM telemetry_records WHERE msg_id LIKE 'live-%'), samples FROM telemetry_archive_status`).Scan(&live, &archived); err != nil || live != 1000 || archived != 10001 {
+		t.Fatal(live, archived, err)
 	}
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { locale, tr } from "../../i18n.ts";
+import { stamp } from "../../workspace";
+import { tr } from "../../i18n.ts";
 import { ref, watch } from "vue";
 import {
   actions,
@@ -9,7 +10,7 @@ import type { Request } from "../../request";
 import AccessChangePopover from "./AccessChangePopover.vue";
 const props = defineProps<{ api: Request; refreshKey: number }>();
 type Event = {
-  id: number;
+  id: string;
   at: string;
   actor: string;
   action: string;
@@ -115,7 +116,7 @@ defineExpose({ refreshDisabled: busy });
       <tbody>
         <tr v-for="e in events" :key="e.id">
           <td>
-            {{ new Date(e.at).toLocaleString(locale, { hour12: false }) }}
+            {{ stamp(e.at) }}
           </td>
           <td>{{ e.actor }}</td>
           <td>

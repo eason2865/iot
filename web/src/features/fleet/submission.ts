@@ -2,7 +2,10 @@ import { tr } from "../../i18n.ts";
 import { complete, digest, maxAttempts, retryWindow, type RequestJournal } from "../../requestJournal.ts";
 
 export type Attempt = { hash: string; created: number; id: string; version?: number; confirmed?: true };
-export type Journal = RequestJournal<Attempt>;
+export type Journal = RequestJournal<Attempt> & {
+  signal: AbortSignal;
+  post<T>(body: unknown): Promise<T>;
+};
 
 function snapshot(draft: unknown) {
   return JSON.stringify(draft, (_, value) =>
@@ -14,10 +17,11 @@ function snapshot(draft: unknown) {
 
 // The three mutations use either a generated request ID or a product version.
 // Persist only that identity. Reconstruct the body from a matching draft.
-export function createSubmission<Draft extends object, Body extends Draft & { id: string; version?: number }>(
+export function createSubmission<Draft extends object, Body extends Draft & { id: string; version?: number }, Result>(
   prepare: (draft: Draft) => Body | Promise<Body>,
-  send: (body: Body) => Promise<unknown>,
+  send: (body: Body) => Promise<Result>,
   journal: Journal,
+  apply?: (result: Result) => void,
 ) {
   let busy = false;
   return async (draft: Draft) => {
@@ -26,6 +30,7 @@ export function createSubmission<Draft extends object, Body extends Draft & { id
     try {
       const text = snapshot(draft);
       const hash = await digest(text);
+      journal.signal?.throwIfAborted();
       const previous = journal.read().find(item => item.hash === hash);
       const replace = previous && (previous.confirmed || Date.now() - previous.created >= retryWindow);
       if (replace) {
@@ -44,14 +49,16 @@ export function createSubmission<Draft extends object, Body extends Draft & { id
         if (!previous && journal.read().length >= maxAttempts)
           throw Error(tr("未确认的草稿过多，请先重试并核对原操作结果"));
         body = await prepare(copy);
+        journal.signal?.throwIfAborted();
         saved = { hash, created: Date.now(), id: body.id, version: body.version };
         // Replace in one write. A failed preparation or storage write leaves
         // the previous identity available for inspection.
         const entries = journal.read().filter(a => !previous || !sameAttempt(a, previous));
         journal.write([...entries, saved]);
       }
+      let result: Result;
       try {
-        await send(body);
+        result = await send(body);
       } catch (error) {
         if (error instanceof Error && "status" in error && typeof error.status === "number" &&
             [400, 409, 413, 422].includes(error.status)) {
@@ -60,6 +67,8 @@ export function createSubmission<Draft extends object, Body extends Draft & { id
         throw error;
       }
       complete(journal, saved, sameAttempt);
+      journal.signal?.throwIfAborted();
+      apply?.(result);
       return body;
     } finally { busy = false; }
   };

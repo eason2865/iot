@@ -89,7 +89,7 @@ export function useRollout(
   };
   const submit = createSubmission(
     (draft: Spec) => ({ id: crypto.randomUUID(), ...draft }),
-    (body) => request("jobs", "POST", body),
+    journal.post,
     journal,
   );
 

@@ -1,10 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
 test("confirming and refreshing an older alarm keeps the loaded page and its notes", async ({ page }) => {
-  const rule = {id: 1, productId: "meter", modelVersion: 1, metric: "offline", durationSeconds: 5};
+  const rule = {id: "1", productId: "meter", modelVersion: 1, metric: "offline", durationSeconds: 5};
   let external = {};
-  const alarm = (id: number) => ({...(id === 51 ? external : {}), id, deviceId: "meter-" + id, rule, openedAt: "2026-12-01T00:00:00Z"});
-  const older = {...alarm(1), retiredAt: "2026-12-01T00:30:00Z", confirmedBy: "", confirmedAt: "", note: ""};
+  const alarm = (id: number) => ({...(id === 51 ? external : {}), id: String(id), deviceId: "meter-" + id, rule, openedAt: "2026-12-01T00:00:00Z"});
+  const older = {...alarm(1), id: "9007199254740993", retiredAt: "2026-12-01T00:30:00Z", confirmedBy: "", confirmedAt: "", note: ""};
   await page.route("**/console/api/**", async route => {
     const url = new URL(route.request().url());
     const path = url.pathname.split("/fleet/").pop();
@@ -16,12 +16,12 @@ test("confirming and refreshing an older alarm keeps the loaded page and its not
       case "models/meter/versions/2": return route.fulfill({json:{id:"meter",version:2,metrics:[]}});
       case "rules": return route.fulfill({json:{items:[rule],next:""}});
       case "alarms": return route.fulfill({json:url.searchParams.get("before")==="2"
-        ? {items:[older],next:0} : {items:Array.from({length:50}, (_,i)=>alarm(51-i)),next:2}});
-      case "alarms/1/confirmation":
+        ? {items:[older],next:""} : {items:Array.from({length:50}, (_,i)=>alarm(51-i)),next:"2"}});
+      case "alarms/9007199254740993/confirmation":
         expect(route.request().method()).toBe("POST");
         Object.assign(older, {confirmedBy:"shift-lead",confirmedAt:"2026-12-01T01:00:00Z",note:route.request().postDataJSON().note});
         return route.fulfill({status:204});
-      case "alarms/1": return route.fulfill({json:older});
+      case "alarms/9007199254740993": return route.fulfill({json:older});
       default: throw Error("Unexpected route " + path);
     }
   });
@@ -29,7 +29,7 @@ test("confirming and refreshing an older alarm keeps the loaded page and its not
   await page.getByRole("button",{name:"设备告警"}).click();
   await expect(page.getByRole("cell",{name:"电表型号1 · v1",exact:true})).toBeVisible();
   await page.getByRole("button",{name:"加载更多",exact:true}).click();
-  const row = page.getByRole("row").filter({has:page.getByRole("button",{name:"设备离线 · #1",exact:true})});
+  const row = page.getByRole("row").filter({has:page.getByRole("button",{name:"设备离线 · #9007199254740993",exact:true})});
   await expect(row).toContainText("已关闭");
   await row.getByRole("button").click();
   await page.getByLabel("处理记录").fill("已联系现场");
@@ -325,7 +325,7 @@ test("refresh updates the selected device and keeps an edited site", async ({ pa
 test("replacing an alarm rule submits the displayed active revision", async ({page})=>{
   const metric={key:"temp",label:"温度",unit:"℃",min:0,max:100};
   const model={id:"meter",label:"仪表",version:1,metrics:[metric],metricLabels:{temp:"温度"}};
-  let rule={id:7,productId:"meter",modelVersion:1,metric:"temp",direction:"above",threshold:60,durationSeconds:10};
+  let rule={id:"9007199254740993",productId:"meter",modelVersion:1,metric:"temp",direction:"above",threshold:60,durationSeconds:10};
   await page.route("**/console/api/**",route=>{
     const path=new URL(route.request().url()).pathname;
     if(path.endsWith("/session"))return route.fulfill({json:{user:"operator",fleet:true,tenants:{t:{write:true}}}});
@@ -336,14 +336,14 @@ test("replacing an alarm rule submits the displayed active revision", async ({pa
         const input=route.request().postDataJSON();
         expect(input.replacesId).toBe(rule.id);
         expect(input.durationSeconds).toBe(rule.durationSeconds);
-        rule={...rule,id:8,threshold:input.threshold};
+        rule={...rule,id:"9007199254740994",threshold:input.threshold};
         return route.fulfill({status:204});
       }
       const query = new URL(route.request().url()).searchParams;
       if (query.has("after") || query.has("metric")) return route.fulfill({json:{items:[rule],next:""}});
-      return route.fulfill({json:{items:[{...rule,id:3,metric:"offline"}],next:"3"}});
+      return route.fulfill({json:{items:[{...rule,id:"3",metric:"offline"}],next:"3"}});
     }
-    return route.fulfill({json:{items:[],next:0}});
+    return route.fulfill({json:{items:[],next:""}});
   });
   await page.goto("./#/t/fleet");
   await page.getByRole("button",{name:"设备告警"}).click();

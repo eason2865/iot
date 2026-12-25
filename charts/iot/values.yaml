@@ -153,7 +153,8 @@ archive:
   existingSecret: iot-archive
   rawDays: 30
   receiptDays: 90
-  batches: 100
+  # 500 full batches per 15 minutes allow 5,555 samples/s before byte and time limits.
+  batches: 500
 
 # Spread across available nodes/zones; ScheduleAnyway supports small clusters.
 topologySpread:

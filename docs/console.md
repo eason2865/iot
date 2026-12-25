@@ -253,7 +253,7 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 
 将镜像导入本地节点或推送到集群可访问的仓库，在当前部署 values 中增加 `console.existingSecret: iot-console`，保留原环境参数执行 Helm 升级。该 Secret 只挂到 management-api。单机运行可直接设置进程的 `CONSOLE_CONFIG` 环境变量。
 
-本地网关转发到 18080 后，在浏览器打开 `http://localhost:18080/console/`。使用配置中的人员账号和个人访问密钥登录。前端开发可在 `web/` 执行 `pnpm install --frozen-lockfile` 和 `pnpm dev`，打开 Vite 输出的地址加 `/console/`；开发服务器将控制台 API 请求转发至本机 18080。
+本地网关转发到 18080 后，在浏览器打开 `http://localhost:18080/console/`。使用配置中的人员账号和个人访问密钥登录。前端开发可在 `web/` 执行 `pnpm install --frozen-lockfile` 和 `pnpm dev`，打开 Vite 输出的地址加 `/console/`；开发服务器默认转发至本机 18080。直接启动源码网关时，改用 `VITE_API_TARGET=http://127.0.0.1:8080 pnpm dev`。
 
 ## AI 告警助手
 
@@ -279,7 +279,7 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 
 ![值班人员确认向演示设备下发 capture 指令后，会话显示参数、命令 ID 和设备回执](images/console/alert-command.webp)
 
-针对死信先修复故障，再展开选中的记录，点击「预览单条重放」核对来源、目标和可能影响。已隔离的时序写入失败仅供诊断，修复后按[生产手册](production-deployment.zh-CN.md)解除对应记录的隔离。可重放的遥测会重新投递到业务主题，解码阶段可恢复的命令通知可能触发设备下发。已领取的命令通知（`command.topic`、`command.encode`、`command.mqtt`）仅供诊断，由调度器按有效期和重试规则恢复。设备 ACK 用于恢复原命令结果。损坏的载荷及无法归属租户的记录仅供查看。网关持久登记 Kafka 集群、主题、分区和偏移；不同会话同时确认同一条记录也只发起一次。若网关中断或未收到投递确认，会话提示核实结果，此时应检查下游记录和重放登记。批量 CLI 使用独立的消费进度，请避免对同一行同时进行人工 CLI 重放。
+针对死信先修复故障，再展开选中的记录，点击「预览单条重放」核对来源、目标和可能影响。已隔离的时序写入失败仅供诊断，修复后按[生产手册](production-deployment.zh-CN.md)解除对应记录的隔离。可重放的遥测会重新投递到业务主题，解码阶段可恢复的命令通知可能触发设备下发。已领取的命令通知（`command.topic`、`command.encode`、`command.mqtt`）仅供诊断，由调度器按有效期和重试规则恢复。设备 ACK 用于恢复原命令结果。损坏的载荷及无法归属租户的记录仅供查看。网关持久登记 Kafka 集群、主题、分区和偏移；不同会话同时确认同一条记录也只发起一次。若网关中断或未收到投递确认，会话提示核实结果，此时应检查下游记录和重放登记。[按阶段批量重放](local-development.zh-CN.md#死信重放)使用独立的消费进度，同一条记录只选一种恢复方式。
 
 日志按钮需要 Helm 参数 `console.podLogs=true`。网关读取命名空间内告警服务当前 Pod 的日志，只展示时间、Pod、可识别的事件和错误类别。Pod 已替换或日志已轮转时，窗口可能为空。死信查询需要网关可连 `KAFKA_BROKERS`；每次最多检查 16 个分区、128 条消息，显示 25 条。重放还需要持久化控制台库，运行账号需要 `console_dlq_replays` 的 SELECT、INSERT 以及 UPDATE(completed_at) 权限。
 

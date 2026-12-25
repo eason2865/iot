@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { stamp } from "../../workspace";
 import { ref } from "vue";
-import { tr, locale } from "../../i18n.ts";
+import { tr } from "../../i18n.ts";
 import { forget as clearAttempt, type Attempt, type Journal } from "./submission";
 const props = defineProps<{ entries: Attempt[]; journal: Journal; busy: boolean }>();
 defineEmits<{ inspect: [item: Attempt] }>();
@@ -21,7 +22,7 @@ function forget(item: Attempt) {
     <div v-for="item in entries" :key="item.hash" class="actions">
       <strong v-if="item.confirmed">{{ tr("提交已成功") }}</strong>
       <code>{{ item.id }}{{ item.version ? ' v' + item.version : '' }}</code>
-      {{ new Date(item.created).toLocaleString(locale) }}
+      {{ stamp(item.created) }}
       <button type="button" @click="$emit('inspect', item)">{{ tr("查询原结果") }}</button>
       <button type="button" @click="forget(item)">{{ tr("已核对，清除标识") }}</button>
     </div>

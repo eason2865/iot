@@ -368,8 +368,14 @@ test("OTA retry reuses the job ID and leaving the tab stops follow-up requests",
     await page.getByRole("button", { name: "设备与影子" }).click();
     await expect(selection).toHaveCount(0);
     const done = page.waitForResponse((r) => r.url().endsWith("/jobs") && r.status() === 204);
+    // Returning while the old POST is pending mounts another journal for the same resource.
+    await page.getByRole("button", { name: "OTA 固件升级" }).click();
+    const pending = page.getByText(/待核对的提交/);
+    await expect(pending).toBeVisible();
     release();
     await done;
+    await expect(pending).toHaveCount(0);
+    await page.getByRole("button", { name: "设备与影子" }).click();
     await page.getByRole("button", { name: "刷新", exact: true }).click();
     await expect(page.getByRole("button", { name: "筛选", exact: true })).toBeEnabled();
     expect(detailReads).toBe(0);

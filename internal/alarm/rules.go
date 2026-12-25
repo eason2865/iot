@@ -6,7 +6,7 @@ import (
 )
 
 type Rule struct {
-	ID           int64   `json:"id,omitempty"`
+	ID           int64   `json:"id,omitempty,string"`
 	ProductID    string  `json:"productId"`
 	ModelVersion int     `json:"modelVersion"`
 	Metric       string  `json:"metric"`

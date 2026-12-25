@@ -30,7 +30,7 @@ type ModelSummary struct {
 }
 
 type FleetAlarm struct {
-	ID          int64      `json:"id"`
+	ID          int64      `json:"id,string"`
 	DeviceID    string     `json:"deviceId"`
 	Rule        alarm.Rule `json:"rule"`
 	Opened      time.Time  `json:"openedAt"`

@@ -45,7 +45,7 @@ type auditScope struct {
 	command string
 }
 type auditEvent struct {
-	ID      int64           `json:"id"`
+	ID      int64           `json:"id,string"`
 	At      time.Time       `json:"at"`
 	Actor   string          `json:"actor"`
 	Action  string          `json:"action"`

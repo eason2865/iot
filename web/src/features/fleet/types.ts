@@ -46,7 +46,7 @@ export type Shadow = {
 };
 
 export type Rule = {
-  id?: number;
+  id?: string;
   productId: string;
   modelVersion: number;
   metric: string;
@@ -56,7 +56,7 @@ export type Rule = {
 };
 
 export type Alarm = {
-  id: number;
+  id: string;
   deviceId: string;
   rule: Rule;
   openedAt: string;
@@ -69,3 +69,7 @@ export type Alarm = {
 };
 
 export type FleetPoint = { at: string; value: number; samples: number };
+
+export type ArchiveEntry = {
+  key: string; samples: string; bytes: string; firstAt: string; lastAt: string; verifiedAt: string;
+};

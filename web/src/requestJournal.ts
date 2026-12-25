@@ -1,4 +1,4 @@
-import { inject, provide, shallowRef, watch, type InjectionKey } from "vue";
+import { inject, onScopeDispose, provide, shallowRef, watch, type InjectionKey } from "vue";
 import { tr } from "./i18n.ts";
 
 export const maxAttempts = 32;
@@ -18,14 +18,14 @@ export async function digest(text: string) {
 
 // Only confirmed identities whose storage update failed need an in-memory
 // overlay. Replace it on logout, including session expiry and user switches.
-type Session = { user: string; confirmations: Map<string, Set<string>> };
+type Session = { updates: EventTarget; user: string; confirmations: Map<string, Set<string>> };
 const requestSession: InjectionKey<() => Session | undefined> = Symbol("requestSession");
 
 export function provideRequestSession(user: () => string | undefined) {
   let active: Session | undefined;
   watch(user, name => {
     active?.confirmations.clear();
-    active = name ? { user: name, confirmations: new Map() } : undefined;
+    active = name ? { updates: new EventTarget(), user: name, confirmations: new Map() } : undefined;
   }, { immediate: true, flush: "sync" });
   provide(requestSession, () => active);
 }
@@ -61,17 +61,25 @@ export function useRequestJournal<T extends Attempt>(
       } catch { throw unavailable(); }
       entries.value = data;
       session.confirmations.delete(key);
+      session.updates.dispatchEvent(new Event(key));
     },
     cleanupFailed(item) {
       if (session !== current()) return;
       const confirmed = session.confirmations.get(key) ?? new Set<string>();
       confirmed.add(identity(item));
       session.confirmations.set(key, confirmed);
+      session.updates.dispatchEvent(new Event(key));
       entries.value = entries.value.map(a => confirmed.has(identity(a)) ? { ...a, confirmed: true } : a);
     },
   };
   // Blocking storage must not block read-only views. Recheck before submitting.
-  try { journal.read(); } catch { /* reported on submission */ }
+  const reload = () => {
+    try { journal.read(); } catch { /* reported on submission */ }
+  };
+  // A different instance can finish the same resource's POST after a remount.
+  session.updates.addEventListener(key, reload);
+  onScopeDispose(() => session.updates.removeEventListener(key, reload));
+  reload();
   return { entries, journal };
 }
 

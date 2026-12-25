@@ -67,14 +67,20 @@ CREATE TABLE IF NOT EXISTS telemetry_minutes (
   shard smallint NOT NULL, samples bigint NOT NULL,
   PRIMARY KEY (tenant_id, minute_at, shard)
 ) WITH (fillfactor=80);
+CREATE INDEX IF NOT EXISTS telemetry_minutes_expiry ON telemetry_minutes(minute_at);
 CREATE TABLE IF NOT EXISTS telemetry_archives (
   tenant_id text NOT NULL, object_key text NOT NULL, sha256 text NOT NULL,
   samples bigint NOT NULL, bytes bigint NOT NULL, first_at timestamptz NOT NULL,
   last_at timestamptz NOT NULL, verified_at timestamptz NOT NULL DEFAULT statement_timestamp(),
   PRIMARY KEY (tenant_id, object_key)
 );
+CREATE INDEX IF NOT EXISTS telemetry_archives_verified ON telemetry_archives(verified_at);
 CREATE TABLE IF NOT EXISTS telemetry_archive_status (
   singleton boolean PRIMARY KEY CHECK (singleton),
+  generation bigint NOT NULL DEFAULT 0, lease_until timestamptz,
+  objects bigint NOT NULL DEFAULT 0, samples bigint NOT NULL DEFAULT 0, bytes bigint NOT NULL DEFAULT 0,
+  verified_at timestamptz, last_batch_seconds double precision NOT NULL DEFAULT 0,
+  net_due_day bigint NOT NULL DEFAULT 0,
   failed boolean NOT NULL,
   finished_at timestamptz NOT NULL DEFAULT statement_timestamp()
 );

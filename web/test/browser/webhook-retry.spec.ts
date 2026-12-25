@@ -17,7 +17,7 @@ test("a tenant writer queues a failed delivery from device alarms", async ({ pag
       case "/models": return route.fulfill({json:{items:[],hasMore:false}});
       case "/rules":
         return route.fulfill({ json: {items:[],next:""} });
-      case "/alarms": return route.fulfill({ json: { items: [alarm], next: 0 } });
+      case "/alarms": return route.fulfill({ json: { items: [alarm], next: "" } });
       case "/devices":
         return route.fulfill({ json: { items: [], next: "" } });
       case "/webhook-failures":

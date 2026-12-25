@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { locale, tr } from "../../i18n.ts";
+import { stamp } from "../../workspace";
+import { tr } from "../../i18n.ts";
 import { useCursorPage } from "./cursorPage";
 import { computed, reactive, ref } from "vue";
 import { useAlarmRules } from "./useAlarmRules";
@@ -117,8 +118,6 @@ async function analyze() {
     if (revision === analysisRevision) analyzing.value = false;
   }
 }
-const date = (value?: string) =>
-  value ? new Date(value).toLocaleString(locale, { hour12: false }) : "—";
 const metricLabel = (r: Rule) =>
   r.metric === "offline"
     ? tr('设备离线')
@@ -247,7 +246,7 @@ defineExpose({ load, refreshDisabled });
               </button>
             </td>
             <td>{{ alarm.deviceId }}</td>
-            <td>{{ date(alarm.openedAt) }}</td>
+            <td>{{ stamp(alarm.openedAt) }}</td>
             <td>
               {{ alarm.retiredAt ? tr('已关闭') : alarm.recoveredAt ? tr('已恢复') : tr('持续中') }} ·
               {{ alarm.confirmedAt ? tr('已确认') : tr('待确认') }}
@@ -277,7 +276,7 @@ defineExpose({ load, refreshDisabled });
           <tr v-for="item in failedDeliveries" :key="item.id">
             <td>{{ item.id }}</td>
             <td>#{{ item.alarmId }} · {{ webhookEventLabel(item.event) }}</td>
-            <td>{{ date(item.createdAt) }}</td>
+            <td>{{ stamp(item.createdAt) }}</td>
             <td v-if="grant.write">
               <button :disabled="delivery.busy" @click="delivery.run(() => retryDelivery(item))">{{ tr('补发通知') }}</button>
             </td>
@@ -293,13 +292,13 @@ defineExpose({ load, refreshDisabled });
       <h2>{{ openedAlarm.deviceId }} · {{ metricLabel(openedAlarm.rule) }}</h2>
       <dl>
         <dt>{{ tr('触发') }}</dt>
-        <dd>{{ date(openedAlarm.openedAt) }}</dd>
+        <dd>{{ stamp(openedAlarm.openedAt) }}</dd>
         <dt>{{ tr('实测') }}</dt>
         <dd>{{ openedAlarm.value ?? "—" }}</dd>
         <dt>{{ openedAlarm.retiredAt ? tr('关闭') : tr('恢复') }}</dt>
-        <dd>{{ date(openedAlarm.retiredAt || openedAlarm.recoveredAt) }}</dd>
+        <dd>{{ stamp(openedAlarm.retiredAt || openedAlarm.recoveredAt) }}</dd>
         <dt>{{ tr('确认') }}</dt>
-        <dd>{{ openedAlarm.confirmedBy || "—" }} {{ date(openedAlarm.confirmedAt) }}</dd>
+        <dd>{{ openedAlarm.confirmedBy || "—" }} {{ stamp(openedAlarm.confirmedAt) }}</dd>
       </dl>
       <p v-if="openedAlarm.note">{{ openedAlarm.note }}</p>
       <button :disabled="alarmBusy" @click="emit('history', openedAlarm!)">{{ tr('查看告警时段曲线') }}</button>

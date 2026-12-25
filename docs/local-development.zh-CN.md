@@ -81,6 +81,7 @@ curl --fail-with-body -u "admin:${GRAFANA_ADMIN_PASSWORD}" \
 | `make test-integration` | 独立 PostgreSQL、Kafka、TDengine、EMQX，另测 Kafka 认证、本地 S3 和 4 GiB 固件登记 |
 | `make test-e2e` | 构建临时镜像，从空库验证遥测、命令回执、故障恢复、归档读回与分区维护 |
 | `make test-race` | 在隔离中间件上用 Go 竞态检测器运行常规测试 |
+| `make test-frontend` | 重新构建当前控制台源码，成功后运行前端单测和浏览器回归 |
 | `make test-all` | 集成、竞态、全链路、格式、领域依赖、静态检查、Helm、控制台构建、单测与浏览器回归 |
 | `make test-report` | 按入口查看最近一次运行的版本、耗时、用例覆盖、错误及跳过原因 |
 

@@ -16,12 +16,12 @@ PROTOC_GEN_GO_GRPC_VERSION ?= v1.6.2
 
 all: fmt-check test build
 
-.PHONY: test-integration test-e2e test-race test-all test-report
+.PHONY: test-integration test-e2e test-race test-all test-frontend test-report
 
 test:
 	python3 -B scripts/tests/run.py unit
 
-test-integration test-e2e test-race test-all test-report:
+test-integration test-e2e test-race test-all test-frontend test-report:
 	python3 -B scripts/tests/run.py $(@:test-%=%)
 
 fmt:

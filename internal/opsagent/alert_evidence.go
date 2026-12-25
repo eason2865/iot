@@ -36,6 +36,7 @@ var alertRules = map[string]ruleSpec{
 	"iot-kafka-sample":               {"Kafka 位点采样失败", "device-worker", "iot_kafka_lag_sample_up", "", "采样失败标记", ""},
 	"iot-kafka-broker":               {"Kafka Broker 不可达", "device-worker", "iot_kafka_broker_reachable", "", "Broker 不可达标记", ""},
 	"iot-kafka-fetch":                {"Kafka 连续拉取失败", "device-worker", "iot_kafka_consecutive_fetch_errors", "", "连续拉取失败次数", "次"},
+	"iot-kafka-partition-stalled":    {"Kafka 分区提交停滞", "device-worker", "iot_kafka_partition_stall_seconds", "", "分区最长停滞时长", "秒"},
 	"iot-kafka-stalled":              {"Kafka 积压且消费停滞", "device-worker", "iot_kafka_consumer_lag", "", "停滞消费组最大积压", "条"},
 	"iot-kafka-lag":                  {"Kafka 消费积压", "device-worker", "iot_kafka_consumer_lag", "", "最大消费组积压", "条"},
 }
@@ -96,6 +97,8 @@ func (e alertEvent) selectors() (prom, trace string) {
 		prom = "max(1 - " + series + ")"
 	case "iot-kafka-fetch":
 		prom = "max(" + series + " and (changes(" + series + "[2m]) > 0)) or vector(0)"
+	case "iot-kafka-partition-stalled":
+		prom = "max(" + series + ") or vector(0)"
 	case "iot-kafka-stalled":
 		prom = "max((max by (kind) (" + series + ") > 0) unless on (kind) (max by (kind) (iot_kafka_last_fetch_timestamp_seconds{" + filters + "}) > time() - 60)) or vector(0)"
 	default:

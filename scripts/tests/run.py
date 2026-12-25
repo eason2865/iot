@@ -122,6 +122,10 @@ def run(target, summary, tmp, env):
         command("helm", "scripts/tests/helm.sh")
     if target in ("all", "e2e"):
         step("e2e", lambda stage: external(stage, "scripts/tests/release.sh", selection.RELEASE, env, tmp))
+    # The release stage above already builds the console for "all".
+    # A standalone run must never rely on an existing Vite output directory.
+    if target == "frontend":
+        command("frontend build", "make", "web-build")
     if target in ("all", "frontend", "frontend-unit"):
         command("Node reporter", "python3", "-B", "scripts/tests/node_contract.py")
         step("frontend unit", lambda stage: frontend.unit(stage, env))

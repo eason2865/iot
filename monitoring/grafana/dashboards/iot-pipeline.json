@@ -1244,6 +1244,40 @@
           "range": true
         }
       ]
+    },
+    {
+      "id": 33,
+      "type": "timeseries",
+      "title": "Kafka 积压分区提交停滞时长",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 114,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (consumer_group, topic, partition) (iot_kafka_partition_stall_seconds{job=\"device-worker\"})",
+          "legendFormat": "{{consumer_group}} · {{topic}} · {{partition}}",
+          "refId": "A",
+          "range": true
+        }
+      ]
     }
   ],
   "refresh": "10s",

@@ -81,7 +81,7 @@ def browser(stage, tmp, env):
         path = tmp / (name + ".json")
         proc = subprocess.run([*runner, "test", "--forbid-only", *options,
                                "--output", str(tmp / "playwright")], cwd="web",
-                              env=dict(env, PLAYWRIGHT_JSON_OUTPUT_FILE=str(path)))
+                              env=dict(env, IOT_TEST_WEB_BUILT="1", PLAYWRIGHT_JSON_OUTPUT_FILE=str(path)))
         if not path.exists():
             raise RuntimeError(f"missing Playwright {name}")
         return proc, json.loads(path.read_text())

@@ -213,6 +213,8 @@ Worker readiness checks PostgreSQL and MQTT subscriptions. Inspect `iot_worker_c
 
 [Repeated fetch failures](../monitoring/grafana/alerts/kafka-fetch.json) requires at least five consecutive failures and a counter change in the last two minutes, sustained for two minutes. [Stalled consumption](../monitoring/grafana/alerts/kafka-stalled.json) checks telemetry and commands separately by `kind`. It fires when a backlog with no successful fetch on any replica in the last minute persists for five minutes. Idle topics alone do not trigger it.
 
+[Partition commit stalls](../monitoring/grafana/alerts/kafka-partition-stalled.json) tracks each backlogged partition separately, even when another replica keeps fetching. It fires when the committed offset has remained unchanged for over five minutes and the condition persists for one minute. Use panel 33 to identify the consumer group, topic and partition. An offset change, drained backlog, failed sample or Worker restart resets that observer’s timer. Check the sampling alerts for gaps.
+
 When compensation encounters a permanent rejection, `iot_device_worker_total{kind="telemetry_compensate_batch",result="split"}` counts each batch split. Use it to track extra work. One rejected row can cause several splits.
 
 Use the IoT Pipeline dashboard to compare Workers. `iot_kafka_broker_reachable` indicates a metadata response to the latest lag probe. Interpret lag only when `iot_kafka_lag_sample_up=1`. A successful fetch resets `iot_kafka_consecutive_fetch_errors`. The `iot_kafka_last_fetch_timestamp_seconds` gauge starts at zero and remains unchanged while a topic is idle.

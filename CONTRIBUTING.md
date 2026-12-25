@@ -21,11 +21,8 @@ PostgreSQL regressions use `IOT_POSTGRES_TEST_DSN` and create their own schemas.
 Run the browser checks against the production console build. They cover a tenant switch with a pending action preview, device alarm confirmation and notification retries, model catalog loading, vehicle and measurement workflows, and OTA model capabilities and rollout selection.
 
 ```bash
-cd web
-pnpm install --frozen-lockfile
-pnpm run build
-pnpm exec playwright install chromium
-pnpm run test:browser
+(cd web && pnpm install --frozen-lockfile && pnpm exec playwright install chromium)
+make test-frontend
 ```
 
 To measure mixed PostgreSQL load, set `IOT_POSTGRES_TEST_DSN` to a disposable PostgreSQL test database with permission to create schemas. Run from the repository root:

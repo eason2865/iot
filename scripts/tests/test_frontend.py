@@ -1,4 +1,5 @@
 import os
+import subprocess
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -13,17 +14,30 @@ class FrontendCoverageTest(unittest.TestCase):
                         NODE_TEST_CONTEXT="child-v8", PW_TEST_REUSE_CONTEXT="1",
                         PLAYWRIGHT_JSON_OUTPUT_NAME="other", PLAYWRIGHT_CHANNEL="chrome",
                         HTTPS_PROXY="test-proxy", IOT_POSTGRES_TEST_DSN="existing",
-                        COMPOSE_FILE="external", IOT_TEST_LOCAL_S3="1", PWTEST_WATCH="1"):
+                        COMPOSE_FILE="external", IOT_TEST_LOCAL_S3="1", IOT_TEST_WEB_BUILT="1", PWTEST_WATCH="1"):
             env = run.managed_env()
             for name in ("NODE_OPTIONS", "NODE_TEST_CONTEXT", "PW_TEST_REUSE_CONTEXT",
                          "PLAYWRIGHT_JSON_OUTPUT_NAME", "IOT_POSTGRES_TEST_DSN", "PWTEST_WATCH",
-                         "COMPOSE_FILE", "IOT_TEST_LOCAL_S3"):
+                         "COMPOSE_FILE", "IOT_TEST_LOCAL_S3", "IOT_TEST_WEB_BUILT"):
                 self.assertNotIn(name, env)
             self.assertEqual(env["PLAYWRIGHT_CHANNEL"], "chrome")
             self.assertEqual(env["HTTPS_PROXY"], "test-proxy")
             ci = run.managed_env("ci")
             self.assertEqual(ci["IOT_POSTGRES_TEST_DSN"], "existing")
             self.assertNotIn("IOT_TEST_LOCAL_S3", ci)
+
+    def test_standalone_frontend_stops_before_tests_on_build_failure(self):
+        summary = {"stages": []}
+        env = run.managed_env("frontend")
+        failure = subprocess.CalledProcessError(2, "make")
+        with patch("subprocess.run", side_effect=failure) as build, \
+                patch.object(frontend, "unit") as unit, patch.object(frontend, "browser") as browser, \
+                self.assertRaises(subprocess.CalledProcessError):
+            run.run("frontend", summary, Path("."), env)
+        build.assert_called_once_with(("make", "web-build"), check=True, env=env)
+        self.assertEqual(summary["stages"], [{"name": "frontend build", "status": "FAIL"}])
+        unit.assert_not_called()
+        browser.assert_not_called()
 
     def test_file_pass_cannot_replace_a_case(self):
         files = [Path("a.test.mjs"), Path("b.test.mjs")]

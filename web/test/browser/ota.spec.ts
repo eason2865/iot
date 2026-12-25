@@ -377,3 +377,46 @@ test("OTA retry reuses the job ID and leaving the tab stops follow-up requests",
     release();
   }
 });
+
+test("refreshing OTA status clears a recovered inventory error without masking a job error", async ({ page }) => {
+  let inventoryOffline = true;
+  let jobsOffline = false;
+  await page.route("**/console/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session")) {
+      return route.fulfill({ json: {
+        user: "operator", fleet: true, tenants: { field: { write: true, registerDevices: true } },
+      } });
+    }
+    if (path.endsWith("/firmware")) {
+      const firmware = { product: "sensor", hardware: "T1", fromVersion: "1", version: "2" };
+      return route.fulfill({ json: { items: [{ id: "fw", firmware }], next: "" } });
+    }
+    if (path.endsWith("/inventory")) {
+      if (inventoryOffline) return route.fulfill({ status: 503, body: "inventory offline" });
+      return route.fulfill({ json: { items: [{ device: "eligible", version: "1" }], next: "" } });
+    }
+    if (jobsOffline && path.endsWith("/jobs")) return route.fulfill({ status: 503, body: "jobs offline" });
+    return route.fulfill({ json: { items: [], next: "" } });
+  });
+  await page.goto("./#/field/fleet");
+  await page.getByRole("button", { name: "OTA 固件升级" }).click();
+  await page.getByLabel("目标固件").selectOption("fw");
+  const error = page.getByText(/inventory offline/);
+  const refresh = page.getByRole("button", { name: "刷新状态" });
+  await expect(error).toBeVisible();
+  inventoryOffline = false;
+  await refresh.click();
+  await expect(page.getByRole("checkbox", { name: /eligible/ })).toBeVisible();
+  await expect(error).toHaveCount(0);
+
+  jobsOffline = inventoryOffline = true;
+  await refresh.click();
+  await expect(error).toBeVisible();
+  await expect(page.getByText(/jobs offline/)).toBeVisible();
+  inventoryOffline = false;
+  await page.getByRole("button", { name: "筛选兼容设备" }).click();
+  await expect(page.getByRole("checkbox", { name: /eligible/ })).toBeVisible();
+  await expect(error).toHaveCount(0);
+  await expect(page.getByText(/jobs offline/)).toBeVisible();
+});

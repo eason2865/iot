@@ -81,6 +81,7 @@ Run these targets from the repository root. Plain `go test ./...` can succeed wi
 | `make test-integration` | Isolated PostgreSQL, Kafka, TDengine and EMQX, plus authenticated Kafka, local S3 and 4 GiB firmware registration |
 | `make test-e2e` | A fresh image and empty database for telemetry, command receipts, recovery, archive readback and partition maintenance |
 | `make test-race` | Regular Go suite under the race detector with isolated services |
+| `make test-frontend` | Rebuild the current console, then run unit tests and browser workflows |
 | `make test-all` | Integration, race, E2E, formatting, domain boundaries, vet, Helm, console build, unit tests and browser workflows |
 | `make test-report` | Latest run per target with revision, duration, coverage, failures and skip reasons |
 

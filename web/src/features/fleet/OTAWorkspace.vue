@@ -33,7 +33,6 @@ const {
 const {
   busy: firmwareBusy, run: manageFirmware, failure: firmwareError, message: firmwareNotice,
 } = useAction(signal);
-const { busy: inventoryBusy, run: readInventory, failure: inventoryError } = useAction(signal);
 const { releases, nextFirmware, loadFirmware, file, imageFile, upload, publish } =
   useFirmwareUpload(request, props.uploadOrigin, signal, firmwareNotice);
 const {
@@ -49,13 +48,13 @@ const {
   batchSize,
   failureLimit,
   timeout,
-  loadInventory,
+  inventoryBusy, inventoryError, loadInventory,
   loadJobs,
   open,
   refreshJobs,
   create,
   control,
-} = useRollout(request, releases, notice, journal, props.jobId);
+} = useRollout(request, releases, notice, journal, signal, props.jobId);
 
 const refreshDisabled = computed(() => busy.value || firmwareBusy.value || inventoryBusy.value);
 function refresh() {
@@ -67,7 +66,7 @@ function refresh() {
   }
 }
 function searchInventory() {
-  void readInventory(() => loadInventory());
+  void loadInventory();
 }
 watch(selection, searchInventory);
 defineExpose({ refreshDisabled });
@@ -189,7 +188,7 @@ watch(() => props.refreshKey, refresh);
           v-if="nextInventory"
           type="button"
           :disabled="refreshDisabled"
-          @click="readInventory(() => loadInventory(true))"
+          @click="loadInventory({ more: true })"
         >
           {{ tr('加载更多设备') }}
         </button>

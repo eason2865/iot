@@ -23,6 +23,11 @@ import (
 
 func regressionKafkaTopic(t *testing.T) ([]string, string) {
 	t.Helper()
+	return regressionPartitionedKafkaTopic(t, 1)
+}
+
+func regressionPartitionedKafkaTopic(t *testing.T, partitions int) ([]string, string) {
+	t.Helper()
 	brokers := strings.Split(os.Getenv("IOT_KAFKA_TEST_BROKERS"), ",")
 	if brokers[0] == "" {
 		t.Skip("set IOT_KAFKA_TEST_BROKERS to run Kafka regressions")
@@ -35,7 +40,7 @@ func regressionKafkaTopic(t *testing.T) ([]string, string) {
 		t.Fatal(err)
 	}
 	client := &kafka.Client{Addr: kafka.TCP(brokers...)}
-	response, err := client.CreateTopics(ctx, &kafka.CreateTopicsRequest{Topics: []kafka.TopicConfig{{Topic: topic, NumPartitions: 1, ReplicationFactor: 1}}})
+	response, err := client.CreateTopics(ctx, &kafka.CreateTopicsRequest{Topics: []kafka.TopicConfig{{Topic: topic, NumPartitions: partitions, ReplicationFactor: 1}}})
 	if err != nil {
 		t.Fatal(err)
 	}

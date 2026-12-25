@@ -57,6 +57,7 @@ var englishRules = map[string]struct{ title, measure string }{
 	"iot-kafka-sample":               {"Kafka offset sampling failed", "Offset sample failure"},
 	"iot-kafka-broker":               {"Kafka broker unreachable", "Broker unreachable"},
 	"iot-kafka-fetch":                {"Repeated Kafka fetch failures", "Consecutive fetch failures"},
+	"iot-kafka-partition-stalled":    {"Kafka partition commits stalled", "Longest partition stall"},
 	"iot-kafka-stalled":              {"Kafka backlog without fetch progress", "Maximum stalled group lag"},
 	"iot-kafka-lag":                  {"Kafka consumer lag", "Maximum group lag"},
 }

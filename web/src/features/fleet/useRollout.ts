@@ -4,7 +4,7 @@ import type { Request } from "../../request";
 import { useCursorPage } from "./cursorPage";
 import { createSubmission, type Journal } from "./submission";
 import type { FirmwareEntry, InventoryDevice } from "./ota";
-import { refreshAfterCommit, finishReads } from "./workspaceActions";
+import { refreshAfterCommit, finishReads, useAction } from "./workspaceActions";
 
 type Job = {
   id: string;
@@ -30,6 +30,7 @@ export function useRollout(
   releases: Ref<FirmwareEntry[]>,
   notice: Ref<string>,
   journal: Journal,
+  signal: AbortSignal,
   jobId?: string,
 ) {
   const {
@@ -71,9 +72,13 @@ export function useRollout(
     if (batchByDevice.value.has(id)) devices.value = devices.value.filter(d => d !== id);
     else devices.value.push(id);
   }
-  async function loadInventory(more = false) {
-    if (!selection.value) return;
-    await readPage(more, { firmwareId: selection.value, devicePrefix: devicePrefix.value.trim() });
+  const { busy: inventoryBusy, failure: inventoryError, run: readInventory } = useAction(signal);
+  function loadInventory({ more = false, afterCommit = false } = {}) {
+    return readInventory(async () => {
+      if (!selection.value) return;
+      const read = () => readPage(more, { firmwareId: selection.value, devicePrefix: devicePrefix.value.trim() });
+      await (afterCommit ? refreshAfterCommit(read) : read());
+    });
   }
   type Spec = {
     firmwareId: string;
@@ -92,13 +97,13 @@ export function useRollout(
     if (detail.value?.rollout.id !== id) detail.value = undefined;
     detail.value = await request<Detail>("jobs/" + encodeURIComponent(id));
   }
-  async function refreshJobs() {
+  async function refreshJobs(afterCommit = false) {
     if (jobId) return open(jobId);
     const id = detail.value?.rollout.id;
     const reads = [loadJobs()];
     if (id) reads.push(open(id));
     // Keep an ordered selection across refreshes while editing a draft.
-    if (selection.value && !devices.value.length) reads.push(loadInventory());
+    if (selection.value && !devices.value.length) reads.push(loadInventory({ afterCommit }));
     await finishReads(...reads);
   }
   async function create() {
@@ -118,7 +123,7 @@ export function useRollout(
     // Discard the old page and cursor even if the post-commit read fails.
     resetInventory();
     notice.value = tr('发布任务已创建');
-    await refreshAfterCommit(() => finishReads(open(id), loadJobs(), loadInventory()));
+    await refreshAfterCommit(() => finishReads(open(id), loadJobs(), loadInventory({ afterCommit: true })));
   }
   async function control(action: keyof typeof confirmations) {
     const j = detail.value?.rollout;
@@ -127,7 +132,7 @@ export function useRollout(
       action,
       revision: j.revision,
     });
-    await refreshAfterCommit(refreshJobs);
+    await refreshAfterCommit(() => refreshJobs(true));
   }
 
   return {
@@ -143,7 +148,7 @@ export function useRollout(
     batchSize,
     failureLimit,
     timeout,
-    loadInventory,
+    inventoryBusy, inventoryError, loadInventory,
     loadJobs,
     open,
     refreshJobs,

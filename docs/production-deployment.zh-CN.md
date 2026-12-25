@@ -192,6 +192,8 @@ Worker 的 `/readyz` 检查 PostgreSQL 和 MQTT 订阅。另查 `iot_worker_comp
 
 [连续拉取失败](../monitoring/grafana/alerts/kafka-fetch.json)要求失败计数至少为 5，且最近 2 分钟内仍在变化，该条件持续 2 分钟才触发。[积压且消费停滞](../monitoring/grafana/alerts/kafka-stalled.json)按 `kind` 区分遥测和命令，只有存在积压且所有副本最近 1 分钟均未拉取到该类消息，持续 5 分钟才触发。空闲主题不会单凭时间戳过旧触发告警。
 
+[分区提交停滞](../monitoring/grafana/alerts/kafka-partition-stalled.json)逐个跟踪有积压的分区。即使其他副本正常拉取，任一分区的提交位点超过 5 分钟不变且该条件持续 1 分钟，也会触发告警。在面板 33 按消费组、主题和分区定位。位点变化、积压清空、采样失败或 Worker 重启都会重置该观测副本的计时。采样中断时请同时检查采样失败告警。
+
 补写遇到永久拒绝时，`iot_device_worker_total{kind="telemetry_compensate_batch",result="split"}` 每拆分一次批次计一次。它反映额外写入开销，不能用于统计拒绝的记录数。
 
 在 IoT Pipeline 看板按 Worker 实例排查。`iot_kafka_broker_reachable` 表示最近一次积压探测是否收到 Broker 元数据响应。只有 `iot_kafka_lag_sample_up=1` 时才能使用积压数。`iot_kafka_consecutive_fetch_errors` 在成功取到消息后清零。`iot_kafka_last_fetch_timestamp_seconds` 在首次取到消息前为 0，空闲主题的时间戳也不会推进。

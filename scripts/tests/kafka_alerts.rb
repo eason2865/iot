@@ -15,9 +15,10 @@ def alert(name)
   JSON.parse(File.read("monitoring/grafana/alerts/kafka-#{name}.json")).dig("data", 0, "model", "expr")
 end
 
-def series(metric, kind, values, instance = "a")
+def series(metric, kind, values, instance = "a", partition = nil)
   labels = %(job="device-worker",instance="#{instance}",kind="#{kind}")
   labels += %(,consumer_group="g-#{kind}",topic="custom-#{kind}") unless metric.include?("fetch")
+  labels += %(,partition="#{partition}") if partition
   {series: %(iot_kafka_#{metric}{#{labels}}), values: values}
 end
 
@@ -34,7 +35,12 @@ partial = telemetry + [series("lag_sample_up", "command", "0x10"), series("broke
 recovered = partial + [series("lag_sample_up", "command", "1x10", "b"), series("consumer_lag", "command", "4x10", "b"),
                        series("last_fetch_timestamp_seconds", "command", "0x10", "b")]
 lag = trigger.fetch("query")
+# Even with fresh fetches and low group lag, one partition can stop committing.
 tests = [
+  {input_series: telemetry + [series("partition_stall_seconds", "telemetry", "0+60x10", "a", 0),
+    series("partition_stall_seconds", "telemetry", "0x10", "b", 1)],
+   promql_expr_test: [check(alert("stalled"), 0), check(alert("partition-stalled"), 600)]},
+  {input_series: telemetry, promql_expr_test: [check(alert("partition-stalled"), 0)]},
   {input_series: partial, promql_expr_test: [check(alert("sample"), 1), check(alert("broker"), 0), check(lag, nil)]},
   {input_series: recovered, promql_expr_test: [check(lag, 11), check(alert("stalled"), 4)]},
   {input_series: telemetry + [series("consumer_lag", "command", "0x10"),

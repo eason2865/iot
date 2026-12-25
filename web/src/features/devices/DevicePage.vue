@@ -31,7 +31,7 @@ const props = defineProps<{
   api: Request;
   refreshKey: number;
 }>();
-const emit = defineEmits<{ navigate: [section: string, id: string] }>();
+const emit = defineEmits<{ navigate: [section: string, id: string]; commandCleanupFailed: [id: string] }>();
 type Sample = { backfill?: boolean; msgId: string; type: string; ts: number; payload: unknown };
 type Health = { online: boolean; lastSeenAt: string };
 const devices = ref<Device[]>([]),
@@ -191,7 +191,7 @@ async function send() {
 }
 function openCommand(key: string, id: string) {
   if (!id) throw Error(tr("命令结果尚未确认"));
-  finish(key);
+  if (!finish(key)) emit("commandCleanupFailed", id);
   emit("navigate", "commands", id);
 }
 function lookupCommand(key: string) {

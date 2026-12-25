@@ -10,7 +10,7 @@ Run `pnpm run typecheck` in `web/` to check the build configuration and browser 
 
 Install the Go toolchain specified in `go.mod`. Use Node.js 26 and the pnpm version in [the frontend manifest](web/package.json) for console and binary builds.
 
-Run `make test` for a fast local check and `make test-all` before release. See [test targets and prerequisites](docs/local-development.md#end-to-end-verification). Use `make test-report` to inspect the most recent run without starting services. Plain `go test ./...` can exit successfully when database and broker tests skip.
+Run `make test` for a fast local check and `make test-all` before release. See [test targets and prerequisites](docs/local-development.md#end-to-end-verification). Use `make test-report` to inspect the latest run of each target without starting services. Check the revision and rerun stale targets. Plain `go test ./...` can exit successfully when database and broker tests skip.
 
 Put new tests requiring external services in `*_integration_test.go`. For a mixed file, list only the dependent test names in [selection.py](scripts/tests/selection.py). A test requiring a dedicated outage or listener must have a corresponding runnable stage and an explicit package and name check. Keep service tests in the ordinary integration run unless they require a separate environment. Any selected test or subtest that skips fails the stage.
 

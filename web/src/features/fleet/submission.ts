@@ -5,6 +5,8 @@ const retryWindow = 24 * 60 * 60 * 1000;
 
 export type Attempt = { hash: string; created: number; id: string; version?: number };
 export type Journal = {
+  readonly cleanupWarning?: boolean;
+  cleanupFailed?(item: Attempt): void;
   read(): Attempt[];
   write(entries: Attempt[]): void;
 };
@@ -58,10 +60,13 @@ export function createSubmission<Draft extends object, Body extends Draft & { id
         await send(body);
       } catch (error) {
         if (error instanceof Error && "status" in error && typeof error.status === "number" &&
-            [400, 409, 413, 422].includes(error.status)) forget(journal, saved);
+            [400, 409, 413, 422].includes(error.status)) {
+          try { forget(journal, saved); } catch { /* The server rejection takes precedence. */ }
+        }
         throw error;
       }
-      forget(journal, saved);
+      // The server has committed. Local cleanup cannot change that result.
+      try { forget(journal, saved); } catch { journal.cleanupFailed?.(saved); }
       return body;
     } finally { busy = false; }
   };

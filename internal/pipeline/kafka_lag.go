@@ -16,12 +16,19 @@ func (w *Worker) monitorConsumerLag(ctx context.Context, configs []kafka.ReaderC
 	labels := []string{"consumer_group", "topic"}
 	lag := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_kafka_consumer_lag", Help: "Sum of partition end offsets minus group committed offsets, bounded by retention."}, labels)
 	up := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_kafka_lag_sample_up", Help: "Whether all partition offsets were readable."}, labels)
-	w.metrics.Registry().MustRegister(lag, up)
+	reachable := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_kafka_broker_reachable", Help: "Whether the latest lag probe received a broker metadata response, independent of topic and offset errors."}, labels)
+	w.metrics.Registry().MustRegister(lag, up, reachable)
 	client := &kafka.Client{Transport: kafkaclient.Transport(), Addr: kafka.TCP(configs[0].Brokers...)}
 	for ctx.Err() == nil {
 		for _, cfg := range configs {
 			op, cancel := context.WithTimeout(ctx, 5*time.Second)
-			n, err := consumerLag(op, client, cfg)
+			n, responded, err := probeConsumerLag(op, client, cfg)
+			broker := reachable.WithLabelValues(cfg.GroupID, cfg.Topic)
+			if responded {
+				broker.Set(1)
+			} else {
+				broker.Set(0)
+			}
 			cancel()
 			if err != nil {
 				up.WithLabelValues(cfg.GroupID, cfg.Topic).Set(0)
@@ -41,12 +48,18 @@ func (w *Worker) monitorConsumerLag(ctx context.Context, configs []kafka.ReaderC
 
 var errMissingOffsets = errors.New("incomplete Kafka partition offsets")
 
-func consumerLag(ctx context.Context, client *kafka.Client, cfg kafka.ReaderConfig) (int64, error) {
+func probeConsumerLag(ctx context.Context, client *kafka.Client, cfg kafka.ReaderConfig) (int64, bool, error) {
 	topic := cfg.Topic
 	meta, err := client.Metadata(ctx, &kafka.MetadataRequest{Topics: []string{topic}})
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
+	n, err := groupLag(ctx, client, cfg, meta)
+	return n, true, err
+}
+
+func groupLag(ctx context.Context, client *kafka.Client, cfg kafka.ReaderConfig, meta *kafka.MetadataResponse) (int64, error) {
+	topic := cfg.Topic
 	if len(meta.Topics) != 1 || meta.Topics[0].Error != nil || len(meta.Topics[0].Partitions) == 0 {
 		return 0, errMissingOffsets
 	}

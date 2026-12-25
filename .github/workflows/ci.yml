@@ -101,28 +101,9 @@ jobs:
       - name: Test integration and race coverage
         run: python3 -B scripts/tests/run.py ci
 
-      - name: Verify authenticated Kafka publish and consumption
+      - name: Verify authenticated Kafka, S3, archive recovery and firmware registration
         if: matrix.arch == 'amd64'
-        run: scripts/test-kafka-auth.sh
-
-      - name: Verify S3 firmware uploads, archive restore and history fallback
-        if: matrix.arch == 'amd64'
-        shell: bash
-        run: |
-          trap 'docker compose -p iot-objects --env-file monitoring/ota/local/s3.env -f monitoring/ota/compose.yml down -v' EXIT
-          make ota-local
-          set -a
-          source monitoring/ota/local/s3.env
-          set +a
-          IOT_TEST_LOCAL_S3=1 go test -count=1 -v ./internal/objectstore ./internal/pipeline \
-            -run '^(TestLocalS3|TestVerifiedArchiveRetainsOnlyReceipt|TestHistorySurvivesVerifiedRawEviction)$' | tee "$RUNNER_TEMP/storage.log"
-          for test in TestLocalS3 TestVerifiedArchiveRetainsOnlyReceipt TestHistorySurvivesVerifiedRawEviction; do
-            grep -F -- "--- PASS: $test " "$RUNNER_TEMP/storage.log"
-          done
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            IOT_TEST_LARGE_OTA=1 go test -count=1 -v ./internal/console -run '^TestLargeFirmwareRegistration$' | tee "$RUNNER_TEMP/firmware.log"
-            grep -F -- "--- PASS: TestLargeFirmwareRegistration " "$RUNNER_TEMP/firmware.log"
-          fi
+        run: python3 -B scripts/tests/run.py ci-special
 
       - name: Vet
         run: go vet ./...

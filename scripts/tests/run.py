@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 import frontend
 import results
@@ -17,23 +18,34 @@ import selection
 from services import middleware
 
 
+def managed_env():
+    # A nonempty value also overrides a persistent "go env -w GOFLAGS=...".
+    return dict(os.environ, GOFLAGS="-mod=readonly")
+
+
 def go_suite(stage, mode, env, tmp):
     args = ["go", "test", "-json", "-count=1"]
     if mode == "race":
         args.extend(["-race", "-timeout=20m"])
-    pattern = selection.exclusions(mode == "unit")
-    stage["excluded"] = pattern.count("|") + 1
-    args.extend(["-skip", pattern, "./..."])
+    found = selection.discover(args, env)
+    excluded = selection.exclusions(mode == "unit")
+    expected = found - excluded
+    stage["excluded"] = len(found & excluded)
+    if mode != "unit":
+        expected.update(selection.cases(selection.REQUIRED))
     log = tmp / (mode + ".jsonl")
     with log.open("w") as output:
-        status = subprocess.run(args, env=env, stdout=output).returncode
+        for packages, skipped in selection.batches(found, excluded):
+            filters = ["-skip", "^(" + "|".join(sorted(skipped)) + ")$"] if skipped else []
+            status = subprocess.run(args + filters + packages, env=env, stdout=output).returncode
+            if status:
+                break
     if status:
         with log.open() as lines:
             for line in deque((json.loads(line).get("Output", "") for line in lines), maxlen=90):
                 print(line, end="", file=sys.stderr)
-    required = selection.cases(selection.REQUIRED) if mode != "unit" else set()
     with log.open() as lines:
-        results.verify(stage, [lines], required)
+        results.verify(stage, [lines], expected, exact=True)
     if status:
         raise RuntimeError(f"go test exited {status}")
 
@@ -50,8 +62,8 @@ def external(stage, script, required, env, tmp):
 
 
 def run(target, summary, tmp):
-    env = os.environ.copy()
-    if target != "ci":
+    env = managed_env()
+    if target not in ("ci", "ci-special"):
         # A developer's DSN must never redirect a managed run to an existing database.
         for key in list(env):
             if key.startswith("IOT_") and ("TEST" in key or "E2E" in key or "COLD_START" in key):
@@ -84,9 +96,17 @@ def run(target, summary, tmp):
                 if target == mode or target in ("all", "ci"):
                     step(mode, lambda stage: go_suite(stage, mode, env, tmp))
         env = base_env
-        if target in ("integration", "all"):
-            step("kafka-auth", lambda stage: external(stage, "scripts/test-kafka-auth.sh", selection.SECURE, env, tmp))
-            step("storage", lambda stage: external(stage, "scripts/tests/storage.sh", selection.STORAGE, env, tmp))
+    if target in ("integration", "all", "ci-special"):
+        step("kafka-auth", lambda stage: external(stage, "scripts/test-kafka-auth.sh", selection.SECURE, env, tmp))
+        # CI has live service containers. Local archive cases run in the E2E stack.
+        storage = selection.STORAGE.copy()
+        if target == "ci-special":
+            storage["internal/pipeline"] = selection.RELEASE["internal/pipeline"]
+            if env.get("GITHUB_EVENT_NAME") != "push":
+                del storage["internal/console"]
+        storage_env = dict(env, TEST_ARCHIVE=storage.get("internal/pipeline", ""),
+                           TEST_FIRMWARE=storage.get("internal/console", ""))
+        step("storage", lambda stage: external(stage, "scripts/tests/storage.sh", storage, storage_env, tmp))
     if target == "all":
         command("format", "make", "fmt-check")
         command("domain dependencies", "scripts/check-domain-deps.sh")
@@ -101,12 +121,13 @@ def run(target, summary, tmp):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("target", choices=["unit", "integration", "e2e", "race", "all", "report", "ci", "frontend"])
+    parser.add_argument("target", choices=["unit", "integration", "e2e", "race", "all", "report", "ci", "ci-special", "frontend"])
     target = parser.parse_args().target
     if target == "report":
         print(results.latest())
         return 0
-    summary = dict(target=target, status="RUNNING", stages=[])
+    started = time.monotonic()
+    summary = results.start(target)
     results.save(summary)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
@@ -117,6 +138,8 @@ def main():
         summary["status"] = "FAIL"
         summary["error"] = str(exc) or "interrupted"
     finally:
+        summary["elapsed"] = time.monotonic() - started
+        summary["changed"] = results.revision() != summary["revision"]
         results.save(summary)
         report = results.render(summary)
         print(report)

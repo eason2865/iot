@@ -207,7 +207,9 @@ Per-device subtables use the original millisecond timestamp and message ID as a 
 
 Core wakes a local dispatcher after committing a command. Idle lanes share a single claim check per second. Database leases also cover restarts and recovery on other replicas.
 
-Worker readiness checks PostgreSQL and MQTT subscriptions. Inspect `iot_worker_component_up` by `component`. The `mqtt` series tracks subscription readiness. The `kafka_telemetry` and `kafka_command` series track running consumer loops. Check lag and `iot_kafka_setup_issue` to verify progress. The `tdengine_write` series reports the latest write outcome and has no sample before the first attempt.
+Worker readiness checks PostgreSQL and MQTT subscriptions. Inspect `iot_worker_component_up` by `component`. The `mqtt` series tracks subscription readiness. The `kafka_telemetry` and `kafka_command` series track running consumer loops. Check lag and `iot_kafka_setup_issue` to verify progress. The `tdengine_schema` series tracks schema initialization. The `tdengine_write` series reports the latest write outcome and has no sample before the first attempt.
+
+Use the IoT Pipeline dashboard to compare Workers. `iot_kafka_broker_reachable` indicates a metadata response to the latest lag probe. Interpret lag only when `iot_kafka_lag_sample_up=1`. A successful fetch resets `iot_kafka_consecutive_fetch_errors`. The `iot_kafka_last_fetch_timestamp_seconds` gauge starts at zero and remains unchanged while a topic is idle.
 
 Compare the `pg_acquire_command_ack`, `pg_acquire_command_admission`, `pg_acquire_receipt` and `pg_acquire_compensation` stages of `iot_pipeline_duration_seconds`. These include shared pool waits, connection creation and validation. Row locks affect the subsequent SQL.
 

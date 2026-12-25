@@ -24,7 +24,7 @@ func (w *Worker) handleTelemetry(ctx context.Context, batch []kafka.Message) err
 		outcome := w.writePendingBatch(ctx, batch)
 		w.metrics.ObserveTelemetryBatch(string(outcome), len(batch))
 		switch outcome {
-		case batchHit, batchDeferred:
+		case batchHit, batchDeferred, batchSchemaPending:
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -79,9 +79,6 @@ const (
 // Missing receipts and permanent failures still require ordered resolution.
 // TDengine's (timestamp, message ID) key makes partial writes safe to retry.
 func (w *Worker) writePendingBatch(ctx context.Context, batch []kafka.Message) batchOutcome {
-	if w.tdengine.SchemaPending() {
-		return batchSchemaPending
-	}
 	started := time.Now()
 	request := make([]telemetry.Record, len(batch))
 	for i, msg := range batch {
@@ -107,6 +104,14 @@ func (w *Worker) writePendingBatch(ctx context.Context, batch []kafka.Message) b
 	}
 	if len(rows) != len(batch) {
 		return batchMiss
+	}
+	// During startup only a complete, durable batch can be handed off to
+	// compensation. Avoid one restore and one doomed sink call per row.
+	if w.tdengine.SchemaPending() {
+		for range rows {
+			w.metrics.IncDeviceWorker("telemetry", "deferred")
+		}
+		return batchSchemaPending
 	}
 	if err := w.tdengine.WriteBatch(ctx, rows); err != nil {
 		if w.rejectionReason(err) != "" {

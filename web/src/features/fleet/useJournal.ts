@@ -9,7 +9,13 @@ export function useJournal(resource: string) {
   const key = "fleet-attempts:" + JSON.stringify([user, resource]);
   const entries = shallowRef<Attempt[]>([]);
   const unavailable = () => Error(tr("无法读取或保存请求标识，请检查浏览器会话存储"));
+  const pendingCleanup = shallowRef<Attempt>();
   const journal: Journal = {
+    cleanupFailed(item) { pendingCleanup.value = item; },
+    get cleanupWarning() {
+      const item = pendingCleanup.value;
+      return !!item && entries.value.some(a => a.hash === item.hash && a.created === item.created);
+    },
     read() {
       try {
         const data = JSON.parse(sessionStorage.getItem(key) ?? "[]");

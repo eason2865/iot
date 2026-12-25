@@ -12,6 +12,25 @@ import (
 	"golang.org/x/sync/semaphore"
 )
 
+func (w *Worker) runConsumers(ctx context.Context) error {
+	if err := PrepareKafka(ctx, w.metrics, w.prepareConsumers); err != nil {
+		return err
+	}
+	defer func() { _ = w.telemetryReader.Close() }()
+	defer func() { _ = w.commandReader.Close() }()
+	consumers, consumerCtx := errgroup.WithContext(ctx)
+	if w.metrics != nil {
+		// Capture immutable group identities before either reader can rejoin.
+		configs := []kafka.ReaderConfig{w.telemetryReader.Config(), w.commandReader.Config()}
+		consumers.Go(func() error { w.monitorConsumerLag(consumerCtx, configs); return nil })
+	}
+	consumers.Go(func() error { return w.consumeTelemetry(consumerCtx) })
+	if w.mqtt != nil {
+		consumers.Go(func() error { return w.consumeCommands(consumerCtx) })
+	}
+	return consumers.Wait()
+}
+
 // A lost generation invalidates the offsets of the whole consumer group.
 // Drain its lanes before replacing the reader. The other group, MQTT and
 // compensation remain live. Never retry an MQTT publish in this loop.
@@ -103,9 +122,13 @@ func (w *Worker) consumeGeneration(ctx context.Context, reader consumerReader, k
 	if kind == "telemetry" && w.telemetryConcurrency > 0 {
 		parallelism = w.telemetryConcurrency
 	}
+	observe := w.metrics.FetchObserver(kind)
 	return consumePartitions(ctx, func(ctx context.Context) (kafka.Message, error) {
 		for {
 			msg, err := reader.FetchMessage(ctx)
+			if ctx.Err() == nil {
+				observe(err)
+			}
 			if err == nil || ctx.Err() != nil || !retryConsumerError(err) {
 				return msg, err
 			}

@@ -27,8 +27,8 @@ func TestConsumerLagTracksGroupCommit(t *testing.T) {
 	}
 	check := func(n int64) {
 		t.Helper()
-		lag, err := consumerLag(ctx, client, cfg)
-		if err != nil || lag != n {
+		lag, reachable, err := probeConsumerLag(ctx, client, cfg)
+		if !reachable || err != nil || lag != n {
 			t.Fatalf("lag=%d want=%d err=%v", lag, n, err)
 		}
 	}
@@ -37,4 +37,9 @@ func TestConsumerLagTracksGroupCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(1)
+}
+
+func consumerLag(ctx context.Context, client *kafka.Client, cfg kafka.ReaderConfig) (int64, error) {
+	n, _, err := probeConsumerLag(ctx, client, cfg)
+	return n, err
 }

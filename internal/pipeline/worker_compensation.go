@@ -25,6 +25,7 @@ const (
 // worker must not write another tenant's rows.
 func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 	// The command and MQTT loops can run while this sink is offline.
+	w.metrics.SetWorkerComponent("tdengine_schema", false)
 	for w.tdengine.SchemaPending() {
 		if err := w.tdengine.Prepare(ctx); err == nil {
 			break
@@ -38,6 +39,8 @@ func (w *Worker) compensateUnwrittenTelemetry(ctx context.Context) {
 		case <-time.After(5 * time.Second):
 		}
 	}
+	w.metrics.SetWorkerComponent("tdengine_schema", true)
+	defer w.metrics.SetWorkerComponent("tdengine_schema", false)
 	var cursor telemetry.ScanCursor
 	tenants := make([]string, 0, len(w.tenantAllowlist))
 	for tenant := range w.tenantAllowlist {

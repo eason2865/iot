@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-for (const scenario of ["success", "retry", "reload", "leave"] as const) {
+for (const scenario of ["success", "retry", "reload", "leave", "cleanup"] as const) {
   test(`opening the access profile during command submission: ${scenario}`, async ({ page }) => {
     let release!: () => void;
     const hold = new Promise<void>((resolve) => {
@@ -47,6 +47,15 @@ for (const scenario of ["success", "retry", "reload", "leave"] as const) {
     const response = page.waitForResponse(
       (r) => r.url().endsWith("/devices/d/commands") && r.request().method() === "POST",
     );
+    if (scenario === "cleanup") {
+      await page.evaluate(() => {
+        const remove = Storage.prototype.removeItem;
+        Storage.prototype.removeItem = function(key) {
+          if (key.startsWith("command-requests:")) throw Error("cleanup failed");
+          remove.call(this, key);
+        };
+      });
+    }
     release();
     await response;
     if (scenario === "leave") {
@@ -67,6 +76,10 @@ for (const scenario of ["success", "retry", "reload", "leave"] as const) {
     }
     expect(keys[0]).toBeTruthy();
     await expect(page).toHaveURL(/#\/t\/commands\/cmd-1$/);
+    if (scenario === "cleanup") {
+      await expect(page.getByText(/操作已成功，但未能清除本地请求标识/)).toBeVisible();
+      expect(keys).toHaveLength(1);
+    }
     await expect(page.getByText(/剩余 \d+ 秒/)).toBeVisible();
   });
 }

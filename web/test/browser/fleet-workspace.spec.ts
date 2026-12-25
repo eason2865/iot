@@ -196,8 +196,17 @@ test("model pages are fetched on demand and publication finds an off-page produc
   await page.getByRole("button",{name:"发布下一版本"}).click();
   await expect(page.getByText("版本已占用")).toBeVisible();
   expect(attempts).toEqual([8, 8, 9]);
+  await page.evaluate(() => {
+    const remove = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function(key) {
+      if (key.startsWith("fleet-attempts:")) throw Error("storage unavailable");
+      remove.call(this, key);
+    };
+  });
   await page.getByRole("button",{name:"发布下一版本"}).click();
   await expect(page.getByRole("status")).toContainText("物模型已发布 · v10");
+  await expect(page.getByText(/操作已成功，但未能清除本地请求标识/)).toBeVisible();
+  await expect(page.getByText(/待核对的提交/)).toBeVisible();
   expect(attempts).toEqual([8, 8, 9, 10]);
 });
 

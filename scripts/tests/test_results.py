@@ -51,3 +51,45 @@ class CoverageTest(unittest.TestCase):
         self.emit("pass", "TestParent")
         with self.assertRaises(RuntimeError):
             self.verify()
+
+
+class SelectionTest(unittest.TestCase):
+    def test_external_flags_cannot_select_a_single_test(self):
+        import run
+        from unittest.mock import patch
+        with patch.dict("os.environ", GOFLAGS="-run=^TestOnly$ -skip=TestOther"):
+            self.assertEqual(run.managed_env()["GOFLAGS"], "-mod=readonly")
+
+    def test_same_name_in_two_packages(self):
+        from selection import batches
+        found = {("iot/a", "TestSame"), ("iot/b", "TestSame"), ("iot/a", "TestOther")}
+        excluded = {("iot/a", "TestSame")}
+        selected = {(pkg, name) for packages, skipped in batches(found, excluded)
+                    for pkg, name in found if pkg in packages and name not in skipped}
+        self.assertEqual(selected, found - excluded)
+
+    def test_partial_green_run_is_a_failure(self):
+        expected = {("iot/a", "TestOne"), ("iot/a", "TestTwo")}
+        stream = [json.dumps(dict(Action="pass", Package="iot/a", Test="TestOne"))]
+        stage = {}
+        with self.assertRaises(RuntimeError):
+            verify(stage, [stream], expected, exact=True)
+        self.assertIn("missing PASS: iot/a.TestTwo", stage["issues"])
+
+    def test_full_summary_survives_unit_and_head_change(self):
+        import results
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp, patch.object(results, "_checkout", Path(tmp)), \
+                patch.object(results, "revision") as rev:
+            rev.return_value = dict(head="first", dirty=False, tag="1")
+            results.save(dict(results.start("all"), status="PASS"))
+            rev.return_value = dict(head="second", dirty=True, tag="2", changes="a")
+            results.save(dict(results.start("unit"), status="PASS"))
+            summary = results.latest()
+            self.assertIn("Current HEAD: second\n", summary)
+            self.assertIn("all: STALE", summary)
+            self.assertIn("unit: PASS", summary)
+            rev.return_value = dict(rev.return_value, changes="b")
+            self.assertIn("unit: STALE", results.latest())

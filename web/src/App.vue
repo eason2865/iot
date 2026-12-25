@@ -33,8 +33,10 @@ const {
 } = useConsoleNavigation(session);
 const refreshKey = ref(0),
   menuOpen = ref(false);
+const commandCleanupWarning = ref("");
 const activePage = ref<{ refreshDisabled: boolean }>();
 watch([locationKey, session], () => {
+  if (section.value !== "commands" || id.value !== commandCleanupWarning.value) commandCleanupWarning.value = "";
   menuOpen.value = false;
   error.value = "";
 });
@@ -172,6 +174,9 @@ function refreshPage() {
           <h1>{{ title }}</h1>
         </div>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
+        <p v-if="commandCleanupWarning && section === 'commands' && id === commandCleanupWarning" role="alert">
+          {{ tr("操作已成功，但未能清除本地请求标识。请核对操作记录，无需重新提交。") }}
+        </p>
         <DevicePage
           :user="session.user"
           v-if="section === 'devices'"
@@ -185,6 +190,7 @@ function refreshPage() {
           :grant="grant"
           :api="api"
           :refresh-key="refreshKey"
+          @command-cleanup-failed="commandCleanupWarning = $event"
           @navigate="navigate"
         />
         <CommandPage

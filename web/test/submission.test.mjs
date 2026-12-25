@@ -76,3 +76,43 @@ test("reload reuses the same ID for reordered properties but keeps OTA device or
   await assert.rejects(retry({devices: devices.reverse(), scenario: {reservePct: 20, shutdownHour: 18}}), /offline/);
   assert.equal(id, 2);
 });
+
+test("session storage must succeed before sending, but cleanup cannot undo a commit", async () => {
+  for (const failure of ["save", "read", "remove"]) {
+    const journal = memory();
+    const { read, write } = journal;
+    let sent = 0, warned = 0;
+    journal.read = () => {
+      if (sent && failure === "read") throw Error("storage unavailable");
+      return read();
+    };
+    journal.write = entries => {
+      if (failure === "save" || (!entries.length && failure === "remove")) throw Error("storage unavailable");
+      write(entries);
+    };
+    journal.cleanupFailed = () => { warned++; };
+    const submit = createSubmission(draft => ({ ...draft, id: "id" }), async () => { sent++; }, journal);
+    if (failure === "save") {
+      await assert.rejects(submit({}), /storage unavailable/);
+      assert.equal(sent, 0);
+      assert.equal(warned, 0);
+    } else {
+      assert.deepEqual(await submit({}), { id: "id" });
+      assert.equal(sent, 1);
+      assert.equal(warned, 1);
+      assert.equal(read()[0].id, "id");
+    }
+  }
+});
+
+test("failure to remove a rejected attempt preserves the server error", async () => {
+  const journal = memory();
+  const write = journal.write;
+  journal.write = entries => {
+    if (!entries.length) throw Error("cleanup");
+    write(entries);
+  };
+  const conflict = Object.assign(Error("conflict"), { status: 409 });
+  const submit = createSubmission(draft => ({ ...draft, id: "id" }), async () => { throw conflict; }, journal);
+  await assert.rejects(submit({}), err => err === conflict);
+});

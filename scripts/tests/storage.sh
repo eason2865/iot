@@ -31,4 +31,9 @@ GOOS=linux CGO_ENABLED=0 go build -o "$root/local/ota-tool" ./cmd/ota-tool
 go test -c -o "$dir/internal/objectstore/storage.test" ./internal/objectstore
 (cd "$dir/internal/objectstore" && IOT_TEST_LOCAL_S3=1 ./storage.test -test.v=test2json -test.run '^TestLocalS3$') |
   go tool test2json -p iot/internal/objectstore > "$IOT_TEST_EVENTS/s3.jsonl"
-IOT_TEST_LARGE_OTA=1 go test -count=1 -json ./internal/console -run '^TestLargeFirmwareRegistration$' > "$IOT_TEST_EVENTS/firmware.jsonl"
+if [[ -n ${TEST_ARCHIVE:-} ]]; then
+  IOT_TEST_LOCAL_S3=1 go test -count=1 -json ./internal/pipeline -run "^(${TEST_ARCHIVE// /|})$" > "$IOT_TEST_EVENTS/archive.jsonl"
+fi
+if [[ -n ${TEST_FIRMWARE:-} ]]; then
+  IOT_TEST_LARGE_OTA=1 go test -count=1 -json ./internal/console -run "^${TEST_FIRMWARE}$" > "$IOT_TEST_EVENTS/firmware.jsonl"
+fi

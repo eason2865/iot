@@ -1,6 +1,7 @@
 export default {
   "无法读取或保存请求标识，请检查浏览器会话存储": "Cannot read or save the request ID. Check browser session storage.",
   "已核对原操作结果？清除后再次提交可能创建新记录。": "Have you checked the original result? Submitting after clearing may create a new record.",
+  "操作已成功，但未能清除本地请求标识。请核对操作记录，无需重新提交。": "The operation succeeded, but the local request ID could not be cleared. Check the result without resubmitting.",
   "待核对的提交": "Submissions to check",
   "查询原结果": "Check original result",
   "已核对，清除标识": "Checked, clear ID",

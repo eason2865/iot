@@ -186,7 +186,9 @@ Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭�
 
 Core 在命令创建事务提交后唤醒本副本的派发器。空闲时各派发协程共享每秒一次的领取检查，服务重启和跨副本恢复继续依赖数据库租约。
 
-Worker 的 `/readyz` 检查 PostgreSQL 和 MQTT 订阅。另查 `iot_worker_component_up{component="mqtt"}`、`kafka_telemetry`、`kafka_command` 和 `tdengine_write`。两个 Kafka 值表示消费循环是否运行，需结合 `iot_kafka_setup_issue` 和消费滞后判断进度。时序指标记录最近一次写入结果，首次写入前没有样本。
+Worker 的 `/readyz` 检查 PostgreSQL 和 MQTT 订阅。另查 `iot_worker_component_up{component="mqtt"}`、`kafka_telemetry`、`kafka_command` 和 `tdengine_write`。两个 Kafka 值表示消费循环是否运行，需结合 `iot_kafka_setup_issue` 和消费滞后判断进度。`tdengine_schema` 表示时序表结构准备完毕，`tdengine_write` 记录最近一次写入结果，首次写入前没有样本。
+
+在 IoT Pipeline 看板按 Worker 实例排查。`iot_kafka_broker_reachable` 表示最近一次积压探测是否收到 Broker 元数据响应。只有 `iot_kafka_lag_sample_up=1` 时才能使用积压数。`iot_kafka_consecutive_fetch_errors` 在成功取到消息后清零。`iot_kafka_last_fetch_timestamp_seconds` 在首次取到消息前为 0，空闲主题的时间戳也不会推进。
 
 按 `iot_pipeline_duration_seconds` 的 `stage` 分组，对比 `pg_acquire_command_ack`、`pg_acquire_command_admission`、`pg_acquire_receipt` 和 `pg_acquire_compensation`。获取连接耗时包括池内等待、建连和连接检查，行锁等待计入后续 SQL。各路径共享连接池。
 

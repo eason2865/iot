@@ -47,7 +47,14 @@ export function useCommandRequests(user: string, tenant: string, device: string)
 
   function finish(key: string, invalid = false) {
     rejected = invalid ? pending.value.find(a => a.key === key) : undefined;
-    save(pending.value.filter(a => a.key !== key));
+    // Retain the original key if local cleanup fails. This must neither
+    // obscure a server rejection nor prevent opening a confirmed command.
+    try {
+      save(pending.value.filter(a => a.key !== key));
+      return true;
+    } catch {
+      return false;
+    }
   }
   return { pending, prepare, finish };
 }

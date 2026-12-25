@@ -76,9 +76,15 @@ func TestTelemetryCapacityLeavesControlHeadroom(t *testing.T) {
 	}
 }
 
-type pendingReceipts struct{ telemetryCompensationStore }
+type pendingReceipts struct {
+	telemetryCompensationStore
+	missing bool
+}
 
-func (pendingReceipts) ReadPendingTelemetry(_ context.Context, rows []telemetry.Record) ([]telemetry.Record, error) {
+func (p pendingReceipts) ReadPendingTelemetry(_ context.Context, rows []telemetry.Record) ([]telemetry.Record, error) {
+	if p.missing {
+		return nil, nil
+	}
 	return rows, nil
 }
 
@@ -107,5 +113,45 @@ func TestOutageDefersEntireDurableBatch(t *testing.T) {
 	}
 	if reader.n != len(batch) || s.writes != 1 || s.marks != 0 || !strings.Contains(scrapeMetrics(t, w.metrics), `iot_device_worker_total{kind="telemetry",result="deferred"} 16`) {
 		t.Fatalf("committed=%d writes=%d marked=%d", reader.n, s.writes, s.marks)
+	}
+}
+
+type startingSink struct {
+	*batchSink
+	pending bool
+}
+
+func (s *startingSink) SchemaPending() bool { return s.pending }
+
+func TestColdSinkDefersOnlyVerifiedBatchesThenRecovers(t *testing.T) {
+	s := &startingSink{batchSink: &batchSink{recordingTelemetryMarker: recordingTelemetryMarker{}}, pending: true}
+	reader := new(commitCount)
+	w := Worker{tdengine: s, compensation: pendingReceipts{}, telemetryReader: reader, metrics: instrument.NewMetrics()}
+	var rows []telemetry.Record
+	for i := range 3 {
+		var batch []kafka.Message
+		for j := range telemetryBatchSize {
+			r := telemetry.Record{TenantID: "t", DeviceID: "d", Type: "temp", Version: "v1", MsgID: strconv.Itoa(i*telemetryBatchSize + j), Ts: time.Now().UnixMilli(), ReceivedAt: time.Now(), Payload: []byte("{}")}
+			value, _ := json.Marshal(r)
+			batch = append(batch, kafka.Message{Value: value})
+			rows = append(rows, r)
+		}
+		if i == 0 {
+			w.compensation = pendingReceipts{missing: true}
+			if got := w.writePendingBatch(t.Context(), batch); got != batchMiss {
+				t.Fatalf("missing receipt classified as %s", got)
+			}
+			w.compensation = pendingReceipts{}
+		}
+		if err := w.handleTelemetry(t.Context(), batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reader.n != len(rows) || s.writes != 0 || s.marks != 0 {
+		t.Fatalf("commits=%d writes=%d marks=%d", reader.n, s.writes, s.marks)
+	}
+	s.pending = false
+	if !w.compensateTelemetryRows(t.Context(), rows, s) || len(s.recordingTelemetryMarker) != len(rows) || s.writes != 1 || s.marks != 1 {
+		t.Fatal("compensation did not recover all receipts as one batch")
 	}
 }

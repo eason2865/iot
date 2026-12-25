@@ -20,6 +20,7 @@ type Metrics struct {
 	pipeline                *prometheus.HistogramVec
 	kafkaSetup              prometheus.Gauge
 	workerComponents        *prometheus.GaugeVec
+	lastFetch, fetchErrors  *prometheus.GaugeVec
 	firstResults            *prometheus.CounterVec
 	registry                *prometheus.Registry
 	commandLatency          prometheus.Histogram
@@ -163,8 +164,10 @@ func NewMetrics() *Metrics {
 			m.firstResults.WithLabelValues(status, timing).Add(0)
 		}
 	}
-	m.workerComponents = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_worker_component_up", Help: "Worker MQTT subscription readiness, Kafka reader loops and most recent TDengine write outcome."}, []string{"component"})
-	m.registry.MustRegister(m.workerComponents, m.kafkaSetup, m.firstResults, m.commandLatency, m.otaNotificationFailures, m.commandTimeouts)
+	m.workerComponents = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_worker_component_up", Help: "Worker MQTT subscription readiness, Kafka reader loops, TDengine schema readiness and most recent write outcome."}, []string{"component"})
+	m.lastFetch = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_kafka_last_fetch_timestamp_seconds", Help: "Unix time of the last message fetched per consumer, zero before the first message. Idle topics do not advance."}, []string{"kind"})
+	m.fetchErrors = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_kafka_consecutive_fetch_errors", Help: "Consecutive failed fetch calls since the last message, excluding shutdown."}, []string{"kind"})
+	m.registry.MustRegister(m.lastFetch, m.fetchErrors, m.workerComponents, m.kafkaSetup, m.firstResults, m.commandLatency, m.otaNotificationFailures, m.commandTimeouts)
 	m.seedSeries()
 	return m
 }
@@ -287,6 +290,22 @@ func (m *Metrics) IncDeviceWorker(kind, result string) {
 		return
 	}
 	incCounterVec(m.deviceWorkerTotal, kind, result)
+}
+
+// Bind labels once per reader generation, retaining the series across rejoins.
+func (m *Metrics) FetchObserver(kind string) func(error) {
+	if m == nil || m.lastFetch == nil {
+		return func(error) {}
+	}
+	last, failures := m.lastFetch.WithLabelValues(kind), m.fetchErrors.WithLabelValues(kind)
+	return func(err error) {
+		if err != nil {
+			failures.Inc()
+			return
+		}
+		last.SetToCurrentTime()
+		failures.Set(0)
+	}
 }
 
 func (m *Metrics) SetWorkerComponent(component string, up bool) {

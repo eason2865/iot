@@ -303,18 +303,10 @@ func (w *Worker) Run(ctx context.Context) error {
 	}
 	// Only command admission depends on the MQTT subscription. Telemetry and
 	// consumer lag monitoring can make progress while EMQX is unavailable.
-	group.Go(func() error { return w.connectMQTT(groupCtx) })
+	w.startDeviceControl(group, groupCtx)
 	if w.prepareConsumers != nil {
 		group.Go(func() error { return w.runConsumers(groupCtx) })
 	}
-	group.Go(func() error {
-		select {
-		case <-groupCtx.Done():
-			return nil
-		case err := <-w.acks.fatal:
-			return err
-		}
-	})
 	err := group.Wait()
 	if ctx.Err() != nil {
 		return nil
@@ -322,23 +314,16 @@ func (w *Worker) Run(ctx context.Context) error {
 	return err
 }
 
-func (w *Worker) runConsumers(ctx context.Context) error {
-	if err := PrepareKafka(ctx, w.metrics, w.prepareConsumers); err != nil {
-		return err
-	}
-	defer func() { _ = w.telemetryReader.Close() }()
-	defer func() { _ = w.commandReader.Close() }()
-	consumers, consumerCtx := errgroup.WithContext(ctx)
-	if w.metrics != nil {
-		// Capture immutable group identities before either reader can rejoin.
-		configs := []kafka.ReaderConfig{w.telemetryReader.Config(), w.commandReader.Config()}
-		consumers.Go(func() error { w.monitorConsumerLag(consumerCtx, configs); return nil })
-	}
-	consumers.Go(func() error { return w.consumeTelemetry(consumerCtx) })
-	if w.mqtt != nil {
-		consumers.Go(func() error { return w.consumeCommands(consumerCtx) })
-	}
-	return consumers.Wait()
+func (w *Worker) startDeviceControl(group *errgroup.Group, ctx context.Context) {
+	group.Go(func() error { return w.connectMQTT(ctx) })
+	group.Go(func() error {
+		select {
+		case <-ctx.Done():
+			return nil
+		case err := <-w.acks.fatal:
+			return err
+		}
+	})
 }
 
 func (w *Worker) connectMQTT(ctx context.Context) error {

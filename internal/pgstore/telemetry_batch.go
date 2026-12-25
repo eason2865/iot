@@ -114,7 +114,15 @@ func (s *PostgresStore) admitBatch(ctx context.Context, records []telemetry.Reco
 			return result
 		}
 	}
-	if !telemetrypg.InsertLiveBatch(ctx, tx, records, products) || tx.Commit() != nil {
+	if !telemetrypg.InsertLiveBatch(ctx, tx, records, products) {
+		return result
+	}
+	// Separate commit acknowledgement (including WAL flush and network)
+	// from validation, row locking and the batch SQL itself.
+	started := time.Now()
+	err = tx.Commit()
+	s.metrics.ObserveStage("mqtt_batch_tx_commit", started)
+	if err != nil {
 		return result
 	}
 	for i, r := range records {

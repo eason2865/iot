@@ -14,6 +14,7 @@ function forget(item: Attempt) {
 }
 </script>
 <template>
+  <p v-if="journal.cleanupWarning && !busy" role="alert">{{ tr("操作已成功，但未能清除本地请求标识。请核对操作记录，无需重新提交。") }}</p>
   <details v-if="entries.length && !busy">
     <summary>{{ tr("待核对的提交") }} ({{ entries.length }})</summary>
     <p v-if="error" role="alert">{{ error }}</p>

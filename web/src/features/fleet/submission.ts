@@ -1,15 +1,8 @@
 import { tr } from "../../i18n.ts";
-
-const maxDrafts = 32;
-const retryWindow = 24 * 60 * 60 * 1000;
+import { complete, digest, maxAttempts, retryWindow, type RequestJournal } from "../../requestJournal.ts";
 
 export type Attempt = { hash: string; created: number; id: string; version?: number; confirmed?: true };
-export type Journal = {
-  readonly cleanupWarning?: boolean;
-  cleanupFailed?(item: Attempt): void;
-  read(): Attempt[];
-  write(entries: Attempt[]): void;
-};
+export type Journal = RequestJournal<Attempt>;
 
 function snapshot(draft: unknown) {
   return JSON.stringify(draft, (_, value) =>
@@ -17,11 +10,6 @@ function snapshot(draft: unknown) {
       ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
       : value,
   );
-}
-
-async function digest(text: string) {
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return btoa(String.fromCharCode(...new Uint8Array(bytes)));
 }
 
 // The three mutations use either a generated request ID or a product version.
@@ -53,7 +41,7 @@ export function createSubmission<Draft extends object, Body extends Draft & { id
         saved = previous;
         body = { ...copy, id: saved.id, ...(saved.version === undefined ? {} : { version: saved.version }) };
       } else {
-        if (!previous && journal.read().length >= maxDrafts)
+        if (!previous && journal.read().length >= maxAttempts)
           throw Error(tr("未确认的草稿过多，请先重试并核对原操作结果"));
         body = await prepare(copy);
         saved = { hash, created: Date.now(), id: body.id, version: body.version };
@@ -71,22 +59,18 @@ export function createSubmission<Draft extends object, Body extends Draft & { id
         }
         throw error;
       }
-      // The server has committed. Local cleanup cannot change that result.
-      try { forget(journal, saved); } catch {
-        try {
-          journal.write(journal.read().map(a => sameAttempt(a, saved) ? { ...a, confirmed: true } : a));
-        } catch {
-          // Storage is entirely unavailable. Keep the confirmation in memory.
-          journal.cleanupFailed?.(saved);
-        }
-      }
+      complete(journal, saved, sameAttempt);
       return body;
     } finally { busy = false; }
   };
 }
 
-export function sameAttempt(a: Attempt, b: Attempt) {
-  return a.hash === b.hash && a.created === b.created && a.id === b.id && a.version === b.version;
+export function identity(a: Attempt) {
+  return JSON.stringify([a.hash, a.created, a.id, a.version]);
+}
+
+function sameAttempt(a: Attempt, b: Attempt) {
+  return identity(a) === identity(b);
 }
 
 export function forget(journal: Journal, item: Attempt) {

@@ -34,6 +34,22 @@ func (s *batchSink) MarkTelemetryTDengineWrittenContext(ctx context.Context, rs 
 	s.marks++
 	return s.recordingTelemetryMarker.MarkTelemetryTDengineWrittenContext(ctx, rs...)
 }
+
+type rejectedBatch struct{ *batchSink }
+
+func (*rejectedBatch) RejectionReason(error) string { return "invalid_field" }
+
+func TestCompensationCountsSplitsSeparatelyFromRejectedRows(t *testing.T) {
+	s := &rejectedBatch{&batchSink{recordingTelemetryMarker: recordingTelemetryMarker{}, failAfter: 1}}
+	w := Worker{tdengine: s, metrics: instrument.NewMetrics()}
+	rows := []telemetry.Record{{MsgID: "a"}, {MsgID: "b"}, {MsgID: "c"}}
+	result := w.compensateBatch(t.Context(), rows, s)
+	if result.rejected != 3 || s.writes != 5 ||
+		!strings.Contains(scrapeMetrics(t, w.metrics), `iot_device_worker_total{kind="telemetry_compensate_batch",result="split"} 2`) {
+		t.Fatalf("rejected=%d writes=%d", result.rejected, s.writes)
+	}
+}
+
 func TestCompensationBatchesSmallRows(t *testing.T) {
 	s := &batchSink{recordingTelemetryMarker: recordingTelemetryMarker{}}
 	w := &Worker{tdengine: s}

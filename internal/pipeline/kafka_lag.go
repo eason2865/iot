@@ -11,9 +11,15 @@ import (
 	"iot/internal/kafkaclient"
 )
 
+// Match lag to fetch progress without relying on configured topic or group names.
+type consumerProbe struct {
+	kind string
+	kafka.ReaderConfig
+}
+
 // The committed offset belongs to the group, not the reader's local buffer.
-func (w *Worker) monitorConsumerLag(ctx context.Context, configs []kafka.ReaderConfig) {
-	labels := []string{"consumer_group", "topic"}
+func (w *Worker) monitorConsumerLag(ctx context.Context, configs []consumerProbe) {
+	labels := []string{"consumer_group", "topic", "kind"}
 	lag := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_kafka_consumer_lag", Help: "Sum of partition end offsets minus group committed offsets, bounded by retention."}, labels)
 	up := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_kafka_lag_sample_up", Help: "Whether all partition offsets were readable."}, labels)
 	reachable := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_kafka_broker_reachable", Help: "Whether the latest lag probe received a broker metadata response, independent of topic and offset errors."}, labels)
@@ -22,8 +28,8 @@ func (w *Worker) monitorConsumerLag(ctx context.Context, configs []kafka.ReaderC
 	for ctx.Err() == nil {
 		for _, cfg := range configs {
 			op, cancel := context.WithTimeout(ctx, 5*time.Second)
-			n, responded, err := probeConsumerLag(op, client, cfg)
-			broker := reachable.WithLabelValues(cfg.GroupID, cfg.Topic)
+			n, responded, err := probeConsumerLag(op, client, cfg.ReaderConfig)
+			broker := reachable.WithLabelValues(cfg.GroupID, cfg.Topic, cfg.kind)
 			if responded {
 				broker.Set(1)
 			} else {
@@ -31,12 +37,12 @@ func (w *Worker) monitorConsumerLag(ctx context.Context, configs []kafka.ReaderC
 			}
 			cancel()
 			if err != nil {
-				up.WithLabelValues(cfg.GroupID, cfg.Topic).Set(0)
-				lag.DeleteLabelValues(cfg.GroupID, cfg.Topic)
+				up.WithLabelValues(cfg.GroupID, cfg.Topic, cfg.kind).Set(0)
+				lag.DeleteLabelValues(cfg.GroupID, cfg.Topic, cfg.kind)
 				continue
 			}
-			lag.WithLabelValues(cfg.GroupID, cfg.Topic).Set(float64(n))
-			up.WithLabelValues(cfg.GroupID, cfg.Topic).Set(1)
+			lag.WithLabelValues(cfg.GroupID, cfg.Topic, cfg.kind).Set(float64(n))
+			up.WithLabelValues(cfg.GroupID, cfg.Topic, cfg.kind).Set(1)
 		}
 		select {
 		case <-ctx.Done():

@@ -120,7 +120,7 @@
 
 生产配置的 HPA 按 CPU 扩缩容。Kafka 消费滞后持续增长时，先核对可用分区数和数据库连接余量，再对比扩容前后的处理速率。若消费滞后已下降，但 `iot_backlog_oldest_seconds{queue="tdengine"}` 仍在增长，检查 TDengine 写入和 PostgreSQL 回写错误。用 `sum by (kind) (rate(iot_device_worker_total{kind=~"telemetry|telemetry_compensate",result="ok"}[5m]))` 分别观察实时处理与补写速率。
 
-已安装 KEDA 和资源指标服务时，可设置 `autoscaling.enabled=true`、`autoscaling.worker.keda=true` 和 `autoscaling.worker.prometheus`。这会替换 Worker 的 CPU HPA。使用只覆盖此部署的 Prometheus 地址。按 Kafka 消费滞后、TDengine 待写量与最老年龄、CPU 和内存扩缩容。副本上限不能超过主题分区数，缩容稳定窗口为 300 秒。
+已安装 KEDA 和资源指标服务时，可设置 `autoscaling.enabled=true`、`autoscaling.worker.keda=true` 和 `autoscaling.worker.prometheus`。这会替换 Worker 的 CPU HPA。使用只覆盖此部署的 Prometheus 地址。按 Kafka 消费滞后、TDengine 待写量与最老年龄、CPU 和内存扩缩容。副本上限不能超过主题分区数，缩容稳定窗口为 300 秒。遥测与命令两个消费组各自至少需要一个 Worker 提供完整采样。若任何一组没有有效样本，Kafka 扩缩容查询返回空结果，KEDA 将其视为指标错误，防止按不完整的总量缩容。
 
 - 从 [Grafana 告警目录](../monitoring/grafana/alerts) 导入规则并配置通知策略。默认下发等待、离线扫描滞后超过 60 秒，时序写入、Webhook 等待超过 300 秒，有时序隔离记录或通知重试耗尽或 Kafka 单个消费组主题积压超过 10000 条，持续一分钟触发。按业务时效和现场吞吐调整。
 - 每个 Worker 每 5 秒最多扫描 10 批离线设备，每批 100 台。Webhook 最多并发 4 个请求，同一告警按事件顺序投递。时序补偿领取至少两分钟前的未写记录，每页最多 128 条且载荷合计不超过 8 MiB。成功后间隔 100 毫秒继续领取，空闲或暂时失败后等待 30 秒。连续补写时，每推进 8 页或满 30 秒，在下一页领取前回查一次队首，以接管已到期的租约。
@@ -187,6 +187,12 @@ Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭�
 Core 在命令创建事务提交后唤醒本副本的派发器。空闲时各派发协程共享每秒一次的领取检查，服务重启和跨副本恢复继续依赖数据库租约。
 
 Worker 的 `/readyz` 检查 PostgreSQL 和 MQTT 订阅。另查 `iot_worker_component_up{component="mqtt"}`、`kafka_telemetry`、`kafka_command` 和 `tdengine_write`。两个 Kafka 值表示消费循环是否运行，需结合 `iot_kafka_setup_issue` 和消费滞后判断进度。`tdengine_schema` 表示时序表结构准备完毕，`tdengine_write` 记录最近一次写入结果，首次写入前没有样本。
+
+[Kafka 位点采样失败](../monitoring/grafana/alerts/kafka-sample.json)与 [Broker 不可达](../monitoring/grafana/alerts/kafka-broker.json)分别持续 2 分钟时触发。任一副本、任一主题都可能触发。先检查面板上的实例与主题，再区分元数据请求失败和消费组位点读取失败。
+
+[连续拉取失败](../monitoring/grafana/alerts/kafka-fetch.json)要求失败计数至少为 5，且最近 2 分钟内仍在变化，该条件持续 2 分钟才触发。[积压且消费停滞](../monitoring/grafana/alerts/kafka-stalled.json)按 `kind` 区分遥测和命令，只有存在积压且所有副本最近 1 分钟均未拉取到该类消息，持续 5 分钟才触发。空闲主题不会单凭时间戳过旧触发告警。
+
+补写遇到永久拒绝时，`iot_device_worker_total{kind="telemetry_compensate_batch",result="split"}` 每拆分一次批次计一次。它反映额外写入开销，不能用于统计拒绝的记录数。
 
 在 IoT Pipeline 看板按 Worker 实例排查。`iot_kafka_broker_reachable` 表示最近一次积压探测是否收到 Broker 元数据响应。只有 `iot_kafka_lag_sample_up=1` 时才能使用积压数。`iot_kafka_consecutive_fetch_errors` 在成功取到消息后清零。`iot_kafka_last_fetch_timestamp_seconds` 在首次取到消息前为 0，空闲主题的时间戳也不会推进。
 

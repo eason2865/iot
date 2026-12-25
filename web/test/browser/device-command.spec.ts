@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-for (const scenario of ["success", "retry", "reload", "leave", "cleanup"] as const) {
+for (const scenario of ["success", "retry", "reload", "leave", "cleanup", "read-only"] as const) {
   test(`opening the access profile during command submission: ${scenario}`, async ({ page }) => {
     let release!: () => void;
     const hold = new Promise<void>((resolve) => {
@@ -47,7 +47,17 @@ for (const scenario of ["success", "retry", "reload", "leave", "cleanup"] as con
     const response = page.waitForResponse(
       (r) => r.url().endsWith("/devices/d/commands") && r.request().method() === "POST",
     );
-    if (scenario === "cleanup") {
+    if (scenario === "read-only") {
+      await page.evaluate(() => {
+        const write = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(key, value) {
+          if (key.startsWith("command-requests:")) throw Error("write blocked");
+          write.call(this, key, value);
+        };
+        Object.assign(window, { restoreStorage: () => { Storage.prototype.setItem = write; } });
+      });
+    }
+    if (scenario === "cleanup" || scenario === "read-only") {
       await page.evaluate(() => {
         const remove = Storage.prototype.removeItem;
         Storage.prototype.removeItem = function(key) {
@@ -76,14 +86,14 @@ for (const scenario of ["success", "retry", "reload", "leave", "cleanup"] as con
     }
     expect(keys[0]).toBeTruthy();
     await expect(page).toHaveURL(/#\/t\/commands\/cmd-1$/);
-    if (scenario === "cleanup") {
+    if (scenario === "cleanup" || scenario === "read-only") {
       await expect(page.getByText(/操作已成功，但未能清除本地请求标识/)).toBeVisible();
       expect(keys).toHaveLength(1);
     }
     await expect(page.getByText(/剩余 \d+ 秒/)).toBeVisible();
-    if (scenario === "cleanup") {
+    if (scenario === "cleanup" || scenario === "read-only") {
       await page.goto("./#/t/devices/d");
-      await page.reload();
+      if (scenario === "cleanup") await page.reload();
       await expect(page.getByText(/提交已成功/)).toBeVisible();
       await page.getByRole("button", { name: "下发命令", exact: true }).click();
       await page.getByLabel("下发有效期（秒）").fill("45");
@@ -91,6 +101,13 @@ for (const scenario of ["success", "retry", "reload", "leave", "cleanup"] as con
       await send.click();
       await expect(send).toBeEnabled();
       expect(keys).toHaveLength(1);
+      if (scenario === "read-only") {
+        page.once("dialog", dialog => dialog.accept());
+        await send.click();
+        await expect(page.getByText(/无法读取或保存请求标识/)).toBeVisible();
+        expect(keys).toHaveLength(1);
+        await page.evaluate(() => (window as Window & { restoreStorage?: () => void }).restoreStorage?.());
+      }
       page.once("dialog", dialog => dialog.accept());
       await send.click();
       await expect.poll(() => keys.length).toBe(2);
@@ -333,4 +350,17 @@ test("changing an unconfirmed command requires confirmation even after reload", 
   expect(warnings).toHaveLength(2);
   expect(keys[2]).toBeTruthy();
   expect(keys[2]).not.toBe(keys[0]);
+
+  await page.clock.setFixedTime(new Date(Date.now() + 25 * 3600_000));
+  approve = false;
+  await submit.click();
+  await expect(submit).toBeEnabled();
+  expect(warnings.at(-1)).toContain("24 小时");
+  expect(keys).toHaveLength(3);
+  approve = true;
+  await submit.click();
+  await expect.poll(() => keys.length).toBe(4);
+  expect(keys[3]).toBe(keys[2]);
+  await page.getByRole("button", {name:"已核对，清除标识"}).last().click();
+  await expect(pending).toHaveCount(1);
 });

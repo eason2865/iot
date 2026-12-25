@@ -1,12 +1,15 @@
-// A file can "pass" even when every test in it was filtered out. Only
-// individual tests registered inside a test entry file count as coverage.
+// Count leaf cases, never file wrappers or successful suite containers.
+// A skipped suite may emit no child events. An empty reason is still a skip.
 export default async function* events(source) {
   for await (const { type, data } of source) {
     if (!["test:enqueue", "test:pass", "test:fail"].includes(type)) continue;
-    const error = data.details?.error;
-    if (error) console.error(data.name, error);
-    if (!data.entryFile || (data.type ?? data.details?.type) !== "test") continue;
-    const action = data.skip || data.todo ? "skip" : type.slice(5);
+    if (data.details?.error) console.error(data.name, data.details.error);
+    if (!data.entryFile) continue;
+    const skipped = type !== "test:enqueue" && [data.skip, data.todo].some(
+      reason => reason === true || typeof reason === "string",
+    );
+    if (!skipped && (data.type ?? data.details?.type) !== "test") continue;
+    const action = skipped ? "skip" : type.slice(5);
     yield JSON.stringify([action, data.entryFile, data.name]) + "\n";
   }
 }

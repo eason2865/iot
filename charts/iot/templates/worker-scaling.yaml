@@ -31,7 +31,14 @@ spec:
     - type: prometheus
       metadata:
         serverAddress: {{ required "set autoscaling.worker.prometheus" $w.prometheus | quote }}
-        query: 'sum(max by(consumer_group,topic) (iot_kafka_consumer_lag and on(instance,consumer_group,topic) (iot_kafka_lag_sample_up == 1)))'
+        # Both consumers need a valid sample from at least one Worker. An
+        # incomplete total must not become a scale-down signal.
+        query: >-
+          sum(max by (consumer_group, topic) (
+            iot_kafka_consumer_lag{job="device-worker"}
+            and on (instance, consumer_group, topic) (iot_kafka_lag_sample_up{job="device-worker"} == 1)
+          ))
+          and on () (count(max by (kind) (iot_kafka_lag_sample_up{job="device-worker"}) == 1) == 2)
         threshold: {{ $w.lagPerReplica | quote }}
         ignoreNullValues: "false"
     - type: prometheus

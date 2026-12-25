@@ -166,6 +166,7 @@ func (w *Worker) compensateBatch(ctx context.Context, rows []telemetry.Record, m
 		w.metrics.IncDeviceWorker("telemetry_compensate", "transient_error")
 		return compensationResult{deferred: len(rows)}
 	case len(rows) > 1:
+		w.metrics.IncDeviceWorker("telemetry_compensate_batch", "split")
 		mid := len(rows) / 2
 		left := w.compensateBatch(ctx, rows[:mid], marker)
 		if left.deferred > 0 || ctx.Err() != nil {

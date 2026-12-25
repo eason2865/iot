@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { tr,locale,switchLanguage } from "./i18n.ts";
-import { submissionUser } from "./features/fleet/useJournal";
-import { provide, ref, watch } from "vue";
+import { provideRequestSession } from "./requestJournal";
+import { ref, watch } from "vue";
 import {
   Blocks,
   ChevronRight,
@@ -25,7 +25,7 @@ import PeopleManager from "./features/access/PeopleManager.vue";
 import AuditEvents from "./features/access/AuditEvents.vue";
 
 const { session, api, loginName, loginKey, busy, error, signIn, logout, refreshingAccess, refreshAccess } = useConsoleSession();
-provide(submissionUser, () => session.value!.user);
+provideRequestSession(() => session.value?.user);
 const {
   locationKey, fleetVisit, fleetTab, tenant, grant, visibleNav, section, id,
   rolloutId, title, platformView, sub, go, fleetNavigate, navigate,
@@ -178,7 +178,6 @@ function refreshPage() {
           {{ tr("操作已成功，但未能清除本地请求标识。请核对操作记录，无需重新提交。") }}
         </p>
         <DevicePage
-          :user="session.user"
           v-if="section === 'devices'"
           :tenant="tenant"
           :access-enabled="!!session.deviceAccess"

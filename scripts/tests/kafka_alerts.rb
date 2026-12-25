@@ -1,0 +1,50 @@
+# Test the actual Grafana and rendered KEDA expressions against synthetic series.
+require "json"
+require "open3"
+require "yaml"
+
+chart, status = Open3.capture2("helm", "template", "iot", "charts/iot", "-f", "charts/iot/values-production.yaml",
+  "--set", "autoscaling.worker.keda=true,autoscaling.worker.prometheus=http://prometheus:9090",
+  "--show-only", "templates/worker-scaling.yaml")
+abort "cannot render Worker scaling" unless status.success?
+trigger = YAML.safe_load(chart).dig("spec", "triggers").map { |t| t["metadata"] }
+  .find { |m| m["query"]&.include?("iot_kafka_consumer_lag") }
+abort "missing lag must not scale down" unless trigger && trigger["ignoreNullValues"] == "false"
+
+def alert(name)
+  JSON.parse(File.read("monitoring/grafana/alerts/kafka-#{name}.json")).dig("data", 0, "model", "expr")
+end
+
+def series(metric, kind, values, instance = "a")
+  labels = %(job="device-worker",instance="#{instance}",kind="#{kind}")
+  labels += %(,consumer_group="g-#{kind}",topic="custom-#{kind}") unless metric.include?("fetch")
+  {series: %(iot_kafka_#{metric}{#{labels}}), values: values}
+end
+
+def check(expr, expected)
+  {expr: expr, eval_time: "10m",
+   exp_samples: expected.nil? ? [] : [{labels: "{}", value: expected}]}
+end
+
+# A busy telemetry stream must not hide a command outage. A second Worker
+# with a complete sample can restore the total without double counting.
+telemetry = [series("lag_sample_up", "telemetry", "1x10"), series("consumer_lag", "telemetry", "7x10"),
+             series("last_fetch_timestamp_seconds", "telemetry", "0+60x10")]
+partial = telemetry + [series("lag_sample_up", "command", "0x10"), series("broker_reachable", "command", "1x10")]
+recovered = partial + [series("lag_sample_up", "command", "1x10", "b"), series("consumer_lag", "command", "4x10", "b"),
+                       series("last_fetch_timestamp_seconds", "command", "0x10", "b")]
+lag = trigger.fetch("query")
+tests = [
+  {input_series: partial, promql_expr_test: [check(alert("sample"), 1), check(alert("broker"), 0), check(lag, nil)]},
+  {input_series: recovered, promql_expr_test: [check(lag, 11), check(alert("stalled"), 4)]},
+  {input_series: telemetry + [series("consumer_lag", "command", "0x10"),
+    series("last_fetch_timestamp_seconds", "command", "0x10"), series("consecutive_fetch_errors", "command", "8x10")],
+   promql_expr_test: [check(alert("stalled"), 0), check(alert("fetch"), 0)]},
+  {input_series: [series("broker_reachable", "command", "0x10"), series("consecutive_fetch_errors", "command", "0+1x10")],
+   promql_expr_test: [check(alert("broker"), 1), check(alert("fetch"), 10)]}
+]
+image = YAML.load_file("monitoring/docker-compose.yml").fetch("services").fetch("prometheus").fetch("image")
+out, status = Open3.capture2e("docker", "run", "--rm", "--network", "none", "-i", "--entrypoint", "/bin/promtool",
+  image, "test", "rules", "/dev/stdin", stdin_data: JSON.generate(evaluation_interval: "1m", tests: tests))
+puts out
+exit status.exitstatus

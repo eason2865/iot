@@ -35,8 +35,8 @@ def verify_node(stage, files, events):
     check(stage, expected, passed, failed, skipped)
 
 
-def unit(stage, env):
-    tests = sorted(Path("web/test").glob("*.test.mjs"))
+def unit(stage, env, directory=Path("web/test")):
+    tests = sorted(directory.glob("*.test.mjs"))
     if not tests:
         raise RuntimeError("no frontend unit tests")
     reporter = Path(__file__).with_name("node-events.mjs").resolve()

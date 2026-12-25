@@ -153,6 +153,13 @@ test("model pages are fetched on demand and publication finds an off-page produc
           return route.fulfill({status:409,body:"版本已占用"});
         }
         second.version = published!;
+        if (published === 11) await page.evaluate(() => {
+          const write = Storage.prototype.setItem;
+          Storage.prototype.setItem = function(key, value) {
+            if (key.startsWith("fleet-attempts:")) throw Error("write denied");
+            write.call(this, key, value);
+          };
+        });
         return route.fulfill({status:204});
       }
       pages.push(url.search);
@@ -220,6 +227,24 @@ test("model pages are fetched on demand and publication finds an off-page produc
   await publish.click();
   await expect(page.getByRole("status")).toContainText("物模型已发布 · v11");
   expect(attempts).toEqual([8, 8, 9, 10, 11]);
+  await page.goto("./#/field/devices");
+  await expect(page.getByRole("heading", {name:"设备管理"})).toBeVisible();
+  await page.goto("./#/field/fleet");
+  await page.getByRole("button",{name:"产品物模型"}).click();
+  await expect(page.getByText("提交已成功", {exact:true})).toBeVisible();
+  await expect(page.getByText("zeta v11")).toBeVisible();
+
+  // The fallback is per login. A new login can still look up the durable
+  // identity but must not inherit the previous session's in-memory marker.
+  await page.getByRole("button", { name: "退出", exact: true }).click();
+  await page.getByLabel("人员账号").fill("operator");
+  await page.getByLabel("个人访问密钥").fill("example-only");
+  await page.goto("./#/field/fleet");
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await page.getByRole("button",{name:"产品物模型"}).click();
+  await page.getByText(/待核对的提交/).click();
+  await expect(page.getByText("zeta v11")).toBeVisible();
+  await expect(page.getByText("提交已成功", {exact:true})).toHaveCount(0);
 });
 
 test("site edits stay locked until the saved registry revision is loaded", async ({ page }) => {

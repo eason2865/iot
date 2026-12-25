@@ -689,3 +689,52 @@ func TestCompensateSameMillisecondBatch(t *testing.T) {
 		t.Fatalf("stored=%d err=%v", total, err)
 	}
 }
+
+// Simulate a Worker disappearing between a successful sink write and the
+// PostgreSQL completion mark. A replacement starts with a fresh scan cursor.
+func TestCompensationRestartAcrossPages(t *testing.T) {
+	s := isolatedPostgresStore(t)
+	sink, inspect, database := shortRetentionFixture(t, nil)
+	const count = 2*telemetry.MaxClaimSize + 1
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at)
+ SELECT 't','d',i::text,$1,'test','v1','{}',now()-interval '3 minutes' FROM generate_series(1,$2::int)i`, time.Now().UnixMilli(), count); err != nil {
+		t.Fatal(err)
+	}
+	first, _, err := s.ClaimUnwrittenTelemetry(ctx, 0, 0, nil, telemetry.MaxClaimSize)
+	if err != nil || len(first) != telemetry.MaxClaimSize {
+		t.Fatalf("initial claim=%d err=%v", len(first), err)
+	}
+	if err := sink.WriteBatch(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE telemetry_records SET compensation_until=now()-interval '1 second' WHERE compensation_until IS NOT NULL"); err != nil {
+		t.Fatal(err)
+	}
+	replacement := &Worker{store: s, compensation: s, tdengine: sink, metrics: instrument.NewMetrics()}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		replacement.compensateUnwrittenTelemetry(ctx)
+	}()
+	defer func() { cancel(); <-done }()
+	for {
+		var written int
+		if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM telemetry_records WHERE tdengine_written").Scan(&written); err != nil {
+			t.Fatal(err)
+		}
+		if written == count {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("recovered only %d/%d receipts", written, count)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	var total int
+	if err := inspect.QueryRowContext(ctx, "SELECT count(*) FROM "+database+".telemetry_v2").Scan(&total); err != nil || total != count {
+		t.Fatalf("sink rows=%d want=%d err=%v", total, count, err)
+	}
+}

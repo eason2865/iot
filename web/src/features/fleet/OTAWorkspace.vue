@@ -199,7 +199,7 @@ watch(() => props.refreshKey, refresh);
       </button>
     </form>
     <h3>{{ tr('发布任务') }}</h3>
-    <button :disabled="busy" @click="act(refreshJobs)">{{ tr('刷新状态') }}</button>
+    <button :disabled="busy || inventoryBusy" @click="act(refreshJobs)">{{ tr('刷新状态') }}</button>
     <table v-if="jobs.length">
       <thead>
         <tr>

@@ -27,7 +27,7 @@ STORAGE = {"internal/objectstore": "TestLocalS3", "internal/console": "TestLarge
 REQUIRED = {
     "internal/console": "TestBatchedOTA",
     "internal/pipeline": """TestOTAPublishDeadlineBoundedByTarget TestOutageDefersEntireDurableBatch
-        TestConsumerSurvivesRepeatedCoordinatorOutage TestColdSinkDefersOnlyVerifiedBatchesThenRecovers
+        TestConsumerSurvivesRepeatedCoordinatorOutage TestColdSinkDefersOnlyVerifiedBatchesThenRecovers TestCompensationRestartAcrossPages
         TestQueuedReceiptsShareOneSinkRequest TestProcessingCoordinatorLossReplaysOnlyUncommittedOffsets
         TestMQTTResultRecoveryAfterWorkerReplacement""",
     "internal/acceptance": "TestOTARolloutConsoleLimits",

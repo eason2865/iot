@@ -35,3 +35,18 @@ test("English overview keeps tenant data intact", async ({page}) => {
   await expect(page.locator("main")).not.toContainText(/[\u4e00-\u9fff]/);
   await expect(page.getByRole("navigation")).not.toContainText(/[\u4e00-\u9fff]/);
 });
+
+test("blocked storage keeps the sign-in page usable and explains a failed language switch", async ({ page }) => {
+  await page.addInitScript(() => {
+    for (const name of ["localStorage", "sessionStorage"])
+      Object.defineProperty(window, name, { get() { throw new DOMException("blocked", "SecurityError"); } });
+  });
+  await page.route("**/console/api/session", route => route.fulfill({ status: 401 }));
+  await page.goto("./");
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+  const alerts: string[] = [];
+  page.on("dialog", async dialog => { alerts.push(dialog.message()); await dialog.dismiss(); });
+  await page.getByRole("button", { name: "简体中文" }).click();
+  expect(alerts).toEqual(["Cannot save language. Check browser storage permissions."]);
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+});

@@ -1,9 +1,13 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 
-test("signed firmware selection separates products and preserves batch order", async ({
-  page,
-}) => {
+test("signed firmware selection preserves batch order and refreshes inventory",
+  ({ page }) => exerciseRollout(page, false));
+test("a failed inventory refresh after OTA creation can be retried without resubmitting",
+  ({ page }) => exerciseRollout(page, true));
+
+async function exerciseRollout(page: Page, failRefresh: boolean) {
+  let inventoryReads = 0;
   const bytes = Buffer.from("test firmware");
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const manifest = {
@@ -87,6 +91,13 @@ test("signed firmware selection separates products and preserves batch order", a
       expect(["gateway", "storage"]).toContain(q.get("firmwareId"));
       if (q.get("firmwareId") === "storage")
         return route.fulfill({ json: { items: [devices[2]], next: "" } });
+      if (job.id) {
+        inventoryReads++;
+        if (failRefresh && inventoryReads === 1) return route.fulfill({status:503,body:"inventory offline"});
+        expect(q.get("after")).toBe("");
+        expect(q.get("devicePrefix")).toBe("gateway-a");
+        return route.fulfill({ json: { items: [], next: "" } });
+      }
       if (q.get("devicePrefix") === "gateway-a")
         return route.fulfill({ json: { items: [devices[0]], next: "" } });
       return route.fulfill({
@@ -178,13 +189,22 @@ test("signed firmware selection separates products and preserves batch order", a
   await page.getByRole("button", { name: "筛选兼容设备" }).click();
   await expect(page.getByRole("checkbox", { name: /gateway-b/ })).toHaveCount(0);
   await expect(page.getByRole("checkbox", { name: /gateway-a.*第 2 批/ })).toBeChecked();
+  const refreshed = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/ota/inventory"));
   await page.getByRole("button", { name: "发布到 2 台设备" }).click();
+  await refreshed;
+  await expect(page.getByRole("checkbox", { name: /gateway-a|gateway-b/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "加载更多设备" })).toHaveCount(0);
   await expect(
     page.getByRole("row", { name: /gateway-a.*2.*等待批次/ }),
   ).toBeVisible();
+  if (failRefresh) {
+    await expect(page.getByText(/提交成功，刷新失败/)).toBeVisible();
+    await page.getByRole("button", {name:"刷新状态"}).click();
+    await expect.poll(() => inventoryReads).toBe(2);
+  }
   await page.getByRole("button", { name: "暂停发布" }).click();
   await expect(page.getByRole("button", { name: "继续发布" })).toBeVisible();
-});
+}
 
 test("operators can enable OTA when publishing a custom product model", async ({ page }) => {
   const model = {

@@ -95,8 +95,11 @@ export function useRollout(
   async function refreshJobs() {
     if (jobId) return open(jobId);
     const id = detail.value?.rollout.id;
-    if (!id) return loadJobs();
-    await finishReads(loadJobs(), open(id));
+    const reads = [loadJobs()];
+    if (id) reads.push(open(id));
+    // Keep an ordered selection across refreshes while editing a draft.
+    if (selection.value && !devices.value.length) reads.push(loadInventory());
+    await finishReads(...reads);
   }
   async function create() {
     if (!picked.value || !devices.value.length) throw Error(tr('请选择固件及兼容设备'));
@@ -112,8 +115,10 @@ export function useRollout(
     }))) return;
     const { id } = await submit(spec);
     devices.value = [];
+    // Discard the old page and cursor even if the post-commit read fails.
+    resetInventory();
     notice.value = tr('发布任务已创建');
-    await refreshAfterCommit(() => finishReads(open(id), loadJobs()));
+    await refreshAfterCommit(() => finishReads(open(id), loadJobs(), loadInventory()));
   }
   async function control(action: keyof typeof confirmations) {
     const j = detail.value?.rollout;

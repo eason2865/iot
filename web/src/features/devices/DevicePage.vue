@@ -23,7 +23,6 @@ import { usePageRequest } from "../../usePageRequest";
 const props = defineProps<{
   base: string;
   tenant: string;
-  user: string;
   accessEnabled: boolean;
   fleetEnabled: boolean;
   id: string;
@@ -49,7 +48,7 @@ const registering = ref(false),
   editing = ref(false),
   payload = ref("{}"),
   ttlSeconds = ref(300);
-const { pending, prepare, finish } = useCommandRequests(props.user, props.tenant, props.id);
+const { pending, prepare, finish, forget } = useCommandRequests(props.tenant, props.id);
 const { busy, error, run, guard } = usePageRequest();
 const { busy: loadingStatus, error: statusError, run: readStatus } = usePageRequest();
 function loadStatus() {
@@ -194,6 +193,10 @@ function openCommand(key: string, id: string) {
   if (!finish(key)) emit("commandCleanupFailed", id);
   emit("navigate", "commands", id);
 }
+function clearCommand(key: string) {
+  if (sending.value || !confirm(tr("已核对原操作结果？清除后再次提交可能创建新记录。"))) return;
+  return submit(async () => forget(key));
+}
 function lookupCommand(key: string) {
   if (sending.value) return;
   return submit(async (current, signal) => {
@@ -276,6 +279,7 @@ watch(
       <p v-for="attempt in pending" :key="attempt.key" class="filterbar">
         {{ stamp(attempt.at) }} · {{ attempt.confirmed ? tr('提交已成功') : tr('命令结果尚未确认') }}
         <button @click="lookupCommand(attempt.key)">{{ tr('查询下发结果') }}</button>
+        <button @click="clearCommand(attempt.key)">{{ tr('已核对，清除标识') }}</button>
       </p>
     </template>
     <form v-if="editing && lifecycle !== 'retired'" class="compose" @submit.prevent="send">

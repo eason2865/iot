@@ -1,0 +1,86 @@
+{
+  "uid": "iot-kafka-sample",
+  "orgID": 1,
+  "folderUID": "efobmswzeefi8d",
+  "ruleGroup": "IoT backlog",
+  "title": "Kafka 位点采样失败",
+  "condition": "C",
+  "data": [
+    {
+      "refId": "A",
+      "relativeTimeRange": {
+        "from": 600,
+        "to": 0
+      },
+      "datasourceUid": "prometheus",
+      "model": {
+        "refId": "A",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "editorMode": "code",
+        "expr": "max(1 - iot_kafka_lag_sample_up{job=\"device-worker\"})",
+        "instant": true,
+        "range": false,
+        "intervalMs": 1000,
+        "maxDataPoints": 43200
+      }
+    },
+    {
+      "refId": "C",
+      "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+      },
+      "datasourceUid": "__expr__",
+      "model": {
+        "refId": "C",
+        "datasource": {
+          "type": "__expr__",
+          "uid": "__expr__"
+        },
+        "type": "threshold",
+        "expression": "A",
+        "conditions": [
+          {
+            "type": "query",
+            "query": {
+              "params": [
+                "C"
+              ]
+            },
+            "reducer": {
+              "type": "last",
+              "params": []
+            },
+            "evaluator": {
+              "type": "gt",
+              "params": [
+                0
+              ]
+            },
+            "operator": {
+              "type": "and"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "noDataState": "NoData",
+  "execErrState": "Error",
+  "for": "2m",
+  "annotations": {
+    "__dashboardUid__": "iot-pipeline",
+    "__panelId__": "22",
+    "summary": "Kafka 位点采样失败",
+    "description": "至少一个 Worker 的主题位点持续采样失败。查看各副本的主题、消费组和 Broker 可达性。"
+  },
+  "labels": {
+    "rule_uid": "iot-kafka-sample",
+    "service": "device-worker",
+    "severity": "warning"
+  },
+  "isPaused": false
+}

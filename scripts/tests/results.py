@@ -50,6 +50,9 @@ def start(target, env=None):
         manifests = Path(source).read_text()
         if target in ("all", "integration", "ci-special"):
             manifests += Path("monitoring/ota/compose.yml").read_text()
+        if target in ("all", "ci-special"):
+            manifests += "\n".join(line for line in Path("monitoring/docker-compose.yml").read_text().splitlines()
+                                   if "image: prom/prometheus:" in line)
         tools["pinned images"] = ", ".join(sorted(set(re.findall(
             r"^\s*image:\s+([^\s@]+)@sha256:", manifests, re.M))))
     return dict(target=target, status="RUNNING", stages=[], revision=revision(), tools=tools,

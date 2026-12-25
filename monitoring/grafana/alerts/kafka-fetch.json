@@ -1,0 +1,86 @@
+{
+  "uid": "iot-kafka-fetch",
+  "orgID": 1,
+  "folderUID": "efobmswzeefi8d",
+  "ruleGroup": "IoT backlog",
+  "title": "Kafka 连续拉取失败",
+  "condition": "C",
+  "data": [
+    {
+      "refId": "A",
+      "relativeTimeRange": {
+        "from": 600,
+        "to": 0
+      },
+      "datasourceUid": "prometheus",
+      "model": {
+        "refId": "A",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "editorMode": "code",
+        "expr": "max(iot_kafka_consecutive_fetch_errors{job=\"device-worker\"} and (changes(iot_kafka_consecutive_fetch_errors{job=\"device-worker\"}[2m]) > 0)) or vector(0)",
+        "instant": true,
+        "range": false,
+        "intervalMs": 1000,
+        "maxDataPoints": 43200
+      }
+    },
+    {
+      "refId": "C",
+      "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+      },
+      "datasourceUid": "__expr__",
+      "model": {
+        "refId": "C",
+        "datasource": {
+          "type": "__expr__",
+          "uid": "__expr__"
+        },
+        "type": "threshold",
+        "expression": "A",
+        "conditions": [
+          {
+            "type": "query",
+            "query": {
+              "params": [
+                "C"
+              ]
+            },
+            "reducer": {
+              "type": "last",
+              "params": []
+            },
+            "evaluator": {
+              "type": "gt",
+              "params": [
+                4
+              ]
+            },
+            "operator": {
+              "type": "and"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "noDataState": "NoData",
+  "execErrState": "Error",
+  "for": "2m",
+  "annotations": {
+    "__dashboardUid__": "iot-pipeline",
+    "__panelId__": "31",
+    "summary": "Kafka 连续拉取失败",
+    "description": "同一消费者连续拉取失败至少 5 次且错误计数仍在变化。检查分区分配、协调器和连接。"
+  },
+  "labels": {
+    "rule_uid": "iot-kafka-fetch",
+    "service": "device-worker",
+    "severity": "warning"
+  },
+  "isPaused": false
+}

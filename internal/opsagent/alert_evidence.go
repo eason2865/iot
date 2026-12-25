@@ -33,6 +33,10 @@ var alertRules = map[string]ruleSpec{
 	"iot-webhook-backlog":            {"业务通知投递积压", "iot-core", "iot_backlog_oldest_seconds", "queue=\"webhook\"", "最早待投递通知", "秒"},
 	"iot-webhook-exhausted":          {"业务通知重试耗尽", "iot-core", "iot_backlog_records", "queue=\"webhook_exhausted\"", "未送达通知", "条"},
 	"iot-kafka-setup":                {"Kafka 主题初始化异常", "iot-pipeline", "iot_kafka_setup_issue", "", "初始化状态（0 正常，1 等待，2 配置冲突）", ""},
+	"iot-kafka-sample":               {"Kafka 位点采样失败", "device-worker", "iot_kafka_lag_sample_up", "", "采样失败标记", ""},
+	"iot-kafka-broker":               {"Kafka Broker 不可达", "device-worker", "iot_kafka_broker_reachable", "", "Broker 不可达标记", ""},
+	"iot-kafka-fetch":                {"Kafka 连续拉取失败", "device-worker", "iot_kafka_consecutive_fetch_errors", "", "连续拉取失败次数", "次"},
+	"iot-kafka-stalled":              {"Kafka 积压且消费停滞", "device-worker", "iot_kafka_consumer_lag", "", "停滞消费组最大积压", "条"},
 	"iot-kafka-lag":                  {"Kafka 消费积压", "device-worker", "iot_kafka_consumer_lag", "", "最大消费组积压", "条"},
 }
 var ruleByTitle = func() map[string]string {
@@ -80,13 +84,24 @@ func (e alertEvent) selectors() (prom, trace string) {
 	if e.Rule == "iot-storage-growth" {
 		return `max(sum by (instance) (delta(iot_telemetry_storage_bytes{job="iot-core",store=~"records|receipts|rejections"}[1h]))) / 1073741824`, "{ " + trace + " && status = error }"
 	}
-	if !strings.HasSuffix(spec.metric, "_total") {
-		return "max(" + spec.metric + "{" + filters + "})", "{ " + trace + " && status = error }"
+	if strings.HasSuffix(spec.metric, "_total") {
+		if e.Stage != "" {
+			filters += ",stage=" + strconv.Quote(e.Stage)
+		}
+		return "sum(rate(" + spec.metric + "{" + filters + "}[5m]))", "{ " + trace + " && status = error }"
 	}
-	if e.Stage != "" {
-		filters += ",stage=" + strconv.Quote(e.Stage)
+	series := spec.metric + "{" + filters + "}"
+	switch e.Rule {
+	case "iot-kafka-sample", "iot-kafka-broker":
+		prom = "max(1 - " + series + ")"
+	case "iot-kafka-fetch":
+		prom = "max(" + series + " and (changes(" + series + "[2m]) > 0)) or vector(0)"
+	case "iot-kafka-stalled":
+		prom = "max((max by (kind) (" + series + ") > 0) unless on (kind) (max by (kind) (iot_kafka_last_fetch_timestamp_seconds{" + filters + "}) > time() - 60)) or vector(0)"
+	default:
+		prom = "max(" + series + ")"
 	}
-	return "sum(rate(" + spec.metric + "{" + filters + "}[5m]))", "{ " + trace + " && status = error }"
+	return prom, "{ " + trace + " && status = error }"
 }
 
 func (s *Server) alertMetric(ctx context.Context, query string, at time.Time, unit string) string {

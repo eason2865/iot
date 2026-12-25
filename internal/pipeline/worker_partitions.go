@@ -21,7 +21,10 @@ func (w *Worker) runConsumers(ctx context.Context) error {
 	consumers, consumerCtx := errgroup.WithContext(ctx)
 	if w.metrics != nil {
 		// Capture immutable group identities before either reader can rejoin.
-		configs := []kafka.ReaderConfig{w.telemetryReader.Config(), w.commandReader.Config()}
+		configs := []consumerProbe{
+			{kind: "telemetry", ReaderConfig: w.telemetryReader.Config()},
+			{kind: "command", ReaderConfig: w.commandReader.Config()},
+		}
 		consumers.Go(func() error { w.monitorConsumerLag(consumerCtx, configs); return nil })
 	}
 	consumers.Go(func() error { return w.consumeTelemetry(consumerCtx) })

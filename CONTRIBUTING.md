@@ -8,25 +8,15 @@ Use protoc 37.1 with the plugins installed by `make proto-tools` to regenerate G
 
 Run `pnpm run typecheck` in `web/` to check the build configuration and browser tests with TypeScript 7 and the application with `vue-tsc`. The private `tools/vue` workspace isolates the TypeScript 6 API required by Vue's checker. Install from the workspace root with `pnpm install --frozen-lockfile`. Keep pnpm's default release-age checks enabled when updating the lockfile.
 
-Install the Go toolchain specified in `go.mod`. Use Node.js 26 and the pnpm version in [the frontend manifest](web/package.json) for console and binary builds. To run the Go tests:
+Install the Go toolchain specified in `go.mod`. Use Node.js 26 and the pnpm version in [the frontend manifest](web/package.json) for console and binary builds.
 
-```bash
-go test ./...
-```
+Run `make test` for a fast local check and `make test-all` before release. See [test targets and prerequisites](docs/local-development.md#end-to-end-verification). Use `make test-report` to inspect the most recent run without starting services. Plain `go test ./...` can exit successfully when database and broker tests skip.
 
-You can also use the Makefile:
-
-```bash
-make fmt-check
-make test
-make build
-```
-
-For deployment tests, see the [end-to-end instructions](docs/local-development.md#end-to-end-verification) and the [release workflow](.github/workflows/release-e2e.yml).
+Put new tests requiring external services in `*_integration_test.go`. For a mixed file, list only the dependent test names in [selection.py](scripts/tests/selection.py). A test requiring a dedicated outage or listener must have a corresponding runnable stage and an explicit package and name check. Keep service tests in the ordinary integration run unless they require a separate environment. Any selected test or subtest that skips fails the stage.
 
 ## Console and database regression tests
 
-PostgreSQL regressions use `IOT_POSTGRES_TEST_DSN` and create their own schemas. The Kafka integration tests use `IOT_KAFKA_TEST_BROKERS`. Run `go test -race ./internal/...` locally when changing concurrent code. TDengine regressions use `IOT_TDENGINE_TEST_DSN` on a disposable instance. Integration tests skip when their connection settings are absent. The Worker replacement test requires `IOT_ACK_TEST_BROKER` on an isolated EMQX broker with anonymous access. CI supplies all four services, runs the Go suite, race detector and vet, builds the console and binaries, runs the Chromium regressions, renders the Helm profiles, and checks generated protobuf files. [CI workflow](.github/workflows/ci.yml)
+PostgreSQL regressions use `IOT_POSTGRES_TEST_DSN` and create their own schemas. The Kafka integration tests use `IOT_KAFKA_TEST_BROKERS`. Run `make test-race` when changing concurrent code. TDengine regressions use `IOT_TDENGINE_TEST_DSN` on a disposable instance. Integration tests skip when their connection settings are absent. The Worker replacement test requires `IOT_ACK_TEST_BROKER` on an isolated EMQX broker with anonymous access. CI supplies all four services, runs the Go suite, race detector and vet, builds the console and binaries, runs the Chromium regressions, renders the Helm profiles, and checks generated protobuf files. [CI workflow](.github/workflows/ci.yml)
 
 Run the browser checks against the production console build. They cover a tenant switch with a pending action preview, device alarm confirmation and notification retries, model catalog loading, vehicle and measurement workflows, and OTA model capabilities and rollout selection.
 
@@ -62,7 +52,7 @@ For example, `refactor(worker): remove duplicate Kafka initialization` describes
 
 - Keep changes focused on one topic.
 - Run `gofmt` on Go files.
-- Run `go test ./...`.
+- Run `make test` and the integration or browser checks relevant to the change.
 - Update documentation when behavior, configuration, API contracts, or deployment steps change.
 - Do not commit local secrets, `.env` files, generated binaries, or `ai_handover.md`.
 

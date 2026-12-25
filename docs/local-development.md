@@ -73,9 +73,20 @@ Update an existing rule with `PUT /api/v1/provisioning/alert-rules/{uid}`. For t
 
 ## End-to-end verification
 
-For the same check that runs on each version tag, run `make image` and then `scripts/test-release-e2e.sh`. It starts the four application services, EMQX, Kafka, PostgreSQL and TDengine on a private Compose network, verifies telemetry and command recovery across dependency outages, runs the end-to-end tests and removes the test stack and volumes. The result appears under **Release E2E** in GitHub Actions. The release check also verifies S3-compatible archive readback, device-specific history fallback and partition maintenance.
+Run these targets from the repository root. Plain `go test ./...` can succeed with missing services.
 
-Run `scripts/test-kafka-auth.sh` separately for the release check of Kafka TLS and SASL/PLAIN. It uses a temporary certificate and a single local broker to verify authentication and metadata retrieval.
+| Target | Scope |
+| --- | --- |
+| `make test` | Runner checks and Go tests without external services |
+| `make test-integration` | Isolated PostgreSQL, Kafka, TDengine and EMQX, plus authenticated Kafka, local S3 and 4 GiB firmware registration |
+| `make test-e2e` | A fresh image and empty database for telemetry, command receipts, recovery, archive readback and partition maintenance |
+| `make test-race` | Regular Go suite under the race detector with isolated services |
+| `make test-all` | Integration, race, E2E, formatting, domain boundaries, vet, Helm, console build, unit tests and browser workflows |
+| `make test-report` | Last run by stage, top-level test and subtest counts, failures and skip reasons |
+
+The quick check requires Go, Python 3 and Make. The full run also needs Docker Compose v2, OpenSSL, Helm, Ruby, Node.js, pnpm, browser dependencies and at least 4 GiB of extra space for firmware. Use `PLAYWRIGHT_CHANNEL=chrome make test-all` with an installed Chrome. Reserve loopback ports 18333 and 18443 for S3 and 4179 for the browser. Other services use temporary ports.
+
+Each stage selects its tests before execution. A selected test or subtest that skips fails the stage. Tests scheduled elsewhere are excluded from skip counts. Stages may repeat cases, so counts are shown separately. Cleanup removes the run's containers, networks, volumes, temporary application image and certificates. Pulled dependency images and the last summary in the user cache remain. Start sustained load tests separately. CI also verifies cross-platform builds and generated Protobuf files.
 
 To use an existing isolated deployment instead, run the following commands. They create tenants, devices, commands and telemetry that remain in the test databases. From the test host, point `POSTGRES_DSN` at the deployed business database and `KAFKA_BROKERS` and `EMQX_URL` at the same brokers the services use. Set `MANAGEMENT_API_TOKEN` and `EMQX_PASSWORD` if you changed the local credentials. The compensation test writes to `iot.telemetry_v2`. For the full suite, use a dedicated TDengine instance, keep the worker's default database and table, and point the host's `TDENGINE_DSN` at `/iot` on that instance.
 
@@ -140,4 +151,4 @@ LISTEN_ADDR=127.0.0.1:8082 go run ./cmd/device-worker
 
 Set `EMQX_CLIENT_ID_SUFFIX=local` as in the example environment. Core identifies each MQTT service by its complete client ID. Assign a distinct suffix to each replica of the same service.
 
-Run `make fmt-check` and `make test` for developer checks. Set `IOT_POSTGRES_TEST_DSN` to a dedicated PostgreSQL database to enable the integration tests. Test schemas are created and removed by the tests.
+When invoking Go tests directly, set `IOT_POSTGRES_TEST_DSN` to a dedicated PostgreSQL database to enable the integration tests. Test schemas are created and removed by the tests.

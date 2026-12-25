@@ -1,0 +1,14 @@
+# Overlay for tests running on the host. Only loopback is published.
+services:
+  postgres:
+    ports: ["127.0.0.1::5432"]
+  ack-test-broker:
+    ports: ["127.0.0.1::1883"]
+  tdengine:
+    ports: ["127.0.0.1::6041"]
+  kafka:
+    ports: ["127.0.0.1:${TEST_KAFKA_PORT:?missing port}:9094"]
+    environment:
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,HOST://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,HOST://127.0.0.1:${TEST_KAFKA_PORT}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,HOST:PLAINTEXT

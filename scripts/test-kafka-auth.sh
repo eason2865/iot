@@ -53,6 +53,12 @@ export IOT_TEST_KAFKA_TLS="$(docker port "$broker" 9094/tcp)"
 export KAFKA_TLS=true KAFKA_CA_PEM="$(cat "$dir/cert.pem")"
 export KAFKA_SASL_MECHANISM=PLAIN KAFKA_USERNAME=fixture KAFKA_PASSWORD=local-test
 go test -count=1 -v ./internal/kafkaclient -run '^TestSecureBroker$' | tee "$dir/result"
+if [[ -n ${IOT_TEST_EVENTS:-} ]]; then
+  go tool test2json -p iot/internal/kafkaclient < "$dir/result" > "$IOT_TEST_EVENTS/broker.jsonl"
+fi
 grep -q '^--- PASS: TestSecureBroker ' "$dir/result"
 IOT_KAFKA_SECURE_TEST_BROKER="$IOT_TEST_KAFKA_TLS" go test -count=1 -v ./internal/pipeline -run '^TestKafkaAuthenticatedRoundTrip$' | tee "$dir/roundtrip"
+if [[ -n ${IOT_TEST_EVENTS:-} ]]; then
+  go tool test2json -p iot/internal/pipeline < "$dir/roundtrip" > "$IOT_TEST_EVENTS/roundtrip.jsonl"
+fi
 grep -q '^--- PASS: TestKafkaAuthenticatedRoundTrip ' "$dir/roundtrip"

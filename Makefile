@@ -16,8 +16,13 @@ PROTOC_GEN_GO_GRPC_VERSION ?= v1.6.2
 
 all: fmt-check test build
 
+.PHONY: test-integration test-e2e test-race test-all test-report
+
 test:
-	go test ./...
+	python3 -B scripts/tests/run.py unit
+
+test-integration test-e2e test-race test-all test-report:
+	python3 -B scripts/tests/run.py $(@:test-%=%)
 
 fmt:
 	gofmt -w $$(find . -path ./.git -prune -o -path ./outputs -prune -o -name node_modules -prune -o -name '*.go' -print)

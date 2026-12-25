@@ -74,7 +74,7 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 | 生成遥测和命令记录 | 按[监控与模拟器说明](docs/local-development.zh-CN.md#监控与模拟器)启动 `demo` |
 | [压测指南](docs/load-testing.md) | 万设备最新实测结果、混合负载、重连与 PostgreSQL 基准 |
 | 验证端到端链路 | 按[全链路验证步骤](docs/local-development.zh-CN.md#全链路验证)核对遥测、命令回执和故障恢复 |
-| 运行开发检查 | `make fmt-check`、`make test` 和 `make build` |
+| 运行开发检查 | `make test` 快速检查，`make test-all` 完整验证，`make test-report` 查看结果。[测试入口](docs/local-development.zh-CN.md#全链路验证) |
 
 ## 文档
 

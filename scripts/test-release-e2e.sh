@@ -14,8 +14,9 @@ cleanup() {
     "${compose[@]}" logs --no-color --tail 60 >&2
   fi
   "${compose[@]}" unpause kafka >/dev/null 2>&1 || true
-  "${compose[@]}" down --volumes --remove-orphans
+  "${compose[@]}" down --volumes --remove-orphans || status=1
   rm -rf "$test_dir"
+  exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -38,6 +39,22 @@ wait_ready() {
     exit 1
   ' sh "$service"
 }
+capture() {
+  local package="internal/$1"
+  case "$1" in
+    dlq-replay) package=cmd/dlq-replay ;;
+    loadtest) package=scripts/loadtest ;;
+    tdengine) package=internal/telemetry/tdengine ;;
+  esac
+  tee "$test_dir/results.log"
+  if [[ -n ${IOT_TEST_EVENTS:-} ]]; then
+    go tool test2json -p "iot/$package" < "$test_dir/results.log" >> "$IOT_TEST_EVENTS/$1.jsonl"
+  fi
+  if grep -Eq '^[[:space:]]*--- SKIP:' "$test_dir/results.log"; then
+    echo "Unexpected skip in $package" >&2
+    return 1
+  fi
+}
 require_passes() {
   local name
   for name in "$@"; do
@@ -49,14 +66,14 @@ require_passes() {
 }
 cold_test() {
   local name=$1 suite=${2:-acceptance}
-  "${compose[@]}" run --rm -T -e IOT_COLD_START=1 -v "$test_dir:/tests:ro" tests "/tests/$suite.test" -test.run "^$name$" -test.v -test.timeout 2m | tee "$test_dir/results.log"
+  "${compose[@]}" run --rm -T -e IOT_COLD_START=1 -v "$test_dir:/tests:ro" tests "/tests/$suite.test" -test.run "^$name$" -test.v -test.timeout 2m | capture "$suite"
   require_passes "$name"
 }
 suite_test() {
   local suite=$1
   shift
   "${compose[@]}" run --rm -T -v "$test_dir:/tests:ro" tests "/tests/$suite.test" \
-    -test.run '^TestE2E' -test.v -test.timeout 5m | tee "$test_dir/results.log"
+    -test.run '^TestE2E' -test.v -test.timeout 5m | capture "$suite"
   require_passes "$@"
 }
 
@@ -97,7 +114,7 @@ cold_test TestCompensationWhileMQTTOffline
 "${compose[@]}" up -d --wait --wait-timeout 150 ack-test-broker
 cold_test TestMQTTResultRecoveryAfterWorkerReplacement pipeline
 "${compose[@]}" run --rm -T -v "$test_dir:/tests:ro" tests /tests/loadtest.test \
-  -test.run '^TestRepeatedDeliveryAcrossMQTTWindows$' -test.v -test.timeout 1m | tee "$test_dir/results.log"
+  -test.run '^TestRepeatedDeliveryAcrossMQTTWindows$' -test.v -test.timeout 1m | capture loadtest
 require_passes TestRepeatedDeliveryAcrossMQTTWindows
 
 # Use the private network and the same isolated schemas as the database tests.
@@ -109,10 +126,10 @@ storage_tests=(TestVerifiedArchiveRetainsOnlyReceipt TestHistorySurvivesVerified
   -e 'IOT_TDENGINE_TEST_DSN=root:taosdata@http(tdengine:6041)/' \
   -e IOT_KAFKA_TEST_BROKERS=kafka:9092 -e IOT_TEST_LOCAL_S3=1 -e S3_ENDPOINT=http://archive-store:8333 -e S3_ALLOW_HTTP=true \
   -e S3_ARCHIVE_BUCKET=iot-telemetry-archive -e S3_ACCESS_KEY=release-test -e S3_SECRET_KEY=release-storage-only \
-  tests /tests/pipeline.test -test.run "^($(IFS='|'; echo "${storage_tests[*]}"))$" -test.v -test.timeout 3m | tee "$test_dir/results.log"
+  tests /tests/pipeline.test -test.run "^($(IFS='|'; echo "${storage_tests[*]}"))$" -test.v -test.timeout 3m | capture pipeline
 require_passes "${storage_tests[@]}"
 
 "${compose[@]}" run --rm -T -v "$test_dir:/tests:ro" \
   -e 'IOT_TDENGINE_TEST_DSN=root:taosdata@http(tdengine:6041)/' \
-  tests /tests/tdengine.test -test.run '^TestTDengineTimestampRoundTripIgnoresSessionTimezone$' -test.v -test.timeout 1m | tee "$test_dir/results.log"
+  tests /tests/tdengine.test -test.run '^TestTDengineTimestampRoundTripIgnoresSessionTimezone$' -test.v -test.timeout 1m | capture tdengine
 require_passes TestTDengineTimestampRoundTripIgnoresSessionTimezone

@@ -73,9 +73,20 @@ curl --fail-with-body -u "admin:${GRAFANA_ADMIN_PASSWORD}" \
 
 ## 全链路验证
 
-要在本地复现版本标签的发布检查，先执行 `make image`，再执行 `scripts/test-release-e2e.sh`。脚本在独立 Compose 网络中启动四个业务服务和 EMQX、Kafka、PostgreSQL、TDengine，验证依赖中断和恢复期间的遥测收件与命令回执，再运行端到端用例，退出时清理测试容器和卷。GitHub Actions 中可单独查看 **Release E2E** 的结果。发布检查还会验证 S3 兼容存储的归档读回、按设备回退查询和分区维护。
+从仓库根目录运行以下命令。直接运行 `go test ./...` 时，缺少依赖的用例可以跳过，退出码为 0 不能证明完整链路已验证。
 
-另运行 `scripts/test-kafka-auth.sh` 可复现发布流程中的 Kafka TLS 与 SASL/PLAIN 检查。脚本使用临时证书和单节点本地 Broker，验证客户端认证和元数据读取。
+| 命令 | 范围 |
+| --- | --- |
+| `make test` | 测试工具自检和无需外部服务的 Go 测试 |
+| `make test-integration` | 独立 PostgreSQL、Kafka、TDengine、EMQX，另测 Kafka 认证、本地 S3 和 4 GiB 固件登记 |
+| `make test-e2e` | 构建临时镜像，从空库验证遥测、命令回执、故障恢复、归档读回与分区维护 |
+| `make test-race` | 在隔离中间件上用 Go 竞态检测器运行常规测试 |
+| `make test-all` | 集成、竞态、全链路、格式、领域依赖、静态检查、Helm、控制台构建、单测与浏览器回归 |
+| `make test-report` | 读取上次运行的各阶段、顶层测试和子测试计数，以及错误或跳过原因 |
+
+快速检查需要 Go、Python 3 和 Make。完整验证还需要 Docker Compose v2、OpenSSL、Helm、Ruby、Node.js、pnpm 和浏览器依赖，预留固件测试所需的 4 GiB 以上额外空间。若使用已安装的 Chrome，运行 `PLAYWRIGHT_CHANNEL=chrome make test-all`。S3 和浏览器用例分别需要本机 18333、18443 和 4179 端口空闲。基础中间件使用临时端口。
+
+每个阶段在执行前选择用例。单独安排的用例不算跳过，入选后跳过任何顶层测试或子测试都会导致该阶段失败。不同阶段可能重复执行同一用例，计数按阶段展示。测试环境退出时清理本次创建的容器、网络、卷、临时镜像及证书，保留下载的公共依赖镜像和用户缓存目录中的最近一次摘要。长时间压测需单独启动。CI 另行核对多架构镜像与 Protobuf 生成文件。
 
 要复用已经启动的独立联调环境，可运行以下命令。用例会创建租户、设备、命令和遥测，运行结束后数据仍保存在测试库中。宿主机上的 `POSTGRES_DSN` 应连接部署使用的业务库，`KAFKA_BROKERS` 和 `EMQX_URL` 应连接同一套消息服务；使用自定义凭据时，同时设置 `MANAGEMENT_API_TOKEN` 和 `EMQX_PASSWORD`。当前补写用例写入 `iot.telemetry_v2`，整套测试请使用独立 TDengine 实例，保持 Worker 的默认库表，并将宿主机 `TDENGINE_DSN` 指向该实例的 `/iot`。
 
@@ -119,4 +130,4 @@ LISTEN_ADDR=127.0.0.1:8082 go run ./cmd/device-worker
 
 本地按示例设置 `EMQX_CLIENT_ID_SUFFIX=local`。Core 按完整 MQTT 客户端 ID 识别接入与 Worker 的服务身份。启动多个同类实例时，每个实例使用独立后缀。
 
-使用 `make fmt-check` 和 `make test` 运行开发检查。将 `IOT_POSTGRES_TEST_DSN` 指向独立测试数据库可启用 PostgreSQL 集成测试，测试自行创建和清理 schema。
+单独运行 Go 集成用例时，将 `IOT_POSTGRES_TEST_DSN` 指向独立测试数据库可启用 PostgreSQL 集成测试，测试自行创建和清理 schema。

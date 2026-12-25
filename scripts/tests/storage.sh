@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Use the same loopback-only firmware origin as make ota-local. Never reuse
+# that project's volume, certificates or access keys.
+dir=$(mktemp -d)
+root="$dir/monitoring/ota"
+stack=(docker compose -p "iot-objects-test-$$" -f "$root/compose.yml")
+cleanup() {
+  local rc=$?
+  if [[ -f "$root/local/s3.env" ]]; then
+    "${stack[@]}" down --volumes --remove-orphans || rc=1
+  fi
+  rm -rf "$dir"
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+mkdir -p "$root" "$dir/scripts" "$dir/internal/objectstore"
+cp monitoring/ota/{compose.yml,download.conf.template} "$root/"
+cp scripts/prepare-local-ota.sh "$dir/scripts/"
+"$dir/scripts/prepare-local-ota.sh"
+set -a
+source "$root/local/s3.env"
+set +a
+GOOS=linux CGO_ENABLED=0 go build -o "$root/local/ota-tool" ./cmd/ota-tool
+"${stack[@]}" up -d --wait --wait-timeout 120
+
+# TestLocalS3 reads the CA relative to the package directory.
+go test -c -o "$dir/internal/objectstore/storage.test" ./internal/objectstore
+(cd "$dir/internal/objectstore" && IOT_TEST_LOCAL_S3=1 ./storage.test -test.v=test2json -test.run '^TestLocalS3$') |
+  go tool test2json -p iot/internal/objectstore > "$IOT_TEST_EVENTS/s3.jsonl"
+IOT_TEST_LARGE_OTA=1 go test -count=1 -json ./internal/console -run '^TestLargeFirmwareRegistration$' > "$IOT_TEST_EVENTS/firmware.jsonl"

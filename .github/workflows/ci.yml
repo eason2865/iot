@@ -94,18 +94,12 @@ jobs:
       - name: Check domain dependencies
         run: scripts/check-domain-deps.sh
 
-      - name: Test and verify integration coverage
-        shell: bash
-        run: |
-          log="$RUNNER_TEMP/go-tests.log"
-          go test -count=1 -v ./... | tee "$log" | awk '/^--- (SKIP|FAIL):|^ok[[:space:]]|^FAIL/ {print}' || { tail -200 "$log"; exit 1; }
-          awk '/^--- PASS:/ {passed++} /^--- SKIP:/ {skipped++}
-               END {printf "Top-level tests: %d passed, %d skipped\n", passed, skipped}' "$log" >> "$GITHUB_STEP_SUMMARY"
-          for name in TestBatchedOTA TestOTAPublishDeadlineBoundedByTarget TestOutageDefersEntireDurableBatch \
-            TestQueuedReceiptsShareOneSinkRequest TestProcessingCoordinatorLossReplaysOnlyUncommittedOffsets \
-            TestMQTTResultRecoveryAfterWorkerReplacement TestOTARolloutConsoleLimits; do
-            grep -F -- "--- PASS: $name " "$log" || { echo "Missing required integration coverage: $name"; exit 1; }
-          done
+      - uses: azure/setup-helm@v5.1.0
+        with:
+          version: v4.3.3
+
+      - name: Test integration and race coverage
+        run: python3 -B scripts/tests/run.py ci
 
       - name: Verify authenticated Kafka publish and consumption
         if: matrix.arch == 'amd64'
@@ -133,22 +127,8 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      - name: Race detector
-        run: go test -race ./internal/...
-
-      - uses: azure/setup-helm@v5.1.0
-        with:
-          version: v4.3.3
-
       - name: Validate Helm profiles
-        run: |
-          go test -count=1 ./internal/acceptance -run "^TestProductionCredentialProjection$"
-          helm lint charts/iot --set alertAssistant.enabled=true,alertAssistant.alerts.enabled=true
-          helm lint charts/iot
-          helm lint charts/iot -f charts/iot/values-production.yaml
-          bash scripts/test-helm-config-rollout.sh
-          helm template iot charts/iot > /dev/null
-          helm template iot charts/iot -f charts/iot/values-production.yaml > /dev/null
+        run: scripts/tests/helm.sh
 
       - uses: actions/setup-node@v7.2.0
         with:
@@ -169,14 +149,14 @@ jobs:
           esac
 
       - name: Test console
+        if: matrix.browser == false
         run: node --test web/test/*.test.mjs
 
       - name: Test console workflows in Chromium
         if: matrix.browser
-        working-directory: web
         run: |
-          pnpm exec playwright install --with-deps chromium
-          pnpm run test:browser
+          (cd web && pnpm exec playwright install --with-deps chromium)
+          python3 -B scripts/tests/run.py frontend
 
       - name: Setup protoc
         uses: arduino/setup-protoc@v3.0.0

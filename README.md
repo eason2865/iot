@@ -74,7 +74,7 @@ For a local environment, follow the [local deployment guide](docs/local-developm
 | Generate sample telemetry and commands | Start `demo` as described in the [local guide](docs/local-development.md#monitoring-and-demo) |
 | [Load testing (Chinese)](docs/load-testing.md) | MQTT load, reconnects, PostgreSQL benchmarks and the latest 10,000-device results |
 | Verify the end-to-end flow | Follow the [end-to-end checks](docs/local-development.md#end-to-end-verification) for telemetry, command acknowledgements and recovery |
-| Run developer checks | `make fmt-check`, `make test`, and `make build` |
+| Run checks | Use `make test` for fast feedback, `make test-all` for the full local suite and `make test-report` for the last result. [Test targets](docs/local-development.md#end-to-end-verification) |
 
 ## Documentation
 

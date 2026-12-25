@@ -22,6 +22,5 @@ jobs:
         with:
           node-version: 26.15.1
       - run: npm install --global pnpm@12.30.1
-      - run: make image
-      - run: scripts/test-release-e2e.sh
+      - run: make test-e2e
       - run: scripts/test-kafka-auth.sh

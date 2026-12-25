@@ -99,7 +99,8 @@ test("session storage must succeed before sending, but cleanup cannot undo a com
     } else {
       assert.deepEqual(await submit({}), { id: "id" });
       assert.equal(sent, 1);
-      assert.equal(warned, 1);
+      assert.equal(warned, failure === "read" ? 1 : 0);
+      if (failure === "remove") assert.equal(read()[0].confirmed, true);
       assert.equal(read()[0].id, "id");
     }
   }
@@ -115,4 +116,31 @@ test("failure to remove a rejected attempt preserves the server error", async ()
   const conflict = Object.assign(Error("conflict"), { status: 409 });
   const submit = createSubmission(draft => ({ ...draft, id: "id" }), async () => { throw conflict; }, journal);
   await assert.rejects(submit({}), err => err === conflict);
+});
+
+test("confirmed draft with failed cleanup requires consent and durable replacement before a new POST", async t => {
+  const journal = memory(), attempts = [];
+  const write = journal.write;
+  let sequence = 0, blocked = false;
+  journal.write = rows => {
+    if (blocked || !rows.length) throw Error("storage unavailable");
+    write(rows);
+  };
+  const submit = () => createSubmission(
+    draft => ({ ...draft, id: String(++sequence) }),
+    async body => { attempts.push(body.id); }, journal,
+  );
+  await submit()({});
+  assert.equal(journal.read()[0].confirmed, true);
+  globalThis.confirm = () => false;
+  t.after(() => { delete globalThis.confirm; });
+  await assert.rejects(submit()({}));
+  assert.deepEqual(attempts, ["1"]);
+  globalThis.confirm = () => true;
+  blocked = true;
+  await assert.rejects(submit()({}), /storage unavailable/);
+  assert.equal(journal.read()[0].id, "1");
+  blocked = false;
+  await submit()({});
+  assert.deepEqual(attempts, ["1", "3"]);
 });

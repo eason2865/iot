@@ -14,9 +14,9 @@ _cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "iot
 _checkout = _cache / hashlib.sha256(os.fsencode(Path.cwd())).hexdigest()[:16]
 
 
-def version(*args):
+def version(*args, env=None):
     try:
-        return subprocess.check_output(args, stderr=subprocess.DEVNULL, text=True).strip()
+        return subprocess.check_output(args, env=env, stderr=subprocess.DEVNULL, text=True).strip()
     except (OSError, subprocess.CalledProcessError):
         return ""
 
@@ -43,9 +43,9 @@ def revision():
     return state
 
 
-def start(target):
-    tools = {"Go": version("go", "env", "GOVERSION"), "Node": version("node", "--version")}
-    if target not in ("unit", "frontend"):
+def start(target, env=None):
+    tools = {"Go": version("go", "env", "GOVERSION", env=env), "Node": version("node", "--version", env=env)}
+    if target not in ("unit", "frontend", "frontend-unit"):
         source = ".github/workflows/ci.yml" if target.startswith("ci") else "deploy/e2e/compose.yml"
         manifests = Path(source).read_text()
         if target in ("all", "integration", "ci-special"):
@@ -74,7 +74,7 @@ def render(summary):
     for stage in summary["stages"]:
         lines.append(f"  {stage['name']}: {stage['status']}")
         if "expected" in stage:
-            lines.append(f"    package/test coverage: {stage['matched']}/{stage['expected']}")
+            lines.append(f"    test coverage: {stage['matched']}/{stage['expected']}")
         if stage.get("excluded"):
             lines.append(f"    {stage['excluded']} tests assigned to other stages (not skips)")
         for level in ("top", "sub"):
@@ -82,6 +82,8 @@ def render(summary):
                 c = Counter(stage[level])
                 lines.append(f"    {level}: {c['pass']} passed, {c['fail']} failed, {c['skip']} skipped")
         lines.extend("    " + reason for reason in stage.get("issues", []))
+    if summary.get("changed") and summary["status"] != "STALE":
+        lines.append("  checkout changed during verification")
     if summary.get("error"):
         lines.append(summary["error"])
     return "\n".join(lines)
@@ -95,7 +97,8 @@ def latest():
     reports = []
     for path in paths:
         summary = json.loads(path.read_text())
-        if current["dirty"] is None or current != summary["revision"] or summary.get("changed"):
+        if summary["status"] != "STALE" and (
+                current["dirty"] is None or current != summary["revision"] or summary.get("changed")):
             summary["status"] = f"STALE (previously {summary['status']})"
         reports.append(render(summary))
     return f"Current HEAD: {current['head']}\n" + "\n".join(reports)

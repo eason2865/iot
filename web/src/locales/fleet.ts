@@ -4,6 +4,8 @@ export default {
   "操作已成功，但未能清除本地请求标识。请核对操作记录，无需重新提交。": "The operation succeeded, but the local request ID could not be cleared. Check the result without resubmitting.",
   "待核对的提交": "Submissions to check",
   "查询原结果": "Check original result",
+  "提交已成功": "Submission succeeded",
+  "上次相同提交已成功。确定要创建新操作吗？取消后可查询原结果。": "The same submission already succeeded. Create a new operation? Cancel to check the previous result.",
   "已核对，清除标识": "Checked, clear ID",
   "提交成功，刷新失败，请重新读取": "Submitted successfully. Refresh failed. Reload to check the result.",
 

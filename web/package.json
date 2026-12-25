@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "test:browser": "playwright test",
-    "test": "node --test test/*.test.mjs",
+    "test": "cd .. && python3 -B scripts/tests/run.py frontend-unit",
     "build": "pnpm run typecheck && vite build",
     "typecheck": "tsc --noEmit -p tsconfig.tools.json && pnpm --dir tools/vue exec vue-tsc --noEmit -p ../../tsconfig.json"
   },

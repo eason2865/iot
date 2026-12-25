@@ -93,3 +93,22 @@ class SelectionTest(unittest.TestCase):
             self.assertIn("unit: PASS", summary)
             rev.return_value = dict(rev.return_value, changes="b")
             self.assertIn("unit: STALE", results.latest())
+
+
+class RunStatusTest(unittest.TestCase):
+    def test_changes_and_interruptions_do_not_pass(self):
+        import run
+        import results
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+        for outcome, status in [(None, "STALE"), (KeyboardInterrupt(), "INTERRUPTED"),
+                                (RuntimeError("failed"), "FAIL")]:
+            with self.subTest(status=status), patch("sys.argv", ["run.py", "unit"]), \
+                    patch.object(run, "run", side_effect=outcome), patch.object(results, "save"), \
+                    patch.object(run.signal, "signal"), patch.dict("os.environ", GITHUB_STEP_SUMMARY=""), \
+                    patch.object(results, "revision", side_effect=[
+                        dict(head=head, tag="", dirty=False) for head in ("before", "after")
+                    ]), redirect_stdout(StringIO()) as output:
+                self.assertNotEqual(run.main(), 0)
+                self.assertIn("unit: " + status, output.getvalue())

@@ -18,9 +18,22 @@ import selection
 from services import middleware
 
 
-def managed_env():
+def managed_env(target="unit"):
     # A nonempty value also overrides a persistent "go env -w GOFLAGS=...".
-    return dict(os.environ, GOFLAGS="-mod=readonly")
+    env = dict(os.environ, GOFLAGS="-mod=readonly")
+    overrides = {"NODE_OPTIONS", "NPM_CONFIG_NODE_OPTIONS", "PWDEBUG", "PLAYWRIGHT_TEST_BASE_URL",
+                 "PLAYWRIGHT_LAST_RUN_OUTPUT_FILE", "COMPOSE_FILE", "COMPOSE_PROJECT_NAME",
+                 "COMPOSE_PROFILES", "COMPOSE_ENV_FILES"}
+    ci_services = {"IOT_POSTGRES_TEST_DSN", "IOT_ACK_TEST_BROKER",
+                   "IOT_TDENGINE_TEST_DSN", "IOT_KAFKA_TEST_BROKERS"}
+    for key in list(env):
+        if key.upper() in overrides or key.startswith(("NODE_TEST_", "PW_TEST_", "PWTEST_", "PLAYWRIGHT_JSON_")):
+            env.pop(key)
+        elif key.startswith("IOT_") and any(part in key for part in ("TEST", "E2E", "COLD_START")):
+            # Only CI uses pre-provisioned test services.
+            if target not in ("ci", "ci-special") or key not in ci_services:
+                env.pop(key)
+    return env
 
 
 def go_suite(stage, mode, env, tmp):
@@ -61,14 +74,7 @@ def external(stage, script, required, env, tmp):
         raise RuntimeError(f"{script} exited {status}")
 
 
-def run(target, summary, tmp):
-    env = managed_env()
-    if target not in ("ci", "ci-special"):
-        # A developer's DSN must never redirect a managed run to an existing database.
-        for key in list(env):
-            if key.startswith("IOT_") and ("TEST" in key or "E2E" in key or "COLD_START" in key):
-                env.pop(key)
-
+def run(target, summary, tmp, env):
     def step(name, task):
         print(f"==> {name}", flush=True)
         stage = dict(name=name, status="FAIL")
@@ -88,7 +94,7 @@ def run(target, summary, tmp):
         return
     if target in ("integration", "race", "all", "ci"):
         # CI provisions the same dependencies as service containers.
-        services = nullcontext({}) if target == "ci" else middleware()
+        services = nullcontext({}) if target == "ci" else middleware(env)
         with services as endpoints:
             base_env = env.copy()
             env.update(endpoints)
@@ -114,32 +120,40 @@ def run(target, summary, tmp):
         command("helm", "scripts/tests/helm.sh")
     if target in ("all", "e2e"):
         step("e2e", lambda stage: external(stage, "scripts/tests/release.sh", selection.RELEASE, env, tmp))
+    if target in ("all", "frontend", "frontend-unit"):
+        step("frontend unit", lambda stage: frontend.unit(stage, env))
     if target in ("all", "frontend"):
-        step("frontend unit", frontend.unit)
-        step("browser", lambda stage: frontend.browser(stage, tmp))
+        step("browser", lambda stage: frontend.browser(stage, tmp, env))
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("target", choices=["unit", "integration", "e2e", "race", "all", "report", "ci", "ci-special", "frontend"])
+    parser.add_argument("target", choices=["unit", "integration", "e2e", "race", "all", "report", "ci", "ci-special", "frontend", "frontend-unit"])
     target = parser.parse_args().target
     if target == "report":
         print(results.latest())
         return 0
     started = time.monotonic()
-    summary = results.start(target)
+    env = managed_env(target)
+    summary = results.start(target, env)
     results.save(summary)
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         with tempfile.TemporaryDirectory(prefix="iot-tests-") as directory:
-            run(target, summary, Path(directory))
+            run(target, summary, Path(directory), env)
         summary["status"] = "PASS"
-    except (KeyboardInterrupt, Exception) as exc:
+    except KeyboardInterrupt:
+        summary["status"] = "INTERRUPTED"
+        summary["error"] = "interrupted"
+    except Exception as exc:
         summary["status"] = "FAIL"
-        summary["error"] = str(exc) or "interrupted"
+        summary["error"] = str(exc) or type(exc).__name__
     finally:
         summary["elapsed"] = time.monotonic() - started
         summary["changed"] = results.revision() != summary["revision"]
+        if summary["changed"] and summary["status"] == "PASS":
+            summary["status"] = "STALE"
+            summary["error"] = "Checkout changed during verification. Rerun on a stable revision."
         results.save(summary)
         report = results.render(summary)
         print(report)

@@ -152,6 +152,7 @@ test("model pages are fetched on demand and publication finds an off-page produc
           second.version = published!;
           return route.fulfill({status:409,body:"版本已占用"});
         }
+        second.version = published!;
         return route.fulfill({status:204});
       }
       pages.push(url.search);
@@ -208,6 +209,17 @@ test("model pages are fetched on demand and publication finds an off-page produc
   await expect(page.getByText(/操作已成功，但未能清除本地请求标识/)).toBeVisible();
   await expect(page.getByText(/待核对的提交/)).toBeVisible();
   expect(attempts).toEqual([8, 8, 9, 10]);
+  await expect(page.getByRole("button", {name:"查询原结果"})).toBeVisible();
+  await expect(page.getByRole("button", {name:"已核对，清除标识"})).toBeVisible();
+  const publish = page.getByRole("button", {name:"发布下一版本"});
+  page.once("dialog", dialog => dialog.dismiss());
+  await publish.click();
+  await expect(page.getByText("已取消重新创建")).toBeVisible();
+  expect(attempts).toHaveLength(4);
+  page.once("dialog", dialog => dialog.accept());
+  await publish.click();
+  await expect(page.getByRole("status")).toContainText("物模型已发布 · v11");
+  expect(attempts).toEqual([8, 8, 9, 10, 11]);
 });
 
 test("site edits stay locked until the saved registry revision is loaded", async ({ page }) => {

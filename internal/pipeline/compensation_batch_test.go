@@ -128,7 +128,9 @@ func TestColdSinkDefersOnlyVerifiedBatchesThenRecovers(t *testing.T) {
 	reader := new(commitCount)
 	w := Worker{tdengine: s, compensation: pendingReceipts{}, telemetryReader: reader, metrics: instrument.NewMetrics()}
 	var rows []telemetry.Record
-	for i := range 3 {
+	// Accumulate more than two full compensation pages while the sink is cold.
+	const batches = 2*telemetry.MaxClaimSize/telemetryBatchSize + 1
+	for i := range batches {
 		var batch []kafka.Message
 		for j := range telemetryBatchSize {
 			r := telemetry.Record{TenantID: "t", DeviceID: "d", Type: "temp", Version: "v1", MsgID: strconv.Itoa(i*telemetryBatchSize + j), Ts: time.Now().UnixMilli(), ReceivedAt: time.Now(), Payload: []byte("{}")}
@@ -151,7 +153,21 @@ func TestColdSinkDefersOnlyVerifiedBatchesThenRecovers(t *testing.T) {
 		t.Fatalf("commits=%d writes=%d marks=%d", reader.n, s.writes, s.marks)
 	}
 	s.pending = false
-	if !w.compensateTelemetryRows(t.Context(), rows, s) || len(s.recordingTelemetryMarker) != len(rows) || s.writes != 1 || s.marks != 1 {
-		t.Fatal("compensation did not recover all receipts as one batch")
+	// A ready schema does not guarantee that the sink accepts writes.
+	s.failAfter = 1
+	for range 3 {
+		if w.compensateTelemetryRows(t.Context(), rows[:telemetry.MaxClaimSize], s) || s.marks != 0 {
+			t.Fatal("failed compensation advanced completion markers")
+		}
+	}
+	s.failAfter = 0
+	for start := 0; start < len(rows); start += telemetry.MaxClaimSize {
+		page := rows[start:min(start+telemetry.MaxClaimSize, len(rows))]
+		if !w.compensateTelemetryRows(t.Context(), page, s) {
+			t.Fatalf("recovery failed at row %d", start)
+		}
+	}
+	if len(s.recordingTelemetryMarker) != len(rows) || s.writes != 6 || s.marks != 3 {
+		t.Fatalf("recovered=%d writes=%d marks=%d", len(s.recordingTelemetryMarker), s.writes, s.marks)
 	}
 }

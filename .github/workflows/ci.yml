@@ -131,7 +131,7 @@ jobs:
 
       - name: Test console
         if: matrix.browser == false
-        run: node --test web/test/*.test.mjs
+        run: python3 -B scripts/tests/run.py frontend-unit
 
       - name: Test console workflows in Chromium
         if: matrix.browser

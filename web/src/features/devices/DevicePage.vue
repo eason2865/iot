@@ -274,7 +274,7 @@ watch(
     <p v-if="sendError" class="error" role="alert">{{ sendError }}</p>
     <template v-if="grant.write && !sending">
       <p v-for="attempt in pending" :key="attempt.key" class="filterbar">
-        {{ stamp(attempt.at) }} · {{ tr('命令结果尚未确认') }}
+        {{ stamp(attempt.at) }} · {{ attempt.confirmed ? tr('提交已成功') : tr('命令结果尚未确认') }}
         <button @click="lookupCommand(attempt.key)">{{ tr('查询下发结果') }}</button>
       </p>
     </template>

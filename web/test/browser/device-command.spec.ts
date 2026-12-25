@@ -81,6 +81,21 @@ for (const scenario of ["success", "retry", "reload", "leave", "cleanup"] as con
       expect(keys).toHaveLength(1);
     }
     await expect(page.getByText(/剩余 \d+ 秒/)).toBeVisible();
+    if (scenario === "cleanup") {
+      await page.goto("./#/t/devices/d");
+      await page.reload();
+      await expect(page.getByText(/提交已成功/)).toBeVisible();
+      await page.getByRole("button", { name: "下发命令", exact: true }).click();
+      await page.getByLabel("下发有效期（秒）").fill("45");
+      page.once("dialog", dialog => dialog.dismiss());
+      await send.click();
+      await expect(send).toBeEnabled();
+      expect(keys).toHaveLength(1);
+      page.once("dialog", dialog => dialog.accept());
+      await send.click();
+      await expect.poll(() => keys.length).toBe(2);
+      expect(keys[1]).not.toBe(keys[0]);
+    }
   });
 }
 

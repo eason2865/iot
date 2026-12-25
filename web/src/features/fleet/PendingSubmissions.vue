@@ -15,10 +15,11 @@ function forget(item: Attempt) {
 </script>
 <template>
   <p v-if="journal.cleanupWarning && !busy" role="alert">{{ tr("操作已成功，但未能清除本地请求标识。请核对操作记录，无需重新提交。") }}</p>
-  <details v-if="entries.length && !busy">
+  <details v-if="entries.length && !busy" :open="journal.cleanupWarning">
     <summary>{{ tr("待核对的提交") }} ({{ entries.length }})</summary>
     <p v-if="error" role="alert">{{ error }}</p>
     <div v-for="item in entries" :key="item.hash" class="actions">
+      <strong v-if="item.confirmed">{{ tr("提交已成功") }}</strong>
       <code>{{ item.id }}{{ item.version ? ' v' + item.version : '' }}</code>
       {{ new Date(item.created).toLocaleString(locale) }}
       <button type="button" @click="$emit('inspect', item)">{{ tr("查询原结果") }}</button>

@@ -24,7 +24,10 @@ import TenantSwitcher from "./TenantSwitcher.vue";
 import PeopleManager from "./features/access/PeopleManager.vue";
 import AuditEvents from "./features/access/AuditEvents.vue";
 
-const { session, api, loginName, loginKey, busy, error, signIn, logout, refreshingAccess, refreshAccess } = useConsoleSession();
+const {
+  session, api, loginName, loginKey, initializing, busy, error,
+  signIn, logout, refreshingAccess, refreshAccess,
+} = useConsoleSession();
 provideRequestSession(() => session.value?.user);
 const {
   locationKey, fleetVisit, fleetTab, tenant, grant, visibleNav, section, id,
@@ -74,6 +77,7 @@ function refreshPage() {
           type="password"
           autocomplete="current-password"
       /></label>
+      <p v-if="initializing" role="status">{{ tr('正在检查登录状态…') }}</p>
       <p v-if="error" role="alert">{{ error }}</p>
       <button class="primary" :disabled="busy">{{ tr('登录') }}</button>
     </form>
@@ -135,7 +139,7 @@ function refreshPage() {
               session.user.slice(0, 1).toUpperCase()
             }}</span
             ><span>{{ session.user }}</span
-            ><button :aria-label="tr('退出')" :title="tr('退出')" @click="logout">
+            ><button :aria-label="tr('退出')" :title="tr('退出')" :disabled="busy" @click="logout">
               <LogOut />
             </button>
           </div>
@@ -158,7 +162,7 @@ function refreshPage() {
         <button
           class="refresh"
           @click="refreshPage"
-          :disabled="refreshingAccess || activePage?.refreshDisabled"
+          :disabled="busy || refreshingAccess || activePage?.refreshDisabled"
         >
           <RefreshCw />{{ tr('刷新') }}
         </button>

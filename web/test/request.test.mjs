@@ -39,3 +39,14 @@ test("an old request cannot expire a new session", async (t) => {
   await assert.rejects(createConsoleRequest(session)("/tenants/t/devices"), /请登录/);
   assert.equal(session.value.user, "second");
 });
+
+test("a cancelled session read cannot apply a late 401", async (t) => {
+  const session = { value: { user: "operator" } };
+  const controller = new AbortController();
+  t.mock.method(globalThis, "fetch", async () => {
+    controller.abort();
+    return new Response("请登录", { status: 401 });
+  });
+  await assert.rejects(createConsoleRequest(session)("/session", { signal: controller.signal }), /请登录/);
+  assert.equal(session.value.user, "operator");
+});

@@ -9,6 +9,7 @@ export default {
   "设备运维控制台": "Device operations",
   "人员账号": "Username",
   "个人访问密钥": "Personal access key",
+  "正在检查登录状态…": "Checking sign-in status…",
   "登录": "Sign in",
   "导航菜单": "Navigation menu",
   "主导航": "Main navigation",

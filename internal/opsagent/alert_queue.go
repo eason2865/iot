@@ -8,11 +8,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"iot/internal/runtimeconfig"
@@ -60,7 +62,7 @@ func newAlertQueue(s *Server) (*alertQueue, error) {
 		db.Close()
 		return nil, err
 	}
-	return &alertQueue{db: db, token: token, consoleToken: consoleToken, outputs: outputs, wake: make(chan struct{}, 1)}, nil
+	return &alertQueue{db: db, token: token, consoleToken: consoleToken, outputs: outputs, wake: make(chan struct{}, alertWorkers)}, nil
 }
 
 type grafanaAlert struct {
@@ -150,7 +152,7 @@ func (q *alertQueue) enqueue(ctx context.Context, events []queuedEvent) error {
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO ops_alert_jobs(event_id,event,channel_count,pending_channels) VALUES ($1,$2,cardinality($3::text[]),$3) ON CONFLICT DO NOTHING", j.id, data, channels); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO ops_alert_jobs(event_id,event,channel_count,pending_channels,event_at) VALUES ($1,$2,cardinality($3::text[]),$3,$4) ON CONFLICT DO NOTHING", j.id, data, channels, j.event.At); err != nil {
 			return err
 		}
 	}
@@ -165,21 +167,49 @@ func (s *Server) RunAlerts(ctx context.Context) {
 		return
 	}
 	defer q.db.Close()
-	poll := time.NewTicker(time.Second)
-	defer poll.Stop()
+	var workers sync.WaitGroup
+	for range alertWorkers {
+		workers.Go(func() { s.consumeAlerts(ctx) })
+	}
+	defer workers.Wait()
 	sweep := time.NewTicker(time.Hour)
 	defer sweep.Stop()
-	for ctx.Err() == nil {
+	for {
 		select {
+		case <-ctx.Done():
+			return
 		case <-sweep.C:
 			clean, cancel := context.WithTimeout(ctx, 4*time.Second)
 			_, err := q.db.ExecContext(clean, "DELETE FROM ops_alert_jobs WHERE finished_at < now() - interval '7 days'")
 			cancel()
-			if err != nil {
+			if err != nil && ctx.Err() == nil {
 				log.Print("alert queue retention cleanup failed")
 			}
-		default:
 		}
+	}
+}
+
+// Claim just one job per lane so the 90s lease never includes local queue time.
+const alertWorkers = 2
+
+func (q *alertQueue) metrics(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	var age float64
+	err := q.db.QueryRowContext(ctx, `SELECT greatest(0, extract(epoch FROM now()-min(available_at))) FROM ops_alert_jobs WHERE finished_at IS NULL AND available_at<=now()`).Scan(&age)
+	if err != nil {
+		http.Error(w, "alert queue unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	fmt.Fprintf(w, "# HELP iot_ops_alert_ready_age_seconds Seconds since the oldest due alert became claimable.\n# TYPE iot_ops_alert_ready_age_seconds gauge\niot_ops_alert_ready_age_seconds %g\n", age)
+}
+
+func (s *Server) consumeAlerts(ctx context.Context) {
+	q := s.alerts
+	poll := time.NewTicker(time.Second)
+	defer poll.Stop()
+	for ctx.Err() == nil {
 		worked, err := s.processAlert(ctx)
 		if err != nil && ctx.Err() == nil {
 			log.Print("alert queue processing unavailable")
@@ -237,7 +267,10 @@ func (s *Server) processAlert(parent context.Context) (bool, error) {
 			return true, err
 		}
 	} else {
-		analysis = s.analyzeAlert(ctx, event)
+		// Keep time for durable report storage and independent channel acknowledgements.
+		analyze, cancelAnalysis := context.WithTimeout(ctx, 45*time.Second)
+		analysis = s.analyzeAlert(analyze, event)
+		cancelAnalysis()
 		stored, err = json.Marshal(analysis)
 		if err != nil {
 			return true, err

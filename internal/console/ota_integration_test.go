@@ -192,6 +192,45 @@ func TestBatchedOTA(t *testing.T) {
 	newJob(evID, []string{"car-a"}, 1, 403)
 	grant.RegisterDevices = true
 	newJob(evID, []string{"car-a", "battery-a"}, 1, 409)
+	t.Run("inventory changes before creation acquires its lock", func(t *testing.T) {
+		run, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		tx, err := db.BeginTx(run, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		var pid int
+		if err := tx.QueryRowContext(run, `UPDATE ota_inventory SET version='1.1' WHERE tenant='t' AND device='car-a' RETURNING pg_backend_pid()`).Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := g.ota.CreateRollout(run, &pb.CreateRolloutRequest{Tenant: "t", Id: uuid.NewString(), FirmwareId: evID, Devices: []string{"car-a"}, BatchSize: 1, FailureLimit: 1, BatchTimeoutMinutes: 60})
+			done <- err
+		}()
+		for {
+			var blocked bool
+			if err := db.QueryRowContext(run, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%ota_inventory%')`, pid).Scan(&blocked); err != nil {
+				t.Fatal(err)
+			}
+			if blocked {
+				break
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("creation bypassed inventory lock: %v", err)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; status.Code(err) != codes.Aborted {
+			t.Fatalf("expected version conflict: %v", err)
+		}
+	})
+	poll("car-a", "1.0", 200)
 	ev := newJob(evID, []string{"car-b", "car-a", "car-c"}, 1, 204)
 	bat := newJob(batteryID, []string{"battery-b", "battery-a"}, 1, 204)
 	newJob(evID, []string{"car-a"}, 1, 409)

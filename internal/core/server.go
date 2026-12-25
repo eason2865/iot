@@ -148,6 +148,7 @@ func Run() error {
 	go func() {
 		defer close(dispatchDone)
 		dispatcher := commandapp.NewDispatcher(store, publisher, store.CommandAckTimeout())
+		dispatcher.Wake = store.CommandWakeups()
 		dispatcher.Run(ctx, func(ctx context.Context) error { return pipeline.PrepareKafka(ctx, metrics, publisher.Prepare) })
 	}()
 	defer func() { stop(); <-dispatchDone }()

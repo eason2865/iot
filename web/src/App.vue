@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { tr,locale,switchLanguage } from "./i18n.ts";
-import { ref, watch } from "vue";
+import { submissionUser } from "./features/fleet/useJournal";
+import { provide, ref, watch } from "vue";
 import {
   Blocks,
   ChevronRight,
@@ -24,6 +25,7 @@ import PeopleManager from "./features/access/PeopleManager.vue";
 import AuditEvents from "./features/access/AuditEvents.vue";
 
 const { session, api, loginName, loginKey, busy, error, signIn, logout, refreshingAccess, refreshAccess } = useConsoleSession();
+provide(submissionUser, () => session.value!.user);
 const {
   locationKey, fleetVisit, fleetTab, tenant, grant, visibleNav, section, id,
   rolloutId, title, platformView, sub, go, fleetNavigate, navigate,

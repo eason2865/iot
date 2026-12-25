@@ -100,6 +100,8 @@
 
 ## 已实现的可靠性与监控基线
 
+启用平台告警分析后，每个 Agent 最多并行处理两项任务，每项总预算 65 秒，取证和模型分析最多使用 45 秒。通过内网抓取 Agent 的 `/metrics`。`iot_ops_alert_ready_age_seconds` 表示最早可领取任务已等待的秒数，排除在途租约和退避中的任务。
+
 可选的 ops-agent 使用 `/healthz` 检查存活。启用告警分析后，若 `/readyz` 返回 503，请检查 Agent 运行账号能否连接告警库、读取队列表，以及表结构是否符合[初始化脚本](../deploy/ops-agent/alert-queue.sql)。仅启用命令诊断时可以独立运行。
 
 四个业务 Deployment 均已有 PDB。management-api readiness 验证核心 gRPC 与 PostgreSQL，ingestor/worker readiness 验证 PostgreSQL 和 MQTT 订阅就绪状态；存活检查独立。本地 Prometheus 使用命名空间级 Role 经 apiserver proxy 抓取每个 Pod，并校验 CA、保留服务 job 标签；生产由可观测平台直接抓取 Pod。
@@ -182,7 +184,13 @@ Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭�
 
 若多个接入副本同时重连，即使队列丢弃计数为 0，也要按客户端 ID 检查 EMQX 日志中的 `check_oom_shutdown` 和 `mailbox_overflow`。连接进程邮箱上限 `force_shutdown.max_mailbox_size` 与会话等待队列 `mqtt.max_mqueue_len` 独立。记录触发时的 `value` 和 `max`，按消息 ID 核对缺失，优先排查接入吞吐、PostgreSQL 等待及 Broker 资源。可在[本地压测](load-testing.md#全链路压测)中调整 `CAPACITY_MAILBOX`，在相同负载下对比不同邮箱上限。生产清单中 Core 节点内存上限为 1 GiB，Replicant 节点为 2 GiB，调整前先用实际载荷验证内存余量，保留过载保护。
 
-实时批处理按 `result` 查看 `iot_device_worker_total`。`kind="telemetry_batch"` 统计批数，`hit` 表示批写成功，完成标记另查 `mark_error`。`kind="telemetry_batch_rows"` 统计这些批次覆盖的行数，两者的速率之比是平均批大小。批量读取失败、收件未匹配或批写失败后，`kind="telemetry_receipt",result="reread"` 统计实际回到逐条收件读取的次数。用 `iot_pipeline_duration_seconds_count` 的 `telemetry_receipt` 和 `telemetry_complete` 阶段核对读写操作量，一次操作可包含多条 SQL。
+Core 在命令创建事务提交后唤醒本副本的派发器。空闲时各派发协程共享每秒一次的领取检查，服务重启和跨副本恢复继续依赖数据库租约。
+
+Worker 的 `/readyz` 检查 PostgreSQL 和 MQTT 订阅。另查 `iot_worker_component_up{component="mqtt"}`、`kafka_telemetry`、`kafka_command` 和 `tdengine_write`。两个 Kafka 值表示消费循环是否运行，需结合 `iot_kafka_setup_issue` 和消费滞后判断进度。时序指标记录最近一次写入结果，首次写入前没有样本。
+
+按 `iot_pipeline_duration_seconds` 的 `stage` 分组，对比 `pg_acquire_command_ack`、`pg_acquire_command_admission`、`pg_acquire_receipt` 和 `pg_acquire_compensation`。获取连接耗时包括池内等待、建连和连接检查，行锁等待计入后续 SQL。各路径共享连接池。
+
+实时批处理按 `result` 查看 `iot_device_worker_total`。`kind="telemetry_batch"` 统计批数，`hit` 表示批写成功，完成标记另查 `mark_error`。`kind="telemetry_batch_rows"` 统计这些批次覆盖的行数，两者的速率之比是平均批大小。若整批均已在 PostgreSQL 收件，TDengine 暂时不可用时记为 `deferred`，提交 Kafka 位点并由后台补偿。此时尚未完成时序写入。批量读取失败、收件未匹配或需要定位永久拒绝时，`kind="telemetry_receipt",result="reread"` 统计实际回到逐条收件读取的次数。用 `iot_pipeline_duration_seconds_count` 的 `telemetry_receipt` 和 `telemetry_complete` 阶段核对读写操作量，一次操作可包含多条 SQL。
 
 补偿按载荷和测点数量分批写入，成功后批量确认。永久拒绝时二分定位异常样本。临时失败时保留已尝试批次的租约，只释放尚未尝试且租约未变的后续批次。`iot_backlog_records{queue="tdengine_leased"}` 是待写总量中的持租约子集，不能与总量相加。对应的 `iot_backlog_oldest_seconds` 从收件时间起算。
 
@@ -303,7 +311,7 @@ tracing:
 
 原始告警由 Grafana 联系人直接发送。一个联系人可组合钉钉、企业微信、邮件、Slack、Microsoft Teams 和通用 Webhook。自建 Grafana 使用邮件时先配置 SMTP。另加一个指向 Agent 的 Webhook，即可按服务和时间窗生成补充报告。报告可在控制台查看，也可由 Agent 同时投递到钉钉机器人和 HTTPS 通知网关。[Grafana 联系人配置](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/)
 
-1. 给告警队列准备独立的空 PostgreSQL 数据库。库所有者运行 `psql "$QUEUE_OWNER_DSN" -v ON_ERROR_STOP=1 -f deploy/ops-agent/alert-queue.sql`。确认 `ops_alert_jobs.report` 为 `jsonb` 且 `delivery_unknown` 为布尔列，并配套部署同版本的 Agent 和控制台。初始化脚本不会修改已有表的列类型。给运行账号授予连接数据库、使用对应 schema 以及对 `ops_alert_jobs` 的 SELECT、INSERT、UPDATE、DELETE 权限。运行账号仅访问队列，不需要业务表权限。
+1. 给告警队列准备独立的空 PostgreSQL 数据库。库所有者运行 `psql "$QUEUE_OWNER_DSN" -v ON_ERROR_STOP=1 -f deploy/ops-agent/alert-queue.sql`。确认 `ops_alert_jobs.event_at` 为 `timestamptz`、`ops_alert_jobs.report` 为 `jsonb` 且 `delivery_unknown` 为布尔列，并配套部署同版本的 Agent 和控制台。初始化脚本不会修改已有表的列类型。给运行账号授予连接数据库、使用对应 schema 以及对 `ops_alert_jobs` 的 SELECT、INSERT、UPDATE、DELETE 权限。运行账号仅访问队列，不需要业务表权限。
 2. 在 Agent 专用 Secret（默认 `iot-ops-agent`）中增加 `OPS_ALERT_DSN`（运行账号 DSN）、`OPS_GRAFANA_TOKEN`（独立随机 Bearer 凭据）。启用钉钉补充通知时设置 `OPS_DINGTALK_URL`（包含机器人 access_token 的完整 URL）。加签机器人另外设置 `OPS_DINGTALK_SECRET`。若启用关键词校验，放行「IoT 告警补充分析」。接入通知网关时设置 `OPS_REPORT_WEBHOOK_URL` 为 HTTPS 端点，按需设置独立 Bearer 凭据 `OPS_REPORT_WEBHOOK_TOKEN`。两种渠道可以同时启用。通过 Secret 管理工具写入这些值；轮换后滚动更新 Agent。
 3. 设置 `alertAssistant.enabled=true`、`alertAssistant.alerts.enabled=true` 和 Pod 可访问的 `alertAssistant.prometheusURL`。按需配置 `alertAssistant.tempoURL` 和共享的 `languageModel`。仅启用告警时可省略 `OPS_TENANTS`。使用当前环境的 Helm values 发布。
 4. 在 Grafana 的「告警 → 联系人」中打开规则使用的联系人，保留已有通知渠道，再添加指向 Agent 的 Webhook 集成。使用默认 Grafana JSON、POST、Bearer，凭据填 `OPS_GRAFANA_TOKEN`，启用恢复通知。集群内地址为 `http://ops-agent.iot.svc:8084/api/v1/webhooks/grafana`。本地 Compose 可在部署使用的上下文运行 `COMPOSE_PROFILES=ops-alerts scripts/port-forward-local-monitoring.py` 启动转发，地址见[联系人样例](../monitoring/grafana/notifications/ops-agent-contact.json)。使用样例时，将 `name` 设为告警规则实际使用的联系人名称。通过 API 配置时，在内存中补入 `settings.authorization_credentials`。跨信任边界使用 HTTPS 或服务网格。保留 Max Alerts 为 0，按告警规则分组，每组最多 128 个实例。

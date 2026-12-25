@@ -1,4 +1,11 @@
 export default {
+  "无法读取或保存请求标识，请检查浏览器会话存储": "Cannot read or save the request ID. Check browser session storage.",
+  "已核对原操作结果？清除后再次提交可能创建新记录。": "Have you checked the original result? Submitting after clearing may create a new record.",
+  "待核对的提交": "Submissions to check",
+  "查询原结果": "Check original result",
+  "已核对，清除标识": "Checked, clear ID",
+  "提交成功，刷新失败，请重新读取": "Submitted successfully. Refresh failed. Reload to check the result.",
+
   "此草稿的请求已超过 24 小时。请先核对原操作结果，确认要重新创建吗？": "The previous request is over 24 hours old. Check its outcome before creating another. Create a new request?",
   "已取消重新创建": "New request cancelled",
   "未确认的草稿过多，请先重试并核对原操作结果": "Too many unresolved drafts. Retry an existing draft and check its outcome first.",

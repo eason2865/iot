@@ -63,6 +63,7 @@ function publish() {
   </section>
   <form v-if="editable" class="model-editor" @submit.prevent="publish">
     <h2>{{ tr('发布物模型') }}</h2>
+    <fieldset :disabled="busy" style="display: contents">
     <div class="model-fields">
       <label>{{ tr('产品 ID') }}<input v-model="productId" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" required></label>
       <label>{{ tr('产品名称') }}<input v-model="label" required maxlength="96"></label>
@@ -96,6 +97,7 @@ function publish() {
       <button type="button" :disabled="busy || measurements.length >= 32" @click="measurements.push(newMeasurement())">{{ tr('添加测点') }}</button>
       <button class="primary" :disabled="busy">{{ tr('发布下一版本') }}</button>
     </div>
+    </fieldset>
   </form>
 </template>
 

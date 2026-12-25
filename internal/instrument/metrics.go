@@ -19,6 +19,7 @@ import (
 type Metrics struct {
 	pipeline                *prometheus.HistogramVec
 	kafkaSetup              prometheus.Gauge
+	workerComponents        *prometheus.GaugeVec
 	firstResults            *prometheus.CounterVec
 	registry                *prometheus.Registry
 	commandLatency          prometheus.Histogram
@@ -162,7 +163,8 @@ func NewMetrics() *Metrics {
 			m.firstResults.WithLabelValues(status, timing).Add(0)
 		}
 	}
-	m.registry.MustRegister(m.kafkaSetup, m.firstResults, m.commandLatency, m.otaNotificationFailures, m.commandTimeouts)
+	m.workerComponents = prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "iot_worker_component_up", Help: "Worker MQTT subscription readiness, Kafka reader loops and most recent TDengine write outcome."}, []string{"component"})
+	m.registry.MustRegister(m.workerComponents, m.kafkaSetup, m.firstResults, m.commandLatency, m.otaNotificationFailures, m.commandTimeouts)
 	m.seedSeries()
 	return m
 }
@@ -287,14 +289,27 @@ func (m *Metrics) IncDeviceWorker(kind, result string) {
 	incCounterVec(m.deviceWorkerTotal, kind, result)
 }
 
+func (m *Metrics) SetWorkerComponent(component string, up bool) {
+	if m == nil || m.workerComponents == nil {
+		return
+	}
+	var n float64
+	if up {
+		n = 1
+	}
+	m.workerComponents.WithLabelValues(component).Set(n)
+}
+
 func (m *Metrics) ObserveTDengineWrite(records int, err error) {
 	if m == nil || m.tdengineWriteTotal == nil {
 		return
 	}
 	if err != nil {
+		m.SetWorkerComponent("tdengine_write", false)
 		m.tdengineWriteTotal.WithLabelValues("error").Inc()
 		return
 	}
+	m.SetWorkerComponent("tdengine_write", true)
 	m.tdengineWriteTotal.WithLabelValues("ok").Add(float64(records))
 }
 

@@ -102,7 +102,7 @@ func ReleaseUnattempted(ctx context.Context, db *sql.DB, rows []telemetry.Record
 
 // Claim only the prefix fitting the byte budget. Materialize IDs and sizes,
 // so PostgreSQL never returns an oversized page to the worker.
-func ClaimUnwritten(ctx context.Context, db *sql.DB, minAge time.Duration, afterID int64, tenantIDs []string, limit int) ([]telemetry.Record, int64, error) {
+func ClaimUnwritten(ctx context.Context, db rowQueryer, minAge time.Duration, afterID int64, tenantIDs []string, limit int) ([]telemetry.Record, int64, error) {
 	const payloadBudget = 8 << 20
 	limit = min(limit, telemetry.MaxClaimSize)
 	if limit < 1 {

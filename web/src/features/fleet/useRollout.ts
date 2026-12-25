@@ -2,9 +2,9 @@ import { message, tr } from "../../i18n.ts";
 import { computed, ref, shallowRef, type Ref } from "vue";
 import type { Request } from "../../request";
 import { useCursorPage } from "./cursorPage";
-import { createSubmission } from "./submission";
+import { createSubmission, type Journal } from "./submission";
 import type { FirmwareEntry, InventoryDevice } from "./ota";
-import { finishReads } from "./workspaceActions";
+import { refreshAfterCommit, finishReads } from "./workspaceActions";
 
 type Job = {
   id: string;
@@ -29,6 +29,7 @@ export function useRollout(
   request: Request,
   releases: Ref<FirmwareEntry[]>,
   notice: Ref<string>,
+  journal: Journal,
   jobId?: string,
 ) {
   const {
@@ -84,6 +85,7 @@ export function useRollout(
   const submit = createSubmission(
     (draft: Spec) => ({ id: crypto.randomUUID(), ...draft }),
     (body) => request("jobs", "POST", body),
+    journal,
   );
 
   async function open(id: string) {
@@ -111,7 +113,7 @@ export function useRollout(
     const { id } = await submit(spec);
     devices.value = [];
     notice.value = tr('发布任务已创建');
-    await finishReads(open(id), loadJobs());
+    await refreshAfterCommit(() => finishReads(open(id), loadJobs()));
   }
   async function control(action: keyof typeof confirmations) {
     const j = detail.value?.rollout;
@@ -120,7 +122,7 @@ export function useRollout(
       action,
       revision: j.revision,
     });
-    await refreshJobs();
+    await refreshAfterCommit(refreshJobs);
   }
 
   return {

@@ -29,6 +29,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS ota_notification_command ON ota_targets(notifi
  WHERE notification_command_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS ota_one_assignment ON ota_targets(tenant,device)
  WHERE status IN ('queued','ready','downloading','installing');
+CREATE INDEX IF NOT EXISTS ota_target_batch ON ota_targets(tenant,job,batch);
 CREATE INDEX IF NOT EXISTS ota_notify ON ota_targets(notify_after) WHERE status='ready';
 CREATE INDEX IF NOT EXISTS ota_expiry ON ota_targets(deadline) WHERE status IN ('ready','downloading','installing');
 CREATE INDEX IF NOT EXISTS ota_rollout_created ON ota_rollouts(tenant,created_at DESC,id DESC);

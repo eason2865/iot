@@ -9,6 +9,10 @@ import (
 	"iot/internal/telemetry"
 )
 
+type rowQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
 // Both lookup and confirmation use the receipt clock to prune partitions.
 func receiptArgs(records []telemetry.Record) []any {
 	times := make([]time.Time, len(records))
@@ -32,7 +36,7 @@ func receiptArgs(records []telemetry.Record) []any {
 // ReadPendingBatch is a read-only shortcut for notifications that still match
 // a live inbox row. A miss, replay, or large payload goes through Restore,
 // which also handles a different receive time and archived receipts.
-func ReadPendingBatch(ctx context.Context, db *sql.DB, records []telemetry.Record) ([]telemetry.Record, error) {
+func ReadPendingBatch(ctx context.Context, db rowQueryer, records []telemetry.Record) ([]telemetry.Record, error) {
 	if len(records) < 2 {
 		return nil, nil
 	}

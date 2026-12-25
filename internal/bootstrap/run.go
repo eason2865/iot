@@ -89,34 +89,31 @@ func Run(serviceName string) error {
 		errCh <- srv.ListenAndServe()
 	}()
 
-	defer func() {
-		cancel()
-		done := make(chan struct{})
-		go func() { background.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-		}
-	}()
 	shutdownCh := make(chan os.Signal, 1)
 	signal.Notify(shutdownCh, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(shutdownCh)
-
 	select {
-	case sig := <-shutdownCh:
-		cancel()
-		ctxShutdown, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancelShutdown()
-		if err := srv.Shutdown(ctxShutdown); err != nil {
-			return fmt.Errorf("shutdown after %s: %w", sig, err)
+	case <-shutdownCh:
+	case err = <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			err = nil
 		}
-		return nil
-	case err := <-errCh:
-		cancel()
-		if err == nil || errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
+	}
+	// Stop accepting requests on either signal or background failure. A
+	// single budget covers HTTP drain and completion of background work.
+	cancel()
+	drain, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	done := make(chan struct{})
+	go func() { background.Wait(); close(done) }()
+	if shutdownErr := srv.Shutdown(drain); shutdownErr != nil {
+		err = errors.Join(err, fmt.Errorf("HTTP shutdown: %w", shutdownErr), srv.Close())
+	}
+	select {
+	case <-done:
 		return err
+	case <-drain.Done():
+		return errors.Join(err, fmt.Errorf("background shutdown: %w", drain.Err()))
 	}
 }
 

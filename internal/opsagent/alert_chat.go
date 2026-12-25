@@ -44,7 +44,7 @@ func (s *Server) listAlerts(w http.ResponseWriter, r *http.Request) {
              WHEN cardinality(pending_channels)=0 THEN 'delivered'
              WHEN finished_at IS NOT NULL THEN 'exhausted'
              ELSE 'pending' END
-        FROM ops_alert_jobs ORDER BY (event->>'at')::timestamptz DESC,event_id DESC LIMIT 50`)
+        FROM ops_alert_jobs ORDER BY event_at DESC,event_id DESC LIMIT 50`)
 	if err != nil {
 		http.Error(w, "告警队列暂不可用", 503)
 		return

@@ -415,3 +415,23 @@ func TestOTAResumePublishesNewKafkaOffset(t *testing.T) {
 		t.Fatal("expected exactly one delivery after resume")
 	}
 }
+
+func TestOTAPublishDeadlineBoundedByTarget(t *testing.T) {
+	s, n := notificationFixture(t)
+	ctx := t.Context()
+	if err := s.NotifyOTA(ctx, n); err != nil {
+		t.Fatal(err)
+	}
+	event := publishNotice(t, s)
+	before := time.Now()
+	if _, err := s.db.Exec("UPDATE ota_targets SET deadline=clock_timestamp()+interval '10 seconds'"); err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := s.AdmitCommandDelivery(ctx, event, command.DeliveryLease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cmd.PublishUntil.After(before) || cmd.PublishUntil.After(time.Now().Add(10*time.Second)) {
+		t.Fatalf("notification has %v of publish budget", time.Until(cmd.PublishUntil))
+	}
+}

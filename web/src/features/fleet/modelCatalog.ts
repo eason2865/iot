@@ -1,6 +1,6 @@
 import { tr } from "../../i18n.ts";
 import { ref } from "vue";
-import { createSubmission } from "./submission.ts";
+import { createSubmission, type Journal } from "./submission.ts";
 import type { Request } from "../../request";
 import type { Model, ModelSummary } from "./types";
 
@@ -27,7 +27,7 @@ export const modelVersionPath = (id: string, version: number) => "/models/" + en
 
 type Page = {items: ModelSummary[]; hasMore: boolean};
 
-export function useModelCatalog(request: Request) {
+export function useModelCatalog(request: Request, journal: Journal) {
   const models = ref<ModelSummary[]>([]);
   const hasMore = ref(false);
   const definitions = new Map<string, Model>();
@@ -69,6 +69,7 @@ export function useModelCatalog(request: Request) {
       return { ...draft, version: (page.items[0]?.version ?? 0) + 1 };
     },
     body => request("/models", "POST", body),
+    journal,
   );
   async function publish(model: Omit<Model, "version">) {
     return (await submit(model)).version;

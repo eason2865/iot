@@ -94,8 +94,18 @@ jobs:
       - name: Check domain dependencies
         run: scripts/check-domain-deps.sh
 
-      - name: Test
-        run: go test ./...
+      - name: Test and verify integration coverage
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/go-tests.log"
+          go test -count=1 -v ./... | tee "$log" | awk '/^--- (SKIP|FAIL):|^ok[[:space:]]|^FAIL/ {print}' || { tail -200 "$log"; exit 1; }
+          awk '/^--- PASS:/ {passed++} /^--- SKIP:/ {skipped++}
+               END {printf "Top-level tests: %d passed, %d skipped\n", passed, skipped}' "$log" >> "$GITHUB_STEP_SUMMARY"
+          for name in TestBatchedOTA TestOTAPublishDeadlineBoundedByTarget TestOutageDefersEntireDurableBatch \
+            TestQueuedReceiptsShareOneSinkRequest TestProcessingCoordinatorLossReplaysOnlyUncommittedOffsets \
+            TestMQTTResultRecoveryAfterWorkerReplacement TestOTARolloutConsoleLimits; do
+            grep -F -- "--- PASS: $name " "$log" || { echo "Missing required integration coverage: $name"; exit 1; }
+          done
 
       - name: Verify authenticated Kafka publish and consumption
         if: matrix.arch == 'amd64'

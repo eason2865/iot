@@ -6,6 +6,11 @@ import (
 	"iot/internal/contracts"
 )
 
+const (
+	MaxDevices      = 500
+	MaxBatchMinutes = 10080
+)
+
 type Invalid string
 
 func (i Invalid) Error() string { return string(i) }
@@ -33,13 +38,13 @@ func (in Plan) Validate() error {
 	switch {
 	case !ValidDigest(in.FirmwareID):
 		return Invalid("固件 ID 必须为 SHA-256 摘要")
-	case len(in.Devices) == 0 || len(in.Devices) > 500:
+	case len(in.Devices) == 0 || len(in.Devices) > MaxDevices:
 		return Invalid("请选择 1–500 台设备")
-	case in.BatchSize < 1 || in.BatchSize > 500:
+	case in.BatchSize < 1 || in.BatchSize > MaxDevices:
 		return Invalid("每批设备数必须为 1–500")
 	case in.FailureLimit < 1 || in.FailureLimit > in.BatchSize:
 		return Invalid("失败阈值必须在 1 和每批设备数之间")
-	case in.BatchTimeoutMinutes < 1 || in.BatchTimeoutMinutes > 10080:
+	case in.BatchTimeoutMinutes < 1 || in.BatchTimeoutMinutes > MaxBatchMinutes:
 		return Invalid("每批时限必须为 1–10080 分钟")
 	}
 	seen := map[string]bool{}

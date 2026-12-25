@@ -427,3 +427,86 @@ func TestBacklogMetricAndDiagnosticServices(t *testing.T) {
 		t.Fatalf("metric=%s trace=%s", prom, trace)
 	}
 }
+
+func TestAlertReadyAgeExcludesFutureLeases(t *testing.T) {
+	db, err := sql.Open("pgx", queueTestDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := &Server{alerts: &alertQueue{db: db}}
+	if _, err = db.Exec(`INSERT INTO ops_alert_jobs(event_id,event,event_at,available_at,channel_count,pending_channels) VALUES ('leased','{}',now()-interval '1 day',now()+interval '1 minute',0,'{}'),('pending','{}',now()-interval '1 hour',now()-interval '12 seconds',0,'{}')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []float64{12, 0} {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+		var got float64
+		lines := strings.Split(strings.TrimSpace(w.Body.String()), "\n")
+		_, err = fmt.Sscanf(lines[len(lines)-1], "iot_ops_alert_ready_age_seconds %f", &got)
+		if w.Code != 200 || err != nil || got < want || got > want+3 {
+			t.Fatalf("age: %v %s", err, w.Body)
+		}
+		if _, err = db.Exec("UPDATE ops_alert_jobs SET finished_at=now() WHERE event_id='pending'"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAlertQueueProgressWhileOneReportIsBlocked(t *testing.T) {
+	dsn := queueTestDSN(t)
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	// A transaction-scoped lock stalls the first report's completion only.
+	// Both jobs have an existing report and no external notification channel.
+	_, err = db.ExecContext(ctx, `
+CREATE FUNCTION block_first() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.event_id='a' AND NEW.finished_at IS NOT NULL THEN
+   PERFORM pg_advisory_xact_lock(hashtext(current_schema()));
+ END IF;
+ RETURN NEW;
+END $$;
+CREATE TRIGGER stall BEFORE UPDATE ON ops_alert_jobs FOR EACH ROW EXECUTE FUNCTION block_first();
+INSERT INTO ops_alert_jobs(event_id,event,event_at,report,channel_count,pending_channels)
+ VALUES ('a','{}',now(),'{}',0,'{}'),('b','{}',now(),'{}',0,'{}');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext(current_schema()))"); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{alerts: &alertQueue{db: pool}}
+	done := make(chan struct{})
+	go func() { defer close(done); s.RunAlerts(ctx) }()
+	defer func() { cancel(); <-done }()
+	for {
+		var ok bool
+		err := db.QueryRowContext(ctx, `SELECT count(*)=2 FROM ops_alert_jobs
+ WHERE attempts=1 AND (event_id='b')=(finished_at IS NOT NULL)`).Scan(&ok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -19,6 +19,7 @@ func (w *Worker) consume(ctx context.Context, slot *consumerReader, kind string,
 	for ctx.Err() == nil {
 		var fatal error
 		var once sync.Once
+		w.metrics.SetWorkerComponent("kafka_"+kind, true)
 		err := w.consumeGeneration(ctx, *slot, kind, batchSize, func(run context.Context, batch []kafka.Message) error {
 			err := handle(run, batch)
 			// A sibling can lose the coordinator while this lane is still
@@ -28,6 +29,7 @@ func (w *Worker) consume(ctx context.Context, slot *consumerReader, kind string,
 			}
 			return err
 		})
+		w.metrics.SetWorkerComponent("kafka_"+kind, false)
 		if fatal != nil {
 			return fatal
 		}

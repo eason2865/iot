@@ -115,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /api/v1/tenants/{tenant}/commands/{id}/diagnoses", s.diagnose)
 	}
 	if s.alerts != nil {
+		mux.HandleFunc("GET /metrics", s.alerts.metrics)
 		mux.HandleFunc("POST /api/v1/webhooks/grafana", s.alerts.receive)
 		if s.alerts.consoleToken != "" {
 			mux.HandleFunc("GET /api/v1/monitoring", s.authorizeAlerts(s.monitoring))
@@ -131,7 +132,7 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 	if s.alerts != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 		defer cancel()
-		if _, err := s.alerts.db.ExecContext(ctx, "SELECT event_id, jsonb_typeof(report), delivery_unknown, channel_count, pending_channels FROM ops_alert_jobs LIMIT 0"); err != nil {
+		if _, err := s.alerts.db.ExecContext(ctx, "SELECT event_id,event_at, jsonb_typeof(report), delivery_unknown, channel_count, pending_channels FROM ops_alert_jobs LIMIT 0"); err != nil {
 			http.Error(w, "alert queue unavailable", http.StatusServiceUnavailable)
 			return
 		}

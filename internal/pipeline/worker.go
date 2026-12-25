@@ -208,7 +208,10 @@ func NewWorker(cfg WorkerConfig, store WorkerStore, tdengine telemetry.Sink, met
 		opts.SetConnectRetryInterval(2 * time.Second)
 		// Physical connection state covers loss; this synchronous callback
 		// invalidates grants before a reconnect can open the next connection.
-		opts.OnReconnecting = func(mqtt.Client, *mqtt.ClientOptions) { w.readiness.reset() }
+		opts.OnReconnecting = func(mqtt.Client, *mqtt.ClientOptions) {
+			w.readiness.reset()
+			w.metrics.SetWorkerComponent("mqtt", false)
+		}
 		ackTopics := normalizeAckTopicFilters(cfg)
 		if len(w.tenantAllowlist) > 0 {
 			ackTopics = scopedAckTopics(ackTopics, w.tenantAllowlist)
@@ -282,6 +285,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer func() {
 		w.readiness.stop()
+		w.metrics.SetWorkerComponent("mqtt", false)
 		cancel()
 		w.stopAckHandling()
 		if w.dlqWriter != nil {
@@ -290,6 +294,10 @@ func (w *Worker) Run(ctx context.Context) error {
 	}()
 	log.Printf("device-worker starting: kafka=%t mqtt=%t tenantAllowlist=%d", w.prepareConsumers != nil, w.mqtt != nil, len(w.tenantAllowlist))
 	group, groupCtx := errgroup.WithContext(runCtx)
+	if w.prepareConsumers != nil {
+		w.metrics.SetWorkerComponent("kafka_telemetry", false)
+		w.metrics.SetWorkerComponent("kafka_command", false)
+	}
 	if w.tdengine != nil {
 		group.Go(func() error { w.compensateUnwrittenTelemetry(groupCtx); return nil })
 	}
@@ -359,7 +367,11 @@ func (w *Worker) downlinkReady() bool {
 }
 
 func (w *Worker) CheckReady(context.Context) error {
-	if !w.downlinkReady() {
+	ready := w.downlinkReady()
+	if w != nil {
+		w.metrics.SetWorkerComponent("mqtt", ready)
+	}
+	if !ready {
 		return errors.New("MQTT device subscriptions are not ready")
 	}
 	return nil

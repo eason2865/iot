@@ -31,7 +31,11 @@ func ReserveDelivery(ctx context.Context, tx *sql.Tx, event command.Notice, leas
 		return command.Record{}, err
 	}
 	cmd.DeliveryAttempt, cmd.DeliveryUntil = attempt, command.LocalDeadline(started, cmd.UpdatedAt, until)
-	cmd.PublishUntil = command.LocalDeadline(started, cmd.UpdatedAt, cmd.ExpiresAt)
+	publishBy := cmd.ExpiresAt
+	if cutoff != nil && cutoff.Before(publishBy) {
+		publishBy = *cutoff
+	}
+	cmd.PublishUntil = command.LocalDeadline(started, cmd.UpdatedAt, publishBy)
 	return cmd, nil
 }
 

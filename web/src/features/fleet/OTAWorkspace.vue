@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import PendingSubmissions from "./PendingSubmissions.vue";
+import { useJournal } from "./useJournal";
 import { locale, tr } from "../../i18n.ts";
 import { computed, onMounted, watch } from "vue";
-import { otaStates as states } from "./ota";
+import { maxDevices, maxBatchMinutes, otaStates as states } from "./ota";
 import type { Request } from "../../request";
 import { useAction, useWorkspaceActions } from "./workspaceActions";
 import { useFirmwareUpload } from "./useFirmwareUpload";
@@ -19,6 +21,7 @@ const props = withDefaults(
   { modelLabel: (id: string) => id },
 );
 
+const { entries, journal } = useJournal(props.base + "/ota/jobs");
 const {
   request,
   busy,
@@ -52,7 +55,7 @@ const {
   refreshJobs,
   create,
   control,
-} = useRollout(request, releases, notice, props.jobId);
+} = useRollout(request, releases, notice, journal, props.jobId);
 
 const refreshDisabled = computed(() => busy.value || firmwareBusy.value || inventoryBusy.value);
 function refresh() {
@@ -77,6 +80,7 @@ watch(() => props.refreshKey, refresh);
   <p v-if="jobId && busy" role="status">{{ tr('正在读取发布任务…') }}</p>
   <section v-if="!jobId" class="ota-panel">
     <h2>{{ tr('OTA 固件升级') }}</h2>
+    <PendingSubmissions v-if="editable" :entries="entries" :journal="journal" :busy="busy" @inspect="item => act(() => open(item.id))" />
     <p v-if="firmwareError" role="alert" class="error">{{ firmwareError }}</p>
     <p v-if="firmwareNotice" role="status">{{ firmwareNotice }}</p>
     <form v-if="editable" class="filterbar lookup" @submit.prevent="manageFirmware(publish)">
@@ -142,7 +146,7 @@ watch(() => props.refreshKey, refresh);
             type="number"
             :disabled="refreshDisabled"
             min="1"
-            max="500"
+            :max="maxDevices"
             required
             v-model.number="batchSize" /></label
         ><label
@@ -158,7 +162,7 @@ watch(() => props.refreshKey, refresh);
             type="number"
             :disabled="refreshDisabled"
             min="1"
-            max="10080"
+            :max="maxBatchMinutes"
             required
             v-model.number="timeout"
         /></label>
@@ -190,7 +194,7 @@ watch(() => props.refreshKey, refresh);
           {{ tr('加载更多设备') }}
         </button>
       </fieldset>
-      <button :disabled="refreshDisabled || !devices.length || devices.length > 500">
+      <button :disabled="refreshDisabled || !devices.length || devices.length > maxDevices">
         {{ tr('发布到') }} {{ devices.length }} {{ tr('台设备') }}
       </button>
     </form>

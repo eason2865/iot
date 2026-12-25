@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PendingSubmissions from "./PendingSubmissions.vue";
+import { useJournal } from "./useJournal";
 import { locale, tr } from "../../i18n.ts";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useCursorPage } from "./cursorPage";
@@ -7,7 +9,7 @@ import DevicePanels from "./DevicePanels.vue";
 import DeviceFirmware from "./DeviceFirmware.vue";
 import OTAWorkspace from "./OTAWorkspace.vue";
 import type { Alarm, Model, Site } from "./types";
-import { useWorkspaceActions } from "./workspaceActions";
+import { refreshAfterCommit, useWorkspaceActions } from "./workspaceActions";
 import { useDeviceList } from "./useDeviceList";
 import { useDeviceSelection } from "./useDeviceSelection";
 import DeviceAlarms from "./DeviceAlarms.vue";
@@ -29,12 +31,13 @@ const props = defineProps<{
 const emit = defineEmits<{ navigate: [device: string, tab: string] }>();
 const root = "/tenants/" + encodeURIComponent(props.tenant) + "/fleet";
 const tab = ref<"archives" | "sites" | "models" | "devices" | "alarms" | "ota">("devices");
+const { entries, journal } = useJournal(root + "/models");
 const { request, run, busy, failure, message, signal } = useWorkspaceActions(props.api, root);
 const { items: archives, next: nextArchive, load: loadArchives } = useCursorPage<{
   key: string; samples: string; bytes: string; firstAt: string; lastAt: string; verifiedAt: string;
 }>(request, "/archives");
 const { models, hasMore, definition, ensureModels, loadMore, refreshModels, publish } =
-  useModelCatalog(request);
+  useModelCatalog(request, journal);
 const {
   devices,
   site,
@@ -123,7 +126,7 @@ async function publishModel(model: Omit<Model, "version">) {
   const version = await publish(model);
   inspectedModel.value = undefined;
   message.value = tr('物模型已发布 · v') + version;
-  await refreshModels();
+  await refreshAfterCommit(refreshModels);
 }
 onMounted(() => {
   void ensureModels().catch((error) => {
@@ -214,6 +217,8 @@ async function openAlarmHistory(alarm: Alarm) {
     :editable="!!(grant.write && grant.registerDevices)"
     :refresh-key="refreshKey"
   />
+  <PendingSubmissions v-if="tab === 'models' && grant.registerDevices" :entries="entries" :journal="journal" :busy="busy"
+    @inspect="item => run(async () => { inspectedModel = await definition(item.id, item.version!) })" />
   <ProductModels
     v-if="tab === 'models'"
     :models="models"

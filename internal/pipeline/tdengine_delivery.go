@@ -25,9 +25,10 @@ type telemetryCompletionMarker interface {
 // A marker failure leaves the receipt available for another scan. It must
 // never turn a successful sink write into a Kafka dead letter.
 type tdengineResult struct {
-	writeErr error
-	state    telemetry.SinkState
-	markErr  error
+	rejection string
+	writeErr  error
+	state     telemetry.SinkState
+	markErr   error
 }
 
 // Successful writes may be confirmed together. Persist a permanent rejection
@@ -36,13 +37,21 @@ func (w *Worker) writeOrReject(ctx context.Context, rec telemetry.Record, marker
 	return w.resolveWrite(ctx, rec, marker, w.tdengine.WriteBatch(ctx, []telemetry.Record{rec}))
 }
 
+func (w *Worker) rejectionReason(err error) string {
+	if err == nil || errors.Is(err, telemetry.ErrSinkNotReady) {
+		return ""
+	}
+	return w.tdengine.RejectionReason(err)
+}
+
 func (w *Worker) resolveWrite(ctx context.Context, rec telemetry.Record, marker telemetryCompletionMarker, err error) tdengineResult {
 	result := tdengineResult{writeErr: err}
 	if result.writeErr == nil || errors.Is(result.writeErr, telemetry.ErrSinkNotReady) {
 		return result
 	}
 	log.Printf(LogTDengineWriteError+": msg=%s err=%v", rec.MsgID, result.writeErr)
-	reason := w.tdengine.RejectionReason(result.writeErr)
+	reason := w.rejectionReason(err)
+	result.rejection = reason
 	if reason == "" {
 		return result
 	}

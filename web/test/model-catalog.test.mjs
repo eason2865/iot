@@ -8,7 +8,7 @@ test("concurrent catalog consumers share a page request and can retry a failed n
   const catalog = useModelCatalog(path => {
     paths.push(path);
     return new Promise((resolve, reject) => { finish = resolve; fail = reject; });
-  });
+  }, {read: () => [], write: assert.fail});
   const first = catalog.ensureModels();
   assert.equal(catalog.ensureModels(), first);
   finish({items:[{id:"alpha", version:2}], hasMore:true});

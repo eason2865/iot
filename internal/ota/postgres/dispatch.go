@@ -58,14 +58,14 @@ func (s *Store) Expire(ctx context.Context) (bool, error) {
 	}
 	defer tx.Rollback()
 	var t, j string
-	err = tx.QueryRowContext(ctx, `SELECT r.tenant,r.id FROM ota_targets t JOIN ota_rollouts r ON (t.tenant,t.job)=(r.tenant,r.id) WHERE t.status IN ('ready','downloading','installing') AND t.deadline<=now() ORDER BY t.deadline LIMIT 1 FOR UPDATE OF r SKIP LOCKED`).Scan(&t, &j)
+	err = tx.QueryRowContext(ctx, `SELECT r.tenant,r.id FROM ota_targets t JOIN ota_rollouts r ON (t.tenant,t.job)=(r.tenant,r.id) WHERE t.status IN `+timedStatuses+` AND t.deadline<=now() ORDER BY t.deadline LIMIT 1 FOR UPDATE OF r SKIP LOCKED`).Scan(&t, &j)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	changed, err := closeTargets(ctx, tx, t, j, "ota_expired", `UPDATE ota_targets SET status='expired',detail='批次超时，未确认升级成功',notify_after=NULL WHERE tenant=$1 AND job=$2 AND status IN ('ready','downloading','installing') AND deadline<=now()`)
+	changed, err := closeTargets(ctx, tx, t, j, "ota_expired", `UPDATE ota_targets SET status='expired',detail='批次超时，未确认升级成功',notify_after=NULL WHERE tenant=$1 AND job=$2 AND status IN `+timedStatuses+` AND deadline<=now()`)
 	if err != nil || !changed {
 		return false, err
 	}

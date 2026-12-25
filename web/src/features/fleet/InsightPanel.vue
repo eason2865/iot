@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import PendingSubmissions from "./PendingSubmissions.vue";
+import { useJournal } from "./useJournal";
 import { locale, tr } from "../../i18n.ts";
 import { computed, ref, watch } from "vue";
 import { createSubmission } from "./submission";
 import { useSiteDate } from "./useSiteDate";
-import { useWorkspaceActions } from "./workspaceActions";
+import { refreshAfterCommit, useWorkspaceActions } from "./workspaceActions";
 import type { Request } from "../../request";
 import type { Grant } from "../../workspace";
 import type { Metric } from "./types";
@@ -30,6 +32,7 @@ const workspace = ref<InsightWorkspace>(),
   profile = ref<Profile>(),
   result = ref<Run>(),
   review = ref<Review>();
+const { entries, journal } = useJournal(props.base + "/runs");
 const { request, busy, failure: error, run: act } = useWorkspaceActions(props.api, props.base);
 const { target, maxDate: tomorrow, submissionDate } = useSiteDate(() => profile.value?.timeZone, 1);
 const question = ref(""),
@@ -73,7 +76,7 @@ async function save() {
   const saved = await request<Profile>("", "PUT", profile.value);
   workspace.value!.profile = saved;
   acceptProfile(saved);
-  await load();
+  await refreshAfterCommit(load);
 }
 const submitForecast = createSubmission(
   (draft: { date: string; revision: number; scenario: Scenario }) =>
@@ -84,6 +87,7 @@ const submitForecast = createSubmission(
     result.value = run;
     selected.value = run.summary.id;
   },
+  journal,
 );
 async function generate() {
   await submitForecast({
@@ -91,7 +95,7 @@ async function generate() {
     revision: profile.value!.revision,
     scenario: profile.value!.storage ? { ...scenario.value } : {},
   });
-  await load();
+  await refreshAfterCommit(load);
 }
 async function openRun() {
   clearRun();
@@ -126,6 +130,8 @@ async function evaluate() {
       {{ error }} <button v-if="!workspace" @click="act(load)">{{ tr('重试') }}</button>
     </p>
     <template v-if="profile && workspace">
+      <PendingSubmissions v-if="grant.write" :entries="entries" :journal="journal" :busy="busy"
+        @inspect="item => act(async () => { selected = item.id; await openRun() })" />
       <button type="button" :disabled="busy" @click="act(load)">{{ tr('重新读取预测配置') }}</button>
       <div v-if="conflict" role="status">
         {{ tr('草稿基于 v') }}{{ profile.revision }}{{ tr('，当前配置 v') }}{{ workspace.profile.revision }}。
@@ -184,7 +190,7 @@ async function evaluate() {
         <label
           >{{ tr('站点目标日期') }}<input
             type="date"
-            v-model="target"
+            v-model="target" :disabled="busy"
             :max="tomorrow"
             required
         /></label>
@@ -195,7 +201,7 @@ async function evaluate() {
               min="0"
               :max="profile.storage.initialPct"
               step="any"
-              :value="scenario.reservePct"
+              :value="scenario.reservePct" :disabled="busy"
               :placeholder="tr('沿用配置')"
               @input="
                 scenario.reservePct =
@@ -205,7 +211,7 @@ async function evaluate() {
               "
           /></label>
           <label
-            >{{ tr('停产后负荷按零估算') }}<select v-model="scenario.shutdownHour">
+            >{{ tr('停产后负荷按零估算') }}<select v-model="scenario.shutdownHour" :disabled="busy">
               <option :value="undefined">{{ tr('全天正常运行') }}</option>
               <option v-for="h in 24" :key="h" :value="h - 1">
                 {{ h - 1 }} {{ tr('时起') }}

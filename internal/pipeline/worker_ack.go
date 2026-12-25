@@ -87,6 +87,7 @@ func (w *Worker) subscribeDeviceTopics(client mqtt.Client, topics []string) {
 		}
 	}
 	if w.readiness.confirm(generation) {
+		w.metrics.SetWorkerComponent("mqtt", true)
 		w.acks.readyOnce.Do(func() { close(w.acks.ready) })
 	}
 }

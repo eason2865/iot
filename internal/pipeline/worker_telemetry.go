@@ -22,11 +22,14 @@ func (w *Worker) handleTelemetry(ctx context.Context, batch []kafka.Message) err
 	var reread bool
 	if len(batch) > 1 && w.tdengine != nil && w.compensation != nil {
 		outcome := w.writePendingBatch(ctx, batch)
-		w.metrics.ObserveTelemetryBatch(outcome, len(batch))
+		w.metrics.ObserveTelemetryBatch(string(outcome), len(batch))
 		switch outcome {
-		case "hit":
+		case batchHit, batchDeferred:
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return w.telemetryReader.CommitMessages(ctx, batch...)
-		case "read_error", "receipt_miss", "write_error":
+		case batchReadError, batchMiss, batchRejected:
 			// All messages have passed decoding and the bulk read was attempted.
 			reread = w.store != nil
 		}
@@ -58,26 +61,40 @@ func (w *Worker) handleTelemetry(ctx context.Context, batch []kafka.Message) err
 	return err
 }
 
-// Batch only pending, already durable notifications. On any uncertainty
-// use the ordered single-message path to resolve each result and DLQ offset.
+type batchOutcome string
+
+const (
+	batchSchemaPending batchOutcome = "schema_pending"
+	batchLargePayload  batchOutcome = "large_payload"
+	batchInvalid       batchOutcome = "invalid_or_filtered"
+	batchDuplicate     batchOutcome = "duplicate"
+	batchHit           batchOutcome = "hit"
+	batchDeferred      batchOutcome = "deferred"
+	batchReadError     batchOutcome = "read_error"
+	batchMiss          batchOutcome = "receipt_miss"
+	batchRejected      batchOutcome = "write_error"
+)
+
+// Only defer when every message has a durable, pending receipt.
+// Missing receipts and permanent failures still require ordered resolution.
 // TDengine's (timestamp, message ID) key makes partial writes safe to retry.
-func (w *Worker) writePendingBatch(ctx context.Context, batch []kafka.Message) string {
+func (w *Worker) writePendingBatch(ctx context.Context, batch []kafka.Message) batchOutcome {
 	if w.tdengine.SchemaPending() {
-		return "schema_pending"
+		return batchSchemaPending
 	}
 	started := time.Now()
 	request := make([]telemetry.Record, len(batch))
 	for i, msg := range batch {
 		if len(msg.Value) > 64<<10 {
-			return "large_payload"
+			return batchLargePayload
 		}
 		rec, err := telemetry.Decode(msg.Value)
 		if err != nil || !w.tenantAllowed(rec.TenantID) {
-			return "invalid_or_filtered"
+			return batchInvalid
 		}
 		for _, prev := range request[:i] {
 			if prev.MsgID == rec.MsgID && prev.DeviceID == rec.DeviceID && prev.TenantID == rec.TenantID {
-				return "duplicate"
+				return batchDuplicate
 			}
 		}
 		request[i] = rec
@@ -86,13 +103,20 @@ func (w *Worker) writePendingBatch(ctx context.Context, batch []kafka.Message) s
 	rows, err := w.compensation.ReadPendingTelemetry(ctx, request)
 	w.metrics.ObserveStage("telemetry_receipt", start)
 	if err != nil {
-		return "read_error"
+		return batchReadError
 	}
 	if len(rows) != len(batch) {
-		return "receipt_miss"
+		return batchMiss
 	}
 	if err := w.tdengine.WriteBatch(ctx, rows); err != nil {
-		return "write_error"
+		if w.rejectionReason(err) != "" {
+			return batchRejected
+		}
+		log.Printf(LogTDengineWriteError+": first=%s count=%d err=%v", rows[0].MsgID, len(rows), err)
+		for range rows {
+			w.metrics.IncDeviceWorker("telemetry", "deferred")
+		}
+		return batchDeferred
 	}
 	w.confirmTelemetry(ctx, rows)
 	for _, msg := range batch {
@@ -100,7 +124,7 @@ func (w *Worker) writePendingBatch(ctx context.Context, batch []kafka.Message) s
 			w.metrics.ObserveDuration("telemetry_kafka_age", started.Sub(msg.Time))
 		}
 	}
-	return "hit"
+	return batchHit
 }
 
 func (w *Worker) deliverTelemetry(ctx context.Context, msg kafka.Message, pending *[]telemetry.Record) error {
@@ -145,7 +169,7 @@ func (w *Worker) deliverTelemetry(ctx context.Context, msg kafka.Message, pendin
 			}
 		}
 		result := w.writeOrReject(ctx, storedRec, w.compensation)
-		if errors.Is(result.writeErr, telemetry.ErrSinkNotReady) && w.store != nil {
+		if result.writeErr != nil && result.rejection == "" && w.store != nil && w.compensation != nil {
 			// The PostgreSQL receipt can be completed by compensation.
 			w.metrics.IncDeviceWorker("telemetry", "deferred")
 			return nil

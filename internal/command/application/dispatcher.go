@@ -34,6 +34,7 @@ type Dispatcher struct {
 	publisher    Publisher
 	timeout      time.Duration
 	PollInterval time.Duration
+	Wake         <-chan struct{}
 	lease        time.Duration
 	batchSize    int
 	concurrency  int
@@ -109,33 +110,34 @@ func (d *Dispatcher) DispatchPending(ctx context.Context) {
 func (d *Dispatcher) dispatch(ctx context.Context, continuous bool) {
 	var lanes sync.WaitGroup
 	width := min(d.concurrency, d.batchSize)
+	// One shared ticker lets any free lane take the fallback scan, even
+	// when a previous claim is stalled. Without a creation signal, preserve
+	// the original staggered polling rate.
+	var poll <-chan time.Time
+	if continuous {
+		interval := d.PollInterval
+		if d.Wake == nil {
+			interval = max(time.Nanosecond, interval/time.Duration(width))
+		}
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		poll = ticker.C
+	}
 	for lane := range width {
 		lanes.Go(func() {
-			// Spread idle polls across the interval without increasing the
-			// number of queries or slowing down a lane draining a backlog.
-			if continuous && lane > 0 {
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(d.PollInterval * time.Duration(lane) / time.Duration(width)):
-				}
-			}
-			ticker := time.NewTicker(d.PollInterval)
-			defer ticker.Stop()
+			drain := !continuous || lane == 0
 			for ctx.Err() == nil {
-				full := d.publishBatch(ctx, lane, width)
+				if !drain {
+					select {
+					case <-ctx.Done():
+						return
+					case <-d.Wake:
+					case <-poll:
+					}
+				}
+				drain = d.publishBatch(ctx, lane, width)
 				if !continuous {
 					return
-				}
-				// A full, successful batch indicates more work may be ready.
-				// Keep the same number of lanes and never preclaim leases.
-				if full {
-					continue
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
 				}
 			}
 		})

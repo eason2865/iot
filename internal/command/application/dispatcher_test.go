@@ -199,3 +199,27 @@ func TestTimeoutScanContinuesDuringSlowPublish(t *testing.T) {
 		t.Fatal("expiry stalled behind pending publish")
 	}
 }
+
+func TestLocalWakeDrainsBetweenIdleScans(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		s := new(stubDispatchStore)
+		wake := make(chan struct{}, 1)
+		d := NewDispatcher(s, dispatchPublisher{publish: func(context.Context, command.Record) error { return nil }}, time.Minute)
+		d.Wake = wake
+		go d.dispatch(ctx, true)
+		synctest.Wait()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if s.claims != 3 {
+			t.Fatalf("idle claims=%d", s.claims)
+		}
+		s.commands = []command.Record{{ID: "new"}}
+		wake <- struct{}{}
+		synctest.Wait()
+		if len(s.commands) != 0 {
+			t.Fatal("missed immediate wake")
+		}
+	})
+}

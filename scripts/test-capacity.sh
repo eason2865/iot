@@ -204,7 +204,7 @@ storage_memory() {
 collect_metrics() {
   "${compose[@]}" exec -T postgres sh -c '
     for target do
-      wget -q -T 2 -O - "http://$target/metrics" | grep -E "^go_sql_(wait_count_total|wait_duration_seconds_total|in_use_connections|max_open_connections)|^iot_(kafka_consumer_lag|kafka_lag_sample_up|backlog_sample_up|backlog_records|backlog_oldest_seconds|device_worker_total|pipeline_duration_seconds_(sum|count))" | sed "s/^/$target /" || true
+      wget -q -T 2 -O - "http://$target/metrics" | grep -E "^go_sql_(wait_count_total|wait_duration_seconds_total|in_use_connections|max_open_connections)|^iot_(kafka_consumer_lag|kafka_lag_sample_up|backlog_sample_up|backlog_records|backlog_oldest_seconds|device_worker_total|worker_component_up|pipeline_duration_seconds_(sum|count))" | sed "s/^/$target /" || true
     done' sh "${targets[@]}" | while IFS= read -r metric; do
       # Compose can split a line across chunks. Keep generator output
       # from landing in the middle of a Prometheus sample.

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -59,9 +60,11 @@ func TestCompensationCancellationInterruptsTDengineRequest(t *testing.T) {
 func TestPartialTDengineBatchLeavesReceiptsPending(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
+	var attempts atomic.Int32
 	insert := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"code":0,"column_meta":[["affected_rows","INT",4]],"data":[[1]],"rows":1}`)
+		// The first response reports only one row, recovery writes both.
+		fmt.Fprintf(w, `{"code":0,"column_meta":[["affected_rows","INT",4]],"data":[[%d]],"rows":1}`, attempts.Add(1))
 	})
 	sinkMetrics := instrument.NewMetrics()
 	td := mockWriter(t, insert, sinkMetrics)
@@ -78,21 +81,27 @@ func TestPartialTDengineBatchLeavesReceiptsPending(t *testing.T) {
 		}
 		batch = append(batch, kafka.Message{Value: raw})
 	}
-	if worker.writePendingBatch(ctx, batch) != "write_error" || !strings.Contains(scrapeMetrics(t, sinkMetrics), `iot_tdengine_write_total{result="error"} 1`+"\n") {
-		t.Fatal("partial rows must fail the batch")
-	}
-	var pending []telemetry.Record
-	for _, msg := range batch {
-		if err := worker.deliverTelemetry(ctx, msg, &pending); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(pending) != 2 {
-		t.Fatalf("individual retries=%d", len(pending))
-	}
-	if err := worker.markWritten(ctx, s, pending...); err != nil {
+	reader := new(commitCount)
+	worker.telemetryReader = reader
+	if err := worker.handleTelemetry(ctx, batch); err != nil {
 		t.Fatal(err)
 	}
+	if attempts.Load() != 1 || reader.n != 2 || !strings.Contains(scrapeMetrics(t, sinkMetrics), `iot_tdengine_write_total{result="error"} 1`+"\n") {
+		t.Fatal("a partial write should defer the durable batch without row retries")
+	}
+	rows, _, err := s.ClaimUnwrittenTelemetry(ctx, 0, 0, nil, 16)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("pending=%d err=%v", len(rows), err)
+	}
+	result := worker.compensateBatch(ctx, rows, s)
+	if result != (compensationResult{written: 2}) || attempts.Load() != 2 {
+		t.Fatalf("recovery=%+v attempts=%d", result, attempts.Load())
+	}
+	pending, err := s.ReadPendingTelemetry(ctx, rows)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("still pending=%d err=%v", len(pending), err)
+	}
+
 }
 
 // Emulate schema inspection before handing actual INSERTs to the fault fixture.

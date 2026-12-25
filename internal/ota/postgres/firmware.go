@@ -64,7 +64,7 @@ func (s *Store) ListInventory(ctx context.Context, f domain.InventoryFilter) (*d
 	query += ` WHERE i.tenant=$1 AND i.device>$3 AND starts_with(i.device,$4) AND ` + eligibleDevice
 	if f.FirmwareID != "" {
 		query += ` AND NOT EXISTS(SELECT 1 FROM ota_targets t WHERE (t.tenant,t.device)=(i.tenant,i.device)
-  AND t.status IN ('queued','ready','downloading','installing'))`
+  AND t.status IN ` + assignedStatuses + `)`
 	}
 	rows, err := s.db.QueryContext(ctx, query+` ORDER BY i.device LIMIT $5`, args...)
 	if err != nil {

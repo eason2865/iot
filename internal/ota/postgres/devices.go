@@ -50,7 +50,7 @@ func (x deviceTx) PollTarget(in domain.Device) (*domain.Offer, error) {
 		return nil, err
 	}
 	var j string
-	err = tx.QueryRowContext(ctx, `SELECT job FROM ota_targets WHERE tenant=$1 AND device=$2 AND status IN ('ready','downloading','installing')`, t, d).Scan(&j)
+	err = tx.QueryRowContext(ctx, `SELECT job FROM ota_targets WHERE tenant=$1 AND device=$2 AND status IN `+timedStatuses, t, d).Scan(&j)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

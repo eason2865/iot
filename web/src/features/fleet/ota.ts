@@ -1,4 +1,6 @@
 import { tr } from "../../i18n.ts";
+export const maxDevices = 500;
+export const maxBatchMinutes = 10080;
 export const otaStates: Record<string, string> = {
   running: tr('发布中'),
   paused: tr('已暂停'),

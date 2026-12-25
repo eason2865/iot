@@ -27,7 +27,13 @@ let active = true;
 let pendingRead: AbortController | undefined;
 onUnmounted(() => { active = false; pendingRead?.abort(); clearTimeout(timer); });
 
-async function refresh(polls = 0) {
+let pollUntil = 0;
+function schedulePoll() {
+  const remaining = pollUntil - Date.now();
+  if (remaining > 0) timer = setTimeout(() => void refresh(), Math.min(5000, remaining));
+}
+
+async function refresh() {
   clearTimeout(timer);
   pendingRead?.abort();
   pendingRead = new AbortController();
@@ -38,8 +44,8 @@ async function refresh(polls = 0) {
       const cmd = await props.api<CommandRecord>(`/tenants/${encodeURIComponent(p.tenant)}/commands/${encodeURIComponent(commandId)}`, { signal });
       if (signal.aborted) return;
       message.value = `${tr("命令")} ${cmd.id} · ${commandLabel(cmd)}${cmd.result?.errorCode ? " · " + cmd.result.errorCode : ""}`;
-      if (polls > 0 && !["acked","failed","timeout","expired"].includes(cmd.status))
-        timer = setTimeout(() => void refresh(polls - 1), 5000);
+      if (!["acked","failed","timeout","expired"].includes(cmd.status)) schedulePoll();
+      else pollUntil = 0;
       return;
     }
     const shadow = await props.api<{
@@ -52,10 +58,14 @@ async function refresh(polls = 0) {
       message.value = `${tr("设备已上报并同步为")} ${p.seconds} ${tr("秒")}`;
     } else {
       message.value = tr('平台已保存，等待设备上报。');
-      if (polls > 0) timer = setTimeout(() => void refresh(polls - 1), 5000);
+      schedulePoll();
+      return;
     }
+    pollUntil = 0;
   } catch (e) {
-    if (!signal.aborted) message.value = e instanceof Error ? e.message : tr('无法读取同步状态');
+    if (signal.aborted) return;
+    schedulePoll();
+    message.value = e instanceof Error ? e.message : tr('无法读取同步状态');
   }
 }
 async function confirm() {
@@ -78,7 +88,8 @@ async function confirm() {
     state.value = "accepted";
     if (p.kind === "replay") { message.value = result.message ?? tr('请核对重放记录'); return; }
     message.value = tr('平台已受理，正在核对设备状态。');
-    await refresh(12);
+    pollUntil = Date.now() + 60_000;
+    await refresh();
   } catch (e) {
     message.value = e instanceof Error ? e.message : tr('确认失败，请核对操作状态');
   } finally { busy.value = false; }

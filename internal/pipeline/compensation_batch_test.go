@@ -2,10 +2,16 @@ package pipeline
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/segmentio/kafka-go"
+
+	"iot/internal/instrument"
 	"iot/internal/telemetry"
 )
 
@@ -67,5 +73,39 @@ func TestTelemetryCapacityLeavesControlHeadroom(t *testing.T) {
 		if got := TelemetryConcurrency(tc[0], tc[1]); got != tc[2] {
 			t.Fatal(tc, got)
 		}
+	}
+}
+
+type pendingReceipts struct{ telemetryCompensationStore }
+
+func (pendingReceipts) ReadPendingTelemetry(_ context.Context, rows []telemetry.Record) ([]telemetry.Record, error) {
+	return rows, nil
+}
+
+type commitCount struct {
+	consumerReader
+	n int
+}
+
+func (c *commitCount) CommitMessages(_ context.Context, m ...kafka.Message) error {
+	c.n += len(m)
+	return nil
+}
+func (*batchSink) SchemaPending() bool { return false }
+
+func TestOutageDefersEntireDurableBatch(t *testing.T) {
+	s := &batchSink{failAfter: 1}
+	reader := new(commitCount)
+	w := Worker{tdengine: s, compensation: pendingReceipts{}, telemetryReader: reader, metrics: instrument.NewMetrics()}
+	batch := make([]kafka.Message, telemetryBatchSize)
+	for i := range batch {
+		r := telemetry.Record{TenantID: "t", DeviceID: "d", Type: "temp", Version: "v1", MsgID: strconv.Itoa(i), Ts: time.Now().UnixMilli(), ReceivedAt: time.Now(), Payload: []byte("{}")}
+		batch[i].Value, _ = json.Marshal(r)
+	}
+	if err := w.handleTelemetry(t.Context(), batch); err != nil {
+		t.Fatal(err)
+	}
+	if reader.n != len(batch) || s.writes != 1 || s.marks != 0 || !strings.Contains(scrapeMetrics(t, w.metrics), `iot_device_worker_total{kind="telemetry",result="deferred"} 16`) {
+		t.Fatalf("committed=%d writes=%d marked=%d", reader.n, s.writes, s.marks)
 	}
 }

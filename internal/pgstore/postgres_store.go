@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	commandapp "iot/internal/command/application"
 	"iot/internal/contracts"
 	insightpg "iot/internal/insights/postgres"
 	"iot/internal/instrument"
@@ -30,11 +31,12 @@ type rowQuerier interface {
 
 type PostgresStore struct {
 	insightpg.Snapshots
-	history    HistoryReader
-	db         *sql.DB
-	ttl        time.Duration
-	ackTimeout time.Duration
-	metrics    *instrument.Metrics
+	history     HistoryReader
+	db          *sql.DB
+	ttl         time.Duration
+	ackTimeout  time.Duration
+	metrics     *instrument.Metrics
+	commandWake chan struct{}
 }
 
 // PingContext exposes the underlying connection health check so the /readyz
@@ -73,6 +75,19 @@ func OpenPostgresStore(dsn string, ttl time.Duration, autoMigrate bool) (*Postgr
 		}
 	}
 	return store, nil
+}
+
+// Wakeups are hints local to this process. Other replicas and retries
+// still make progress through the dispatcher's periodic claim.
+func (s *PostgresStore) CommandWakeups() <-chan struct{} { return s.commandWake }
+
+// Acquisition includes pool waiting, opening and validating the connection,
+// but excludes the transaction itself and any server-side row lock waits.
+func (s *PostgresStore) acquire(ctx context.Context, stage string) (*sql.Conn, error) {
+	start := time.Now()
+	conn, err := s.db.Conn(ctx)
+	s.metrics.ObserveStage(stage, start)
+	return conn, err
 }
 
 func (s *PostgresStore) ConnectionLimit() int { return s.db.Stats().MaxOpenConnections }
@@ -143,5 +158,5 @@ func isTransientStoreError(err error) bool {
 
 // New uses the supplied connection pool and command timing policy.
 func New(db *sql.DB, ttl, ackTimeout time.Duration) *PostgresStore {
-	return &PostgresStore{Snapshots: insightpg.NewSnapshots(db), db: db, ttl: ttl, ackTimeout: ackTimeout}
+	return &PostgresStore{commandWake: make(chan struct{}, commandapp.DefaultConcurrency), Snapshots: insightpg.NewSnapshots(db), db: db, ttl: ttl, ackTimeout: ackTimeout}
 }

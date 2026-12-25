@@ -106,7 +106,7 @@ func (w *Worker) compensateTelemetryRows(ctx context.Context, rows []telemetry.R
 			}
 			batch = allowed
 		}
-		if len(batch) > 0 && !w.compensateBatch(ctx, batch, marker) {
+		if len(batch) > 0 && w.compensateBatch(ctx, batch, marker).deferred > 0 {
 			// A failed write may have partially landed. Keep that entire batch
 			// leased and release only later batches that never reached the sink.
 			w.releaseUnattempted(ctx, rows)
@@ -132,33 +132,58 @@ func (w *Worker) releaseUnattempted(ctx context.Context, rows []telemetry.Record
 	}
 }
 
+type compensationResult struct {
+	written, rejected, markFailed, deferred int
+}
+
+func (r compensationResult) add(other compensationResult) compensationResult {
+	r.written += other.written
+	r.rejected += other.rejected
+	r.markFailed += other.markFailed
+	r.deferred += other.deferred
+	return r
+}
+
 // Only permanent input errors warrant bisection. Do not multiply requests
 // during an outage. The timestamp and message ID make partial writes replayable.
-func (w *Worker) compensateBatch(ctx context.Context, rows []telemetry.Record, marker telemetryCompletionMarker) bool {
+func (w *Worker) compensateBatch(ctx context.Context, rows []telemetry.Record, marker telemetryCompletionMarker) compensationResult {
 	err := w.tdengine.WriteBatch(ctx, rows)
+	result := compensationResult{}
 	status := "ok"
 	switch {
 	case err == nil:
 		if w.markWritten(ctx, marker, rows...) != nil {
 			status = "mark_error"
+			result.markFailed = len(rows)
+		} else {
+			result.written = len(rows)
 		}
-	case w.tdengine.RejectionReason(err) == "":
+	case w.rejectionReason(err) == "":
 		log.Printf(LogTDengineWriteError+": first=%s count=%d err=%v", rows[0].MsgID, len(rows), err)
 		w.metrics.IncDeviceWorker("telemetry_compensate", "transient_error")
-		return false
+		return compensationResult{deferred: len(rows)}
 	case len(rows) > 1:
 		mid := len(rows) / 2
-		return w.compensateBatch(ctx, rows[:mid], marker) && w.compensateBatch(ctx, rows[mid:], marker)
+		left := w.compensateBatch(ctx, rows[:mid], marker)
+		if left.deferred > 0 || ctx.Err() != nil {
+			left.deferred += len(rows) - mid
+			return left
+		}
+		return left.add(w.compensateBatch(ctx, rows[mid:], marker))
 	default:
-		result := w.resolveWrite(ctx, rows[0], marker, err)
-		if result.markErr != nil {
+		res := w.resolveWrite(ctx, rows[0], marker, err)
+		if res.markErr != nil {
 			status = "mark_error"
-		} else if result.state.Rejection != "" {
+			result.markFailed = 1
+		} else if res.state.Rejection != "" {
 			status = "permanent_error"
+			result.rejected = 1
+		} else {
+			result.written = 1
 		}
 	}
 	for range rows {
 		w.metrics.IncDeviceWorker("telemetry_compensate", status)
 	}
-	return true
+	return result
 }

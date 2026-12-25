@@ -1,3 +1,4 @@
+import { refreshAfterCommit } from "./workspaceActions";
 import { tr } from "../../i18n.ts";
 import { ref, type Ref } from "vue";
 import type { Request } from "../../request";
@@ -59,7 +60,7 @@ export function useFirmwareUpload(
     }
     await request("firmware", "POST", manifest);
     notice.value = tr('固件清单已验签并登记');
-    await loadFirmware();
+    await refreshAfterCommit(() => loadFirmware());
   }
 
   return { releases, nextFirmware, loadFirmware, file, imageFile, upload, publish };

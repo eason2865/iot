@@ -63,6 +63,10 @@ func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, k
 		if err := tx.Commit(); err != nil {
 			return command.Record{}, err
 		}
+		select {
+		case s.commandWake <- struct{}{}:
+		default:
+		}
 		return record, nil
 	})
 }
@@ -103,7 +107,12 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 	}
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
+	conn, err := s.acquire(ctx, "pg_acquire_command_ack")
+	if err != nil {
+		return command.Record{}, err
+	}
+	defer conn.Close()
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return command.Record{}, err
 	}
@@ -273,7 +282,12 @@ func (s *PostgresStore) AdmitCommandDelivery(ctx context.Context, event command.
 }
 
 func (s *PostgresStore) tryAdmitCommandDelivery(ctx context.Context, event command.Record, lease time.Duration) (command.Record, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	conn, err := s.acquire(ctx, "pg_acquire_command_admission")
+	if err != nil {
+		return command.Record{}, err
+	}
+	defer conn.Close()
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return command.Record{}, err
 	}

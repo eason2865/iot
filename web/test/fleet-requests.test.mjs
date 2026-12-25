@@ -33,12 +33,13 @@ test("a late filter result cannot replace a newer page or its cursor", async () 
 test("model drafts are snapshotted before lookup and reuse the version until a conflict", async () => {
   let version = 1;
   const sent = [];
+  let entries = [];
   const catalog = useModelCatalog(async (path, method, body) => {
     if (method !== "POST") return { items: [{ version }] };
     sent.push(body);
     if (sent.length === 1) throw Error("lost");
     if (sent.length === 2) throw Object.assign(Error("conflict"), { status: 409 });
-  });
+  }, { read: () => entries, write: value => { entries = value; } });
   const draft = { id: "pump", metrics: [{ key: "speed" }] };
   const first = catalog.publish(draft);
   draft.metrics[0].key = "pressure";

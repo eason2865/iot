@@ -62,3 +62,11 @@ export async function finishReads(...reads: Promise<void>[]) {
     if (result.status === "rejected") throw result.reason;
   }
 }
+
+// A committed write should never look like a failed submission on a stale view.
+export async function refreshAfterCommit(read: () => Promise<void>) {
+  try { await read(); }
+  catch (cause) {
+    throw Error(tr("提交成功，刷新失败，请重新读取") + " · " + messageOf(cause));
+  }
+}

@@ -78,7 +78,7 @@ test("manual status refresh supersedes a slow command poll", async ({page}) => {
     if (path.endsWith("/commands/cmd")) {
       const first = ++reads === 1;
       if (first) await delayed.promise;
-      return json({id:"cmd",status:first?"sent":"acked"});
+      return json({id:"cmd",status:reads < 3?"sent":"acked"});
     }
     throw Error("Unexpected request "+path);
   });
@@ -93,5 +93,6 @@ test("manual status refresh supersedes a slow command poll", async ({page}) => {
   await page.getByRole("button",{name:"刷新执行状态"}).click();
   await aborted;
   delayed.resolve();
+  await expect.poll(() => reads, { timeout: 8000 }).toBe(3);
   await expect(page.getByRole("dialog")).toContainText("已回执");
 });

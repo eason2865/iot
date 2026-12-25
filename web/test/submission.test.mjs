@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createSubmission } from "../src/features/fleet/submission.ts";
+import { createSubmission, forget } from "../src/features/fleet/submission.ts";
+
+function memory() {
+  let data = [];
+  return { read: () => data, write: entries => { data = entries; } };
+}
 
 test("uncertain A survives B and a conflict only retires its own draft", async () => {
   const attempts = [];
@@ -11,6 +16,7 @@ test("uncertain A survives B and a conflict only retires its own draft", async (
       attempts.push(body.id);
       if (status) throw Object.assign(Error("response lost"), { status });
     },
+    memory(),
   );
   const a = { devices: ["a"] }, b = { devices: ["b"] };
   await assert.rejects(send(a));
@@ -27,27 +33,46 @@ test("uncertain A survives B and a conflict only retires its own draft", async (
 test("expired uncertain drafts require explicit confirmation before replacing their ID", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1 });
   let seq = 0;
-  const submit = createSubmission(() => ++seq, async id => {
+  const submit = createSubmission(a => ({...a, id: ++seq}), async ({id}) => {
     if (id === 1) throw Error("offline");
-  });
-  await assert.rejects(submit("a"));
+  }, memory());
+  await assert.rejects(submit({}));
   t.mock.timers.tick(86_400_000);
   globalThis.confirm = () => false;
   t.after(() => { delete globalThis.confirm; });
-  await assert.rejects(submit("a"));
+  await assert.rejects(submit({}));
   assert.equal(seq, 1);
   globalThis.confirm = () => true;
-  assert.equal(await submit("a"), 2);
+  assert.equal((await submit({})).id, 2);
 });
 
 test("a full draft cache blocks new requests without losing the oldest retry key", async () => {
   let next = 0, offline = true;
-  const submit = createSubmission(() => ++next, async () => {
+  const journal = memory();
+  const submit = createSubmission(draft => ({...draft, id: ++next}), async () => {
     if (offline) throw Error("offline");
-  });
-  for (let n = 0; n < 32; n++) await assert.rejects(submit(n), /offline/);
+  }, journal);
+  for (let n = 0; n < 32; n++) await assert.rejects(submit({n}), /offline/);
   offline = false;
-  await assert.rejects(submit(32));
-  assert.equal(await submit(0), 1);
-  assert.equal(await submit(32), 33);
+  await assert.rejects(submit({n: 32}));
+  forget(journal, journal.read()[1]);
+  assert.equal((await submit({n: 32})).id, 33);
+  assert.equal((await submit({n: 0})).id, 1);
+});
+
+test("reload reuses the same ID for reordered properties but keeps OTA device order", async () => {
+  let saved = "[]", id = 0;
+  const journal = { read: () => JSON.parse(saved), write: rows => { saved = JSON.stringify(rows); } };
+  const make = () => createSubmission(
+    draft => ({...draft, id: String(++id)}),
+    async () => { throw Error("offline"); }, journal,
+  );
+  const devices = ["first", "second"];
+  await assert.rejects(make()({devices, scenario: {reservePct: 20, shutdownHour: 18}}), /offline/);
+  assert.doesNotMatch(saved, /reservePct|first|shutdownHour/);
+  const retry = make();
+  await assert.rejects(retry({scenario: {shutdownHour: 18, reservePct: 20}, devices}), /offline/);
+  assert.equal(id, 1);
+  await assert.rejects(retry({devices: devices.reverse(), scenario: {reservePct: 20, shutdownHour: 18}}), /offline/);
+  assert.equal(id, 2);
 });

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -28,8 +29,9 @@ var (
 )
 
 type Store struct {
-	db    *bolt.DB
-	limit int
+	db        *bolt.DB
+	limit     int
+	profileMu sync.Mutex
 }
 
 // Each identity and installation has its own file and exclusive writer.
@@ -92,6 +94,10 @@ func (s *Store) SetProfile(p *contracts.AccessProfile) error {
 			return err
 		}
 	}
+	// Serialize profile writers while retaining the read-only fast path for
+	// unchanged profiles. Sample appends need not wait for the comparison.
+	s.profileMu.Lock()
+	defer s.profileMu.Unlock()
 	var unchanged bool
 	err := s.db.View(func(tx *bolt.Tx) error {
 		unchanged = bytes.Equal(data, tx.Bucket(profiles).Get(profileKey))

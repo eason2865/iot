@@ -100,7 +100,12 @@ func (s *PostgresStore) TelemetryReceipts(ctx context.Context, tenant, device st
 func (s *PostgresStore) ReadPendingTelemetry(ctx context.Context, records []telemetry.Record) ([]telemetry.Record, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	return telemetrypg.ReadPendingBatch(ctx, s.db, records)
+	conn, err := s.acquire(ctx, "pg_acquire_receipt")
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	return telemetrypg.ReadPendingBatch(ctx, conn, records)
 }
 
 func (s *PostgresStore) MarkTelemetryTDengineWrittenContext(ctx context.Context, records ...telemetry.Record) error {
@@ -128,7 +133,12 @@ func (s *PostgresStore) ReleaseUnattemptedTelemetry(ctx context.Context, rows []
 func (s *PostgresStore) ClaimUnwrittenTelemetry(ctx context.Context, minAge time.Duration, afterID int64, tenantIDs []string, limit int) ([]telemetry.Record, int64, error) {
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	return telemetrypg.ClaimUnwritten(ctx, s.db, minAge, afterID, tenantIDs, limit)
+	conn, err := s.acquire(ctx, "pg_acquire_compensation")
+	if err != nil {
+		return nil, afterID, err
+	}
+	defer conn.Close()
+	return telemetrypg.ClaimUnwritten(ctx, conn, minAge, afterID, tenantIDs, limit)
 }
 
 func (s *PostgresStore) ListTelemetryPageContext(ctx context.Context, page readmodel.PageRequest) ([]telemetry.Record, string, error) {

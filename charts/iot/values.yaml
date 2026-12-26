@@ -150,6 +150,7 @@ archive:
   enabled: false
   bucket: iot-telemetry-archive
   schedule: "*/15 * * * *"
+  staleAfterSeconds: 4500
   existingSecret: iot-archive
   rawDays: 30
   receiptDays: 90

@@ -1,3 +1,4 @@
+import { useVersionedDraft } from "./useVersionedDraft";
 import { tr } from "../../i18n.ts";
 import { useCursorPage, type CursorPage } from "./cursorPage";
 import { computed, ref, watch } from "vue";
@@ -14,14 +15,15 @@ export function useAlarmRules(props: {
 }) {
   const { request } = props;
   const { items: rules, next: nextRule, load: loadRules } = useCursorPage<Rule>(request, "/rules");
-  const rule = ref<Rule>({
+  const draft = useVersionedDraft<Rule, string>({
     productId: "",
     modelVersion: 0,
     metric: "offline",
     threshold: 0,
     direction: "above",
     durationSeconds: 60,
-  });
+  }, "");
+  const rule = draft.value;
   const ruleModelKey = ref("");
   const ruleModel = ref<Model>();
 
@@ -63,7 +65,9 @@ export function useAlarmRules(props: {
       const page = await request<CursorPage<Rule>>("/rules?" + query, { signal });
       if (!signal.aborted) resolved.value = { query, rule: page.items[0] };
     } catch (error) {
-      if (!signal.aborted) lookupError.value = messageOf(error);
+      if (!signal.aborted) lookupError.value = awaitingRule.value
+        ? tr("提交成功，刷新失败，请重新读取") + " · " + messageOf(error)
+        : messageOf(error);
     }
   });
   const resolvingRule = computed(() => !!lookup.value && resolved.value?.query !== lookup.value);
@@ -75,20 +79,25 @@ export function useAlarmRules(props: {
   const selectedMetric = computed(() =>
     ruleModel.value?.metrics.find((m) => m.key === rule.value.metric),
   );
-  watch(
-    [
-      () => rule.value.productId,
-      () => rule.value.modelVersion,
-      () => rule.value.metric,
-      () => existingRule.value?.id,
-    ],
-    () => {
-      const current = existingRule.value;
-      rule.value.direction = current?.direction ?? "above";
-      rule.value.durationSeconds = current?.durationSeconds ?? 60;
-      rule.value.threshold = current?.threshold ?? selectedMetric.value?.min ?? 0;
-    },
-  );
+  const target = computed(() => JSON.stringify([rule.value.productId, rule.value.modelVersion, rule.value.metric]));
+  const awaitingRule = ref(false);
+  let editing = "";
+  function syncRule(reset = false) {
+    if (resolvingRule.value || !rule.value.productId) return;
+    const { productId, modelVersion, metric } = rule.value;
+    const current = existingRule.value;
+    draft.sync({
+      productId, modelVersion, metric,
+      threshold: current?.threshold ?? selectedMetric.value?.min ?? 0,
+      direction: current?.direction ?? "above",
+      durationSeconds: current?.durationSeconds ?? 60,
+    }, current?.id ?? "", reset || editing !== target.value || awaitingRule.value);
+    editing = target.value;
+    awaitingRule.value = false;
+  }
+  // An off-page lookup temporarily has no result. Wait for its authoritative
+  // result before touching either the baseline or the user's input.
+  watch([target, existingRule, resolvingRule, rules], () => syncRule());
   const thresholdHint = computed(() => {
     const field = selectedMetric.value;
     if (!field || rule.value.metric === "offline") return "";
@@ -99,14 +108,17 @@ export function useAlarmRules(props: {
   });
   async function saveRule() {
     if (thresholdHint.value) throw Error(thresholdHint.value);
-    if (resolvingRule.value) throw Error(tr('正在读取当前规则，请稍后重试'));
+    if (draft.conflict.value) throw Error(tr("规则已变更，请核对当前规则和草稿"));
+    if (resolvingRule.value || awaitingRule.value) throw Error(tr('正在读取当前规则，请稍后重试'));
     const previous = existingRule.value;
     if (previous && !globalThis.confirm(tr('替换当前规则并关闭它的活动告警？历史记录将保留原阈值。')))
       return false;
     await request("/rules", "POST", { ...rule.value, replacesId: previous?.id });
+    awaitingRule.value = true;
     return true;
   }
   watch(ruleModel, (model) => {
+    if (model && model.id === rule.value.productId && model.version === rule.value.modelVersion) return;
     rule.value.productId = model?.id ?? "";
     rule.value.modelVersion = model?.version ?? 0;
     const field = model?.metrics[0];
@@ -125,6 +137,9 @@ export function useAlarmRules(props: {
     chooseRuleModel,
     existingRule,
     resolvingRule,
+    awaitingRule,
+    ruleConflict: draft.conflict,
+    resetRule: () => syncRule(true),
     lookupError,
     saveRule,
   };

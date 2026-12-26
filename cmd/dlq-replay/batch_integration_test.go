@@ -167,6 +167,11 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	}
 	run(contracts.StageCommandAck, "planned=1 replayed=1 skipped=9 dryRun=false")
 	run(contracts.StageCommandAck, "scanned=0 planned=0 replayed=0")
+	// A tail containing only other stages is inspectable repeatedly, then
+	// skipped durably without changing those stages' independent offsets.
+	run(contracts.StageCommandDecode, "scanned=4 planned=0 replayed=0 skipped=4", "-dry-run")
+	run(contracts.StageCommandDecode, "scanned=4 planned=0 replayed=0 skipped=4")
+	run(contracts.StageCommandDecode, "scanned=0 planned=0 replayed=0")
 	pending, err := store.GetCommandContext(ctx, ids[0])
 	if err != nil || pending.Result != nil || pending.Status != contracts.CommandStatusCreated {
 		t.Fatalf("unexpected result before admission: %v err=%v", pending, err)

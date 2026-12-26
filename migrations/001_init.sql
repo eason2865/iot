@@ -82,7 +82,14 @@ CREATE TABLE IF NOT EXISTS telemetry_archive_status (
   verified_at timestamptz, last_batch_seconds double precision NOT NULL DEFAULT 0,
   net_due_day bigint NOT NULL DEFAULT 0,
   failed boolean NOT NULL,
-  finished_at timestamptz NOT NULL DEFAULT statement_timestamp()
+  finished_at timestamptz, last_success_at timestamptz
+);
+-- Only unresolved tenants have a row. Successful verification clears it.
+CREATE TABLE IF NOT EXISTS telemetry_archive_failures (
+  tenant_id text PRIMARY KEY,
+  attempts integer NOT NULL CHECK (attempts > 0),
+  failed_at timestamptz NOT NULL,
+  retry_at timestamptz NOT NULL
 );
 -- A catalog object can mix devices. Keep bounded, per-device coverage
 -- independently of both object batches and the shorter deduplication window.

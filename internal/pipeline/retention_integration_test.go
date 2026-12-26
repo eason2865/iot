@@ -16,6 +16,8 @@ import (
 	insight "iot/internal/insights/domain"
 	"iot/internal/objectstore"
 	"iot/internal/telemetry"
+	"iot/internal/telemetry/application"
+	"iot/internal/telemetry/archive"
 	telemetrypg "iot/internal/telemetry/postgres"
 )
 
@@ -53,6 +55,7 @@ func TestVerifiedArchiveRetainsOnlyReceipt(t *testing.T) {
 	if _, err = telemetrypg.ArchiveBatch(ctx, s.db, failingSink{}, 30); err == nil {
 		t.Fatal("evicted without verification")
 	}
+	allowRetry(t, s)
 	n, err := telemetrypg.ArchiveBatch(ctx, s.db, sink, 30)
 	if err != nil || n != 1 {
 		t.Fatal(n, err)
@@ -202,6 +205,7 @@ func TestArchiveCoverageIsDeviceScoped(t *testing.T) {
 		}
 	}
 	check(false)
+	allowRetry(t, s)
 	if n, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err != nil || n != 3 {
 		t.Fatal(n, err)
 	}
@@ -402,6 +406,7 @@ func TestArchiveFlowAndMinuteBudget(t *testing.T) {
 	if err != nil || snapshot.NetDueDay != 1 || snapshot.ArchiveObjects != 0 {
 		t.Fatal(snapshot, err)
 	}
+	allowRetry(t, s)
 	if n, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
@@ -451,5 +456,126 @@ func TestArchiveWhileTelemetryArrives(t *testing.T) {
 	var live, archived int
 	if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM telemetry_records WHERE msg_id LIKE 'live-%'), samples FROM telemetry_archive_status`).Scan(&live, &archived); err != nil || live != 1000 || archived != 10001 {
 		t.Fatal(live, archived, err)
+	}
+}
+
+func allowRetry(t *testing.T, s *testStore) {
+	t.Helper()
+	if _, err := s.db.ExecContext(t.Context(), `UPDATE telemetry_archive_failures SET retry_at=now()-interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type tenantSink struct{ verifiedSink }
+
+func (s tenantSink) Archive(ctx context.Context, key string, f *os.File, sum string, size int64) error {
+	if strings.HasPrefix(key, "broken/") {
+		return errors.New("tenant object rejected")
+	}
+	return s.verifiedSink.Archive(ctx, key, f, sum, size)
+}
+
+func TestArchiveIsolatesTenantFailures(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	insert := func(tenant, id string, age int) {
+		t.Helper()
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,received_at,tdengine_written)
+ VALUES ($1,'d',$2,1,'telemetry','1',now()-make_interval(days=>$3),true)`, tenant, id, age); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(sink archive.Sink) error {
+		err := application.Ship(ctx, 4, func(op context.Context) (int, error) { return telemetrypg.ArchiveBatch(op, s.db, sink, 30) }, t.Logf)
+		err = errors.Join(err, telemetrypg.PendingArchiveFailures(ctx, s.db))
+		if statusErr := telemetrypg.RecordArchiveResult(ctx, s.db, err != nil); statusErr != nil {
+			t.Fatal(statusErr)
+		}
+		return err
+	}
+	status := func() telemetrypg.StorageSnapshot {
+		t.Helper()
+		view, err := telemetrypg.Storage(ctx, s.db, 30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	if view := status(); view.LastSuccess != 0 || view.LastFinished != 0 {
+		t.Fatal(view)
+	}
+	if err := run(verifiedSink{}); err != nil {
+		t.Fatal(err)
+	}
+	empty := status()
+	if empty.LastSuccess == 0 || empty.LastSuccess != empty.LastFinished || empty.VerifiedAt != 0 {
+		t.Fatal(empty)
+	}
+	insert("broken", "first", 50)
+	for i, id := range []string{"second", "third"} {
+		insert("healthy", id, 40)
+		if i > 0 {
+			allowRetry(t, s)
+		}
+		var deferred *archive.Deferred
+		if err := run(tenantSink{}); !errors.As(err, &deferred) || deferred.Tenant != "broken" || deferred.Attempts != i+1 {
+			t.Fatal(err)
+		}
+		view := status()
+		if view.ArchiveFailed != 1 || view.LastSuccess != empty.LastSuccess || view.LastFinished <= empty.LastFinished || view.ArchiveSamples != float64(i+1) {
+			t.Fatal(view)
+		}
+		var retained bool
+		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM telemetry_records WHERE tenant_id='broken')
+ AND NOT EXISTS(SELECT 1 FROM telemetry_records WHERE tenant_id='healthy')
+ AND EXISTS(SELECT 1 FROM telemetry_archive_failures WHERE retry_at>now())`).Scan(&retained); err != nil || !retained {
+			t.Fatal(retained, err)
+		}
+		if err := run(verifiedSink{}); err == nil {
+			t.Fatal("cooldown reported as success")
+		}
+	}
+	allowRetry(t, s)
+	if err := run(verifiedSink{}); err != nil {
+		t.Fatal(err)
+	}
+	if v := status(); v.ArchiveFailed != 0 || v.LastSuccess != v.LastFinished || v.ArchiveSamples != 3 {
+		t.Fatal(v)
+	}
+}
+
+func TestArchiveRetentionAcrossDST(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	s.db.SetMaxOpenConns(1)
+	if _, err := s.db.ExecContext(ctx, "SET TIME ZONE 'America/Los_Angeles'"); err != nil {
+		t.Fatal(err)
+	}
+	// Select a retention window whose endpoints have different UTC offsets.
+	// Place a receipt halfway between a civil-day and a 24-hour cutoff.
+	var days int
+	var stamp time.Time
+	var due bool
+	if err := s.db.QueryRowContext(ctx, `WITH windows AS (
+ SELECT d,now()-make_interval(days=>d) AS civil,now()-make_interval(hours=>24*d) AS fixed
+ FROM generate_series(7,366)d)
+ SELECT d,civil+(fixed-civil)/2,civil<fixed FROM windows
+ WHERE abs(extract(epoch FROM fixed-civil))=3600 LIMIT 1`).Scan(&days, &stamp, &due); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,received_at,tdengine_written)
+ VALUES ('t','d','dst',1,'telemetry','1',$1,true)`, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if err := telemetrypg.RecordArchiveResult(ctx, s.db, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := telemetrypg.RefreshArchiveFlow(ctx, s.db, days); err != nil {
+		t.Fatal(err)
+	}
+	v, err := telemetrypg.Storage(ctx, s.db, days)
+	if err != nil || (v.OverdueSeconds > 0) != due || (v.NetDueDay == 1) != due {
+		t.Fatal(days, due, v, err)
+	}
+	if n, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, days); err != nil || (n == 1) != due {
+		t.Fatal(n, due, err)
 	}
 }

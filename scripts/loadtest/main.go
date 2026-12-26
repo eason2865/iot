@@ -65,6 +65,10 @@ func run() error {
 	if flag.NArg() != 0 || (*soak || *continuous) && *mixed == 0 || *mixed < 0 || *mixed > 24*time.Hour || *mixed > 0 && (*mixed < 10*time.Second || *mixed%time.Second != 0 || *telemetry == 0 || *commands == 0 || *api == 0) || *n < 1 || *n > 10000 || *seconds < 1 || *seconds > 60 || *telemetry < 0 || *telemetry > 10000 || *commands < 0 || *commands > 1000 || *api < 0 || *api > 1000 {
 		return fmt.Errorf("invalid capacity options, see -help")
 	}
+	withBacklog := os.Getenv("CAPACITY_ARCHIVE") == "1"
+	if withBacklog && *mixed < 60*time.Second {
+		return errors.New("archive load requires at least 60s of mixed traffic")
+	}
 	if os.Getenv("IOT_E2E") != "1" || os.Getenv("POSTGRES_DSN") != "postgres://iot:e2e@postgres:5432/iot?sslmode=disable" {
 		return fmt.Errorf("use scripts/test-capacity.sh with the disposable Compose database")
 	}
@@ -115,7 +119,13 @@ func run() error {
 		runWindow := func(ctx context.Context, start time.Time, offset, seconds int) windowResult {
 			return f.window(ctx, start, offset, seconds, *telemetry, *commands, *api)
 		}
-		if err := budget.run(ctx, *mixed, *continuous, runWindow); err != nil {
+		run := func() error { return budget.run(ctx, *mixed, *continuous, runWindow) }
+		if withBacklog {
+			err = withArchive(ctx, pg, run)
+		} else {
+			err = run()
+		}
+		if err != nil {
 			return err
 		}
 	} else {

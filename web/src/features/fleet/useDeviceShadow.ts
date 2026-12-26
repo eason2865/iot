@@ -1,4 +1,6 @@
+import { useVersionedDraft } from "./useVersionedDraft";
 import { tr } from "../../i18n.ts";
+import { refreshAfterCommit, submitWrite } from "./workspaceActions";
 import { ref } from "vue";
 import type { Request } from "../../request";
 import { usePageRequest } from "../../usePageRequest";
@@ -10,13 +12,14 @@ export function useDeviceShadow(api: Request, request: Request, tenant: string, 
   const shadowPath = path + "/shadow";
   const access = ref<AccessProfile>();
   const shadow = ref<Shadow>();
-  const shadowBase = ref<Shadow>();
-  const desiredSeconds = ref(60);
+  const draft = useVersionedDraft<number, number>(60, 0);
+  const desiredSeconds = draft.value;
+  const awaitingShadow = ref(false);
   const { run, guard, busy: loadingConfig, error: configError } = usePageRequest();
 
   function useLatestShadow() {
-    shadowBase.value = shadow.value;
-    desiredSeconds.value = shadow.value?.desired.reportIntervalSeconds ?? 60;
+    draft.sync(shadow.value?.desired.reportIntervalSeconds ?? 60, shadow.value?.version ?? 0, true);
+    awaitingShadow.value = false;
   }
   function loadDeviceConfig() {
     return run(async (current, signal) => {
@@ -26,31 +29,34 @@ export function useDeviceShadow(api: Request, request: Request, tenant: string, 
       if (!current()) return;
       access.value = profile;
       shadow.value = latest;
-      // Draft values and their original revision move together.
-      const originalSeconds = shadowBase.value?.desired.reportIntervalSeconds ?? 60;
-      if (!latest || desiredSeconds.value === originalSeconds) useLatestShadow();
+      if (!latest || awaitingShadow.value) useLatestShadow();
+      else draft.sync(latest.desired.reportIntervalSeconds ?? 60, latest.version);
     });
   }
   async function saveAccess(profile: AccessProfile) {
     const current = guard();
-    await api(accessPath, "PUT", profile);
+    await submitWrite(() => api(accessPath, "PUT", profile));
     if (current()) await loadDeviceConfig();
     return tr('接入配置已保存');
   }
   async function saveShadow() {
-    if (!shadowBase.value) throw Error(tr('请先读取设备影子'));
+    if (!shadow.value || awaitingShadow.value) throw Error(tr('请先读取设备影子'));
     await request(shadowPath, "PUT", {
-      version: shadowBase.value.version,
+      version: draft.revision.value,
       settings: { reportIntervalSeconds: desiredSeconds.value },
     });
-    shadow.value = await request<Shadow>(shadowPath);
-    useLatestShadow();
+    awaitingShadow.value = true;
+    await refreshAfterCommit(async () => {
+      shadow.value = await request<Shadow>(shadowPath);
+      useLatestShadow();
+    });
     return shadow.value.inSync ? tr('设备已同步') : tr('期望配置已保存，等待设备回报');
   }
   return {
     access,
     shadow,
-    shadowBase,
+    shadowConflict: draft.conflict,
+    awaitingShadow,
     desiredSeconds,
     loadingConfig,
     configError,

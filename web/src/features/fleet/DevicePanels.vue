@@ -40,7 +40,8 @@ const { metric, interval, alarmFocus, history, historyError, loadingHistory, rea
 const {
   access,
   shadow,
-  shadowBase,
+  shadowConflict,
+  awaitingShadow,
   desiredSeconds,
   loadingConfig,
   configError,
@@ -83,7 +84,11 @@ watch(
       @save="(profile) => save(() => saveAccess(profile))"
     />
     <h3 v-if="shadow">{{ tr('设备影子') }}</h3>
-    <dl v-if="shadow">
+    <p v-if="awaitingShadow" role="status">
+      {{ tr('期望配置已保存，请重新读取设备影子') }}
+      <button :disabled="busy || loadingConfig" @click="loadDeviceConfig">{{ tr('重新读取') }}</button>
+    </p>
+    <dl v-else-if="shadow">
       <dt>{{ tr('期望配置') }}</dt>
       <dd>
         v{{ shadow.version }} · {{ shadow.desired.reportIntervalSeconds ?? tr('未配置')
@@ -110,15 +115,15 @@ watch(
       <label
         >{{ tr('上报周期（秒）') }}<input
           v-model.number="desiredSeconds"
-          :disabled="busy || loadingConfig"
+          :disabled="busy || loadingConfig || awaitingShadow"
           type="number"
           min="1"
           max="3600"
           required
       /></label>
-      <button :disabled="busy || loadingConfig">{{ tr('保存期望配置') }}</button>
+      <button :disabled="busy || loadingConfig || awaitingShadow">{{ tr('保存期望配置') }}</button>
       <button
-        v-if="shadowBase && shadowBase.version !== shadow.version"
+        v-if="shadowConflict && !awaitingShadow"
         type="button"
         :disabled="busy || loadingConfig"
         @click="useLatestShadow"

@@ -44,6 +44,7 @@ var englishRules = map[string]struct{ title, measure string }{
 	"iot-dlq-writes":                 {"Messages entering DLQ", "Dead letters written"},
 	"iot-dlq-write-failures":         {"DLQ writes failed (message not preserved)", "Failed DLQ writes"},
 	"iot-archive-overdue":            {"Telemetry archive backlog", "Oldest eligible sample past retention"},
+	"iot-archive-stale":              {"Telemetry archive job overdue", "Archive job overdue flag"},
 	"iot-archive-failed":             {"Telemetry archive failed", "Last completed archive failed"},
 	"iot-partition-overflow":         {"Telemetry default partition in use", "Default partition rows (capped at 10001)"},
 	"iot-storage-growth":             {"Rapid telemetry storage growth", "Raw, receipt and rejection table growth over one hour"},

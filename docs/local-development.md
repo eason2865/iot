@@ -133,6 +133,10 @@ A missed offered rate or completion P95 above 2 seconds stops that ramp. The sta
 
 ## Dead-letter replay
 
+Check the exit code before interpreting counts. Kafka must return valid topic metadata and assign all partitions to this invocation. Run only one CLI per stage at a time. Each partition is scanned to its first observed high watermark, subject to the overall replay limit. A connection, group, fetch or commit error exits nonzero. `-idle-timeout` bounds Kafka response waits. A timeout does not prove the queue is empty.
+
+On a real run the CLI commits other stages’ offsets in batches of up to 256 records, on a matching decision or at scan end. A temporary execution failure stops before acknowledging the failed record. A dry run commits nothing.
+
 Specify exactly one known `-stage`. Each stage advances its own `iot-dlq-replay-<stage>` offsets. The CLI has no all-stage group or group override. Both `-limit` and `-idle-timeout` must be positive. Check topic, partition and offset first. Console replay has a separate ledger, so choose one recovery path per record. Check downstream results before retrying after an interrupted offset commit or Kafka offset expiry.
 
 1. Identify the failing stage from the alert. Inspect records with `-dry-run`, which leaves the Kafka consumer offsets untouched.

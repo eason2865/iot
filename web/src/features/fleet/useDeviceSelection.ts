@@ -1,29 +1,13 @@
+import { useVersionedDraft } from "./useVersionedDraft";
 import { tr } from "../../i18n.ts";
 import { computed, ref, type Ref } from "vue";
 import type { Request } from "../../request";
 import type { Alarm, Device, Model } from "./types";
-import { finishReads } from "./workspaceActions";
+import { finishReads, refreshAfterCommit } from "./workspaceActions";
 
 type RegistryChange = { siteId: string } | { secret: string } | { lifecycle: string } | { revoke: true };
 
 export const devicePath = (id: string, path = "") => "/devices/" + encodeURIComponent(id) + path;
-
-// A field follows refreshes until edited. Only our own confirmed next
-// revision may advance the base of an unsaved sibling field.
-function registryField() {
-  const value = ref("");
-  let baseline = "";
-  const revision = ref(0);
-  function sync(latest: string, version: number, reset = false, ownBase?: number) {
-    if (reset || value.value === baseline) {
-      value.value = baseline = latest;
-      revision.value = version;
-    } else if (ownBase === revision.value && version === ownBase + 1) {
-      revision.value = version;
-    }
-  }
-  return { value, revision, sync };
-}
 
 export function useDeviceSelection(
   request: Request,
@@ -33,8 +17,8 @@ export function useDeviceSelection(
 ) {
   const selected = ref<Device>();
   const deviceModel = ref<Model>();
-  const site = registryField();
-  const secret = registryField();
+  const site = useVersionedDraft<string, number>("", 0);
+  const secret = useVersionedDraft<string, number>("", 0);
   const siteConflict = computed(() => site.revision.value !== selected.value?.revision);
   const secretConflict = computed(() => secret.revision.value !== selected.value?.revision);
   function resetSite() {
@@ -96,7 +80,7 @@ export function useDeviceSelection(
     site.sync(updated.siteId, updated.revision, retired || "siteId" in change, revision);
     secret.sync("", updated.revision, retired || "secret" in change || "revoke" in change, revision);
     message.value = tr('设备已更新');
-    await finishReads(refreshDevice(), loadDevices());
+    await refreshAfterCommit(() => finishReads(refreshDevice(), loadDevices()));
   }
   return {
     selected,

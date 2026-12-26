@@ -22,7 +22,12 @@ export function useWorkspaceActions(api: Request, base: string) {
     // cannot undo a server-side change, and retries may need its response.
     const read = (init?.method ?? "GET") === "GET";
     const readSignal = init?.signal ? AbortSignal.any([signal, init.signal]) : signal;
-    const result = await api<T>(base + path, read ? { ...init, signal: readSignal } : options, body, key);
+    if (read) {
+      const result = await api<T>(base + path, { ...init, signal: readSignal }, body, key);
+      readSignal.throwIfAborted();
+      return result;
+    }
+    const result = await submitWrite(() => api<T>(base + path, options, body, key));
     signal.throwIfAborted();
     return result;
   };
@@ -68,5 +73,15 @@ export async function refreshAfterCommit(read: () => Promise<void>) {
   try { await read(); }
   catch (cause) {
     throw Error(tr("提交成功，刷新失败，请重新读取") + " · " + messageOf(cause));
+  }
+}
+
+// A transport failure does not tell us whether the server committed.
+export async function submitWrite<T>(write: () => Promise<T>) {
+  try { return await write(); }
+  catch (cause) {
+    if (cause instanceof TypeError || cause instanceof SyntaxError)
+      throw Error(tr("未收到完整提交结果，请先查询原操作再决定是否重试") + " · " + messageOf(cause));
+    throw cause;
   }
 }

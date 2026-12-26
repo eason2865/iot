@@ -20,6 +20,7 @@ import (
 
 	"iot/internal/contracts"
 	"iot/internal/objectstore"
+	"iot/internal/telemetry/application"
 	telemetrypg "iot/internal/telemetry/postgres"
 )
 
@@ -137,24 +138,16 @@ func shipBatches(ctx context.Context, db *sql.DB, rawDays, receiptDays, batches 
 	if err != nil {
 		return err
 	}
-	for range batches {
-		started := time.Now()
-		op, cancel := context.WithTimeout(ctx, 3*time.Minute)
-		n, err := telemetrypg.ArchiveBatch(op, db, store, rawDays)
-		cancel()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			break
-		}
-		elapsed := time.Since(started)
-		log.Printf("verified and archived %d samples elapsed=%v samples_per_second=%.2f", n, elapsed, float64(n)/elapsed.Seconds())
-	}
-	if err = telemetrypg.RefreshArchiveFlow(ctx, db, rawDays); err != nil {
-		return err
-	}
-	return telemetrypg.ExpireHistory(ctx, db, rawDays, receiptDays, batches)
+	err = application.Ship(ctx, batches, func(batchCtx context.Context) (int, error) {
+		return telemetrypg.ArchiveBatch(batchCtx, db, store, rawDays)
+	}, log.Printf)
+	// Preserve partial failure even if a later batch succeeded. Previously
+	// deferred tenants also keep the job red on an otherwise empty run.
+	return errors.Join(err,
+		telemetrypg.PendingArchiveFailures(ctx, db),
+		telemetrypg.RefreshArchiveFlow(ctx, db, rawDays),
+		telemetrypg.ExpireHistory(ctx, db, rawDays, receiptDays, batches),
+	)
 }
 
 // Publish only a closed, complete gzip stream. Link refuses to overwrite even

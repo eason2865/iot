@@ -4,7 +4,7 @@ import { tr } from "../../i18n.ts";
 import { useCursorPage } from "./cursorPage";
 import { computed, reactive, ref } from "vue";
 import { useAlarmRules } from "./useAlarmRules";
-import { finishReads, useAction } from "./workspaceActions";
+import { finishReads, refreshAfterCommit, useAction } from "./workspaceActions";
 import type { Request } from "../../request";
 import type { Grant } from "../../workspace";
 import type { Alarm, Model, ModelSummary, Rule } from "./types";
@@ -44,6 +44,9 @@ const {
   chooseRuleModel,
   existingRule,
   resolvingRule,
+  ruleConflict,
+  awaitingRule,
+  resetRule,
   lookupError,
   saveRule,
 } = useAlarmRules(props);
@@ -54,11 +57,12 @@ async function createRule() {
   try {
     if (!(await saveRule())) return;
     ruleAction.message = tr('告警规则已启用');
-    await finishReads(refreshLoadedAlarms(), loadRules());
+    await refreshAfterCommit(() => finishReads(refreshLoadedAlarms(), loadRules()));
   } finally {
     savingRule.value = false;
   }
 }
+const confirmed = ref(new Set<string>());
 const analyzing = ref(false);
 function webhookEventLabel(event: string) {
   return (
@@ -86,12 +90,13 @@ async function retryDelivery(item: FailedDelivery) {
     return;
   await request(`/webhook-failures/${item.id}/retries`, "POST");
   delivery.message = tr('已加入补发队列，等待接收端确认');
-  await loadFailures();
+  await refreshAfterCommit(() => loadFailures());
 }
 
 function selectAlarm(alarm: Alarm) {
   analysisRevision++;
   analyzing.value = false;
+  alarmAction.message = "";
   openedAlarm.value = alarm;
   note.value = question.value = answer.value = "";
 }
@@ -99,7 +104,10 @@ async function confirmAlarm() {
   if (!openedAlarm.value || savingRule.value) return;
   const id = openedAlarm.value.id;
   await request("/alarms/" + id + "/confirmation", "POST", { note: note.value });
-  await refreshOpenedAlarm();
+  confirmed.value.add(id);
+  alarmAction.message = tr("告警已确认");
+  await refreshAfterCommit(refreshOpenedAlarm);
+  confirmed.value.delete(id);
 }
 async function analyze() {
   if (!openedAlarm.value || analyzing.value) return;
@@ -170,7 +178,7 @@ defineExpose({ load, refreshDisabled });
           </select></label
         >
         <label v-if="rule.metric !== 'offline'"
-          >{{ tr('方向') }}<select v-model="rule.direction" :disabled="ruleAction.busy || resolvingRule">
+          >{{ tr('方向') }}<select v-model="rule.direction" :disabled="ruleAction.busy || resolvingRule || awaitingRule">
             <option value="above">{{ tr('高于') }}</option>
             <option value="below">{{ tr('低于') }}</option>
           </select></label
@@ -180,7 +188,7 @@ defineExpose({ load, refreshDisabled });
             v-model.number="rule.threshold"
             :min="selectedMetric?.min"
             :max="selectedMetric?.max"
-            :disabled="ruleAction.busy || resolvingRule"
+            :disabled="ruleAction.busy || resolvingRule || awaitingRule"
             type="number"
             required
             step="any"
@@ -188,14 +196,20 @@ defineExpose({ load, refreshDisabled });
         <label
           >{{ tr('持续秒数') }}<input
             v-model.number="rule.durationSeconds"
-            :disabled="ruleAction.busy || resolvingRule"
+            :disabled="ruleAction.busy || resolvingRule || awaitingRule"
             type="number"
             min="1"
             max="86400"
             required
         /></label>
+        <template v-if="ruleConflict && !resolvingRule">
+          <span role="alert" class="error">{{ tr("规则已变更，请核对当前规则和草稿") }}</span>
+          <span v-if="existingRule">{{ existingRule.direction === "above" ? tr("高于") : tr("低于") }}
+            {{ existingRule.threshold }} · {{ existingRule.durationSeconds }} {{ tr("秒") }}</span>
+          <button type="button" :disabled="ruleAction.busy" @click="resetRule">{{ tr("使用最新规则") }}</button>
+        </template>
         <span v-if="thresholdHint" role="alert" class="error">{{ thresholdHint }}</span>
-        <button :disabled="ruleAction.busy || alarmBusy || !ruleModel || resolvingRule || !!thresholdHint">
+        <button :disabled="ruleAction.busy || alarmBusy || !ruleModel || resolvingRule || awaitingRule || ruleConflict || !!thresholdHint">
           {{ existingRule ? tr('替换规则') : tr('添加规则') }}
         </button>
       </form>
@@ -228,6 +242,7 @@ defineExpose({ load, refreshDisabled });
     </section>
     <section class="grid">
       <h2 class="padded">{{ tr('设备告警记录') }}</h2>
+      <p v-if="alarmAction.message" role="status">{{ alarmAction.message }}</p>
       <p v-if="alarmAction.failure" class="error" role="alert">{{ alarmAction.failure }}</p>
       <table v-if="alarms.length">
         <thead>
@@ -303,7 +318,7 @@ defineExpose({ load, refreshDisabled });
       <p v-if="openedAlarm.note">{{ openedAlarm.note }}</p>
       <button :disabled="alarmBusy" @click="emit('history', openedAlarm!)">{{ tr('查看告警时段曲线') }}</button>
       <form
-        v-if="grant.write && !openedAlarm.confirmedAt"
+        v-if="grant.write && !openedAlarm.confirmedAt && !confirmed.has(openedAlarm.id)"
         class="filterbar lookup"
         @submit.prevent="alarmAction.run(confirmAlarm)"
       >

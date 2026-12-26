@@ -235,11 +235,15 @@ Core 每 30 秒采集存储指标。先确认 `iot_telemetry_storage_sample_up=1
 
 本地默认不创建任务。生产和区域配置会创建 `telemetry-archive` CronJob，初始为 `archive.enabled=true`、`archive.suspend=true`。暂停只影响上传和清理，分区维护继续运行。若已有环境需要保持任务运行，部署前在环境配置中明确设置 `archive.suspend=false`。
 
-创建独立的私有桶，将 `archive.bucket`（`S3_ARCHIVE_BUCKET`）设为实际桶名，并与 `ota.bucket`（`S3_FIRMWARE_BUCKET`）区分。归档目录按对象键定位文件。更换归档桶前按原键复制并校验已有对象，恢复工具也要使用对应的桶名。在 `archive.existingSecret` 指向的 Secret 中提供 `POSTGRES_DSN`、`S3_ENDPOINT`、`S3_REGION`。仅在 `archive.auth=static` 时添加 `S3_ACCESS_KEY` 和 `S3_SECRET_KEY`，临时凭据另需 `S3_SESSION_TOKEN`。归档账号需要业务库归档相关表的读写权限（含 `telemetry_archive_coverage` 和 `telemetry_archive_status`）、桶内条件创建和读取权限。禁止覆盖、删除，桶的生命周期按业务恢复期设置。默认每 15 分钟运行一次，每轮最多 500 批。每批限一个租户、一个 UTC 收件日、10,000 条和约 32 MiB 未压缩 JSONL。按满批估算，每秒上限约 5,556 条。按目标每秒 2,500 条预留一倍余量，每轮至少需要 450 个满批。实际容量取决于平均批量、上传回读耗时和任务运行时间。任务不重叠，超过调度间隔会错过下一轮。
+创建独立的私有桶，将 `archive.bucket`（`S3_ARCHIVE_BUCKET`）设为实际桶名，并与 `ota.bucket`（`S3_FIRMWARE_BUCKET`）区分。归档目录按对象键定位文件。更换归档桶前按原键复制并校验已有对象，恢复工具也要使用对应的桶名。在 `archive.existingSecret` 指向的 Secret 中提供 `POSTGRES_DSN`、`S3_ENDPOINT`、`S3_REGION`。仅在 `archive.auth=static` 时添加 `S3_ACCESS_KEY` 和 `S3_SECRET_KEY`，临时凭据另需 `S3_SESSION_TOKEN`。归档账号需要业务库归档相关表的读写权限（含 `telemetry_archive_coverage`、`telemetry_archive_status` 和 `telemetry_archive_failures`）、桶内条件创建和读取权限。禁止覆盖、删除，桶的生命周期按业务恢复期设置。默认每 15 分钟运行一次，每轮最多 500 批。每批限一个租户、一个 UTC 收件日、10,000 条和约 32 MiB 未压缩 JSONL。按满批估算，每秒上限约 5,556 条。按目标每秒 2,500 条预留一倍余量，每轮至少需要 450 个满批。实际容量取决于平均批量、上传回读耗时和任务运行时间。任务不重叠，超过调度间隔会错过下一轮。
 
 每批先取得 4 分钟租约，在事务外压缩、上传并回读，单批处理期限为 3 分钟。提交时检查租约代次、原文版本及回执数。进程在上传后中断可能留下未登记对象，等待租约过期后重试。手动导出与自动归档使用相同的 JSONL 字段，包含 `measurements`。手动导出保留原文。分钟汇总、回执和拒收记录分别按每批最多 10,000 条清理。
 
 在 Grafana 查看最近一小时平均归档速度和最近任务的 24 小时净增量。`iot_telemetry_archive_net_due_24h` 按完整分钟统计跨过原文保留期的样本减去已核验归档量，包含尚未完成时序写入的样本。正值持续且超期时长增长时，用 `iot_telemetry_archive_batch_seconds` 和任务日志核对耗时与批量。暂停或任务失败时，先检查指标新鲜度。
+
+留存一天固定按 24 小时计算。单租户上传或提交失败后保留原文，在 `telemetry_archive_failures` 记录连续失败次数及下次重试时间，依次退避 15、30、60 分钟，之后每次 60 分钟。其他租户继续使用本轮剩余批次。失败仍计入批次上限，存在未恢复租户时任务返回失败。核对 `tenant_id`、`attempts`、`failed_at`、`retry_at` 和任务日志，成功归档后自动清除对应记录。数据库连接或租约异常会停止本轮归档。
+
+`iot_telemetry_archive_last_finished_timestamp_seconds` 包含成功和失败任务，`iot_telemetry_archive_last_success_timestamp_seconds` 只计完整成功，空批次任务也能更新。0 表示暂无记录。启用后，距离上次完成超过 `archive.staleAfterSeconds`（默认 4,500 秒）或从未完成，持续 30 分钟触发 `iot-archive-stale`。暂停时不触发。更改调度频率时同步调整阈值，预留最长执行时间。
 
 `-ship` 会清理已核验的在线原文。默认保留 30 天原文、90 天去重回执，按收件时间计算。回执保留期应覆盖最长断网和重放窗口，期满后不能保证旧消息去重。已隔离、未完成或仍被补偿任务占用的记录不会清理。上传后回读并核对字节数和 SHA-256，随后在同一事务登记目录、标记回执并删除对应原文。失败重试复用同内容对象。回退到 PostgreSQL 查询时，按租户、设备和时间口径核对原文。每个 UTC 日保留已归档样本的首末时间，即使去重回执到期也会保留。查询与该范围重叠时保守地报错，避免返回残缺数据。按收件时间分析实时告警时排除历史补传。
 

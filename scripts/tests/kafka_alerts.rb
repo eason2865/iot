@@ -49,6 +49,15 @@ tests = [
   {input_series: [series("broker_reachable", "command", "0x10"), series("consecutive_fetch_errors", "command", "0+1x10")],
    promql_expr_test: [check(alert("broker"), 1), check(alert("fetch"), 10)]}
 ]
+# Test the provisioned rule against a stopped job, a suspended job and an
+# empty job that recently finished. Sample collection alone proves nothing.
+stale = JSON.parse(File.read("monitoring/grafana/alerts/archive-stale.json")).dig("data", 0, "model", "expr")
+[[300, 0, 1], [0, 0, 0], [300, 550, 0]].each do |limit, finished, expected|
+  inputs = { "stale_after_seconds" => limit, "last_finished_timestamp_seconds" => finished }.map do |metric, value|
+    {series: %(iot_telemetry_archive_#{metric}{job="iot-core",instance="a"}), values: "#{value}x10"}
+  end
+  tests << {input_series: inputs, promql_expr_test: [check(stale, expected)]}
+end
 image = YAML.load_file("monitoring/docker-compose.yml").fetch("services").fetch("prometheus").fetch("image")
 out, status = Open3.capture2e("docker", "run", "--rm", "--network", "none", "-i", "--entrypoint", "/bin/promtool",
   image, "test", "rules", "/dev/stdin", stdin_data: JSON.generate(evaluation_interval: "1m", tests: tests))

@@ -322,9 +322,10 @@ test("refresh updates the selected device and keeps an edited site", async ({ pa
   await expect(page.getByLabel("所属站点")).toHaveValue("south");
 });
 
-test("replacing an alarm rule submits the displayed active revision", async ({page})=>{
+async function openPagedRule(page: Page) {
   const metric={key:"temp",label:"温度",unit:"℃",min:0,max:100};
   const model={id:"meter",label:"仪表",version:1,metrics:[metric],metricLabels:{temp:"温度"}};
+  let lookups=0;
   let rule={id:"9007199254740993",productId:"meter",modelVersion:1,metric:"temp",direction:"above",threshold:60,durationSeconds:10};
   await page.route("**/console/api/**",route=>{
     const path=new URL(route.request().url()).pathname;
@@ -340,6 +341,7 @@ test("replacing an alarm rule submits the displayed active revision", async ({pa
         return route.fulfill({status:204});
       }
       const query = new URL(route.request().url()).searchParams;
+      if (query.has("metric")) lookups++;
       if (query.has("after") || query.has("metric")) return route.fulfill({json:{items:[rule],next:""}});
       return route.fulfill({json:{items:[{...rule,id:"3",metric:"offline"}],next:"3"}});
     }
@@ -348,6 +350,35 @@ test("replacing an alarm rule submits the displayed active revision", async ({pa
   await page.goto("./#/t/fleet");
   await page.getByRole("button",{name:"设备告警"}).click();
   const replace = page.getByRole("button", { name: "替换规则" });
+  return {
+    replace,
+    lookups: () => lookups,
+    replaceRemotely() { rule = { ...rule, id: "9007199254740995", threshold: 75 }; },
+  };
+}
+
+test("off-page rule drafts survive refresh until explicit conflict resolution", async ({page})=>{
+  const { replace, lookups, replaceRemotely } = await openPagedRule(page);
+  const input = page.getByLabel("阈值");
+  const refresh = page.getByRole("button", {name:"刷新", exact:true});
+  await expect(input).toHaveValue("60");
+  await input.fill("83");
+  await refresh.click();
+  await expect.poll(lookups).toBe(2);
+  await expect(replace).toBeEnabled();
+  await expect(input).toHaveValue("83");
+  replaceRemotely();
+  await refresh.click();
+  await expect(page.getByText("规则已变更，请核对当前规则和草稿")).toBeVisible();
+  await expect(input).toHaveValue("83");
+  await expect(replace).toBeDisabled();
+  await page.getByRole("button",{name:"使用最新规则"}).click();
+  await expect(input).toHaveValue("75");
+  await expect(replace).toBeEnabled();
+});
+
+test("replacing an alarm rule submits the displayed active revision", async ({page})=>{
+  const { replace } = await openPagedRule(page);
   await page.getByLabel("阈值").fill("100");
   await expect(replace).toBeDisabled();
   await expect(page.getByRole("alert")).toContainText("必须小于 100");
@@ -363,9 +394,10 @@ test("replacing an alarm rule submits the displayed active revision", async ({pa
   await expect(page.getByRole("row").filter({hasText:"高于 80"})).toContainText("仪表");
 });
 
-test("shadow drafts keep the version on which editing began", async ({page}) => {
+async function openShadowDraft(page: Page) {
   const device = {deviceId:"meter",productId:"meter",lifecycle:"active",siteId:"",modelVersion:0};
   let version = 1, seconds = 60;
+  let offline = false;
   const writes: number[] = [];
   await page.route("**/console/api/**", route => {
     const path = new URL(route.request().url()).pathname;
@@ -382,6 +414,7 @@ test("shadow drafts keep the version on which editing began", async ({page}) => 
         version++;
         return route.fulfill({status:204});
       }
+      if (version > 1 && offline) return route.fulfill({status:503,body:"offline"});
       return route.fulfill({json:{version,desired:{reportIntervalSeconds:seconds},reported:{}}});
     }
     return route.fulfill({json:{items:[],hasMore:false}});
@@ -390,8 +423,35 @@ test("shadow drafts keep the version on which editing began", async ({page}) => 
   const period=page.getByLabel("上报周期（秒）");
   const save=page.getByRole("button",{name:"保存期望配置"});
   await expect(period).toHaveValue("60");
+  return {
+    period, save, writes,
+    seconds: () => seconds,
+    setOffline(value: boolean) { offline = value; },
+    changeRemotely(value: number) { version++; seconds = value; },
+  };
+}
+
+test("a committed shadow cannot be submitted again after failed refresh", async ({page}) => {
+  const { period, save, writes, setOffline } = await openShadowDraft(page);
+  setOffline(true);
   await period.fill("30");
-  version=2; seconds=120;
+  await save.click();
+  await expect(page.getByRole("alert")).toContainText("提交成功，刷新失败");
+  await expect(save).toBeDisabled();
+  setOffline(false);
+  await page.getByRole("button",{name:"刷新",exact:true}).click();
+  await expect(page.getByText("v2 · 30 秒",{exact:true})).toBeVisible();
+  await expect(save).toBeEnabled();
+  await period.fill("45");
+  await save.click();
+  await expect(page.getByText("v3 · 45 秒",{exact:true})).toBeVisible();
+  expect(writes).toEqual([1,2]);
+});
+
+test("shadow drafts keep the version on which editing began", async ({page}) => {
+  const { period, save, writes, seconds, changeRemotely } = await openShadowDraft(page);
+  await period.fill("30");
+  changeRemotely(120);
   await page.getByRole("button",{name:"刷新",exact:true}).click();
   await expect(page.getByText("v2 · 120 秒", {exact:true})).toBeVisible();
   await expect(period).toHaveValue("30");
@@ -399,7 +459,7 @@ test("shadow drafts keep the version on which editing began", async ({page}) => 
   await expect.poll(()=>writes.length).toBe(1);
   expect(writes).toEqual([1]);
   await expect(page.getByText("配置版本冲突", {exact:true})).toBeVisible();
-  expect(seconds).toBe(120);
+  expect(seconds()).toBe(120);
   await page.getByRole("button",{name:"使用最新期望配置"}).click();
   await expect(period).toHaveValue("120");
   await period.fill("45");

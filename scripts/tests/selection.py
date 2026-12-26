@@ -30,7 +30,8 @@ REQUIRED = {
         TestConsumerSurvivesRepeatedCoordinatorOutage TestColdSinkDefersOnlyVerifiedBatchesThenRecovers TestCompensationRestartAcrossPages
         TestQueuedReceiptsShareOneSinkRequest TestProcessingCoordinatorLossReplaysOnlyUncommittedOffsets
         TestMQTTResultRecoveryAfterWorkerReplacement TestConsumerLagTracksGroupCommit
-        TestPartitionStallTracksIndependentCommits TestArchiveLeaseFencesLateWriters TestArchiveFlowAndMinuteBudget TestArchiveWhileTelemetryArrives""",
+        TestPartitionStallTracksIndependentCommits TestArchiveLeaseFencesLateWriters TestArchiveFlowAndMinuteBudget TestArchiveWhileTelemetryArrives
+        TestArchiveIsolatesTenantFailures TestArchiveRetentionAcrossDST""",
     "internal/acceptance": "TestOTARolloutConsoleLimits",
 }
 

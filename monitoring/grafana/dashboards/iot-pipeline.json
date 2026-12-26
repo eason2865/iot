@@ -1344,6 +1344,49 @@
           "range": true
         }
       ]
+    },
+    {
+      "id": 36,
+      "type": "timeseries",
+      "title": "距离最近归档任务完成和成功的时长（无记录时留空）",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 130,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "time() - max(iot_telemetry_archive_last_finished_timestamp_seconds{job=\"iot-core\"} > 0)",
+          "legendFormat": "最近完成",
+          "refId": "A",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "time() - max(iot_telemetry_archive_last_success_timestamp_seconds{job=\"iot-core\"} > 0)",
+          "legendFormat": "最近成功",
+          "refId": "B",
+          "range": true
+        }
+      ]
     }
   ],
   "refresh": "10s",

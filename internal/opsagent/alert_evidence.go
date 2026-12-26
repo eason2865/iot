@@ -23,6 +23,7 @@ var alertRules = map[string]ruleSpec{
 	"iot-dlq-writes":                 {"DLQ 正在产生死信", "iot-pipeline", "iot_dlq_publish_total", `result="ok"`, "成功写入死信", "次/秒"},
 	"iot-dlq-write-failures":         {"死信写入失败（消息未保全）", "iot-pipeline", "iot_dlq_publish_total", `result="error"`, "写入死信失败", "次/秒"},
 	"iot-archive-overdue":            {"遥测归档积压", "iot-core", "iot_telemetry_archive_overdue_seconds", "", "最早可归档样本超期时长", "秒"},
+	"iot-archive-stale":              {"遥测归档任务未按时完成", "iot-core", "iot_telemetry_archive_last_finished_timestamp_seconds", "", "归档任务超期标记", ""},
 	"iot-archive-failed":             {"遥测归档失败", "iot-core", "iot_telemetry_archive_failed", "", "最近一次归档失败标记", ""},
 	"iot-partition-overflow":         {"遥测进入默认分区", "iot-core", "iot_telemetry_overflow_records", "", "默认分区记录数（上限 10001）", "条"},
 	"iot-storage-growth":             {"遥测在线存储增长过快", "iot-core", "iot_telemetry_storage_bytes", "", "过去一小时原文、回执和模型拒收表净增长", "GiB"},
@@ -93,6 +94,8 @@ func (e alertEvent) selectors() (prom, trace string) {
 	}
 	series := spec.metric + "{" + filters + "}"
 	switch e.Rule {
+	case "iot-archive-stale":
+		prom = `max((time() - iot_telemetry_archive_last_finished_timestamp_seconds{job="iot-core"} > bool iot_telemetry_archive_stale_after_seconds{job="iot-core"}) * (iot_telemetry_archive_stale_after_seconds{job="iot-core"} > bool 0))`
 	case "iot-kafka-sample", "iot-kafka-broker":
 		prom = "max(1 - " + series + ")"
 	case "iot-kafka-fetch":

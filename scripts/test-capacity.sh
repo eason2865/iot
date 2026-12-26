@@ -137,6 +137,11 @@ if [[ -n ${CAPACITY_TRACE_DIR:-} ]]; then
   mkdir -m 700 "$CAPACITY_TRACE_DIR"
   mounts+=(-v "$(cd "$CAPACITY_TRACE_DIR" && pwd):/diagnostics" -e CAPACITY_TRACE=1)
 fi
+if [[ ${CAPACITY_ARCHIVE:-0} == 1 ]]; then
+  "${compose[@]}" up -d --wait --wait-timeout 120 archive-store
+  mounts+=(-e CAPACITY_ARCHIVE=1 -e S3_ENDPOINT=http://archive-store:8333 -e S3_ALLOW_HTTP=true
+    -e S3_ARCHIVE_BUCKET=iot-telemetry-archive -e S3_ACCESS_KEY=release-test -e S3_SECRET_KEY=release-storage-only)
+fi
 GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -o "$dir/loadtest" ./scripts/loadtest
 "${compose[@]}" up -d --wait --wait-timeout 150 postgres kafka tdengine
 "${compose[@]}" run --rm migrate

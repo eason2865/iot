@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"slices"
@@ -63,7 +64,7 @@ func parseOptions(args []string) (options, error) {
 		return nil
 	})
 	fs.BoolVar(&o.dryRun, "dry-run", false, "inspect without publishing or committing")
-	fs.DurationVar(&o.idle, "idle-timeout", 5*time.Second, "stop after this long without a record")
+	fs.DurationVar(&o.idle, "idle-timeout", 5*time.Second, "maximum wait for a Kafka metadata, group or fetch response")
 	if err := fs.Parse(args); err != nil {
 		return o, err
 	}
@@ -89,21 +90,12 @@ func run() error {
 	if err := kafkaclient.Validate(); err != nil {
 		return err
 	}
-	groupID := replayGroupID(o.stage)
-
-	reader := kafka.NewReader(kafka.ReaderConfig{
-		Dialer:      kafkaclient.Dialer(),
-		Brokers:     o.brokers,
-		Topic:       o.topic,
-		GroupID:     groupID,
-		StartOffset: kafka.FirstOffset,
-		MaxBytes:    10e6,
-	})
-	defer reader.Close()
-
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
+	return replay(ctx, o)
+}
 
+func consume(ctx context.Context, o options, source *replaySource) error {
 	writer := pipeline.NewBusinessKafkaWriter(o.brokers, "")
 	defer writer.Close()
 	var ackStore *pgstore.PostgresStore
@@ -114,26 +106,21 @@ func run() error {
 	}()
 	var scanned, replayed, skipped, planned int
 	for planned < o.limit {
-		// Bound each fetch so reaching the end of the topic ends the run
-		// successfully, instead of blocking until the overall timeout and then
-		// exiting non-zero as if something had failed.
-		fetchCtx, cancelFetch := context.WithTimeout(ctx, o.idle)
-		msg, err := reader.FetchMessage(fetchCtx)
-		cancelFetch()
+		msg, err := source.next(ctx)
+		if err == io.EOF {
+			break
+		}
 		if err != nil {
-			if ctx.Err() != nil {
-				return fmt.Errorf("replay stopped after the overall timeout: %w", err)
-			}
-			if errors.Is(err, context.DeadlineExceeded) {
-				break
-			}
-			return err
+			return fmt.Errorf("read dead letters: %w", err)
 		}
 		scanned++
 
 		var item pipeline.DeadLetter
 		err = json.Unmarshal(msg.Value, &item)
 		if err == nil && item.Stage != o.stage {
+			if err := source.skip(msg); err != nil {
+				return err
+			}
 			skipped++
 			continue
 		}
@@ -143,7 +130,7 @@ func run() error {
 		}
 		if err != nil {
 			log.Printf("skip dlq=%s partition=%d offset=%d stage=%q reason=%v", msg.Topic, msg.Partition, msg.Offset, item.Stage, err)
-			if err := commitReplay(ctx, reader, msg, o.dryRun); err != nil {
+			if err := source.commit(msg); err != nil {
 				return err
 			}
 			skipped++
@@ -168,7 +155,7 @@ func run() error {
 			err = plan.applyAck(ctx, ackStore)
 			if pipeline.IsPermanentAckError(err) {
 				log.Printf("skip dlq=%s partition=%d offset=%d stage=%s reason=%v", msg.Topic, msg.Partition, msg.Offset, item.Stage, err)
-				if err := commitReplay(ctx, reader, msg, false); err != nil {
+				if err := source.commit(msg); err != nil {
 					return err
 				}
 				skipped++
@@ -181,7 +168,7 @@ func run() error {
 			return fmt.Errorf("replay dlq=%s partition=%d offset=%d stage=%s failed: %w", msg.Topic, msg.Partition, msg.Offset, item.Stage, err)
 		}
 
-		if err := commitReplay(ctx, reader, msg, false); err != nil {
+		if err := source.commit(msg); err != nil {
 			return err
 		}
 		planned++
@@ -189,8 +176,11 @@ func run() error {
 		log.Printf("replayed stage=%s topic=%s offset=%d", item.Stage, item.SourceTopic, item.SourceOffset)
 	}
 
+	if err := source.flush(); err != nil {
+		return err
+	}
 	log.Printf("dlq-replay done: group=%s stage=%q scanned=%d planned=%d replayed=%d skipped=%d dryRun=%t",
-		groupID, o.stage, scanned, planned, replayed, skipped, o.dryRun)
+		replayGroupID(o.stage), o.stage, scanned, planned, replayed, skipped, o.dryRun)
 	return nil
 }
 
@@ -202,25 +192,10 @@ func openAckReplayStore(dsn string) (*pgstore.PostgresStore, error) {
 	return pgstore.OpenPostgresStore(dsn, 5*time.Minute, autoMigrate)
 }
 
-// replayGroupID keeps one consumer group per stage. A single shared group loses
-// records: committing any matching record moves the group position past every
-// earlier record, so a later run targeting a different stage would never see
-// them. Per-stage groups also keep "already replayed" durable within a stage,
-// since a run only ever commits records of its own stage.
+// Each stage can advance past unrelated records without changing another
+// stage's next offset.
 func replayGroupID(stage string) string {
 	return "iot-dlq-replay-" + stage
-}
-
-// commitReplay advances the group position, unless this is a dry run: a run that
-// promises not to change anything must not move the offset either.
-func commitReplay(ctx context.Context, reader *kafka.Reader, msg kafka.Message, dryRun bool) error {
-	if dryRun {
-		return nil
-	}
-	if err := reader.CommitMessages(ctx, msg); err != nil {
-		return fmt.Errorf("commit dlq=%s partition=%d offset=%d: %w", msg.Topic, msg.Partition, msg.Offset, err)
-	}
-	return nil
 }
 
 type replayPlan struct {

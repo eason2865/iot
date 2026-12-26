@@ -1,5 +1,6 @@
 import { useRequestJournal } from "../../requestJournal";
 import type { Request } from "../../request";
+import { submitWrite } from "./workspaceActions";
 import { identity, type Attempt } from "./submission";
 
 export function useJournal(resource: string, api: Request, signal: AbortSignal) {
@@ -8,6 +9,6 @@ export function useJournal(resource: string, api: Request, signal: AbortSignal) 
     (a.version === undefined || Number.isSafeInteger(a.version)));
   // Do not abort an issued write. Its acknowledgement belongs to the session
   // even after the view that sent it has gone away.
-  const post = <T>(body: unknown) => api<T>(resource, "POST", body);
+  const post = <T>(body: unknown) => submitWrite(() => api<T>(resource, "POST", body));
   return { entries, journal: Object.assign(journal, { post, signal }) };
 }

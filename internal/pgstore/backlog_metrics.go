@@ -23,6 +23,7 @@ func (s *PostgresStore) AttachMetrics(metrics *instrument.Metrics) {
 }
 
 type BacklogMetrics struct {
+	lastFinished, lastSuccess, staleAfter       prometheus.Gauge
 	objects, samples, batchSeconds, netDueDay   prometheus.Gauge
 	rawDays                                     int
 	overflow, overdue, archiveFailed, storageUp prometheus.Gauge
@@ -34,6 +35,9 @@ type BacklogMetrics struct {
 
 func NewBacklogMetrics(m *instrument.Metrics) BacklogMetrics {
 	b := BacklogMetrics{
+		lastFinished:  prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_last_finished_timestamp_seconds", Help: "Last archive job completion, including failures. Zero before first completion."}),
+		lastSuccess:   prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_last_success_timestamp_seconds", Help: "Last fully successful archive job, including empty jobs. Zero before first success."}),
+		staleAfter:    prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_stale_after_seconds", Help: "Maximum interval between archive job completions. Zero while suspended."}),
 		objects:       prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_objects", Help: "Cumulative verified archive objects."}),
 		samples:       prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_samples", Help: "Cumulative samples evicted after archive verification."}),
 		batchSeconds:  prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_batch_seconds", Help: "Duration of the latest nonempty archive batch through eviction, excluding commit."}),
@@ -52,7 +56,10 @@ func NewBacklogMetrics(m *instrument.Metrics) BacklogMetrics {
 		sampledAt:     prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_backlog_snapshot_timestamp_seconds", Help: "Database time of the latest successful snapshot."}),
 		up:            prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_backlog_sample_up", Help: "Whether the latest PostgreSQL backlog snapshot succeeded."}),
 	}
-	m.Registry().MustRegister(b.objects, b.samples, b.batchSeconds, b.netDueDay, b.overflow, b.overdue, b.archiveFailed, b.storageUp, b.storage, b.verifiedAt, b.size, b.age, b.online, b.active, b.up, b.sampledAt)
+	if b.rawDays > 0 {
+		b.staleAfter.Set(float64(runtimeconfig.Int("TELEMETRY_ARCHIVE_STALE_AFTER_SECONDS", 4500)))
+	}
+	m.Registry().MustRegister(b.lastFinished, b.lastSuccess, b.staleAfter, b.objects, b.samples, b.batchSeconds, b.netDueDay, b.overflow, b.overdue, b.archiveFailed, b.storageUp, b.storage, b.verifiedAt, b.size, b.age, b.online, b.active, b.up, b.sampledAt)
 	return b
 }
 
@@ -90,6 +97,8 @@ func (b BacklogMetrics) sampleStorage(ctx context.Context, db *sql.DB) error {
 	b.storage.WithLabelValues("receipts").Set(s.ReceiptBytes)
 	b.storage.WithLabelValues("rejections").Set(s.RejectionBytes)
 	b.storage.WithLabelValues("archives").Set(s.ArchiveBytes)
+	b.lastFinished.Set(s.LastFinished)
+	b.lastSuccess.Set(s.LastSuccess)
 	b.verifiedAt.Set(s.VerifiedAt)
 	b.objects.Set(s.ArchiveObjects)
 	b.samples.Set(s.ArchiveSamples)

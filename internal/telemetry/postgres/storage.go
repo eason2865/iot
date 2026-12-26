@@ -8,8 +8,10 @@ import (
 // One row per installation, independent of the archive transaction that may
 // have rolled back. A successful empty run also clears a previous failure.
 func RecordArchiveResult(ctx context.Context, db *sql.DB, failed bool) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO telemetry_archive_status(singleton,failed) VALUES (true,$1)
- ON CONFLICT (singleton) DO UPDATE SET failed=excluded.failed,finished_at=statement_timestamp()`, failed)
+	_, err := db.ExecContext(ctx, `INSERT INTO telemetry_archive_status AS s(singleton,failed,finished_at,last_success_at)
+ VALUES(true,$1,statement_timestamp(),CASE WHEN NOT $1 THEN statement_timestamp() END)
+ ON CONFLICT (singleton) DO UPDATE SET failed=excluded.failed,finished_at=excluded.finished_at,
+ last_success_at=coalesce(excluded.last_success_at,s.last_success_at)`, failed)
 	return err
 }
 
@@ -29,6 +31,7 @@ func RefreshArchiveFlow(ctx context.Context, db *sql.DB, rawDays int) error {
 }
 
 type StorageSnapshot struct {
+	LastFinished, LastSuccess                                        float64
 	ArchiveObjects, ArchiveSamples, BatchSeconds, NetDueDay          float64
 	RawBytes, ReceiptBytes, RejectionBytes, ArchiveBytes, VerifiedAt float64
 	OverflowRows, OverdueSeconds, ArchiveFailed                      float64
@@ -41,15 +44,16 @@ func Storage(ctx context.Context, db *sql.DB, rawDays int) (StorageSnapshot, err
 	err := db.QueryRowContext(ctx, `SELECT
  (SELECT coalesce(sum(pg_total_relation_size(relid)),0) FROM pg_partition_tree('telemetry_records') WHERE isleaf),
  pg_total_relation_size('telemetry_receipts'),pg_total_relation_size('telemetry_rejections'),coalesce(s.bytes,0),coalesce(extract(epoch FROM s.verified_at),0),
+ coalesce(extract(epoch FROM s.finished_at),0),coalesce(extract(epoch FROM s.last_success_at),0),
  coalesce(s.objects,0),coalesce(s.samples,0),coalesce(s.last_batch_seconds,0),coalesce(s.net_due_day,0),
  (SELECT count(*) FROM (SELECT 1 FROM telemetry_records_overflow LIMIT 10001) overflow_rows),
- CASE WHEN $1::integer > 0 THEN greatest(0,extract(epoch FROM statement_timestamp()-make_interval(days=>$1)-
+ CASE WHEN $1::integer > 0 THEN greatest(0,extract(epoch FROM statement_timestamp()-make_interval(hours=>24*$1)-
     (SELECT received_at FROM telemetry_records
      WHERE tdengine_written AND tdengine_rejection IS NULL AND compensation_until IS NULL
      ORDER BY received_at,id LIMIT 1))) ELSE 0 END,
  CASE WHEN $1 > 0 AND s.failed THEN 1 ELSE 0 END
  FROM (VALUES(true)) AS seed(singleton) LEFT JOIN telemetry_archive_status s USING(singleton)`, rawDays).Scan(&s.RawBytes, &s.ReceiptBytes, &s.RejectionBytes, &s.ArchiveBytes, &s.VerifiedAt,
-		&s.ArchiveObjects, &s.ArchiveSamples, &s.BatchSeconds, &s.NetDueDay,
+		&s.LastFinished, &s.LastSuccess, &s.ArchiveObjects, &s.ArchiveSamples, &s.BatchSeconds, &s.NetDueDay,
 		&s.OverflowRows, &s.OverdueSeconds, &s.ArchiveFailed)
 	return s, err
 }

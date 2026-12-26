@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { useVersionedDraft } from "./useVersionedDraft";
 import PendingSubmissions from "./PendingSubmissions.vue";
 import { useJournal } from "./useJournal";
 import { locale, tr } from "../../i18n.ts";
-import { computed, ref, watch } from "vue";
+import { ref, watch } from "vue";
 import { createSubmission } from "./submission";
 import { useSiteDate } from "./useSiteDate";
 import { refreshAfterCommit, useWorkspaceActions } from "./workspaceActions";
@@ -29,20 +30,17 @@ const props = defineProps<{
   grant: Grant;
 }>();
 const workspace = ref<InsightWorkspace>(),
-  profile = ref<Profile>(),
   result = ref<Run>(),
   review = ref<Review>();
 const { request, busy, failure: error, run: act, signal } = useWorkspaceActions(props.api, props.base);
 const { entries, journal } = useJournal(props.base + "/runs", props.api, signal);
+const draft = useVersionedDraft<Profile | undefined, number>(undefined, 0);
+const { value: profile, dirty, conflict } = draft;
 const { target, maxDate: tomorrow, submissionDate } = useSiteDate(() => profile.value?.timeZone, 1);
 const question = ref(""),
   selected = ref("");
 const suggestion = ref<{ explanation: string; scenario: Scenario }>(),
   scenario = ref<Scenario>({});
-const dirty = computed(
-  () =>
-    JSON.stringify(workspace.value?.profile) !== JSON.stringify(profile.value),
-);
 function clearRun() {
   result.value = undefined;
   review.value = undefined;
@@ -50,23 +48,19 @@ function clearRun() {
   question.value = "";
 }
 
-const conflict = computed(() =>
-  !!workspace.value && !!profile.value && workspace.value.profile.revision !== profile.value.revision,
-);
-function acceptProfile(latest: Profile) {
-  if (latest.revision !== profile.value?.revision) {
+function acceptProfile(latest: Profile, reset = true) {
+  if ((reset || !dirty.value) && latest.revision !== profile.value?.revision) {
     scenario.value = {};
     clearRun();
     selected.value = "";
   }
-  profile.value = JSON.parse(JSON.stringify(latest)) as Profile;
+  draft.sync(JSON.parse(JSON.stringify(latest)), latest.revision, reset);
 }
 async function load() {
   const latest = await request<InsightWorkspace>("");
   if (!latest.profile.revision) latest.profile.timeZone = browserZone;
-  const keepDraft = dirty.value;
   workspace.value = latest;
-  if (!keepDraft) acceptProfile(latest.profile);
+  acceptProfile(latest.profile, false);
 }
 watch(() => props.refreshKey, () => {
   if (workspace.value && !busy.value) void act(load);

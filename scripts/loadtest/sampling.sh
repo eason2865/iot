@@ -34,6 +34,14 @@ record_sample() {
 
 finish_sampling() {
   local src now=${1:-$(date +%s)} last good attempts streak peak failed=0
+  if [[ ${mixed_traffic:-0} == 1 ]]; then
+    for src in "${targets[@]}"; do
+      if [[ ! -f "$dir/mixed.ok.$src" ]]; then
+        echo "no_complete_mixed_sample source=$src" >&2
+        failed=1
+      fi
+    done
+  fi
   for src in stats postgres "${targets[@]}"; do
     read -r last good attempts streak peak < "$dir/sample.$src" || return 1
     check_sample_gap "$last" "$now" "$src"
@@ -83,12 +91,28 @@ wait_worker_metrics() {
   done
 }
 
+# The generator signals after registration, connection ramp and any backlog
+# preparation. Keep the same sampling clock across the transition.
+track_load_phase() {
+  local line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" == mixed_start ]]; then
+      : > "$dir/mixed.started"
+    fi
+    printf '%s\n' "$line"
+  done
+}
+
 collect_metrics() {
-  local target scraped ok health missing down
-  scrape_metrics "${mixed_traffic:-0}" || return 1
+  local target scraped ok health missing down mixed=0
+  if [[ -f "$dir/mixed.started" ]]; then mixed=1; fi
+  scrape_metrics "$mixed" || return 1
   while read -r target scraped ok health missing down; do
     echo "metric_check source=$target scrape=$scraped complete=$ok health=$health missing=$missing down=$down"
     record_sample "$target" "$ok"
+    if [[ "$mixed" == 1 && "$ok" == 1 && ! -f "$dir/mixed.ok.$target" ]]; then
+      : > "$dir/mixed.ok.$target"
+    fi
   done < "$dir/checks"
   while IFS= read -r metric; do
     printf '%s\n' "$metric"
@@ -101,6 +125,8 @@ collect_postgres() {
       SET statement_timeout = '2s';
       SELECT 'postgres_io ' || json_build_object('checkpoints',cp.num_done,
         'checkpoint_write_ms',cp.write_time,'checkpoint_sync_ms',cp.sync_time,
+        'client_relation_write_bytes',io.client_bytes,'bgwriter_buffers',bg.buffers_clean,
+        'bgwriter_limit_hits',bg.maxwritten_clean,
         'wal_bytes',wal_bytes,'wal_fpi',wal_fpi,'wal_buffers_full',wal_buffers_full,
         'wal_unflushed_bytes',greatest(0,pg_wal_lsn_diff(pg_current_wal_insert_lsn(),pg_current_wal_flush_lsn())),
         'wal_write',wal_write,'wal_write_ms',wal_write_time,
@@ -118,9 +144,13 @@ collect_postgres() {
           SELECT coalesce(wait_event_type || '/' || wait_event,'running') reason,count(*) n FROM pg_stat_activity
           WHERE state='active' AND pid<>pg_backend_pid() GROUP BY 1) waits))
       FROM pg_stat_checkpointer cp CROSS JOIN pg_stat_wal CROSS JOIN pg_stat_user_tables
-      CROSS JOIN (SELECT sum(writes) wal_write, sum(write_time) wal_write_time,
-                         sum(fsyncs) wal_sync, sum(fsync_time) wal_sync_time
-                  FROM pg_stat_io WHERE object='wal') io
+      CROSS JOIN pg_stat_bgwriter bg
+      CROSS JOIN (SELECT sum(writes) FILTER (WHERE object='wal') wal_write,
+                         sum(write_time) FILTER (WHERE object='wal') wal_write_time,
+                         sum(fsyncs) FILTER (WHERE object='wal') wal_sync,
+                         sum(fsync_time) FILTER (WHERE object='wal') wal_sync_time,
+                         sum(write_bytes) FILTER (WHERE backend_type='client backend' AND object='relation') client_bytes
+                  FROM pg_stat_io) io
       WHERE relid='telemetry_receipts'::regclass") && [[ $row == "postgres_io {"*"}" ]]; then
     echo "$row"
     record_sample postgres 1

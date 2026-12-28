@@ -61,6 +61,46 @@ class SamplingTest(unittest.TestCase):
             self.assertEqual(len(gaps), 2)
             self.assertTrue(all("source=management-api" in line for line in gaps))
 
+    def test_mixed_sampling_tracks_actual_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(["bash", "-euc", """
+                set -o pipefail
+                source scripts/loadtest/sampling.sh
+                dir=$1
+                targets=(management-api:9100)
+                mixed_traffic=1
+                now=100
+                date() { echo "$now"; }
+                scrape_metrics() {
+                    echo "$1" >>"$dir/flags"
+                    : >"$dir/metrics"
+                    echo "management-api:9100 1 $((1-$1+ready)) ok - -" >"$dir/checks"
+                }
+                sample() {
+                    record_sample stats 1
+                    record_sample postgres 1
+                    collect_metrics
+                }
+                ready=0
+                init_sampling
+                echo "connections target=10000" | track_load_phase
+                for now in 140 180 220; do sample; done
+                if finish_sampling; then exit 1; fi
+                echo mixed_start | track_load_phase
+                now=225; sample
+                if finish_sampling; then exit 1; fi
+                ready=1; now=230; sample
+                finish_sampling
+                ready=0; now=275; sample
+                now=295; sample
+                if finish_sampling; then exit 1; fi
+                if (exit 2) | track_load_phase; then exit 1; fi
+            """, "test", directory], check=True, capture_output=True, text=True)
+            self.assertEqual((Path(directory) / "flags").read_text().split(),
+                             ["0", "0", "0", "1", "1", "1", "1"])
+            self.assertIn("sample_gap_seconds=65", result.stderr)
+            self.assertIn("no_complete_mixed_sample", result.stderr)
+
     def test_wait_for_all_worker_probes(self):
         with tempfile.TemporaryDirectory() as directory:
             subprocess.run(["bash", "-euc", """

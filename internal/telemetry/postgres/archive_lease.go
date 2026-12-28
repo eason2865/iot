@@ -167,10 +167,18 @@ func (b *archiveBatch) finalize(ctx context.Context, db *sql.DB, generation int6
 	start, end := b.times[0], b.times[len(b.times)-1]
 	// Match the exact primary key and snapshot row version. Any update during
 	// upload invalidates the entire batch, including its coverage and receipts.
+	// Narrow the scan even if many pages share the same timestamp.
+	// IDs increase within a timestamp but can decrease between timestamps.
+	idBounds := ""
+	args := []any{b.tenant, b.ids, start, end, b.times, b.versions}
+	if start.Equal(end) {
+		idBounds = " AND r.id BETWEEN $7 AND $8"
+		args = append(args, b.ids[0], b.ids[len(b.ids)-1])
+	}
 	var removed, marked int
 	err = tx.QueryRowContext(ctx, `WITH gone AS (
  DELETE FROM telemetry_records r USING unnest($2::bigint[], $5::timestamptz[], $6::text[]) AS v(row_id,stamp,version_id)
- WHERE r.tenant_id=$1 AND r.received_at BETWEEN $3 AND $4
+ WHERE r.tenant_id=$1 AND r.received_at BETWEEN $3 AND $4`+idBounds+`
  AND r.id=v.row_id AND r.received_at=v.stamp AND r.xmin::text=v.version_id
  AND tdengine_written AND tdengine_rejection IS NULL AND compensation_until IS NULL
  RETURNING tenant_id,device_id,msg_id,ts,received_at,backfill
@@ -187,7 +195,7 @@ func (b *archiveBatch) finalize(ctx context.Context, db *sql.DB, generation int6
  ), marked AS (
  UPDATE telemetry_receipts a SET archived_at=statement_timestamp() FROM gone g
  WHERE (a.tenant_id,a.device_id,a.msg_id)=(g.tenant_id,g.device_id,g.msg_id) RETURNING 1)
- SELECT (SELECT count(*) FROM gone),count(*) FROM marked`, b.tenant, b.ids, start, end, b.times, b.versions).Scan(&removed, &marked)
+ SELECT (SELECT count(*) FROM gone),count(*) FROM marked`, args...).Scan(&removed, &marked)
 	if err != nil {
 		return err
 	}

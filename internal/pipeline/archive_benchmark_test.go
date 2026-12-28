@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"math/rand"
 	"os"
 	"slices"
@@ -169,9 +170,21 @@ func benchmarkArchive(b *testing.B, large bool) {
 	b.ReportMetric(rate, "inserted/s")
 	// Go warms up with one iteration. Judge only the requested run, after
 	// reconciliation and before any rounding in the benchmark report.
-	if os.Getenv("ARCHIVE_REQUIRE_RATE") == "1" && strconv.Itoa(b.N) == os.Getenv("ARCHIVE_BATCHES") && rate < archiveTargetRate {
-		b.Fatalf("verified %d live rows and %d archived rows, %.6f inserts/s below %d, max lag %s", live, removed, rate, archiveTargetRate, writes.lag)
+	if os.Getenv("ARCHIVE_REQUIRE_RATE") == "1" && strconv.Itoa(b.N) == os.Getenv("ARCHIVE_BATCHES") {
+		if err := checkArchiveRate(mode, live, removed, b.Elapsed()); err != nil {
+			b.Fatalf("verified %d live rows and %d archived rows, max lag %s: %v", live, removed, writes.lag, err)
+		}
 	}
+}
+
+func checkArchiveRate(mode string, live, removed int, elapsed time.Duration) error {
+	if rate := archiveWriteRate(live, elapsed); rate < archiveTargetRate {
+		return fmt.Errorf("%.6f inserts/s below %d", rate, archiveTargetRate)
+	}
+	if mode == "mixed" && removed < live {
+		return fmt.Errorf("archive fell behind by %d rows", live-removed)
+	}
+	return nil
 }
 
 // Upload and verification run outside the final PostgreSQL transaction.
@@ -318,6 +331,24 @@ func TestArchiveWriteRate(t *testing.T) {
 	} {
 		if got := archiveWriteRate(2500, tc.elapsed); (got >= archiveTargetRate) != tc.ok {
 			t.Errorf("elapsed=%v rate=%f", tc.elapsed, got)
+		}
+	}
+}
+
+func TestMixedArchiveRateRequiresBothFlows(t *testing.T) {
+	for _, tc := range []struct {
+		mode          string
+		live, removed int
+		pass          bool
+	}{
+		{"mixed", 2500, 2500, true},
+		{"mixed", 2500, 2501, true},
+		{"mixed", 2501, 2500, false},
+		{"mixed", 2499, 2500, false},
+		{"write", 2500, 0, true},
+	} {
+		if err := checkArchiveRate(tc.mode, tc.live, tc.removed, time.Second); (err == nil) != tc.pass {
+			t.Fatalf("%+v: %v", tc, err)
 		}
 	}
 }

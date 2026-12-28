@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"bufio"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -32,7 +33,8 @@ func Upload(ctx context.Context, sink Sink, tenant string, first time.Time, line
 	digest := sha256.New()
 	// Bound compression time on large, poorly compressible records. The
 	// immutable key still covers the exact bytes verified by the sink.
-	out, err := gzip.NewWriterLevel(io.MultiWriter(f, digest), gzip.BestSpeed)
+	buffer := bufio.NewWriterSize(io.MultiWriter(f, digest), 128<<10)
+	out, err := gzip.NewWriterLevel(buffer, gzip.BestSpeed)
 	if err != nil {
 		return Object{}, err
 	}
@@ -49,6 +51,9 @@ func Upload(ctx context.Context, sink Sink, tenant string, first time.Time, line
 	}
 
 	if err = out.Close(); err != nil {
+		return Object{}, err
+	}
+	if err = buffer.Flush(); err != nil {
 		return Object{}, err
 	}
 	if object.Size, err = f.Seek(0, io.SeekCurrent); err != nil {

@@ -664,3 +664,26 @@ func TestArchiveByteBudgetAcrossEqualTimestamps(t *testing.T) {
 		t.Fatalf("second page=%+v want=%d err=%v", second, left, err)
 	}
 }
+
+// Rows can arrive in reverse receipt order. Only pages with one timestamp
+// have monotonically increasing IDs.
+func TestArchiveOutOfOrderIDs(t *testing.T) {
+	ctx := t.Context()
+	s := isolatedPostgresStore(t)
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO telemetry_records
+ (tenant_id,device_id,msg_id,ts,type,version,received_at,tdengine_written)
+ SELECT 't','d','reverse-'||i,1,'telemetry','1',
+ date_trunc('day',statement_timestamp(),'UTC') - interval '40 days' + i*interval '1 second',i<>2
+ FROM generate_series(3,1,-1) i ORDER BY i DESC`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err != nil || n != 2 {
+		t.Fatalf("archived=%d err=%v", n, err)
+	}
+	var retained string
+	var marked int
+	if err := s.db.QueryRowContext(ctx, `SELECT (SELECT msg_id FROM telemetry_records),
+ (SELECT count(*) FROM telemetry_receipts WHERE archived_at IS NOT NULL)`).Scan(&retained, &marked); err != nil || retained != "reverse-2" || marked != 2 {
+		t.Fatalf("retained=%q marked=%d err=%v", retained, marked, err)
+	}
+}

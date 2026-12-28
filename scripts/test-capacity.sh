@@ -197,4 +197,4 @@ monitor_diagnostics &
 diagnostics=$!
 guard_capacity &
 monitor=$!
-"${compose[@]}" run --name "$runner" --rm -T "${mounts[@]}" tests /runner/loadtest "$@"
+"${compose[@]}" run --name "$runner" --rm -T "${mounts[@]}" tests /runner/loadtest "$@" | track_load_phase

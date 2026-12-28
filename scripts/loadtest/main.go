@@ -120,7 +120,10 @@ func run() error {
 		runWindow := func(ctx context.Context, start time.Time, offset, seconds int) windowResult {
 			return f.window(ctx, start, offset, seconds, *telemetry, *commands, *api)
 		}
-		run := func() error { return budget.run(ctx, *mixed, *continuous, runWindow) }
+		run := func() error {
+			fmt.Println("mixed_start")
+			return budget.run(ctx, *mixed, *continuous, runWindow)
+		}
 		if withBacklog {
 			err = withArchive(ctx, pg, run)
 		} else {

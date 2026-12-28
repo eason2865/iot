@@ -55,7 +55,8 @@ services:
     mem_limit: 3g
     logging: *logging
     command: ["postgres", "-c", "track_commit_timestamp=on", "-c", "track_wal_io_timing=on", "-c", "shared_buffers=1GB",
-              "-c", "max_wal_size=4GB", "-c", "checkpoint_timeout=15min", "-c", "wal_compression=on"]
+              "-c", "max_wal_size=4GB", "-c", "checkpoint_timeout=15min", "-c", "wal_compression=on",
+              "-c", "bgwriter_delay=50ms", "-c", "bgwriter_lru_maxpages=512", "-c", "default_toast_compression=lz4"]
   tests:
     environment:
       GOMAXPROCS: "2"

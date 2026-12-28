@@ -625,3 +625,35 @@ func TestArchiveRetentionAcrossDST(t *testing.T) {
 		t.Fatal(n, due, err)
 	}
 }
+
+// A single timestamp can span two byte-limited pages. Account for the
+// serialized envelope too and resume at the first row that did not fit.
+func TestArchiveByteBudgetAcrossEqualTimestamps(t *testing.T) {
+	ctx := t.Context()
+	s := isolatedPostgresStore(t)
+	const rows = 4100
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO telemetry_records
+ (tenant_id,device_id,msg_id,ts,type,version,received_at,tdengine_written,payload)
+ SELECT 't','d','page-'||i,1,'telemetry','1',statement_timestamp()-interval '40 days',true,
+ jsonb_build_object('data',repeat('x',8192)) FROM generate_series(1,$1::int) i ORDER BY i`, rows); err != nil {
+		t.Fatal(err)
+	}
+	n, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, 30)
+	if err != nil || n <= 0 || n >= rows {
+		t.Fatalf("first page=%d err=%v", n, err)
+	}
+	var size, left int
+	var next string
+	if err := s.db.QueryRowContext(ctx, `SELECT last_batch_bytes,
+ (SELECT count(*) FROM telemetry_records),
+ (SELECT msg_id FROM telemetry_records ORDER BY received_at,id LIMIT 1)
+ FROM telemetry_archive_status`).Scan(&size, &left, &next); err != nil {
+		t.Fatal(err)
+	}
+	if size > 32<<20 || size < (32<<20)-9000 || left != rows-n || next != fmt.Sprintf("page-%d", n+1) {
+		t.Fatalf("bytes=%d removed=%d left=%d next=%s", size, n, left, next)
+	}
+	if count, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err != nil || count != left {
+		t.Fatalf("second page=%d want=%d err=%v", count, left, err)
+	}
+}

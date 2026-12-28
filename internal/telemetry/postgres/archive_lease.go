@@ -106,22 +106,21 @@ func readArchiveBatch(ctx context.Context, db *sql.DB, days int) (archiveBatch, 
 	if err != nil {
 		return archiveBatch{}, err
 	}
-	rows, err := db.QueryContext(ctx, `WITH first AS (
- SELECT $2::text tenant_id,$3::timestamptz received_at
- ), candidates AS (
- SELECT r.id,r.received_at,r.payload_bytes FROM telemetry_records r JOIN first f USING(tenant_id)
- WHERE r.tdengine_written AND r.tdengine_rejection IS NULL AND r.compensation_until IS NULL
- AND r.received_at>=f.received_at AND r.received_at<date_trunc('day',f.received_at,'UTC')+interval '24 hours'
- AND r.received_at<statement_timestamp()-make_interval(hours=>24*$1)
- ORDER BY r.received_at,r.id LIMIT 10000
- ), budget AS (
- SELECT id,received_at,sum(payload_bytes) OVER(ORDER BY received_at,id) AS total FROM candidates
- ), batch AS (
- SELECT r.*,r.xmin::text AS row_version FROM budget JOIN telemetry_records r USING(received_at,id)
- WHERE budget.total<=33554432 OR budget.total=r.payload_bytes
+	// Stream the ordered page once. Keeping xmin and the running byte
+	// count on the candidate avoids probing the primary key again for
+	// every row, including those outside the payload budget.
+	rows, err := db.QueryContext(ctx, `WITH batch AS (
+ SELECT r.*,r.xmin::text AS row_version,
+ sum(payload_bytes) OVER (ORDER BY received_at,id ROWS UNBOUNDED PRECEDING) AS total
+ FROM telemetry_records r
+ WHERE tenant_id=$2 AND tdengine_written AND tdengine_rejection IS NULL AND compensation_until IS NULL
+ AND received_at>=$3 AND received_at<date_trunc('day',$3::timestamptz,'UTC')+interval '24 hours'
+ AND received_at<statement_timestamp()-make_interval(hours=>24*$1)
+ ORDER BY received_at,id LIMIT 10000
  )
  SELECT id,tenant_id,received_at,row_version,`+archiveJSON+`
- FROM batch ORDER BY received_at,id`, days, b.tenant, first)
+ FROM batch WHERE total<=33554432 OR total=payload_bytes
+ ORDER BY received_at,id`, days, b.tenant, first)
 	if err != nil {
 		return b, err
 	}

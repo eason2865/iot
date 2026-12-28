@@ -970,7 +970,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (store) (iot_telemetry_storage_bytes)",
+          "expr": "max by (store) ((iot_telemetry_storage_bytes and on(instance) topk(1, ((iot_telemetry_storage_snapshot_timestamp_seconds{job=\"iot-core\"} > time() - 120) and (iot_telemetry_storage_sample_up{job=\"iot-core\"} == 1)))))",
           "legendFormat": "{{store}}",
           "refId": "A",
           "range": true
@@ -1004,7 +1004,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "time() - max(iot_telemetry_archive_timestamp_seconds > 0)",
+          "expr": "time() - max((iot_telemetry_archive_timestamp_seconds > 0 and on(instance) topk(1, ((iot_telemetry_storage_snapshot_timestamp_seconds{job=\"iot-core\"} > time() - 120) and (iot_telemetry_storage_sample_up{job=\"iot-core\"} == 1)))))",
           "legendFormat": "距最近归档",
           "refId": "A",
           "range": true
@@ -1014,7 +1014,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(iot_telemetry_archive_overdue_seconds)",
+          "expr": "max((iot_telemetry_archive_overdue_seconds and on(instance) topk(1, ((iot_telemetry_storage_snapshot_timestamp_seconds{job=\"iot-core\"} > time() - 120) and (iot_telemetry_storage_sample_up{job=\"iot-core\"} == 1)))))",
           "legendFormat": "最早可归档样本超期",
           "refId": "B",
           "range": true
@@ -1048,7 +1048,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(iot_telemetry_overflow_records)",
+          "expr": "max((iot_telemetry_overflow_records and on(instance) topk(1, ((iot_telemetry_storage_snapshot_timestamp_seconds{job=\"iot-core\"} > time() - 120) and (iot_telemetry_storage_sample_up{job=\"iot-core\"} == 1)))))",
           "legendFormat": "默认分区",
           "refId": "A",
           "range": true
@@ -1082,7 +1082,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(iot_telemetry_archive_failed)",
+          "expr": "max((iot_telemetry_archive_failed and on(instance) topk(1, ((iot_telemetry_storage_snapshot_timestamp_seconds{job=\"iot-core\"} > time() - 120) and (iot_telemetry_storage_sample_up{job=\"iot-core\"} == 1)))))",
           "legendFormat": "最近一次归档失败",
           "refId": "A",
           "range": true
@@ -1305,7 +1305,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(delta(iot_telemetry_archive_samples{job=\"iot-core\"}[1h])) / 3600",
+          "expr": "max((delta(iot_telemetry_archive_samples{job=\"iot-core\"}[1h]) and on(instance) topk(1, ((iot_telemetry_storage_snapshot_timestamp_seconds{job=\"iot-core\"} > time() - 120) and (iot_telemetry_storage_sample_up{job=\"iot-core\"} == 1))))) / 3600",
           "legendFormat": "样本/秒",
           "refId": "A",
           "range": true
@@ -1338,7 +1338,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max(iot_telemetry_archive_net_due_24h{job=\"iot-core\"})",
+          "expr": "max((iot_telemetry_archive_net_due_24h{job=\"iot-core\"} and on(instance) topk(1, ((iot_telemetry_storage_snapshot_timestamp_seconds{job=\"iot-core\"} > time() - 120) and (iot_telemetry_storage_sample_up{job=\"iot-core\"} == 1)))))",
           "legendFormat": "样本净增量",
           "refId": "A",
           "range": true
@@ -1371,7 +1371,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "time() - max(iot_telemetry_archive_last_finished_timestamp_seconds{job=\"iot-core\"} > 0)",
+          "expr": "time() - max((iot_telemetry_archive_last_finished_timestamp_seconds{job=\"iot-core\"} > 0 and on(instance) topk(1, ((iot_telemetry_storage_snapshot_timestamp_seconds{job=\"iot-core\"} > time() - 120) and (iot_telemetry_storage_sample_up{job=\"iot-core\"} == 1)))))",
           "legendFormat": "最近完成",
           "refId": "A",
           "range": true
@@ -1381,7 +1381,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "time() - max(iot_telemetry_archive_last_success_timestamp_seconds{job=\"iot-core\"} > 0)",
+          "expr": "time() - max((iot_telemetry_archive_last_success_timestamp_seconds{job=\"iot-core\"} > 0 and on(instance) topk(1, ((iot_telemetry_storage_snapshot_timestamp_seconds{job=\"iot-core\"} > time() - 120) and (iot_telemetry_storage_sample_up{job=\"iot-core\"} == 1)))))",
           "legendFormat": "最近成功",
           "refId": "B",
           "range": true

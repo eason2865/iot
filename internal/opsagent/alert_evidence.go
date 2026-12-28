@@ -22,6 +22,8 @@ var alertRules = map[string]ruleSpec{
 	"iot-management-api-healthz-qps": {"Management API healthz QPS 超过 1", "management-api", "iot_http_requests_total", `route="/healthz",status="2xx"`, "healthz 2xx", "次/秒"},
 	"iot-dlq-writes":                 {"DLQ 正在产生死信", "iot-pipeline", "iot_dlq_publish_total", `result="ok"`, "成功写入死信", "次/秒"},
 	"iot-dlq-write-failures":         {"死信写入失败（消息未保全）", "iot-pipeline", "iot_dlq_publish_total", `result="error"`, "写入死信失败", "次/秒"},
+	"iot-storage-sample":             {"遥测存储采样异常", "iot-core", "iot_telemetry_storage_sample_up", "", "采样异常副本数", ""},
+	"iot-storage-unavailable":        {"遥测存储快照不可用", "iot-core", "iot_telemetry_storage_snapshot_timestamp_seconds", "", "无可用存储快照", ""},
 	"iot-archive-overdue":            {"遥测归档积压", "iot-core", "iot_telemetry_archive_overdue_seconds", "", "最早可归档样本超期时长", "秒"},
 	"iot-archive-stale":              {"遥测归档任务未按时完成", "iot-core", "iot_telemetry_archive_last_finished_timestamp_seconds", "", "归档任务超期标记", ""},
 	"iot-archive-failed":             {"遥测归档失败", "iot-core", "iot_telemetry_archive_failed", "", "最近一次归档失败标记", ""},
@@ -83,8 +85,15 @@ func (e alertEvent) selectors() (prom, trace string) {
 	if spec.filters != "" {
 		filters += "," + spec.filters
 	}
-	if e.Rule == "iot-storage-growth" {
-		return `max(sum by (instance) (delta(iot_telemetry_storage_bytes{job="iot-core",store=~"records|receipts|rejections"}[1h]))) / 1073741824`, "{ " + trace + " && status = error }"
+	const fresh = `((iot_telemetry_storage_snapshot_timestamp_seconds{job="iot-core"} > time() - 120) and (iot_telemetry_storage_sample_up{job="iot-core"} == 1))`
+	const latest = "topk(1, " + fresh + ")"
+	switch e.Rule {
+	case "iot-storage-sample":
+		return `count(iot_telemetry_storage_sample_up{job="iot-core"} unless ` + fresh + ") or vector(0)", "{ " + trace + " && status = error }"
+	case "iot-storage-unavailable":
+		return "1 - ((count(" + fresh + ") or vector(0)) > bool 0)", "{ " + trace + " && status = error }"
+	case "iot-storage-growth":
+		return `max((sum by (instance) (delta(iot_telemetry_storage_bytes{job="iot-core",store=~"records|receipts|rejections"}[1h])) and on(instance) ` + latest + ")) / 1073741824", "{ " + trace + " && status = error }"
 	}
 	if strings.HasSuffix(spec.metric, "_total") {
 		if e.Stage != "" {
@@ -95,7 +104,9 @@ func (e alertEvent) selectors() (prom, trace string) {
 	series := spec.metric + "{" + filters + "}"
 	switch e.Rule {
 	case "iot-archive-stale":
-		prom = `max((time() - iot_telemetry_archive_last_finished_timestamp_seconds{job="iot-core"} > bool iot_telemetry_archive_stale_after_seconds{job="iot-core"}) * (iot_telemetry_archive_stale_after_seconds{job="iot-core"} > bool 0))`
+		prom = `max(((time() - iot_telemetry_archive_last_finished_timestamp_seconds{job="iot-core"} > bool iot_telemetry_archive_stale_after_seconds{job="iot-core"}) * (iot_telemetry_archive_stale_after_seconds{job="iot-core"} > bool 0) and on(instance) ` + latest + "))"
+	case "iot-archive-failed", "iot-archive-overdue", "iot-partition-overflow":
+		prom = "max((" + series + " and on(instance) " + latest + "))"
 	case "iot-kafka-sample", "iot-kafka-broker":
 		prom = "max(1 - " + series + ")"
 	case "iot-kafka-fetch":

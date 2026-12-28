@@ -56,7 +56,20 @@ stale = JSON.parse(File.read("monitoring/grafana/alerts/archive-stale.json")).di
   inputs = { "stale_after_seconds" => limit, "last_finished_timestamp_seconds" => finished }.map do |metric, value|
     {series: %(iot_telemetry_archive_#{metric}{job="iot-core",instance="a"}), values: "#{value}x10"}
   end
+  inputs << {series: 'iot_telemetry_storage_sample_up{job="iot-core",instance="a"}', values: "1x10"}
+  inputs << {series: 'iot_telemetry_storage_snapshot_timestamp_seconds{job="iot-core",instance="a"}', values: "550x10"}
   tests << {input_series: inputs, promql_expr_test: [check(stale, expected)]}
+end
+failed, degraded, missing = %w[archive-failed storage-sample storage-unavailable].map do |name|
+  JSON.parse(File.read("monitoring/grafana/alerts/#{name}.json")).dig("data", 0, "model", "expr")
+end
+[[0,590,550,0,1,0], [1,540,550,0,0,0], [1,200,300,nil,2,1]].each do |up,a,b,value,bad,absent|
+  inputs = [["a",up,a,1],["b",1,b,0]].flat_map do |instance,health,time,flag|
+    {"storage_sample_up"=>health,"storage_snapshot_timestamp_seconds"=>time,"archive_failed"=>flag}.map do |metric,v|
+      {series: %(iot_telemetry_#{metric}{job="iot-core",instance="#{instance}"}), values: "#{v}x10"}
+    end
+  end
+  tests << {input_series: inputs, promql_expr_test: [check(failed,value), check(degraded,bad), check(missing,absent)]}
 end
 image = YAML.load_file("monitoring/docker-compose.yml").fetch("services").fetch("prometheus").fetch("image")
 out, status = Open3.capture2e("docker", "run", "--rm", "--network", "none", "-i", "--entrypoint", "/bin/promtool",

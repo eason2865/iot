@@ -41,7 +41,7 @@ func parseOptions(args []string) (options, error) {
 	fs.BoolVar(&o.ship, "ship", false, "archive completed batches to S3 and evict verified raw payloads")
 	fs.IntVar(&o.rawDays, "raw-days", 30, "online payload days, including rejected samples")
 	fs.IntVar(&o.receiptDays, "receipt-days", 90, "deduplication days")
-	fs.IntVar(&o.batches, "batches", 500, "maximum batches per run")
+	fs.IntVar(&o.batches, "batches", 1200, "maximum batches per run")
 	fs.StringVar(&o.restore, "restore", "", "download one catalogued object to -out and verify before publishing")
 	if err := fs.Parse(args); err != nil {
 		return o, err

@@ -521,7 +521,7 @@ func TestArchiveIsolatesTenantFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 		view := status()
-		if view.ArchiveFailed != 1 || view.LastSuccess != empty.LastSuccess || view.LastFinished <= empty.LastFinished || view.ArchiveSamples != float64(i+1) {
+		if view.FailedTenants != 1 || view.BatchBytes <= 0 || view.BatchSamples != 1 || view.SampleTime <= 0 || view.ArchiveFailed != 1 || view.LastSuccess != empty.LastSuccess || view.LastFinished <= empty.LastFinished || view.ArchiveSamples != float64(i+1) {
 			t.Fatal(view)
 		}
 		var retained bool
@@ -538,7 +538,7 @@ func TestArchiveIsolatesTenantFailures(t *testing.T) {
 	if err := run(verifiedSink{}); err != nil {
 		t.Fatal(err)
 	}
-	if v := status(); v.ArchiveFailed != 0 || v.LastSuccess != v.LastFinished || v.ArchiveSamples != 3 {
+	if v := status(); v.FailedTenants != 0 || v.ArchiveFailed != 0 || v.LastSuccess != v.LastFinished || v.ArchiveSamples != 3 {
 		t.Fatal(v)
 	}
 }

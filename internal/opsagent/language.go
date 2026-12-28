@@ -43,6 +43,8 @@ var englishRules = map[string]struct{ title, measure string }{
 	"iot-management-api-healthz-qps": {"Management API healthz QPS above 1", "healthz 2xx"},
 	"iot-dlq-writes":                 {"Messages entering DLQ", "Dead letters written"},
 	"iot-dlq-write-failures":         {"DLQ writes failed (message not preserved)", "Failed DLQ writes"},
+	"iot-storage-sample":             {"Telemetry storage sampling degraded", "Unhealthy storage samplers"},
+	"iot-storage-unavailable":        {"Telemetry storage snapshot unavailable", "No fresh storage snapshot"},
 	"iot-archive-overdue":            {"Telemetry archive backlog", "Oldest eligible sample past retention"},
 	"iot-archive-stale":              {"Telemetry archive job overdue", "Archive job overdue flag"},
 	"iot-archive-failed":             {"Telemetry archive failed", "Last completed archive failed"},

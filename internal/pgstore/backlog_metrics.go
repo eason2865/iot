@@ -23,18 +23,25 @@ func (s *PostgresStore) AttachMetrics(metrics *instrument.Metrics) {
 }
 
 type BacklogMetrics struct {
-	lastFinished, lastSuccess, staleAfter       prometheus.Gauge
-	objects, samples, batchSeconds, netDueDay   prometheus.Gauge
-	rawDays                                     int
-	overflow, overdue, archiveFailed, storageUp prometheus.Gauge
-	storage                                     *prometheus.GaugeVec
-	verifiedAt                                  prometheus.Gauge
-	size, age                                   *prometheus.GaugeVec
-	online, active, up, sampledAt               prometheus.Gauge
+	storageTime, batchSamples, batchBytes, failedTenants prometheus.Gauge
+	duration                                             *prometheus.HistogramVec
+	lastFinished, lastSuccess, staleAfter                prometheus.Gauge
+	objects, samples, batchSeconds, netDueDay            prometheus.Gauge
+	rawDays                                              int
+	overflow, overdue, archiveFailed, storageUp          prometheus.Gauge
+	storage                                              *prometheus.GaugeVec
+	verifiedAt                                           prometheus.Gauge
+	size, age                                            *prometheus.GaugeVec
+	online, active, up, sampledAt                        prometheus.Gauge
 }
 
 func NewBacklogMetrics(m *instrument.Metrics) BacklogMetrics {
 	b := BacklogMetrics{
+		storageTime:   prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_storage_snapshot_timestamp_seconds", Help: "Database time of the most recent successful storage snapshot."}),
+		batchSamples:  prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_batch_samples", Help: "Samples in latest verified nonempty batch."}),
+		batchBytes:    prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_batch_bytes", Help: "Uncompressed JSONL bytes in latest verified nonempty batch."}),
+		failedTenants: prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_failed_tenants", Help: "Tenants pending archive retry."}),
+		duration:      prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "iot_database_snapshot_duration_seconds", Help: "Time spent reading database-wide statistics."}, []string{"snapshot"}),
 		lastFinished:  prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_last_finished_timestamp_seconds", Help: "Last archive job completion, including failures. Zero before first completion."}),
 		lastSuccess:   prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_last_success_timestamp_seconds", Help: "Last fully successful archive job, including empty jobs. Zero before first success."}),
 		staleAfter:    prometheus.NewGauge(prometheus.GaugeOpts{Name: "iot_telemetry_archive_stale_after_seconds", Help: "Maximum interval between archive job completions. Zero while suspended."}),
@@ -59,7 +66,7 @@ func NewBacklogMetrics(m *instrument.Metrics) BacklogMetrics {
 	if b.rawDays > 0 {
 		b.staleAfter.Set(float64(runtimeconfig.Int("TELEMETRY_ARCHIVE_STALE_AFTER_SECONDS", 4500)))
 	}
-	m.Registry().MustRegister(b.lastFinished, b.lastSuccess, b.staleAfter, b.objects, b.samples, b.batchSeconds, b.netDueDay, b.overflow, b.overdue, b.archiveFailed, b.storageUp, b.storage, b.verifiedAt, b.size, b.age, b.online, b.active, b.up, b.sampledAt)
+	m.Registry().MustRegister(b.storageTime, b.batchSamples, b.batchBytes, b.failedTenants, b.duration, b.lastFinished, b.lastSuccess, b.staleAfter, b.objects, b.samples, b.batchSeconds, b.netDueDay, b.overflow, b.overdue, b.archiveFailed, b.storageUp, b.storage, b.verifiedAt, b.size, b.age, b.online, b.active, b.up, b.sampledAt)
 	return b
 }
 
@@ -88,6 +95,7 @@ func (s *PostgresStore) MonitorBacklog(ctx context.Context) {
 }
 
 func (b BacklogMetrics) sampleStorage(ctx context.Context, db *sql.DB) error {
+	defer prometheus.NewTimer(b.duration.WithLabelValues("storage")).ObserveDuration()
 	s, err := telemetrypg.Storage(ctx, db, b.rawDays)
 	if err != nil {
 		b.storageUp.Set(0)
@@ -107,11 +115,17 @@ func (b BacklogMetrics) sampleStorage(ctx context.Context, db *sql.DB) error {
 	b.overflow.Set(s.OverflowRows)
 	b.overdue.Set(s.OverdueSeconds)
 	b.archiveFailed.Set(s.ArchiveFailed)
+	b.storage.WithLabelValues("coverage").Set(s.CoverageBytes)
+	b.storageTime.Set(s.SampleTime)
+	b.batchSamples.Set(s.BatchSamples)
+	b.batchBytes.Set(s.BatchBytes)
+	b.failedTenants.Set(s.FailedTenants)
 	b.storageUp.Set(1)
 	return nil
 }
 
 func (b BacklogMetrics) Sample(ctx context.Context, s *PostgresStore) (err error) {
+	defer prometheus.NewTimer(b.duration.WithLabelValues("backlog")).ObserveDuration()
 	defer func() {
 		if err != nil {
 			b.up.Set(0)

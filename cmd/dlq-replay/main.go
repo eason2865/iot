@@ -43,11 +43,11 @@ func main() {
 }
 
 type options struct {
-	brokers      []string
-	topic, stage string
-	limit        int
-	idle         time.Duration
-	dryRun       bool
+	brokers                []string
+	topic, stage           string
+	limit                  int
+	idle                   time.Duration
+	dryRun, resumeEarliest bool
 }
 
 func parseOptions(args []string) (options, error) {
@@ -63,6 +63,7 @@ func parseOptions(args []string) (options, error) {
 		o.stage = stage
 		return nil
 	})
+	fs.BoolVar(&o.resumeEarliest, "resume-earliest", false, "accept the reported retention gap and resume at the first retained offset")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "inspect without publishing or committing")
 	fs.DurationVar(&o.idle, "idle-timeout", 5*time.Second, "maximum wait for a Kafka metadata, group or fetch response")
 	if err := fs.Parse(args); err != nil {

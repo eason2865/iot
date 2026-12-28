@@ -20,7 +20,7 @@
           "uid": "prometheus"
         },
         "editorMode": "code",
-        "expr": "max((time() - iot_telemetry_archive_last_finished_timestamp_seconds{job=\"iot-core\"} > bool iot_telemetry_archive_stale_after_seconds{job=\"iot-core\"}) * (iot_telemetry_archive_stale_after_seconds{job=\"iot-core\"} > bool 0))",
+        "expr": "max(((time() - iot_telemetry_archive_last_finished_timestamp_seconds{job=\"iot-core\"} > bool iot_telemetry_archive_stale_after_seconds{job=\"iot-core\"}) * (iot_telemetry_archive_stale_after_seconds{job=\"iot-core\"} > bool 0) and on(instance) topk(1, ((iot_telemetry_storage_snapshot_timestamp_seconds{job=\"iot-core\"} > time() - 120) and (iot_telemetry_storage_sample_up{job=\"iot-core\"} == 1)))))",
         "instant": true,
         "range": false,
         "intervalMs": 1000,
@@ -68,7 +68,7 @@
       }
     }
   ],
-  "noDataState": "NoData",
+  "noDataState": "OK",
   "execErrState": "Error",
   "for": "30m",
   "annotations": {

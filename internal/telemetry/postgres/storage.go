@@ -31,10 +31,11 @@ func RefreshArchiveFlow(ctx context.Context, db *sql.DB, rawDays int) error {
 }
 
 type StorageSnapshot struct {
-	LastFinished, LastSuccess                                        float64
-	ArchiveObjects, ArchiveSamples, BatchSeconds, NetDueDay          float64
-	RawBytes, ReceiptBytes, RejectionBytes, ArchiveBytes, VerifiedAt float64
-	OverflowRows, OverdueSeconds, ArchiveFailed                      float64
+	SampleTime, BatchSamples, BatchBytes, FailedTenants, CoverageBytes float64
+	LastFinished, LastSuccess                                          float64
+	ArchiveObjects, ArchiveSamples, BatchSeconds, NetDueDay            float64
+	RawBytes, ReceiptBytes, RejectionBytes, ArchiveBytes, VerifiedAt   float64
+	OverflowRows, OverdueSeconds, ArchiveFailed                        float64
 }
 
 // Storage reads the oldest eligible row via telemetry_ready_archive. Don't
@@ -51,9 +52,11 @@ func Storage(ctx context.Context, db *sql.DB, rawDays int) (StorageSnapshot, err
     (SELECT received_at FROM telemetry_records
      WHERE tdengine_written AND tdengine_rejection IS NULL AND compensation_until IS NULL
      ORDER BY received_at,id LIMIT 1))) ELSE 0 END,
- CASE WHEN $1 > 0 AND s.failed THEN 1 ELSE 0 END
+ CASE WHEN $1 > 0 AND s.failed THEN 1 ELSE 0 END,
+ extract(epoch from statement_timestamp()),coalesce(s.last_batch_samples,0),coalesce(s.last_batch_bytes,0),
+ (SELECT count(*) FROM telemetry_archive_failures),pg_total_relation_size('telemetry_archive_coverage')
  FROM (VALUES(true)) AS seed(singleton) LEFT JOIN telemetry_archive_status s USING(singleton)`, rawDays).Scan(&s.RawBytes, &s.ReceiptBytes, &s.RejectionBytes, &s.ArchiveBytes, &s.VerifiedAt,
 		&s.LastFinished, &s.LastSuccess, &s.ArchiveObjects, &s.ArchiveSamples, &s.BatchSeconds, &s.NetDueDay,
-		&s.OverflowRows, &s.OverdueSeconds, &s.ArchiveFailed)
+		&s.OverflowRows, &s.OverdueSeconds, &s.ArchiveFailed, &s.SampleTime, &s.BatchSamples, &s.BatchBytes, &s.FailedTenants, &s.CoverageBytes)
 	return s, err
 }

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"iot/internal/telemetry/archive"
 )
 
@@ -39,6 +41,9 @@ func ArchiveBatch(ctx context.Context, db *sql.DB, sink archive.Sink, days int) 
 	}()
 	started := time.Now()
 	batch, err := readArchiveBatch(ctx, db, days)
+	if err != nil && batch.tenant != "" && tenantDataError(err) {
+		return 0, deferTenant(ctx, db, batch.tenant, generation, err)
+	}
 	if err != nil || len(batch.ids) == 0 {
 		return 0, err
 	}
@@ -64,18 +69,34 @@ type archiveBatch struct {
 	times    []time.Time
 	versions []string
 	lines    [][]byte
+	rawBytes int
 }
 
-// One statement snapshot. Buffer only a bounded page and return the pool
-// connection before compression, object transfer and read-back verification.
+// Only SQLSTATE class 22 identifies malformed data. Connectivity, schema,
+// permission and cancellation failures are not tenant-specific.
+func tenantDataError(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && len(pg.Code) == 5 && pg.Code[:2] == "22"
+}
+
+// Resolve the tenant before constructing JSON so even first-row errors can
+// be attributed. The page itself remains one snapshot with fenced eviction.
 func readArchiveBatch(ctx context.Context, db *sql.DB, days int) (archiveBatch, error) {
 	var b archiveBatch
-	rows, err := db.QueryContext(ctx, `WITH first AS (
- SELECT tenant_id,received_at FROM telemetry_records r
+	var first time.Time
+	err := db.QueryRowContext(ctx, `SELECT tenant_id,received_at FROM telemetry_records r
  WHERE NOT EXISTS (SELECT 1 FROM telemetry_archive_failures f WHERE f.tenant_id=r.tenant_id AND f.retry_at>statement_timestamp())
  AND tdengine_written AND tdengine_rejection IS NULL AND compensation_until IS NULL
  AND received_at<statement_timestamp()-make_interval(hours=>24*$1)
- ORDER BY received_at,id LIMIT 1
+ ORDER BY received_at,id LIMIT 1`, days).Scan(&b.tenant, &first)
+	if errors.Is(err, sql.ErrNoRows) {
+		return archiveBatch{}, nil
+	}
+	if err != nil {
+		return archiveBatch{}, err
+	}
+	rows, err := db.QueryContext(ctx, `WITH first AS (
+ SELECT $2::text tenant_id,$3::timestamptz received_at
  ), candidates AS (
  SELECT r.id,r.received_at,r.payload_bytes FROM telemetry_records r JOIN first f USING(tenant_id)
  WHERE r.tdengine_written AND r.tdengine_rejection IS NULL AND r.compensation_until IS NULL
@@ -89,7 +110,7 @@ func readArchiveBatch(ctx context.Context, db *sql.DB, days int) (archiveBatch, 
  WHERE budget.total<=33554432 OR budget.total=r.payload_bytes
  )
  SELECT id,tenant_id,received_at,row_version,`+archiveJSON+`
- FROM batch ORDER BY received_at,id`, days)
+ FROM batch ORDER BY received_at,id`, days, b.tenant, first)
 	if err != nil {
 		return b, err
 	}
@@ -110,6 +131,7 @@ func readArchiveBatch(ctx context.Context, db *sql.DB, days int) (archiveBatch, 
 		b.ids = append(b.ids, id)
 		b.times = append(b.times, stamp)
 		b.versions = append(b.versions, version)
+		b.rawBytes = total
 		b.lines = append(b.lines, line)
 	}
 	if err = rows.Close(); err != nil {
@@ -165,8 +187,8 @@ func (b *archiveBatch) finalize(ctx context.Context, db *sql.DB, generation int6
  INSERT INTO telemetry_archives(tenant_id,object_key,sha256,samples,bytes,first_at,last_at)
  VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING verified_at,samples,bytes)
  UPDATE telemetry_archive_status s SET lease_until=NULL,objects=s.objects+1,
- samples=s.samples+a.samples,bytes=s.bytes+a.bytes,verified_at=a.verified_at,last_batch_seconds=$8 FROM added a`,
-		b.tenant, object.Key, object.Sum, removed, object.Size, start, end, time.Since(started).Seconds())
+ samples=s.samples+a.samples,bytes=s.bytes+a.bytes,verified_at=a.verified_at,last_batch_seconds=$8,last_batch_samples=a.samples,last_batch_bytes=$9 FROM added a`,
+		b.tenant, object.Key, object.Sum, removed, object.Size, start, end, time.Since(started).Seconds(), b.rawBytes)
 	if err != nil {
 		return err
 	}

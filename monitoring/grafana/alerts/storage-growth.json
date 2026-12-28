@@ -20,7 +20,7 @@
           "uid": "prometheus"
         },
         "editorMode": "code",
-        "expr": "max(sum by (instance) (delta(iot_telemetry_storage_bytes{job=\"iot-core\",store=~\"records|receipts|rejections\"}[1h]))) / 1073741824",
+        "expr": "max((sum by (instance) (delta(iot_telemetry_storage_bytes{job=\"iot-core\",store=~\"records|receipts|rejections\"}[1h])) and on(instance) topk(1, ((iot_telemetry_storage_snapshot_timestamp_seconds{job=\"iot-core\"} > time() - 120) and (iot_telemetry_storage_sample_up{job=\"iot-core\"} == 1))))) / 1073741824",
         "instant": true,
         "range": false,
         "intervalMs": 1000,
@@ -68,7 +68,7 @@
       }
     }
   ],
-  "noDataState": "NoData",
+  "noDataState": "OK",
   "execErrState": "Error",
   "for": "5m",
   "annotations": {

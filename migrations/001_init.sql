@@ -79,7 +79,8 @@ CREATE TABLE IF NOT EXISTS telemetry_archive_status (
   singleton boolean PRIMARY KEY CHECK (singleton),
   generation bigint NOT NULL DEFAULT 0, lease_until timestamptz,
   objects bigint NOT NULL DEFAULT 0, samples bigint NOT NULL DEFAULT 0, bytes bigint NOT NULL DEFAULT 0,
-  verified_at timestamptz, last_batch_seconds double precision NOT NULL DEFAULT 0,
+  verified_at timestamptz, last_batch_samples integer NOT NULL DEFAULT 0,
+  last_batch_bytes bigint NOT NULL DEFAULT 0, last_batch_seconds double precision NOT NULL DEFAULT 0,
   net_due_day bigint NOT NULL DEFAULT 0,
   failed boolean NOT NULL,
   finished_at timestamptz, last_success_at timestamptz

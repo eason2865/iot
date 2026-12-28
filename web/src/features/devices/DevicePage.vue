@@ -4,7 +4,8 @@ import { computed, ref, watch } from "vue";
 import { Command as CommandIcon, Plus, Search } from "@lucide/vue";
 import DeviceFirmware from "../fleet/DeviceFirmware.vue";
 import DeviceAccess from "./DeviceAccess.vue";
-import { canEditAccess, type AccessProfile } from "./accessProfile";
+import { useDeviceAccess } from "./useDeviceAccess";
+import { canEditAccess } from "./accessProfile";
 import { displayModel, modelVersionPath } from "../fleet/modelCatalog";
 import type { Device as FleetDevice, Model } from "../fleet/types";
 import RegisterDevice from "./RegisterDevice.vue";
@@ -41,14 +42,13 @@ const telemetry = ref<Sample[]>([]),
   next = ref("");
 const lookup = ref(""),
   tab = ref<"commands" | "telemetry">("telemetry");
-const profile = ref<AccessProfile>();
 const boundModel = ref<Model>();
 const lifecycle = ref<string>();
 const registering = ref(false),
   editing = ref(false),
   payload = ref("{}"),
   ttlSeconds = ref(300);
-const { pending, prepare, finish, forget } = useCommandRequests(props.tenant, props.id);
+const { pending, prepare, finish, forget, markCreated } = useCommandRequests(props.tenant, props.id);
 const { busy, error, run, guard } = usePageRequest();
 const { busy: loadingStatus, error: statusError, run: readStatus } = usePageRequest();
 function loadStatus() {
@@ -65,7 +65,8 @@ function loadStatus() {
   });
 }
 const { busy: sending, error: sendError, run: submit } = usePageRequest();
-const { busy: loadingAccess, error: accessError, run: readAccess } = usePageRequest();
+const { profile, awaiting: awaitingAccess, busy: loadingAccess, error: accessError, load: accessProfile } =
+  useDeviceAccess(props.api, props.base + "/devices/" + encodeURIComponent(props.id) + "/access");
 defineExpose({
   refreshDisabled: computed(
     () => busy.value || loadingStatus.value || sending.value || registering.value,
@@ -144,19 +145,6 @@ function loadBoundModel() {
   });
 }
 watch(() => props.refreshKey, loadBoundModel, { immediate: true });
-function accessProfile(update?: AccessProfile) {
-  // An in-flight load or save already reads the current profile before it finishes.
-  if (loadingAccess.value) return;
-  const path = props.base + "/devices/" + encodeURIComponent(props.id) + "/access";
-  return readAccess(async (current, signal) => {
-    if (update) {
-      await props.api(path, "PUT", update);
-      if (!current()) return;
-    }
-    const result = await props.api<AccessProfile>(path, { signal });
-    if (current()) profile.value = result;
-  });
-}
 function switchTab(value: "commands" | "telemetry") {
   if (tab.value === value) return;
   tab.value = value;
@@ -182,8 +170,9 @@ async function send() {
         attempt.key,
       );
       if (current()) openCommand(attempt.key, c.id);
+      else if (c.id) markCreated(attempt.key);
     } catch (err) {
-      if (current() && (err as { status?: number }).status === 400) finish(attempt.key, true);
+      if ((err as { status?: number }).status === 400) finish(attempt.key, true);
       throw err;
     }
   });
@@ -270,9 +259,11 @@ watch(
     <DeviceFirmware v-if="!modelError && boundModel?.supportsOta" :api="api" :tenant="tenant" :device="id" :refresh-key="refreshKey" />
     <details v-if="accessEnabled && (profile || (!loadingModel && !modelError))" @toggle="event => { if ((event.target as HTMLDetailsElement).open) accessProfile(); }">
       <summary>{{ tr('接入配置') }}</summary>
-      <p v-if="accessError" role="alert">{{ accessError }}</p>
+      <p v-if="accessError" role="alert">{{ accessError }}
+        <button :disabled="loadingAccess" @click="accessProfile()">{{ tr('重新读取') }}</button>
+      </p>
       <p v-if="lifecycle === 'retired'">{{ tr('设备已退役，接入配置只读。') }}</p>
-      <DeviceAccess v-if="profile" :profile="profile" :metrics="boundModel?.metrics" :editable="canEditAccess(grant.registerDevices, lifecycle)" :busy="loadingAccess || loadingModel || !!modelError" @save="accessProfile" @reload="accessProfile()" />
+      <DeviceAccess v-if="profile" :profile="profile" :metrics="boundModel?.metrics" :editable="canEditAccess(grant.registerDevices, lifecycle)" :busy="awaitingAccess || loadingAccess || loadingModel || !!modelError" @save="accessProfile" @reload="accessProfile()" />
     </details>
     <p v-if="sendError" class="error" role="alert">{{ sendError }}</p>
     <template v-if="grant.write && !sending">

@@ -66,7 +66,7 @@ const diagnosing = ref(false);
 const { busy, error, run } = usePageRequest();
 defineExpose({ refreshDisabled: busy });
 function load(more = false) {
-  return run(async (current) => {
+  return run(async (current, signal) => {
     if (!more) {
       next.value = "";
       commands.value = [];
@@ -76,7 +76,7 @@ function load(more = false) {
     if (props.id) {
       const result = await props.api<CommandRecord>(
         props.base + "/commands/" + encodeURIComponent(props.id),
-        { lossless: true },
+        { lossless: true, signal },
       );
       if (current()) command.value = result;
       return;
@@ -86,7 +86,7 @@ function load(more = false) {
     if (filterStatus.value) params.set("status", filterStatus.value);
     if (appliedDevice.value) params.set("deviceId", appliedDevice.value);
     const page = await props.api<Page<CommandRecord>>(
-      props.base + "/commands?" + params,
+      props.base + "/commands?" + params, { signal },
     );
     if (current()) {
       commands.value.push(...page.items);
@@ -96,11 +96,11 @@ function load(more = false) {
 }
 function diagnose() {
   diagnosing.value = true;
-  return run(async (current) => {
+  return run(async (current, signal) => {
     try {
       const result = await props.api<Diagnosis>(
         props.base + "/commands/" + encodeURIComponent(props.id) + "/diagnoses",
-        "POST",
+        { method: "POST", signal },
         {},
       );
       if (current()) diagnosis.value = result;

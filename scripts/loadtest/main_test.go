@@ -181,3 +181,43 @@ func TestClockStepUsesObservationAsUpperBound(t *testing.T) {
 		t.Fatalf("normal: %s %s %t", got, done, bound)
 	}
 }
+
+func TestReaderRotationAcrossWindows(t *testing.T) {
+	f := fleet{meters: make([]*meter, 10000)}
+	for i := range f.meters {
+		f.meters[i] = &meter{}
+	}
+	for window := range 5 {
+		for j := range 2800 {
+			if f.nextReaderDevice() != f.meters[(window*2800+j)%10000] {
+				t.Fatal("rotation reset")
+			}
+		}
+	}
+}
+func TestStatusChecksFrameAndRetriesTruncation(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		if n <= 2 {
+			w.Header().Set("Content-Length", "100")
+		}
+		io.WriteString(w, `{"tenantId":"a","deviceId":"d"}`)
+		if n == 4 {
+			io.WriteString(w, "{}")
+		}
+	}))
+	defer srv.Close()
+	f := fleet{http: srv.Client()}
+	m := &meter{tenant: "a", id: "d", path: srv.URL}
+	if _, err := f.request(t.Context(), m, false); err == nil {
+		t.Fatal("short body accepted")
+	}
+	f.soak = true
+	if _, err := f.request(t.Context(), m, false); err != nil || calls.Load() != 3 || f.httpRetries.Load() != 1 {
+		t.Fatalf("retry %v calls %d", err, calls.Load())
+	}
+	if _, err := f.request(t.Context(), m, false); err == nil || calls.Load() != 4 {
+		t.Fatal("trailing value accepted or retried")
+	}
+}

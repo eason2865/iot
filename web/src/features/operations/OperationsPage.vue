@@ -21,13 +21,13 @@ defineExpose({ refreshDisabled: busy });
 watch(
   () => props.refreshKey,
   () =>
-    run(async (current) => {
+    run(async (current, signal) => {
       if (props.monitoring) {
         targets.value = undefined;
-        const result = await props.api<Monitoring>("/monitoring");
+        const result = await props.api<Monitoring>("/monitoring", { signal });
         if (current()) targets.value = result;
       } else {
-        const page = await props.api<Page<AlertRecord>>("/alerts");
+        const page = await props.api<Page<AlertRecord>>("/alerts", { signal });
         if (current()) alerts.value = page.items;
       }
     }),

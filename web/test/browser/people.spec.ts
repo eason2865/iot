@@ -42,3 +42,28 @@ test("account grants and credentials are locked while saving and editable on fai
   await expect(grant).toBeChecked();
   await expect(dialog.getByLabel("个人访问密钥")).toHaveValue(body.key);
 });
+
+test("a slow directory page cannot append after saving a grant", async ({page})=>{
+  let saved=false;
+  const delayed=Promise.withResolvers<void>();
+  await page.route("**/console/api/**", async route=>{
+    const req=route.request(), url=new URL(req.url());
+    if(url.pathname.endsWith("/session"))
+      return route.fulfill({json:{user:"admin",manageUsers:true,tenants:{field:{}}}});
+    if(req.method()==="PUT"){saved=true;return route.fulfill({status:204});}
+    const more=url.searchParams.has("cursor");
+    if(more) await delayed.promise;
+    const person={username:more?"stale":saved?"updated":"staff",revision:1,tenants:{field:{}}};
+    return route.fulfill({json:{items:[person],tenants:["field"],diagnosable:{},nextCursor:saved?"":"next"}});
+  });
+  await page.goto("./#/field/people");
+  const pending=page.waitForRequest(r=>r.url().includes("cursor=next"));
+  await page.getByRole("button",{name:"加载更多"}).click();
+  const old=await pending;
+  await page.getByRole("button",{name:"编辑授权"}).click();
+  await page.getByRole("dialog").getByRole("button",{name:"保存",exact:true}).click();
+  await expect(page.getByText("updated")).toBeVisible();
+  delayed.resolve();
+  await expect.poll(()=>old.failure()?.errorText).toContain("ABORTED");
+  await expect(page.getByText("stale")).toHaveCount(0);
+});

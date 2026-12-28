@@ -46,5 +46,15 @@ export function useCommandRequests(tenant: string, device: string) {
     try { forget(key); return true; }
     catch { return false; } // Preserve the server rejection.
   }
-  return { pending, prepare, finish, forget };
+  // Keep an unseen success queryable without reviving a cleared key or session.
+  function markCreated(key: string) {
+    const item = pending.value.find(a => a.key === key);
+    if (!item) return;
+    try {
+      const entries = journal.read();
+      if (entries.some(a => a.key === key))
+        journal.write(entries.map(a => a.key === key ? { ...a, confirmed: true } : a));
+    } catch { journal.cleanupFailed?.(item); }
+  }
+  return { pending, prepare, finish, forget, markCreated };
 }

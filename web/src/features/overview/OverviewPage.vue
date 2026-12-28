@@ -32,13 +32,13 @@ defineExpose({ refreshDisabled: busy });
 watch(
   () => props.refreshKey,
   () =>
-    run(async (current) => {
+    run(async (current, signal) => {
       summary.value = undefined;
       const [overview, recent, targets] = await Promise.allSettled([
-        props.api<Overview>(props.base + "/overview"),
-        props.api<Page<CommandRecord>>(props.base + "/commands?pageSize=5"),
+        props.api<Overview>(props.base + "/overview", { signal }),
+        props.api<Page<CommandRecord>>(props.base + "/commands?pageSize=5", { signal }),
         props.platform
-          ? props.api<Monitoring>("/monitoring")
+          ? props.api<Monitoring>("/monitoring", { signal })
           : Promise.resolve(undefined),
       ]);
       if (!current()) return;

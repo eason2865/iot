@@ -1,23 +1,22 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
+
 	"fmt"
-	"io"
+
 	"log"
-	"net"
+
 	"net/http"
-	"net/http/httptrace"
-	"os"
+
+	"sync"
 	"sync/atomic"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
-	"github.com/google/uuid"
+
 	"golang.org/x/sync/errgroup"
 	"iot/internal/contracts"
 	"iot/internal/device"
@@ -31,6 +30,9 @@ type meter struct {
 }
 
 type fleet struct {
+	readCursor                 atomic.Uint64
+	readCoverage               sync.Map
+	uniqueReads                atomic.Int64
 	readInterval               time.Duration
 	broker                     string
 	pg, td                     *sql.DB
@@ -212,131 +214,4 @@ func (m *meter) sample(id string) error {
 		return err
 	}
 	return wait(m.client.Publish(m.telemetry, 1, false, b))
-}
-
-// An exhausted gateway request may already have committed. Keep its key
-// for read-only reconciliation, never resubmit it as a new command.
-type unavailable struct {
-	key string
-	err error
-}
-
-func (e *unavailable) Error() string { return e.err.Error() }
-func (e *unavailable) Unwrap() error { return e.err }
-
-func (f *fleet) request(ctx context.Context, m *meter, command bool) (string, error) {
-	method, path := http.MethodGet, m.path+"/status"
-	var body io.Reader
-	if command {
-		method, path = http.MethodPost, m.path+"/commands"
-		body = bytes.NewBufferString(`{"payload":{"switch":"toggle"}}`)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, path, body)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+os.Getenv("MANAGEMENT_API_TOKEN"))
-	if command {
-		req.Header.Set("Content-Type", "application/json")
-		// net/http can repeat a replayable request on a broken reused connection.
-		// Give each logical command a unique, stable key and count those retries.
-		req.Header.Set("Idempotency-Key", uuid.NewString())
-	}
-	res, err := f.doRequest(req)
-	if ctx.Err() == nil && retryableResponse(res, err) {
-		if res != nil {
-			res.Body.Close()
-			err = fmt.Errorf("HTTP %d", res.StatusCode)
-		}
-		return "", &unavailable{req.Header.Get("Idempotency-Key"), err}
-	}
-	if err != nil {
-		return "", err
-	}
-	defer res.Body.Close()
-	if res.StatusCode/100 != 2 {
-		return "", fmt.Errorf("HTTP %d", res.StatusCode)
-	}
-	if !command {
-		var status struct{ TenantID, DeviceID string }
-		if err = json.NewDecoder(res.Body).Decode(&status); err != nil {
-			return "", err
-		}
-		if status.TenantID != m.tenant || status.DeviceID != m.id {
-			return "", fmt.Errorf("mismatched status for %s", m.id)
-		}
-		return "", nil
-	}
-	// A 201 can precede a broken connection. Read through the HTTP frame
-	// boundary even if the decoder could already produce a complete ID.
-	// A partial response calls for read-only reconciliation, not another POST.
-	const maxReply = 1 << 20
-	reply, err := io.ReadAll(io.LimitReader(res.Body, maxReply+1))
-	if err != nil {
-		return "", &unavailable{req.Header.Get("Idempotency-Key"), err}
-	}
-	if len(reply) > maxReply {
-		return "", &unavailable{req.Header.Get("Idempotency-Key"), errors.New("oversized command response")}
-	}
-	var out struct{ ID string }
-	if err = json.Unmarshal(reply, &out); err != nil {
-		return "", &unavailable{req.Header.Get("Idempotency-Key"), err}
-	}
-	if out.ID == "" {
-		return "", &unavailable{req.Header.Get("Idempotency-Key"), errors.New("missing command ID")}
-	}
-	return out.ID, nil
-}
-
-// Retry only safe reads and keyed commands during a soak. Keep the original
-// request clock and key even if the first response was lost after commit.
-func (f *fleet) doRequest(req *http.Request) (*http.Response, error) {
-	for attempt := 0; ; attempt++ {
-		current := req
-		if req.Method == http.MethodPost {
-			var attempts atomic.Int64
-			trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) {
-				if attempts.Add(1) > 1 {
-					f.commandRetries.Add(1)
-				}
-			}}
-			current = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
-		}
-		res, err := f.http.Do(current)
-		if !f.soak || attempt >= 2 || req.Context().Err() != nil || !retryableResponse(res, err) ||
-			req.Method != http.MethodGet && (req.Method != http.MethodPost || req.Header.Get("Idempotency-Key") == "" || req.GetBody == nil) {
-			return res, err
-		}
-		status := 0
-		if res != nil {
-			status = res.StatusCode
-			res.Body.Close()
-		}
-		f.httpRetries.Add(1)
-		log.Printf("http_retry method=%s status=%d err=%v", req.Method, status, err)
-		select {
-		case <-req.Context().Done():
-			return nil, req.Context().Err()
-		case <-time.After(time.Duration(attempt+1) * 250 * time.Millisecond):
-		}
-		req = req.Clone(req.Context())
-		if req.GetBody != nil {
-			req.Body, err = req.GetBody()
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-}
-
-func retryableResponse(res *http.Response, err error) bool {
-	if err != nil {
-		var network net.Error
-		return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &network) && network.Timeout()
-	}
-	switch res.StatusCode {
-	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return true
-	}
-	return false
 }

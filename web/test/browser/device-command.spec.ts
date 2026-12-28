@@ -70,6 +70,8 @@ for (const scenario of ["success", "retry", "reload", "leave", "cleanup", "read-
     await response;
     if (scenario === "leave") {
       await expect(page).toHaveURL(/#\/t\/devices$/);
+      await page.goto("./#/t/devices/d");
+      await expect(page.getByText(/提交已成功/)).toBeVisible();
       return;
     }
     if (scenario === "retry" || scenario === "reload") {

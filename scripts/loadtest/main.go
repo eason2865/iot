@@ -87,7 +87,7 @@ func run() error {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.MaxIdleConnsPerHost = 1000
 	tr.MaxIdleConns = 1000
-	// Retire idle sockets before the management server's 2.4s read deadline.
+	// Retire idle sockets well before the gateway's one-minute idle timeout.
 	tr.IdleConnTimeout = time.Second
 	f := fleet{readInterval: *readInterval, soak: *soak, broker: "tcp://emqx:1883", pg: pg, td: td, http: &http.Client{Timeout: 6 * time.Second, Transport: tr}}
 	defer f.http.CloseIdleConnections()
@@ -183,6 +183,11 @@ func run() error {
 	return budget.result()
 }
 
+// One sequence for all clients and windows. Count coverage only after validation.
+func (f *fleet) nextReaderDevice() *meter {
+	return f.meters[(f.readCursor.Add(1)-1)%uint64(len(f.meters))]
+}
+
 func (f *fleet) reads(ctx context.Context, clients, seconds int) (bool, error) {
 	var wg sync.WaitGroup
 	results := make([][]time.Duration, clients)
@@ -191,11 +196,15 @@ func (f *fleet) reads(ctx context.Context, clients, seconds int) (bool, error) {
 	end := start.Add(time.Duration(seconds) * time.Second)
 	for i := range clients {
 		wg.Go(func() {
-			for j := i; time.Now().Before(end) && ctx.Err() == nil; j++ {
+			for time.Now().Before(end) && ctx.Err() == nil {
+				m := f.nextReaderDevice()
 				t := time.Now()
-				if _, err := f.request(ctx, f.meters[j%len(f.meters)], false); err != nil {
+				if _, err := f.request(ctx, m, false); err != nil {
 					failures[i] = err
 					return
+				}
+				if _, seen := f.readCoverage.LoadOrStore(m, struct{}{}); !seen {
+					f.uniqueReads.Add(1)
 				}
 				results[i] = append(results[i], time.Since(t))
 				if f.readInterval > 0 {
@@ -227,6 +236,7 @@ func (f *fleet) reads(ctx context.Context, clients, seconds int) (bool, error) {
 		}
 	}
 	fmt.Printf("status clients=%d successes_per_second=%.1f errors=%d\n", clients, float64(len(times))/time.Since(start).Seconds(), failed)
+	fmt.Printf("status_unique_devices=%d total_devices=%d\n", f.uniqueReads.Load(), len(f.meters))
 	report("status", clients, times)
 	if len(times) == 0 {
 		return false, fmt.Errorf("no status requests completed: %v", first)

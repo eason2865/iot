@@ -67,7 +67,7 @@ watch(
 <template>
   <p v-if="loadingConfig" role="status">{{ tr('正在读取接入配置…') }}</p>
   <p v-if="configError" role="alert" class="error">
-    {{ tr('接入配置加载失败：') }}{{ configError }}
+    {{ configError }}
     <button :disabled="busy || loadingConfig" @click="loadDeviceConfig()">{{ tr('重试接入配置') }}</button>
   </p>
   <div v-show="!configError">

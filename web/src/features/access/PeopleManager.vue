@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { usePageRequest } from "../../usePageRequest";
+import { refreshAfterCommit, submitWrite } from "../fleet/workspaceActions";
 import { tr } from "../../i18n.ts";
 import { ref, onMounted, nextTick } from "vue";
 import { Plus, Pencil } from "@lucide/vue";
@@ -14,8 +16,6 @@ type Directory = {
 };
 const people = ref<Person[]>([]),
   catalog = ref<Directory>(),
-  busy = ref(false),
-  error = ref(""),
   cursor = ref("");
 const modal = ref<HTMLDialogElement>(),
   editing = ref(false),
@@ -26,21 +26,21 @@ const modal = ref<HTMLDialogElement>(),
   key = ref(""),
   showKey = ref(false),
   access = ref<Access>({ tenants: {} });
-async function load(more = false) {
-  busy.value = true;
-  error.value = "";
-  try {
-    const page = await props.api<Directory>(
-      "/accounts" + (more ? "?cursor=" + encodeURIComponent(cursor.value) : ""),
-    );
-    catalog.value = page;
-    people.value = more ? [...people.value, ...page.items] : page.items;
-    cursor.value = page.nextCursor;
-  } catch (e) {
-    error.value = (e as Error).message;
-  } finally {
-    busy.value = false;
-  }
+const { busy, error, run } = usePageRequest();
+function load(more = false, committed = false) {
+  return run(async (current, signal) => {
+    const read = async () => {
+      const page = await props.api<Directory>(
+        "/accounts" + (more ? "?cursor=" + encodeURIComponent(cursor.value) : ""), { signal },
+      );
+      if (!current()) return;
+      catalog.value = page;
+      people.value = more ? [...people.value, ...page.items] : page.items;
+      cursor.value = page.nextCursor;
+    };
+    if (committed) await refreshAfterCommit(read);
+    else await read();
+  });
 }
 onMounted(() => load());
 async function open(p?: Person) {
@@ -86,7 +86,7 @@ async function save() {
   formError.value = "";
   saving.value = true;
   try {
-    await props.api(
+    await submitWrite(() => props.api(
       revision.value
         ? "/accounts/" + encodeURIComponent(name.value)
         : "/accounts",
@@ -97,9 +97,9 @@ async function save() {
         access: access.value,
         key: key.value,
       },
-    );
+    ));
     modal.value?.close();
-    await load();
+    await load(false, true);
   } catch (e) {
     formError.value = (e as Error).message;
   } finally {

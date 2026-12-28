@@ -21,6 +21,7 @@ import (
 	"iot/internal/contracts"
 	"iot/internal/objectstore"
 	"iot/internal/telemetry/application"
+	"iot/internal/telemetry/archive"
 	telemetrypg "iot/internal/telemetry/postgres"
 )
 
@@ -103,6 +104,10 @@ func main() {
 	defer stop()
 	if o.ship {
 		err = shipBatches(ctx, db, o.rawDays, o.receiptDays, o.batches)
+		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+			log.Print("archive stopped before completion")
+			return
+		}
 		statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		statusErr := telemetrypg.RecordArchiveResult(statusCtx, db, err != nil)
 		cancel()
@@ -141,6 +146,14 @@ func shipBatches(ctx context.Context, db *sql.DB, rawDays, receiptDays, batches 
 	err = application.Ship(ctx, batches, func(batchCtx context.Context) (int, error) {
 		return telemetrypg.ArchiveBatch(batchCtx, db, store, rawDays)
 	}, log.Printf)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	// A system failure must not start further retention work. Ship returns
+	// a single Deferred only when it completed its budget without a fatal error.
+	if _, deferred := err.(*archive.Deferred); err != nil && !deferred {
+		return err
+	}
 	// Preserve partial failure even if a later batch succeeded. Previously
 	// deferred tenants also keep the job red on an otherwise empty run.
 	return errors.Join(err,

@@ -3,11 +3,10 @@ package main
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"slices"
@@ -44,7 +43,7 @@ func main() {
 
 type options struct {
 	brokers                []string
-	topic, stage           string
+	topic, stage, confirm  string
 	limit                  int
 	idle                   time.Duration
 	dryRun, resumeEarliest bool
@@ -64,6 +63,7 @@ func parseOptions(args []string) (options, error) {
 		return nil
 	})
 	fs.BoolVar(&o.resumeEarliest, "resume-earliest", false, "accept the reported retention gap and resume at the first retained offset")
+	fs.StringVar(&o.confirm, "confirm", "", "exact plan digest printed by -dry-run")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "inspect without publishing or committing")
 	fs.DurationVar(&o.idle, "idle-timeout", 5*time.Second, "maximum wait for a Kafka metadata, group or fetch response")
 	if err := fs.Parse(args); err != nil {
@@ -71,6 +71,8 @@ func parseOptions(args []string) (options, error) {
 	}
 	o.brokers = runtimeconfig.SplitCSV(*brokers)
 	switch {
+	case o.dryRun == (o.confirm != ""):
+		return o, errors.New("choose -dry-run or -confirm <preview digest>")
 	case fs.NArg() != 0:
 		return o, errors.New("unexpected positional arguments")
 	case !slices.Contains(contracts.DeadLetterStages(), o.stage):
@@ -79,6 +81,12 @@ func parseOptions(args []string) (options, error) {
 		return o, errors.New("-limit and -idle-timeout must be positive")
 	case len(o.brokers) == 0 || strings.TrimSpace(o.topic) == "":
 		return o, errors.New("-brokers and -topic are required")
+	}
+	if o.confirm != "" {
+		if raw, err := hex.DecodeString(o.confirm); err != nil || len(raw) != 32 {
+			return o, errors.New("-confirm requires the 64 hexadecimal characters printed by -dry-run")
+		}
+		o.confirm = strings.ToLower(o.confirm)
 	}
 	return o, nil
 }
@@ -97,6 +105,18 @@ func run() error {
 }
 
 func consume(ctx context.Context, o options, source *replaySource) error {
+	batch, err := preview(ctx, o, source)
+	if err != nil {
+		return err
+	}
+	if o.dryRun {
+		log.Printf("dlq-replay done: group=%s stage=%q scanned=%d planned=%d replayed=0 skipped=%d dryRun=true", replayGroupID(o.stage), o.stage, batch.scanned, len(batch.actions), batch.skipped)
+		log.Printf("confirm=%s", batch.digest)
+		return nil
+	}
+	if o.confirm != batch.digest {
+		return errors.New("DLQ plan changed or confirmation invalid; preview again")
+	}
 	writer := pipeline.NewBusinessKafkaWriter(o.brokers, "")
 	defer writer.Close()
 	var ackStore *pgstore.PostgresStore
@@ -105,43 +125,12 @@ func consume(ctx context.Context, o options, source *replaySource) error {
 			_ = ackStore.Close()
 		}
 	}()
-	var scanned, replayed, skipped, planned int
-	for planned < o.limit {
-		msg, err := source.next(ctx)
-		if err == io.EOF {
-			break
+	replayed, skipped := 0, batch.skipped
+	for _, action := range batch.actions {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		if err != nil {
-			return fmt.Errorf("read dead letters: %w", err)
-		}
-		scanned++
-
-		var item pipeline.DeadLetter
-		err = json.Unmarshal(msg.Value, &item)
-		if err == nil && item.Stage != o.stage {
-			if err := source.skip(msg); err != nil {
-				return err
-			}
-			skipped++
-			continue
-		}
-		var plan replayPlan
-		if err == nil {
-			plan, err = planReplay(item)
-		}
-		if err != nil {
-			log.Printf("skip dlq=%s partition=%d offset=%d stage=%q reason=%v", msg.Topic, msg.Partition, msg.Offset, item.Stage, err)
-			if err := source.commit(msg); err != nil {
-				return err
-			}
-			skipped++
-			continue
-		}
-		if o.dryRun {
-			planned++
-			log.Printf("dry-run dlq=%s partition=%d offset=%d stage=%s source=%s", msg.Topic, msg.Partition, msg.Offset, item.Stage, item.SourceTopic)
-			continue
-		}
+		msg, plan := action.position, action.plan
 		if plan.ack != nil {
 			if ackStore == nil {
 				dsn := os.Getenv("POSTGRES_DSN")
@@ -155,7 +144,7 @@ func consume(ctx context.Context, o options, source *replaySource) error {
 			}
 			err = plan.applyAck(ctx, ackStore)
 			if pipeline.IsPermanentAckError(err) {
-				log.Printf("skip dlq=%s partition=%d offset=%d stage=%s reason=%v", msg.Topic, msg.Partition, msg.Offset, item.Stage, err)
+				log.Printf("skip dlq=%s partition=%d offset=%d stage=%s reason=%v", msg.Topic, msg.Partition, msg.Offset, o.stage, err)
 				if err := source.commit(msg); err != nil {
 					return err
 				}
@@ -166,22 +155,28 @@ func consume(ctx context.Context, o options, source *replaySource) error {
 			err = writer.WriteMessages(ctx, plan.message)
 		}
 		if err != nil {
-			return fmt.Errorf("replay dlq=%s partition=%d offset=%d stage=%s failed: %w", msg.Topic, msg.Partition, msg.Offset, item.Stage, err)
+			return fmt.Errorf("replay dlq=%s partition=%d offset=%d stage=%s failed: %w", msg.Topic, msg.Partition, msg.Offset, o.stage, err)
 		}
 
 		if err := source.commit(msg); err != nil {
 			return err
 		}
-		planned++
+
 		replayed++
-		log.Printf("replayed stage=%s topic=%s offset=%d", item.Stage, item.SourceTopic, item.SourceOffset)
+		log.Printf("replayed stage=%s dlq=%s partition=%d offset=%d", o.stage, msg.Topic, msg.Partition, msg.Offset)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for _, m := range batch.trailing {
+		source.note(m)
+	}
 	if err := source.flush(); err != nil {
 		return err
 	}
 	log.Printf("dlq-replay done: group=%s stage=%q scanned=%d planned=%d replayed=%d skipped=%d dryRun=%t",
-		replayGroupID(o.stage), o.stage, scanned, planned, replayed, skipped, o.dryRun)
+		replayGroupID(o.stage), o.stage, batch.scanned, len(batch.actions), replayed, skipped, o.dryRun)
 	return nil
 }
 

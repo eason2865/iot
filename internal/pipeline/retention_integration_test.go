@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -470,7 +471,7 @@ type tenantSink struct{ verifiedSink }
 
 func (s tenantSink) Archive(ctx context.Context, key string, f *os.File, sum string, size int64) error {
 	if strings.HasPrefix(key, "broken/") {
-		return errors.New("tenant object rejected")
+		return fmt.Errorf("%w: tenant object rejected", archive.ErrTenantData)
 	}
 	return s.verifiedSink.Archive(ctx, key, f, sum, size)
 }
@@ -511,6 +512,9 @@ func TestArchiveIsolatesTenantFailures(t *testing.T) {
 		t.Fatal(empty)
 	}
 	insert("broken", "first", 50)
+	if err := run(failingSink{}); err == nil || status().FailedTenants != 0 {
+		t.Fatalf("storage failure isolated as tenant failure: %v", err)
+	}
 	for i, id := range []string{"second", "third"} {
 		insert("healthy", id, 40)
 		if i > 0 {

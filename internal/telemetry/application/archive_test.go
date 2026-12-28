@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -12,12 +13,12 @@ import (
 
 type testLease struct {
 	tenant                       string
-	readErr                      error
+	readErr, commitErr           error
 	commits, releases, deferrals int
 }
 
 func (l *testLease) Read(context.Context, int) (Page, error) {
-	return Page{Tenant: l.tenant, First: time.Unix(1, 0), Lines: [][]byte{[]byte("{}")}, Commit: func(context.Context, archive.Object) error { l.commits++; return nil }}, l.readErr
+	return Page{Tenant: l.tenant, First: time.Unix(1, 0), Lines: [][]byte{[]byte("{}")}, Commit: func(context.Context, archive.Object) error { l.commits++; return l.commitErr }}, l.readErr
 }
 func (l *testLease) DeferTenant(ctx context.Context, tenant string, cause error) error {
 	if ctx.Err() != nil || tenant != l.tenant {
@@ -32,31 +33,48 @@ func (l *testLease) Release(ctx context.Context) {
 	}
 }
 
-type canceledUpload struct{ cancel context.CancelFunc }
+type testUpload struct {
+	cancel context.CancelFunc
+	err    error
+}
 
-func (s canceledUpload) Archive(ctx context.Context, _ string, _ *os.File, _ string, _ int64) error {
-	s.cancel()
-	<-ctx.Done()
-	return ctx.Err()
+func (s testUpload) Archive(ctx context.Context, _ string, _ *os.File, _ string, _ int64) error {
+	if s.cancel != nil {
+		s.cancel()
+	}
+	return s.err
 }
 
 func TestArchiveFailureDisposition(t *testing.T) {
 	for _, tc := range []struct {
-		name, tenant string
-		readErr      error
-		deferred     bool
+		name                          string
+		readErr, uploadErr, commitErr error
+		cancel, deferred              bool
 	}{
-		{"tenant data", "a", errors.New("invalid row"), true},
-		{"database", "", errors.New("lost connection"), false},
-		{"timeout during upload", "a", nil, true},
+		{name: "tenant data", readErr: archive.ErrTenantData, deferred: true},
+		{name: "database", readErr: errors.New("lost connection")},
+		{name: "out of disk", uploadErr: syscall.ENOSPC},
+		{name: "object store", uploadErr: errors.New("service unavailable")},
+		{name: "deadline", uploadErr: context.DeadlineExceeded},
+		{name: "stopped", cancel: true, uploadErr: archive.ErrTenantData},
+		{name: "stopped after upload", cancel: true},
+		{name: "transaction", commitErr: errors.New("lost commit")},
+		{name: "tenant rejection", uploadErr: archive.ErrTenantData, deferred: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			lease := &testLease{tenant: tc.tenant, readErr: tc.readErr}
-			n, err := ArchiveBatch(ctx, canceledUpload{cancel}, 30, func(context.Context) (ArchiveLease, error) { return lease, nil })
+			sink := testUpload{err: tc.uploadErr}
+			if tc.cancel {
+				sink.cancel = cancel
+			}
+			lease := &testLease{tenant: "a", readErr: tc.readErr, commitErr: tc.commitErr}
+			n, err := ArchiveBatch(ctx, sink, 30, func(context.Context) (ArchiveLease, error) { return lease, nil })
+			if tc.cancel && !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
 			var delayed *archive.Deferred
-			if n != 0 || err == nil || errors.As(err, &delayed) != tc.deferred || lease.commits != 0 || lease.releases != 1 || (lease.deferrals == 1) != tc.deferred {
+			if n != 0 || err == nil || errors.As(err, &delayed) != tc.deferred || (lease.commits == 1) != (tc.commitErr != nil) || lease.releases != 1 || (lease.deferrals == 1) != tc.deferred {
 				t.Fatalf("n=%d err=%v lease=%+v", n, err, lease)
 			}
 		})

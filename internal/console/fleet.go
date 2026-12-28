@@ -234,7 +234,7 @@ func (g *gateway) fleetHistory(w http.ResponseWriter, r *http.Request) {
 		writer.Flush()
 		return
 	}
-	reply(w, map[string]any{"metric": metric, "points": points})
+	reply(w, map[string]any{"metric": metric, "points": points, "bucketMs": telemetry.HistoryWidth(from, to).Milliseconds()})
 }
 
 func (g *gateway) energySites(w http.ResponseWriter, r *http.Request) {

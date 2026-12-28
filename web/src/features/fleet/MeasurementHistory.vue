@@ -3,7 +3,7 @@ import { locale, tr } from "../../i18n.ts";
 import { computed } from "vue";
 
 import type { FleetPoint } from "./types";
-const props = defineProps<{ points: FleetPoint[]; from: string; to: string; unit: string }>();
+const props = defineProps<{ points: FleetPoint[]; from: string; to: string; unit: string; bucketMs: number }>();
 const domain = computed(() => {
   const values = props.points.map(point => point.value);
   const low = Math.min(...values), high = Math.max(...values);
@@ -18,6 +18,27 @@ const coordinates = computed(() => {
     y: 161 - (point.value - low) * 145 / (high - low),
   }));
 });
+const series = computed(() => {
+  const segments: string[][] = [];
+  const gaps: { start: number; end: number; x: number; width: number }[] = [];
+  const start = Date.parse(props.from), end = Date.parse(props.to);
+  const scale = 684 / (end - start);
+  let next = start;
+  function gap(until: number) {
+    if (until > next) gaps.push({ start: next, end: until, x: 62 + (next - start) * scale, width: (until - next) * scale });
+  }
+  coordinates.value.forEach(({ x, y }, i) => {
+    const at = Date.parse(props.points[i].at);
+    if (i === 0 || at > next) {
+      gap(at);
+      segments.push([]);
+    }
+    segments[segments.length - 1].push(x + "," + y);
+    next = at + props.bucketMs;
+  });
+  gap(end);
+  return { segments: segments.filter(part => part.length > 1), gaps };
+});
 const labels = computed(() => [domain.value.high, (domain.value.low + domain.value.high)/2, domain.value.low]);
 const format = (value: number) => new Intl.NumberFormat(locale, { maximumSignificantDigits: 5 }).format(value);
 </script>
@@ -30,12 +51,16 @@ const format = (value: number) => new Intl.NumberFormat(locale, { maximumSignifi
         <text x="58" :y="20 + 72.5 * i" text-anchor="end">{{ format(label) }}</text>
         <line x1="63" x2="746" :y1="16 + 72.5 * i" :y2="16 + 72.5 * i"/>
       </g>
-      <polyline :points="coordinates.map(p => p.x + ',' + p.y).join(' ')" />
+      <rect v-for="gap in series.gaps" :key="gap.start" :x="gap.x" y="16" :width="gap.width" height="145">
+        <title>{{ tr('无测点数据') }} · {{ new Date(gap.start).toLocaleString(locale) }} – {{ new Date(gap.end).toLocaleString(locale) }}</title>
+      </rect>
+      <polyline v-for="(part, i) in series.segments" :key="i" :points="part.join(' ')" />
       <circle v-for="({x,y},index) in coordinates" :key="index" :cx="x" :cy="y" r="3.2">
         <title>{{ new Date(points[index].at).toLocaleString(locale) }} · {{ format(points[index].value) }} {{ unit }}</title>
       </circle>
     </svg>
     <div class="fleet-axis muted"><time :datetime="from">{{ new Date(from).toLocaleString(locale) }}</time><time :datetime="to">{{ new Date(to).toLocaleString(locale) }}</time></div>
+    <p v-if="series.gaps.length" class="muted">{{ tr('阴影区域表示该时段无测点数据') }}</p>
     <details><summary>{{ tr('查看数值') }}</summary><table>
       <thead><tr><th>{{ tr('时间段起点') }}</th><th>{{ tr('平均值') }} {{ unit }}</th><th>{{ tr('样本数') }}</th></tr></thead>
       <tbody><tr v-for="p in points" :key="p.at"><td>{{ new Date(p.at).toLocaleString(locale) }}</td><td>{{ format(p.value) }}</td><td>{{ p.samples }}</td></tr></tbody>
@@ -46,6 +71,7 @@ const format = (value: number) => new Intl.NumberFormat(locale, { maximumSignifi
 <style scoped>
 .fleet-chart { width: 100%; max-height: 310px; }
 .fleet-chart text { fill: var(--muted); font-size: 11px; }
+.fleet-chart rect { fill: var(--muted); opacity: 0.18; }
 .fleet-chart line { stroke: var(--border); }
 .fleet-chart polyline { stroke: var(--accent); stroke-width: 2; fill: none; }
 .fleet-chart circle { fill: var(--accent); }

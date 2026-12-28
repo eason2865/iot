@@ -55,7 +55,7 @@ async function openForecast(page: Page, expectedDate: string, revision = 0) {
       });
     if (path.endsWith("/versions/1")) return route.fulfill({ json: model });
     if (path.endsWith("/history"))
-      return route.fulfill({ json: { metric: field, points: [] } });
+      return route.fulfill({ json: { metric: field, bucketMs: 360000, points: [] } });
     if (path.endsWith("/insights/speedKmh")) {
       if (route.request().method() === "PUT") {
         profile = { ...route.request().postDataJSON(), revision: profile.revision + 1 };
@@ -258,7 +258,7 @@ test("a profile conflict keeps the draft until the user adopts the latest revisi
     if (path.endsWith("/devices")) return json({items:[device], next:""});
     if (path.endsWith("/devices/d")) return json(device);
     if (path.endsWith("/versions/1")) return json({id:"p",version:1,metrics:[metric]});
-    if (path.endsWith("/history")) return json({metric,points:[]});
+    if (path.endsWith("/history")) return json({metric,bucketMs:360000,points:[]});
     if (path.endsWith("/access")) return json({productId:"p",protocol:"modbus-tcp"});
     if (path.endsWith("/insights/v")) {
       if (route.request().method()==="PUT") {

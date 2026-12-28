@@ -48,7 +48,7 @@ func (l *archiveLease) Read(ctx context.Context, days int) (application.Page, er
 	started := time.Now()
 	batch, err := readArchiveBatch(ctx, l.db, days)
 	if err != nil && tenantDataError(err) {
-		return application.Page{Tenant: batch.tenant}, err
+		return application.Page{Tenant: batch.tenant}, errors.Join(archive.ErrTenantData, err)
 	}
 	if err != nil || len(batch.ids) == 0 {
 		return application.Page{}, err

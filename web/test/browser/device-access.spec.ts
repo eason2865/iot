@@ -77,6 +77,10 @@ test("a stale access edit keeps its draft until the operator reloads", async ({p
   await page.getByLabel("现场协议").selectOption("modbus-tcp");
   await page.getByLabel("测点",{exact:true}).fill("voltage");
   current.revision=1;
+  const reread = page.waitForResponse(r => r.url().endsWith("/access") && r.request().method()==="GET");
+  await page.getByRole("button",{name:"刷新",exact:true}).click();
+  await reread;
+  await expect(page.getByLabel("测点",{exact:true})).toHaveValue("voltage");
   await page.getByRole("button",{name:"保存接入配置"}).click();
   await expect(page.getByText("接入配置已更新，请重新读取后保存")).toBeVisible();
   await expect(page.getByLabel("测点",{exact:true})).toHaveValue("voltage");
@@ -120,4 +124,27 @@ test("rejected access edits survive and committed revisions require a fresh read
   await expect(save).toBeEnabled();
   await save.click();
   await expect.poll(()=>revisions).toEqual([1,1,2]);
+});
+
+test("global refresh supersedes a pending access read without reopening the panel", async ({ page }) => {
+  let reads = 0;
+  const release = Promise.withResolvers<void>();
+  await page.route("**/console/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/session")) return route.fulfill({json:{user:"operator",deviceAccess:true,tenants:{t:{registerDevices:true}}}});
+    if (path.endsWith("/devices/d")) return route.fulfill({json:{deviceId:"d",productId:"meter"}});
+    if (path.endsWith("/access")) {
+      const revision = ++reads;
+      if (revision === 1) await release.promise;
+      return route.fulfill({json:{revision,productId:"meter",protocol:revision === 1 ? "mqtt" : "modbus-tcp",unitId:7}});
+    }
+    return route.fulfill({json:{items:[]}});
+  });
+  await page.goto("./#/t/devices/d");
+  await page.getByText("接入配置",{exact:true}).click();
+  await expect.poll(() => reads).toBe(1);
+  await page.getByRole("button",{name:"刷新",exact:true}).click();
+  await expect.poll(() => reads).toBe(2);
+  release.resolve();
+  await expect(page.getByLabel("现场协议")).toHaveValue("modbus-tcp");
 });

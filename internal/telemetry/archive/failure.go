@@ -1,6 +1,13 @@
 package archive
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
+
+// ErrTenantData is an explicit adapter classification. A known tenant by
+// itself says nothing about whether retrying another tenant would work.
+var ErrTenantData = errors.New("tenant archive data rejected")
 
 // Deferred means the source was retained and the tenant's next retry
 // was durably scheduled. Other tenants can continue in this run.

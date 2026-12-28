@@ -31,7 +31,7 @@ func (s *PostgresStore) FleetHistory(ctx context.Context, tenant, device, metric
 	if !ok || !from.Before(to) || to.Sub(from) > 31*24*time.Hour {
 		return nil, productmodel.Metric{}, contracts.ErrInvalidPayload
 	}
-	width := max(time.Minute, ((to.Sub(from)-1)/(240*time.Millisecond)+1)*time.Millisecond)
+	width := telemetry.HistoryWidth(from, to)
 
 	// Round both endpoints up to the clock's representable precision. Rounding
 	// down can include an earlier sample or exclude the final sample.

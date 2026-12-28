@@ -29,8 +29,12 @@ GOOS=linux CGO_ENABLED=0 go build -o "$root/local/ota-tool" ./cmd/ota-tool
 
 if [[ ${1:-} == --benchmark-archive ]]; then
   : "${IOT_POSTGRES_TEST_DSN:?set a disposable PostgreSQL test DSN}"
+  if ! [[ ${ARCHIVE_BATCHES:-10} =~ ^([1-9][0-9]?|100)$ ]]; then
+    echo "ARCHIVE_BATCHES must be between 1 and 100" >&2
+    exit 1
+  fi
   IOT_TEST_LOCAL_S3=1 go test -count=1 -run '^$' -bench '^BenchmarkArchiveDuringWrites$' \
-    -benchtime=10x ./internal/pipeline
+    -benchtime="${ARCHIVE_BATCHES:-10}x" ./internal/pipeline
   exit
 fi
 

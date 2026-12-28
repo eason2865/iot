@@ -41,14 +41,10 @@ cleanup() {
   if [[ -n ${monitor:-} ]]; then
     kill "$monitor" 2>/dev/null || true
     wait "$monitor" 2>/dev/null || true
-    check_sample_gap "$(cat "$dir/last_sample")" "$(date +%s)"
-    if [[ -s "$dir/sample_gaps" ]]; then
-      cat "$dir/sample_gaps" >&2
-      status=1
-    fi
-    # Include the tail of short bursts even when the latency budget was exceeded.
+    if [[ -f "$dir/monitor_failed" ]]; then status=1; fi
     echo "final_metrics $(date -u +%FT%TZ)"
-    collect_metrics
+    collect_snapshot || status=1
+    finish_sampling || status=1
   fi
   # EMQX can close a subscriber without incrementing queue-drop counters.
   "${compose[@]}" logs --no-color emqx | awk '
@@ -185,102 +181,8 @@ until groups_ready; do
 done
 
 runner="$project-generator"
-# Docker stats includes active file cache. Count dirty pages, shared memory
-# and kernel charges against the budget, but not clean file cache.
-storage_memory() {
-  docker exec "$project-$1-1" sh -ec '
-    cd /sys/fs/cgroup
-    cat memory.current memory.max memory.stat cpu.stat
-    for kind in cpu io; do
-      if [ -r "$kind.pressure" ]; then
-        sed -n "s/^some .*total=/${kind}_some_us /p" "$kind.pressure"
-      fi
-    done
-  ' | awk '
-    NR == 1 { used=$1 }
-    NR == 2 { limit=$1 }
-    NR > 2 { m[$1]=$2 }
-    END {
-      if (limit+0 <= 0 || used+0 <= 0 || !("active_file" in m && "inactive_file" in m &&
-         "file_dirty" in m && "file_writeback" in m)) exit 1
-      cache=m["active_file"]+m["inactive_file"]-m["file_dirty"]-m["file_writeback"]
-      if (cache < 0) cache=0
-      if (cache > used) exit 1
-      printf "%.2f anon=%d shmem=%d clean_file=%.0f",100*(used-cache)/limit,m["anon"],m["shmem"],cache
-      if ("nr_throttled" in m) printf " nr_throttled=%s throttled_usec=%s",m["nr_throttled"],m["throttled_usec"]
-      if ("cpu_some_us" in m) printf " cpu_some_us=%s",m["cpu_some_us"]
-      if ("io_some_us" in m) printf " io_some_us=%s",m["io_some_us"]
-    }'
-}
-collect_metrics() {
-  "${compose[@]}" exec -T postgres sh -c '
-    for target do
-      wget -q -T 2 -O - "http://$target/metrics" | grep -E "^go_gc_duration_seconds|^go_sql_(wait_count_total|wait_duration_seconds_total|in_use_connections|max_open_connections)|^iot_(kafka_consumer_lag|kafka_lag_sample_up|kafka_broker_reachable|kafka_consecutive_fetch_errors|kafka_last_fetch_timestamp_seconds|backlog_sample_up|backlog_records|backlog_oldest_seconds|device_worker_total|worker_component_up|pipeline_duration_seconds_(sum|count))" | sed "s/^/$target /" || true
-    done' sh "${targets[@]}" | while IFS= read -r metric; do
-      # Compose can split a line across chunks. Keep generator output
-      # from landing in the middle of a Prometheus sample.
-      printf '%s\n' "$metric"
-    done || echo 'Metrics unavailable' >&2
-}
 source scripts/loadtest/sampling.sh
-date +%s > "$dir/last_sample"
-(
-  previous=$(cat "$dir/last_sample")
-  # Do not leave a day-long run unguarded if Docker stats fails.
-  trap 'docker stop --time 3 "$runner" >/dev/null 2>&1 || true' ERR
-  while true; do
-    sleep 5
-    ids=$(docker ps -q --filter "label=com.docker.compose.project=$project")
-    [[ -n "$ids" ]] || exit 0
-    # shellcheck disable=SC2086
-    stats=$(docker stats --no-stream --format '{{.Name}} {{.MemPerc}} cpu={{.CPUPerc}} memory={{.MemUsage}} net={{.NetIO}} disk={{.BlockIO}}' $ids)
-    free_kib=$(df -Pk . | awk 'END{print $4}')
-    current=$(date +%s)
-    check_sample_gap "$previous" "$current"
-    previous=$current
-    echo "$current" > "$dir/sample.tmp"
-    mv "$dir/sample.tmp" "$dir/last_sample"
-    echo "snapshot $(date -u +%FT%TZ) disk_free_kib=$free_kib"
-    printf '%s\n' "$stats" | sed 's/^/stats /'
-    pg_memory=$(storage_memory postgres 2>/dev/null || true)
-    kafka_memory=$(storage_memory kafka 2>/dev/null || true)
-    echo "postgres_memory_percent=${pg_memory:-unavailable}"
-    echo "kafka_memory_percent=${kafka_memory:-unavailable}"
-    if awk -v project="$project" -v pg="$pg_memory" -v broker="$kafka_memory" '
-      BEGIN {mem[project "-postgres-1"]=pg; mem[project "-kafka-1"]=broker}
-      (mem[$1]!="" ? mem[$1]+0 : $2+0) >= 90 {stop=1}
-      END {exit !stop}' <<<"$stats" || ((free_kib < 15728640)); then
-      echo "Stopping load: container memory >= 90% or less than 15 GiB disk free" >&2
-      docker stop --time 3 "$runner" >/dev/null
-      exit 1
-    fi
-    "${compose[@]}" exec -T postgres psql -XqAt -U iot -d iot -c "
-      SET statement_timeout = '2s';
-      SELECT 'postgres_io ' || json_build_object('checkpoints',cp.num_done,
-        'checkpoint_write_ms',cp.write_time,'checkpoint_sync_ms',cp.sync_time,
-        'wal_bytes',wal_bytes,'wal_fpi',wal_fpi,'wal_buffers_full',wal_buffers_full,
-        'wal_unflushed_bytes',greatest(0,pg_wal_lsn_diff(pg_current_wal_insert_lsn(),pg_current_wal_flush_lsn())),
-        'wal_write',wal_write,'wal_write_ms',wal_write_time,
-        'wal_sync',wal_sync,'wal_sync_ms',wal_sync_time,
-        'receipt_seq_scans',seq_scan,'receipt_seq_rows',seq_tup_read,
-        'sessions',(SELECT sessions FROM pg_stat_database WHERE datname=current_database()),
-        'blocked_transactions',(SELECT json_agg(json_build_object(
-          'waiter',w.pid,'blocker',b.pid,'waiter_query_id',w.query_id,'blocker_query_id',b.query_id,
-          'waiter_tx_ms',extract(epoch FROM now()-w.xact_start)*1000,
-          'blocker_tx_ms',extract(epoch FROM now()-b.xact_start)*1000))
-          FROM pg_stat_activity w CROSS JOIN LATERAL unnest(pg_blocking_pids(w.pid)) p(id)
-          LEFT JOIN pg_stat_activity b ON b.pid=p.id
-          WHERE w.wait_event_type='Lock' AND w.datname=current_database()),
-        'active_waits',(SELECT json_object_agg(reason,n) FROM (
-          SELECT coalesce(wait_event_type || '/' || wait_event,'running') reason,count(*) n FROM pg_stat_activity
-          WHERE state='active' AND pid<>pg_backend_pid() GROUP BY 1) waits))
-      FROM pg_stat_checkpointer cp CROSS JOIN pg_stat_wal CROSS JOIN pg_stat_user_tables
-      CROSS JOIN (SELECT sum(writes) wal_write, sum(write_time) wal_write_time,
-                         sum(fsyncs) wal_sync, sum(fsync_time) wal_sync_time
-                  FROM pg_stat_io WHERE object='wal') io
-      WHERE relid='telemetry_receipts'::regclass" || echo 'PostgreSQL counters unavailable' >&2
-    collect_metrics
-  done
-) &
+init_sampling
+monitor_capacity &
 monitor=$!
 "${compose[@]}" run --name "$runner" --rm -T "${mounts[@]}" tests /runner/loadtest "$@"

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -80,10 +81,32 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	}
 	run := func(stage, want string, args ...string) {
 		t.Helper()
-		cmd := exec.CommandContext(ctx, "dlq-replay", append([]string{"-stage", stage, "-brokers", broker, "-topic", topic, "-limit", "1", "-idle-timeout", "6s"}, args...)...)
+		limit := "1"
+		if stage == contracts.StageCommandAck {
+			limit = "4"
+		}
+		base := []string{"-stage", stage, "-brokers", broker, "-topic", topic, "-limit", limit, "-idle-timeout", "6s"}
+		if len(args) == 0 {
+			preview, err := exec.CommandContext(ctx, "dlq-replay", append(base, "-dry-run")...).CombinedOutput()
+			token := regexp.MustCompile("confirm=([a-f0-9]{64})").FindSubmatch(preview)
+			if err != nil || len(token) != 2 {
+				t.Fatalf("preview %s: %v", preview, err)
+			}
+			args = []string{"-confirm", string(token[1])}
+		}
+		cmd := exec.CommandContext(ctx, "dlq-replay", append(base, args...)...)
 		out, err := cmd.CombinedOutput()
 		if err != nil || !strings.Contains(string(out), want) {
 			t.Fatalf("CLI output=%s err=%v want=%s", out, err, want)
+		}
+		if stage == contracts.StageCommandDecode && strings.Contains(want, "replayed=1") {
+			// The committed offset has moved. Reusing a reviewed digest must
+			// fail, even if the next scan would perform no actions.
+			retry := exec.CommandContext(ctx, "dlq-replay", append(base, args...)...)
+			out, err := retry.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "DLQ plan changed") {
+				t.Fatalf("stale preview output=%s err=%v", out, err)
+			}
 		}
 	}
 	run(contracts.StageCommandDecode, "planned=1 replayed=0 skipped=5 dryRun=true", "-dry-run")
@@ -165,7 +188,7 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 		}
 		ids = append(ids, cmd.ID)
 	}
-	run(contracts.StageCommandAck, "planned=1 replayed=1 skipped=9 dryRun=false")
+	run(contracts.StageCommandAck, "planned=4 replayed=1 skipped=9 dryRun=false")
 	run(contracts.StageCommandAck, "scanned=0 planned=0 replayed=0")
 	// A tail containing only other stages is inspectable repeatedly, then
 	// skipped durably without changing those stages' independent offsets.

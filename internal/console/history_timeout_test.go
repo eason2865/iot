@@ -44,7 +44,7 @@ func TestHistoryResponseDeadline(t *testing.T) {
 		query, content string
 		code           int
 	}{
-		{"soc", "points", http.StatusOK},
+		{"soc", `"bucketMs":360000`, http.StatusOK},
 		{"soc&format=csv", "timestamp_utc", http.StatusOK},
 		{"timeout", "服务暂不可用", http.StatusServiceUnavailable},
 		{"timeout&format=csv", "服务暂不可用", http.StatusServiceUnavailable},

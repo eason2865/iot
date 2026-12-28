@@ -183,6 +183,7 @@ watch(
     <MeasurementHistory
       v-if="history"
       :points="history.points"
+      :bucket-ms="history.bucketMs"
       :from="history.from"
       :to="history.to"
       :unit="history.metric.unit"

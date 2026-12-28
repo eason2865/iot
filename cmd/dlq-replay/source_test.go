@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"net"
 	"testing"
 	"time"
 
 	"github.com/segmentio/kafka-go"
+
+	"iot/internal/contracts"
+	"iot/internal/pipeline"
 )
 
 func TestUnavailableBrokerIsNotEmpty(t *testing.T) {
@@ -27,23 +32,55 @@ func TestUnavailableBrokerIsNotEmpty(t *testing.T) {
 	}
 }
 
-func TestSkippedOffsetsAreBatchedPerPartition(t *testing.T) {
-	var commits []map[int]int64
-	s := replaySource{topic: "dlq", write: func(offsets map[string]map[int]int64) error {
-		commits = append(commits, offsets["dlq"])
-		return nil
-	}}
-	for i := range 259 {
-		if err := s.skip(kafka.Message{Partition: i % 2, Offset: int64(i / 2)}); err != nil {
+func TestReviewedOffsetsAndBufferedTurns(t *testing.T) {
+	parts := []kafka.PartitionAssignment{{ID: 1, Offset: 2}, {ID: 0, Offset: 2}}
+	o := options{topic: "dlq", stage: contracts.StageCommandDecode, limit: 1, dryRun: true, resumeEarliest: true}
+	committed := false
+	makeSource := func(first map[int]int64, id string) (*replaySource, *int) {
+		s, err := planPartitions(o, parts, first)
+		if err != nil {
 			t.Fatal(err)
 		}
+		s.write = func(map[string]map[int]int64) error { committed = true; return nil }
+		count := 0
+		s.fetch = func(ctx context.Context, r *kafka.FetchRequest) (*kafka.FetchResponse, error) {
+			count++
+			var records []kafka.Record
+			for i := r.Offset; i < 80; i++ {
+				value := []byte(`{"stage":"other"}`)
+				if i == 79 {
+					raw := []byte(`{"id":"` + id + `","tenantId":"tenant","deviceId":"meter","dispatchAttempts":1}`)
+					value, _ = json.Marshal(pipeline.DeadLetter{Stage: o.stage, SourceTopic: "iot.command", ValueBase64: base64.StdEncoding.EncodeToString(raw)})
+				}
+				records = append(records, kafka.Record{Offset: i, Value: kafka.NewBytes(value)})
+			}
+			return &kafka.FetchResponse{HighWatermark: 80, Records: kafka.NewRecordReader(records...)}, nil
+		}
+		return s, &count
 	}
-	if len(commits) != 1 || commits[0][0] != 128 || commits[0][1] != 128 {
-		t.Fatal(commits)
+	first := map[int]int64{0: 3, 1: 2}
+	s, reads := makeSource(first, "cmd-1")
+	b, err := preview(t.Context(), o, s)
+	if err != nil || len(b.actions) != 1 || *reads != 2 || b.scanned < 150 {
+		t.Fatalf("batch=%+v reads=%d err=%v", b, *reads, err)
 	}
-	// The next record on partition 1 failed: it is never acknowledged.
-	if err := s.flush(); err != nil || len(commits) != 2 || commits[1][0] != 130 || commits[1][1] != 129 {
-		t.Fatal(commits, err)
+	o.dryRun = false
+	o.confirm = b.digest
+	parts[0], parts[1] = parts[1], parts[0]
+	s, _ = makeSource(first, "cmd-1")
+	if other, err := preview(t.Context(), o, s); err != nil || other.digest != b.digest {
+		t.Fatalf("changed plan: %v", err)
+	}
+	for _, tc := range []struct {
+		first map[int]int64
+		id    string
+	}{
+		{map[int]int64{0: 4, 1: 2}, "cmd-1"}, {map[int]int64{0: 3, 1: 3}, "cmd-1"}, {first, "cmd-2"},
+	} {
+		s, _ = makeSource(tc.first, tc.id)
+		if err := consume(t.Context(), o, s); err == nil || err.Error() != "DLQ plan changed or confirmation invalid; preview again" || committed {
+			t.Fatalf("unsafe execution: %v", err)
+		}
 	}
 }
 

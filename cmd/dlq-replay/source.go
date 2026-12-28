@@ -1,12 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log"
-	"math/rand/v2"
+	"slices"
 	"time"
 
 	"github.com/segmentio/kafka-go"
@@ -79,20 +80,20 @@ func replay(ctx context.Context, o options) error {
 }
 
 type replaySource struct {
-	client        *kafka.Client
+	fetch         func(context.Context, *kafka.FetchRequest) (*kafka.FetchResponse, error)
 	topic         string
 	partitions    []partitionCursor
 	quantum, read int
-	records       kafka.RecordReader
-	pageStart     int64
+	scope         []partitionScope
+	pageBudget    int
 	write         func(map[string]map[int]int64) error
 	pending       map[int]int64
-	skipped       int
 }
 
 type partitionCursor struct {
 	kafka.PartitionAssignment
-	end int64
+	end      int64
+	buffered []kafka.Message
 }
 
 // Inspect all partitions before producing side effects, including when the
@@ -117,7 +118,7 @@ func newSource(ctx context.Context, client *kafka.Client, o options, assignments
 	if err != nil {
 		return nil, err
 	}
-	src.client = client
+	src.fetch = client.Fetch
 	return src, nil
 }
 
@@ -126,11 +127,16 @@ func planPartitions(o options, assignments []kafka.PartitionAssignment, first ma
 		return nil, errors.New("empty replay group assignment")
 	}
 	src := &replaySource{topic: o.topic, quantum: min(16, max(1, o.limit/len(assignments)))}
+	assignments = slices.Clone(assignments)
+	slices.SortFunc(assignments, func(a, b kafka.PartitionAssignment) int { return cmp.Compare(a.ID, b.ID) })
+	rotation := 0
+	src.pageBudget = (8 << 20) / len(assignments)
 	for _, p := range assignments {
 		start, ok := first[p.ID]
 		if !ok || start < 0 {
 			return nil, fmt.Errorf("missing earliest offset for %s[%d]", o.topic, p.ID)
 		}
+		src.scope = append(src.scope, partitionScope{p.ID, p.Offset, start})
 		if p.Offset == kafka.FirstOffset {
 			p.Offset = start
 		}
@@ -145,15 +151,15 @@ func planPartitions(o options, assignments []kafka.PartitionAssignment, first ma
 				src.note(kafka.Message{Partition: p.ID, Offset: start - 1})
 			}
 		}
+		rotation = (rotation + int(p.Offset%int64(len(assignments)))) % len(assignments)
 		src.partitions = append(src.partitions, partitionCursor{PartitionAssignment: p})
 	}
-	// Avoid always spending a very small limit on the same partition.
-	rand.Shuffle(len(src.partitions), func(i, j int) { src.partitions[i], src.partitions[j] = src.partitions[j], src.partitions[i] })
+	// Small limits still rotate between runs, but a preview is reproducible
+	// until a starting offset changes.
+	src.partitions = append(src.partitions[rotation:], src.partitions[:rotation]...)
 	return src, nil
 }
 
-// Keep one fetch buffer at a time. Re-fetch from the first unprocessed offset
-// after rotating, preserving both order and the original high watermark.
 func (s *replaySource) advance() {
 	s.read++
 	if len(s.partitions) < 2 || s.read < s.quantum {
@@ -162,7 +168,6 @@ func (s *replaySource) advance() {
 	first := s.partitions[0]
 	copy(s.partitions, s.partitions[1:])
 	s.partitions[len(s.partitions)-1] = first
-	s.records = nil
 	s.read = 0
 }
 
@@ -172,81 +177,91 @@ func (s *replaySource) next(ctx context.Context) (kafka.Message, error) {
 			return kafka.Message{}, err
 		}
 		p := &s.partitions[0]
-		if s.records == nil {
-			result, err := s.client.Fetch(ctx, &kafka.FetchRequest{
-				Topic: s.topic, Partition: p.ID, Offset: p.Offset,
-				MinBytes: 1, MaxBytes: 10e6, MaxWait: 100 * time.Millisecond,
-			})
-			if err == nil {
-				err = result.Error
+		if len(p.buffered) == 0 {
+			if p.end == 0 || p.Offset < p.end {
+				if err := s.fill(ctx, p); err != nil {
+					return kafka.Message{}, err
+				}
 			}
-			if err != nil {
-				return kafka.Message{}, fmt.Errorf("fetch %s[%d]: %w", s.topic, p.ID, err)
-			}
-			if p.end == 0 {
-				p.end = result.HighWatermark
-			}
-
-			s.records = result.Records
-			s.pageStart = p.Offset
-		}
-		if p.Offset >= p.end {
-			s.partitions = s.partitions[1:]
-			s.records = nil
-			s.read = 0
-			continue
-		}
-		rec, err := s.records.ReadRecord()
-		if err == io.EOF {
-			if s.pageStart == p.Offset {
-				return kafka.Message{}, fmt.Errorf("no fetch progress for %s[%d] at %d before end %d", s.topic, p.ID, p.Offset, p.end)
-			}
-			s.records = nil
-			continue
-		}
-		if err != nil {
-			return kafka.Message{}, fmt.Errorf("decode Kafka batch: %w", err)
-		}
-		if rec.Offset < p.Offset {
-			continue
-		}
-		if rec.Offset >= p.end {
-			p.Offset = p.end
-			continue
-		}
-		msg := kafka.Message{Topic: s.topic, Partition: p.ID, Offset: rec.Offset}
-		if rec.Value != nil {
-			msg.Value, err = io.ReadAll(rec.Value)
-			if err != nil {
-				return kafka.Message{}, fmt.Errorf("read record: %w", err)
+			if len(p.buffered) == 0 {
+				s.partitions = s.partitions[1:]
+				s.read = 0
+				continue
 			}
 		}
-		p.Offset = rec.Offset + 1
+		msg := p.buffered[0]
+		p.buffered[0] = kafka.Message{}
+		p.buffered = p.buffered[1:]
 		s.advance()
 		return msg, nil
 	}
 	return kafka.Message{}, io.EOF
 }
 
-// Only completed offsets enter this map. Flush on a matching decision or
-// every 256 unrelated records, whichever comes first.
-func (s *replaySource) skip(m kafka.Message) error {
-	if s.write == nil {
-		return nil
+// Buffer a bounded page per partition across turns. Keep the fetch cursor
+// separate from completed offsets. A single large first record must still
+// make progress even if the broker returns more than the requested bytes.
+func (s *replaySource) fill(ctx context.Context, p *partitionCursor) error {
+	budget := s.pageBudget
+	result, err := s.fetch(ctx, &kafka.FetchRequest{Topic: s.topic, Partition: p.ID, Offset: p.Offset, MinBytes: 1, MaxBytes: int64(max(1, min(256<<10, budget/2))), MaxWait: 100 * time.Millisecond})
+	if err == nil {
+		err = result.Error
 	}
-	s.skipped++
-	if s.skipped >= 256 {
-		return s.commit(m)
+	if err != nil {
+		return fmt.Errorf("fetch %s[%d]: %w", s.topic, p.ID, err)
 	}
-	s.note(m)
+	if result.LogStartOffset > p.Offset {
+		return fmt.Errorf("retention advanced on %s[%d], preview again", s.topic, p.ID)
+	}
+	if p.end == 0 {
+		p.end = result.HighWatermark
+	}
+	if p.Offset > result.HighWatermark {
+		return fmt.Errorf("offset ahead of high watermark for %s[%d]", s.topic, p.ID)
+	}
+	for p.Offset < p.end && (len(p.buffered) == 0 || budget > 0 && len(p.buffered) < 256) {
+		rec, err := result.Records.ReadRecord()
+		if err == io.EOF {
+			if len(p.buffered) == 0 {
+				return fmt.Errorf("no fetch progress for %s[%d] at %d before end %d", s.topic, p.ID, p.Offset, p.end)
+			}
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("decode Kafka batch: %w", err)
+		}
+		if rec.Offset < p.Offset {
+			continue
+		}
+		if rec.Offset >= p.end {
+			p.Offset = p.end
+			break
+		}
+		msg := kafka.Message{Topic: s.topic, Partition: p.ID, Offset: rec.Offset}
+		if rec.Value != nil {
+			msg.Value, err = io.ReadAll(rec.Value)
+			if err != nil {
+				return fmt.Errorf("read record: %w", err)
+			}
+		}
+		cost := cap(msg.Value) + 256
+		if cost > budget && len(p.buffered) > 0 {
+			break
+		}
+		budget -= cost
+		p.buffered = append(p.buffered, msg)
+		p.Offset = rec.Offset + 1
+	}
 	return nil
 }
+
 func (s *replaySource) note(m kafka.Message) {
 	if s.pending == nil {
 		s.pending = make(map[int]int64)
 	}
 	s.pending[m.Partition] = m.Offset + 1
 }
+
 func (s *replaySource) commit(m kafka.Message) error {
 	if s.write == nil {
 		return nil
@@ -254,6 +269,7 @@ func (s *replaySource) commit(m kafka.Message) error {
 	s.note(m)
 	return s.flush()
 }
+
 func (s *replaySource) flush() error {
 	if len(s.pending) == 0 {
 		return nil
@@ -262,6 +278,5 @@ func (s *replaySource) flush() error {
 		return fmt.Errorf("commit %s: %w", s.topic, err)
 	}
 	s.pending = nil
-	s.skipped = 0
 	return nil
 }

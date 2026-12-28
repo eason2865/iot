@@ -139,6 +139,8 @@ export default {
   "吊销凭据": "Revoke credentials",
   "该时段暂无测点数据": "No measurements in this range",
   "查看数值": "View values",
+  "无测点数据": "No measurements",
+  "阴影区域表示该时段无测点数据": "Shaded intervals have no measurements",
   "时间段起点": "Interval start",
   "平均值": "Mean",
   "已发布物模型": "Published models",

@@ -92,7 +92,7 @@ async function openVehicle(page: Page) {
     if (path.endsWith("/access"))
       return reply({ productId: model.id, protocol: "modbus-tcp" });
     if (path.endsWith("/history"))
-      return reply({ metric: metrics[0], points: [] });
+      return reply({ metric: metrics[0], bucketMs: 360000, points: [] });
     if (path.endsWith("/insights/speedKmh"))
       return reply({
         profile: {

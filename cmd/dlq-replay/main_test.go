@@ -212,6 +212,11 @@ func TestCommandDecodeReplayUsesWorkerDecoder(t *testing.T) {
 }
 
 func TestReplayRequiresOneExplicitStage(t *testing.T) {
+	for _, extra := range [][]string{nil, {"-confirm", "digest"}, {"-confirm", strings.Repeat("a", 64), "-dry-run"}} {
+		if _, err := parseOptions(append([]string{"-stage", "command.ack"}, extra...)); err == nil {
+			t.Errorf("accepted ambiguous execution mode %q", extra)
+		}
+	}
 	for _, args := range [][]string{
 		nil,
 		{"-stage", "command.ack", "-stage", "command.decode"},
@@ -222,7 +227,7 @@ func TestReplayRequiresOneExplicitStage(t *testing.T) {
 		{"-stage", "command.ack", "extra"},
 		{"-stage", "command.ack", "-brokers", ","},
 	} {
-		if _, err := parseOptions(args); err == nil {
+		if _, err := parseOptions(append(args, "-dry-run")); err == nil {
 			t.Errorf("accepted %q", args)
 		}
 	}

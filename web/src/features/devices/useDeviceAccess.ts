@@ -9,13 +9,20 @@ export function useDeviceAccess(api: Request, path: string,
   afterRead?: (value: AccessProfile, signal: AbortSignal) => Promise<void>) {
   const profile = ref<AccessProfile>();
   const awaiting = ref(false);
+  const saving = ref(false);
   const { run, error, busy } = usePageRequest();
   function load(update?: AccessProfile) {
-    if (busy.value) return;
+    // A refresh during PUT is covered by its mandatory read-back. During
+    // GET, usePageRequest cancels the previous read and ignores late results.
+    if (saving.value || (update && (busy.value || awaiting.value))) return;
     return run(async (current, signal) => {
       if (update) {
-        if (awaiting.value) return;
-        await submitWrite(() => api(path, "PUT", update));
+        saving.value = true;
+        try {
+          await submitWrite(() => api(path, "PUT", update));
+        } finally {
+          saving.value = false;
+        }
         if (!current()) return;
         awaiting.value = true;
       }

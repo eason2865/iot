@@ -99,7 +99,7 @@ test("both device pages use the bound model when configuring Modbus", async ({ p
     if (path.endsWith("/shadow")) return json({ desired: {}, reported: {}, version: 1 });
     if (path.endsWith("/telemetry")) return json({ items: [], nextCursor: "" });
     if (path.endsWith("/status")) return json({ online: true });
-    if (path.endsWith("/history")) return json({ metric, points: [] });
+    if (path.endsWith("/history")) return json({ metric, bucketMs: 360000, points: [] });
     if (path.endsWith("/insights/temp")) return json({ profile: { revision: 0 }, recent: [] });
     if (/\/devices\/(bound|raw)$/.test(path)) return json(device(path.split("/").pop()!));
     throw Error("Unexpected " + path);
@@ -517,7 +517,9 @@ test("access and measurement history load and recover independently", async ({pa
     }
     if (path.endsWith("/history")) {
       historyReads++;
-      return historyOK ? route.fulfill({json:{metric,points:[{at:new Date().toISOString(),value:17}]}}) : route.fulfill({status:503,body:"history unavailable"});
+      const from = Date.parse(new URL(route.request().url()).searchParams.get("from")!);
+      const points = [0,1,62,63].map(i => ({at:new Date(from+i*360000).toISOString(),value:i+17,samples:1}));
+      return historyOK ? route.fulfill({json:{metric,points,bucketMs:360000}}) : route.fulfill({status:503,body:"history unavailable"});
     }
     if (path.endsWith("/shadow")) return route.fulfill({json:{version:1,desired:{},reported:{}}});
     if (path.endsWith("/insights/temp")) return route.fulfill({json:{profile:{revision:0},recent:[]}});
@@ -527,6 +529,10 @@ test("access and measurement history load and recover independently", async ({pa
   const chart = page.getByRole("img",{name:"测点历史曲线，单位 °C"});
   const retryConfig = page.getByRole("button",{name:"重试接入配置"});
   await expect(chart).toBeVisible();
+  await expect(chart.locator("polyline")).toHaveCount(2);
+  await expect(chart.locator("rect")).toHaveCount(2);
+  await expect(chart.locator("circle")).toHaveCount(4);
+  await expect(page.getByText("阴影区域表示该时段无测点数据")).toBeVisible();
   await expect(retryConfig).toBeEnabled();
   await page.getByRole("button",{name:"刷新",exact:true}).click();
   await expect.poll(() => [accessReads, historyReads]).toEqual([2,2]);
@@ -579,7 +585,7 @@ test("switching devices cancels old panel reads and preserves the new details", 
     if (path.endsWith("/second/shadow"))
       return json({ version: 2, desired: { reportIntervalSeconds: 90 }, reported: {} });
     if (path.endsWith("/second/history"))
-      return json({ metric, points: [{ at: new Date().toISOString(), value: 17 }] });
+      return json({ metric, bucketMs: 360000, points: [{ at: new Date().toISOString(), value: 17, samples: 1 }] });
     throw Error("Unexpected route " + path);
   });
   await page.goto("./#/t/fleet");

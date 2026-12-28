@@ -135,9 +135,11 @@ A missed offered rate or completion P95 above 2 seconds stops that ramp. The sta
 
 Check the exit code before interpreting counts. Kafka must return valid topic metadata and assign all partitions to this invocation. Run only one CLI per stage at a time. Each partition is scanned to its first observed high watermark, subject to the overall replay limit. A connection, group, fetch or commit error exits nonzero. `-idle-timeout` bounds Kafka response waits. A timeout does not prove the queue is empty.
 
-The CLI checks every earliest offset before publishing. For `expired offsets [a,b)`, check backups for the gap. If accepted, inspect the same stage with `-resume-earliest -dry-run`, then remove `-dry-run` to resume at b. This cannot restore records deleted by Kafka. The CLI randomizes the starting order and rotates after at most 16 records per partition.
+Partition IDs and starting offsets determine the scan order. The CLI rotates after at most 16 records per partition. For `expired offsets [a,b)`, check backups for that partition. If you accept the loss, include `-resume-earliest` in both preview and execution to resume at b. This cannot restore deleted records.
 
-On a real run the CLI commits other stages’ offsets in batches of up to 256 records, on a matching decision or at scan end. A temporary execution failure stops before acknowledging the failed record. A dry run commits nothing.
+The preview prints each planned partition, offset and SHA-256, then a batch `confirm` digest. Execution verifies the digest before any writes. A change to partitions, starting offsets, retention gaps, scanned records or actions requires a new preview. Reduce `-limit` if the plan exceeds 64 MiB.
+
+The CLI commits each processed action and flushes the remaining skipped offsets together at the end. A transient failure stops execution before committing the failed record. Check `replayed` and `skipped` because `planned` includes ACK conflicts discovered during execution.
 
 Specify exactly one known `-stage`. Each stage advances its own `iot-dlq-replay-<stage>` offsets. The CLI has no all-stage group or group override. Both `-limit` and `-idle-timeout` must be positive. Check topic, partition and offset first. Console replay has a separate ledger, so choose one recovery path per record. Check downstream results before retrying after an interrupted offset commit or Kafka offset expiry.
 
@@ -145,11 +147,11 @@ Specify exactly one known `-stage`. Each stage advances its own `iot-dlq-replay-
 
    ```sh
    kubectl exec -n iot deploy/device-worker -- /usr/local/bin/dlq-replay \
-     -brokers '<bootstrap>:9092' -stage '<stage>' -dry-run
+     -brokers '<bootstrap>:9092' -stage '<stage>' -limit 20 -dry-run
    ```
 
 2. Fix the underlying failure. Review pending commands before replay because a replay can trigger device action. An ACK-only replay applies the persisted result without sending the command again.
-3. Run `dlq-replay` with the same stage and a bounded `-limit`. Inspect its summary and use another dry run to check the remaining records. Use the stage-specific replay group and complete recovery within the configured Kafka DLQ retention window.
+3. Review the plan and replace only `-dry-run` with `-confirm <digest>` using the 64 hex characters after `confirm=`. Preview each batch again and finish within the Kafka DLQ retention window.
 
 ## Run individual services from source
 

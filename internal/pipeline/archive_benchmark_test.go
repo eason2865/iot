@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"math/rand"
+	"os"
 	"testing"
 	"time"
 
+	"iot/internal/telemetry/archive"
 	telemetrypg "iot/internal/telemetry/postgres"
 )
 
@@ -23,7 +25,7 @@ func benchmarkArchive(b *testing.B, large bool) {
 		b.Fatal("use a fixed -benchtime between 1x and 100x")
 	}
 	s := isolatedPostgresStore(b)
-	sink := testArchiveStore(b)
+	sink := &timedSink{Sink: testArchiveStore(b)}
 	ctx := b.Context()
 	batch := 10000
 	if large {
@@ -38,22 +40,37 @@ func benchmarkArchive(b *testing.B, large bool) {
 	}
 	stop := make(chan struct{})
 	done := make(chan error, 1)
+	var walStart string
+	if err := s.db.QueryRowContext(ctx, "SELECT pg_current_wal_insert_lsn()::text").Scan(&walStart); err != nil {
+		b.Fatal(err)
+	}
+	var maxLag, maxInsert, commit time.Duration
 	live := 0
 	b.ResetTimer()
 	go func() {
-		ticker := time.NewTicker(100 * time.Millisecond)
-		defer ticker.Stop()
+		// Keep the schedule anchored even if an insert takes more than one tick.
+		next := time.Now()
 		for {
-			if err := seed.insert(ctx, "live-", time.Now(), live); err != nil {
-				done <- err
-				return
-			}
-			live += 250
 			select {
 			case <-stop:
 				done <- nil
 				return
-			case <-ticker.C:
+			default:
+			}
+			started := time.Now()
+			maxLag = max(maxLag, started.Sub(next))
+			if err := seed.insert(ctx, "live-", started, live); err != nil {
+				done <- err
+				return
+			}
+			maxInsert = max(maxInsert, time.Since(started))
+			live += 250
+			next = next.Add(100 * time.Millisecond)
+			select {
+			case <-stop:
+				done <- nil
+				return
+			case <-time.After(max(0, time.Until(next))):
 			}
 		}
 	}()
@@ -61,6 +78,7 @@ func benchmarkArchive(b *testing.B, large bool) {
 	var archiveErr error
 	for i := 0; i < b.N; i++ {
 		n, err := telemetrypg.ArchiveBatch(ctx, s.db, sink, 30)
+		commit += time.Since(sink.verified)
 		if n == 0 && err == nil {
 			b.Error("premature end of backlog")
 			break
@@ -77,6 +95,17 @@ func benchmarkArchive(b *testing.B, large bool) {
 	if archiveErr != nil || writeErr != nil || removed <= 0 || (!large && removed != batch*b.N) {
 		b.Fatalf("removed=%d archive=%v write=%v", removed, archiveErr, writeErr)
 	}
+	var wal float64
+	if err := s.db.QueryRowContext(ctx, "SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),$1::pg_lsn)", walStart).Scan(&wal); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportMetric(wal/(1<<20)/b.Elapsed().Seconds(), "WAL-MiB/s")
+	b.ReportMetric(maxLag.Seconds()*1000, "max-lag-ms")
+	b.ReportMetric(maxInsert.Seconds()*1000, "max-insert-ms")
+	b.ReportMetric(sink.elapsed.Seconds()*1000/float64(b.N), "object-ms/batch")
+	b.ReportMetric(commit.Seconds()*1000/float64(b.N), "finalize-ms/batch")
+	b.ReportMetric(float64(live), "live")
+	b.ReportMetric(float64(removed), "removed")
 	var kept, marked, remaining int
 	if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM telemetry_records WHERE msg_id LIKE 'live-%'),
  (SELECT count(*) FROM telemetry_receipts WHERE archived_at IS NOT NULL),
@@ -90,6 +119,21 @@ func benchmarkArchive(b *testing.B, large bool) {
 	b.ReportMetric(float64(stored)/float64(removed), "stored-B/sample")
 	b.ReportMetric(float64(removed)/b.Elapsed().Seconds(), "archived/s")
 	b.ReportMetric(float64(live)/b.Elapsed().Seconds(), "inserted/s")
+}
+
+// Upload and verification run outside the final PostgreSQL transaction.
+type timedSink struct {
+	archive.Sink
+	verified time.Time
+	elapsed  time.Duration
+}
+
+func (s *timedSink) Archive(ctx context.Context, key string, f *os.File, hash string, size int64) error {
+	start := time.Now()
+	err := s.Sink.Archive(ctx, key, f, hash, size)
+	s.verified = time.Now()
+	s.elapsed += s.verified.Sub(start)
+	return err
 }
 
 type archiveWriter struct {

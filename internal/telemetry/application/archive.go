@@ -55,8 +55,8 @@ type ArchiveLease interface {
 	Release(context.Context)
 }
 
-// ArchiveBatch never evicts before upload verification. A data-specific read
-// error carries a tenant. Unscoped read failures stop the entire run.
+// ArchiveBatch never evicts before upload verification. Only explicit data
+// errors permit tenant isolation. Unknown failures stop the run.
 func ArchiveBatch(ctx context.Context, sink archive.Sink, days int, acquire func(context.Context) (ArchiveLease, error)) (int, error) {
 	if days < 7 {
 		return 0, errors.New("raw retention must be at least 7 days")
@@ -83,14 +83,20 @@ func ArchiveBatch(ctx context.Context, sink archive.Sink, days int, acquire func
 		obj, err = archive.Upload(ctx, sink, page.Tenant, page.First, page.Lines)
 		page.Lines = nil
 		if err == nil {
+			err = ctx.Err()
+		}
+		if err == nil {
 			err = page.Commit(ctx, obj)
 		}
 	}
 	if err != nil {
-		if page.Tenant == "" {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		if page.Tenant == "" || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, archive.ErrTenantData) {
 			return 0, err
 		}
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		cleanup, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		return 0, lease.DeferTenant(cleanup, page.Tenant, err)
 	}

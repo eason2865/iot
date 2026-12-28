@@ -87,7 +87,7 @@
 - 接入服务在最多 15 毫秒内合并最多 16 条来自不同设备的小型实时遥测，共用一次 PostgreSQL 提交。补传、超过 64 KiB 的载荷及已带收件时间的重试直接逐条处理。遇到生效的告警规则、重复消息或锁冲突时，回滚整批再分别处理。查看 `iot_pipeline_duration_seconds_count` 的 `mqtt_batch_commit` 和 `mqtt_batch_fallback` 阶段可比较批次提交和回退次数。
 - 每个 Worker 的实时遥测并发上限由 Helm `deviceWorker.telemetryConcurrency` 或环境变量 `DEVICE_WORKER_TELEMETRY_CONCURRENCY` 设置，范围 1～64，默认 6。实际并发最多为连接池上限减 3，至少 1。命令、回执和后台补偿仍共享连接池，小连接池无法保证各任务独占连接。
 - Worker 按分区顺序处理遥测，每批最多 16 条。未满批次每 20 毫秒进入调度，满批直接进入调度。已处理的 Kafka 位点每 50 毫秒合并提交。命令逐条同步提交位点。命令位点提交遇到暂时故障，或处理消息时 Kafka 协调器发生切换，Worker 会停止受影响消费组的分区处理并从已提交位点重新入组。另一组消费者、设备回执和后台补偿可继续工作。结合 `iot_device_worker_total{kind="command",result="commit_error"}` 和消费组积压判断恢复情况。重新消费的命令仍要通过数据库投递次数和租约检查。位点提交前若进程退出，已完成的遥测可能被再次消费。排查时按租户、设备和消息 ID 核对收件记录，重复的死信按来源主题、分区和位点识别。
-- 需要重放的解码、存储和投递错误记录会写入 `iot.dlq`，成功后才提交原消费位点。先按[死信重放](local-development.zh-CN.md#死信重放)核对记录，再执行 `dlq-replay -stage <stage> -limit N`。工具会输出永久不可重放记录的死信分区、位点和原因，并推进重放消费组。`command.topic`、`command.encode` 和 `command.mqtt` 发生在投递准入后，原派发序号已用完，仅供诊断。重放工具会跳过这些记录，符合条件的重试由调度器重新派发。找不到命令、尚无投递尝试或与已存结果冲突的 ACK 会被跳过，已有结果保留。暂时性存储或发布故障会保留位点，`-dry-run` 保留所有位点。
+- 需要重放的解码、存储和投递错误记录会写入 `iot.dlq`，成功后才提交原消费位点。先按[死信重放](local-development.zh-CN.md#死信重放)核对记录，再执行 `dlq-replay -stage <stage> -limit N -confirm <digest>`。工具会输出永久不可重放记录的死信分区、位点和原因，并推进重放消费组。`command.topic`、`command.encode` 和 `command.mqtt` 发生在投递准入后，原派发序号已用完，仅供诊断。重放工具会跳过这些记录，符合条件的重试由调度器重新派发。找不到命令、尚无投递尝试或与已存结果冲突的 ACK 会被跳过，已有结果保留。暂时性存储或发布故障会保留位点，`-dry-run` 保留所有位点。
 - 租户和命令列表使用 keyset cursor 分页，单页上限 100；禁止在 REST 层一次性拉取全表。
 - Worker 把消息摘要写入 `telemetry_v2`，把绑定物模型中通过校验的数值测点写入 `telemetry_v2_points`。每个租户、设备和测点使用单独子表，时间戳和消息 ID 构成复合键。摘要按 PostgreSQL 的 `payload::text` 字节计算。Core 使用只读的 `TDENGINE_READ_DSN` 查询曲线、CSV、预测和车辆日报。确认 TDengine 的 KEEP、备份和可恢复范围覆盖业务查询期。
 - 当前源码和构建基线为 `go.mod` 指定的 Go `1.27.5`；生产镜像构建应在 CI 中安装同一工具链并锁定依赖校验和。
@@ -247,7 +247,7 @@ Core 每 30 秒采集存储指标。先确认 `iot_telemetry_storage_sample_up=1
 
 告警与诊断只使用最近 120 秒内成功的最新存储快照。采样失败或过期持续 5 分钟触发 `iot-storage-sample`，所有副本无有效快照时另触发 `iot-storage-unavailable`。先检查数据库与采集链路，再判断归档状态。
 
-留存一天固定按 24 小时计算。单租户上传或提交失败后保留原文，在 `telemetry_archive_failures` 记录连续失败次数及下次重试时间，依次退避 15、30、60 分钟，之后每次 60 分钟。其他租户继续使用本轮剩余批次。失败仍计入批次上限，存在未恢复租户时任务返回失败。核对 `tenant_id`、`attempts`、`failed_at`、`retry_at` 和任务日志，成功归档后自动清除对应记录。数据库连接或租约异常会停止本轮归档。
+留存一天固定按 24 小时计算。只有明确的租户数据错误才写入 `telemetry_archive_failures`。依次退避 15、30、60 分钟，之后每次 60 分钟。其他租户继续使用剩余批次，失败计入上限，存在未恢复租户时任务返回失败。核对 `tenant_id`、`attempts`、`failed_at`、`retry_at` 和任务日志，成功归档后自动清除对应记录。进程取消、批次超时、磁盘、对象存储、数据库提交或租约异常会停止本轮任务，不增加租户失败次数。
 
 `iot_telemetry_archive_last_finished_timestamp_seconds` 包含成功和失败任务，`iot_telemetry_archive_last_success_timestamp_seconds` 只计完整成功，空批次任务也能更新。0 表示暂无记录。启用后，距离上次完成超过 `archive.staleAfterSeconds`（默认 4,500 秒）或从未完成，持续 30 分钟触发 `iot-archive-stale`。暂停时不触发。更改调度频率时同步调整阈值，预留最长执行时间。
 

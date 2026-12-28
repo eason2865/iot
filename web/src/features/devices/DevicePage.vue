@@ -129,7 +129,7 @@ function loadBoundModel() {
     if (current()) boundModel.value = model && displayModel(model);
   });
 }
-watch(() => props.refreshKey, loadBoundModel, { immediate: true });
+const accessPanel = ref<HTMLDetailsElement>();
 function switchTab(value: "commands" | "telemetry") {
   if (tab.value === value) return;
   tab.value = value;
@@ -187,7 +187,12 @@ function lookupCommand(key: string) {
 }
 watch(
   () => props.refreshKey,
-  () => { void loadStatus(); void load(); },
+  () => {
+    void loadStatus();
+    void load();
+    void loadBoundModel();
+    if (accessPanel.value?.open) void accessProfile();
+  },
   { immediate: true },
 );
 </script>
@@ -242,7 +247,7 @@ watch(
     <button v-if="fleetEnabled" @click="emit('navigate', 'fleet', device.deviceId)">{{ tr('测点历史与影子') }}</button>
     <p v-if="modelError" role="alert">{{ tr('读取设备物模型失败：') }}{{ modelError }} <button @click="loadBoundModel">{{ tr('重试') }}</button></p>
     <DeviceFirmware v-if="!modelError && boundModel?.supportsOta" :api="api" :tenant="tenant" :device="id" :refresh-key="refreshKey" />
-    <details v-if="accessEnabled && (profile || (!loadingModel && !modelError))" @toggle="event => { if ((event.target as HTMLDetailsElement).open) accessProfile(); }">
+    <details ref="accessPanel" v-if="accessEnabled && (profile || !modelError)" @toggle="event => { if ((event.target as HTMLDetailsElement).open) accessProfile(); }">
       <summary>{{ tr('接入配置') }}</summary>
       <p v-if="accessError" role="alert">{{ accessError }}
         <button :disabled="loadingAccess" @click="accessProfile()">{{ tr('重新读取') }}</button>

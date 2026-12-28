@@ -137,7 +137,9 @@ Check the exit code before interpreting counts. Kafka must return valid topic me
 
 Partition IDs and starting offsets determine the scan order. The CLI rotates after at most 16 records per partition. For `expired offsets [a,b)`, check backups for that partition. If you accept the loss, include `-resume-earliest` in both preview and execution to resume at b. This cannot restore deleted records.
 
-The preview prints each planned partition, offset and SHA-256, then a batch `confirm` digest. Execution verifies the digest before any writes. A change to partitions, starting offsets, retention gaps, scanned records or actions requires a new preview. Reduce `-limit` if the plan exceeds 64 MiB.
+The preview prints the exclusive end offset (`endExclusive`) for each partition. For every action it includes the source, partition, offset, SHA-256 and validated tenant, device and command or message ID. It omits the raw payload. The `confirm` token binds the digest to each partition’s end offset. New arrivals wait for the next batch. Changes to assignments, starting offsets, retention gaps, reviewed records or actions stop execution before writes and require a new preview.
+
+`-limit` defaults to 100 actions. `-scan-limit` defaults to 10,000 inspected records, including malformed entries and other stages. Planning stops at the first limit. Confirming a skip-only batch (`planned=0`) advances past inspected records. Reduce the limits and preview again if you exceed the 64 MiB plan budget or the ten-minute invocation timeout.
 
 The CLI commits each processed action and flushes the remaining skipped offsets together at the end. A transient failure stops execution before committing the failed record. Check `replayed` and `skipped` because `planned` includes ACK conflicts discovered during execution.
 
@@ -147,11 +149,11 @@ Specify exactly one known `-stage`. Each stage advances its own `iot-dlq-replay-
 
    ```sh
    kubectl exec -n iot deploy/device-worker -- /usr/local/bin/dlq-replay \
-     -brokers '<bootstrap>:9092' -stage '<stage>' -limit 20 -dry-run
+     -brokers '<bootstrap>:9092' -stage '<stage>' -limit 20 -scan-limit 10000 -dry-run
    ```
 
 2. Fix the underlying failure. Review pending commands before replay because a replay can trigger device action. An ACK-only replay applies the persisted result without sending the command again.
-3. Review the plan and replace only `-dry-run` with `-confirm <digest>` using the 64 hex characters after `confirm=`. Preview each batch again and finish within the Kafka DLQ retention window.
+3. Review the plan and replace only `-dry-run` with `-confirm '<token>'` using the entire value after `confirm=`, including the colons and offsets. Preview each batch again and finish within the Kafka DLQ retention window.
 
 ## Run individual services from source
 

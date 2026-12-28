@@ -222,6 +222,7 @@ func TestReplayRequiresOneExplicitStage(t *testing.T) {
 		{"-stage", "command.ack", "-stage", "command.decode"},
 		{"-stage", "typo"},
 		{"-stage", "telemetry.postgres", "-limit", "0"},
+		{"-stage", "telemetry.postgres", "-scan-limit", "0"},
 		{"-stage", "command.ack", "-idle-timeout", "-1s"},
 		{"-stage", "command.ack", "-group", "other"},
 		{"-stage", "command.ack", "extra"},

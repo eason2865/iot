@@ -35,7 +35,7 @@ const supportsVehicle = computed(
     props.deviceModel?.metrics.some((m) => m.key === "speedKmh" && m.unit === "km/h") &&
     props.deviceModel.metrics.some((m) => m.key === "odometerKm" && m.unit === "km"),
 );
-const { metric, interval, alarmFocus, history, historyError, loadingHistory, readHistory } =
+const { metric, interval, appliedMetric, applyHistory, alarmFocus, history, historyError, loadingHistory, readHistory } =
   useDeviceHistory(props.request, path, props.deviceModel, props.alarm);
 const {
   access,
@@ -144,10 +144,7 @@ watch(
     <h3><Activity aria-hidden="true" /> {{ tr('测点历史') }}</h3>
     <form
       class="filterbar lookup"
-      @submit.prevent="
-        alarmFocus = undefined;
-        readHistory();
-      "
+      @submit.prevent="applyHistory()"
     >
       <label
         >{{ tr('测点') }}<select v-model="metric">
@@ -189,7 +186,7 @@ watch(
       :unit="history.metric.unit"
     />
     <InsightPanel
-      v-for="m in deviceModel.metrics.filter((field) => field.key === metric)"
+      v-for="m in deviceModel.metrics.filter((field) => field.key === appliedMetric)"
       :key="path + '/' + m.key"
       :refresh-key="refreshKey"
       :base="root + path + '/insights/' + encodeURIComponent(m.key)"

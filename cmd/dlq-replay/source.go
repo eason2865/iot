@@ -92,6 +92,7 @@ type replaySource struct {
 
 type partitionCursor struct {
 	kafka.PartitionAssignment
+	index    int
 	end      int64
 	buffered []kafka.Message
 }
@@ -131,7 +132,7 @@ func planPartitions(o options, assignments []kafka.PartitionAssignment, first ma
 	slices.SortFunc(assignments, func(a, b kafka.PartitionAssignment) int { return cmp.Compare(a.ID, b.ID) })
 	rotation := 0
 	src.pageBudget = (8 << 20) / len(assignments)
-	for _, p := range assignments {
+	for i, p := range assignments {
 		start, ok := first[p.ID]
 		if !ok || start < 0 {
 			return nil, fmt.Errorf("missing earliest offset for %s[%d]", o.topic, p.ID)
@@ -152,7 +153,7 @@ func planPartitions(o options, assignments []kafka.PartitionAssignment, first ma
 			}
 		}
 		rotation = (rotation + int(p.Offset%int64(len(assignments)))) % len(assignments)
-		src.partitions = append(src.partitions, partitionCursor{PartitionAssignment: p})
+		src.partitions = append(src.partitions, partitionCursor{PartitionAssignment: p, index: i, end: -1})
 	}
 	// Small limits still rotate between runs, but a preview is reproducible
 	// until a starting offset changes.
@@ -178,7 +179,7 @@ func (s *replaySource) next(ctx context.Context) (kafka.Message, error) {
 		}
 		p := &s.partitions[0]
 		if len(p.buffered) == 0 {
-			if p.end == 0 || p.Offset < p.end {
+			if p.end < 0 || p.Offset < p.end {
 				if err := s.fill(ctx, p); err != nil {
 					return kafka.Message{}, err
 				}
@@ -213,8 +214,11 @@ func (s *replaySource) fill(ctx context.Context, p *partitionCursor) error {
 	if result.LogStartOffset > p.Offset {
 		return fmt.Errorf("retention advanced on %s[%d], preview again", s.topic, p.ID)
 	}
-	if p.end == 0 {
+	if p.end < 0 {
 		p.end = result.HighWatermark
+	}
+	if p.end > result.HighWatermark {
+		return errPlanChanged
 	}
 	if p.Offset > result.HighWatermark {
 		return fmt.Errorf("offset ahead of high watermark for %s[%d]", s.topic, p.ID)

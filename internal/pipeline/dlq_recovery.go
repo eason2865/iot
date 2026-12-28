@@ -18,9 +18,16 @@ func (item DeadLetter) Quarantined() bool {
 	return item.Stage == contracts.StageTelemetryTDengine && (item.Error == "invalid_field" || item.Error == "timestamp_range")
 }
 
+// ReplayMessage carries only identities obtained from the validated event.
+// Keep the original envelope out of operator-facing diagnostics.
+type ReplayMessage struct {
+	kafka.Message
+	TenantID, CommandID, MsgID string
+}
+
 // ReplayKafkaMessage uses the same device key as a live business event.
-func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (kafka.Message, error) {
-	var msg kafka.Message
+func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (ReplayMessage, error) {
+	var msg ReplayMessage
 	msg.Topic = item.SourceTopic
 	msg.Value = value
 	var device string
@@ -52,6 +59,7 @@ func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (k
 		if err != nil {
 			return msg, err
 		}
+		msg.TenantID, msg.MsgID = tenant, env.MsgID
 		device = id
 	case contracts.StageCommandDecode:
 		cmd, err := command.DecodeNotice(value)
@@ -62,12 +70,14 @@ func ReplayKafkaMessage(item DeadLetter, value []byte, telemetryTopic string) (k
 		if err != nil {
 			return msg, err
 		}
+		msg.TenantID, msg.CommandID = cmd.TenantID, cmd.ID
 		device = cmd.DeviceID
 	case contracts.StageTelemetryDecode, contracts.StageTelemetryPostgres, contracts.StageTelemetryTDengine:
 		rec, err := telemetry.Decode(value)
 		if err != nil {
 			return msg, err
 		}
+		msg.TenantID, msg.MsgID = rec.TenantID, rec.MsgID
 		device = rec.DeviceID
 	default:
 		return msg, fmt.Errorf("stage %s cannot be republished", item.Stage)

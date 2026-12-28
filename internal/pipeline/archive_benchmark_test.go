@@ -16,6 +16,10 @@ import (
 // One operation is one full verified object. Use a fixed batch count so the
 // source backlog, including the time spent preparing it, stays bounded.
 func BenchmarkArchiveDuringWrites(b *testing.B) {
+	if os.Getenv("ARCHIVE_WORKLOAD") != "" {
+		b.Run("8KiB", func(b *testing.B) { benchmarkArchive(b, true) })
+		return
+	}
 	b.Run("soc", func(b *testing.B) { benchmarkArchive(b, false) })
 	b.Run("8KiB", func(b *testing.B) { benchmarkArchive(b, true) })
 }
@@ -23,6 +27,12 @@ func BenchmarkArchiveDuringWrites(b *testing.B) {
 func benchmarkArchive(b *testing.B, large bool) {
 	if b.N > 100 {
 		b.Fatal("use a fixed -benchtime between 1x and 100x")
+	}
+	mode := os.Getenv("ARCHIVE_WORKLOAD")
+	switch mode {
+	case "", "mixed", "write", "archive":
+	default:
+		b.Fatalf("unknown archive workload %q", mode)
 	}
 	s := isolatedPostgresStore(b)
 	sink := &timedSink{Sink: testArchiveStore(b)}
@@ -48,6 +58,10 @@ func benchmarkArchive(b *testing.B, large bool) {
 	live := 0
 	b.ResetTimer()
 	go func() {
+		if mode == "archive" {
+			done <- nil
+			return
+		}
 		// Keep the schedule anchored even if an insert takes more than one tick.
 		next := time.Now()
 		for {
@@ -76,7 +90,12 @@ func benchmarkArchive(b *testing.B, large bool) {
 	}()
 	removed := 0
 	var archiveErr error
-	for i := 0; i < b.N; i++ {
+	// Use an equal preloaded backlog and a nominal 2,500 rows/s time
+	// budget for write-only runs. Keep counting actual completions.
+	if mode == "write" {
+		time.Sleep(time.Duration(b.N*batch) * time.Second / 2500)
+	}
+	for i := 0; mode != "write" && i < b.N; i++ {
 		n, err := telemetrypg.ArchiveBatch(ctx, s.db, sink, 30)
 		commit += time.Since(sink.verified)
 		if n == 0 && err == nil {
@@ -92,7 +111,7 @@ func benchmarkArchive(b *testing.B, large bool) {
 	close(stop)
 	writeErr := <-done
 	b.StopTimer()
-	if archiveErr != nil || writeErr != nil || removed <= 0 || (!large && removed != batch*b.N) {
+	if archiveErr != nil || writeErr != nil || (mode != "write" && removed <= 0) || (!large && removed != batch*b.N) {
 		b.Fatalf("removed=%d archive=%v write=%v", removed, archiveErr, writeErr)
 	}
 	var wal float64
@@ -116,7 +135,9 @@ func benchmarkArchive(b *testing.B, large bool) {
 	if err := s.db.QueryRowContext(ctx, "SELECT coalesce(sum(bytes),0) FROM telemetry_archives").Scan(&stored); err != nil {
 		b.Fatal(err)
 	}
-	b.ReportMetric(float64(stored)/float64(removed), "stored-B/sample")
+	if removed > 0 {
+		b.ReportMetric(float64(stored)/float64(removed), "stored-B/sample")
+	}
 	b.ReportMetric(float64(removed)/b.Elapsed().Seconds(), "archived/s")
 	b.ReportMetric(float64(live)/b.Elapsed().Seconds(), "inserted/s")
 }

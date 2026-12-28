@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,8 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/segmentio/kafka-go"
 
 	"iot/internal/command"
 	"iot/internal/contracts"
@@ -44,7 +41,7 @@ func main() {
 type options struct {
 	brokers                []string
 	topic, stage, confirm  string
-	limit                  int
+	limit, scanLimit       int
 	idle                   time.Duration
 	dryRun, resumeEarliest bool
 }
@@ -55,6 +52,7 @@ func parseOptions(args []string) (options, error) {
 	brokers := fs.String("brokers", runtimeconfig.EnvOrDefault("KAFKA_BROKERS", "localhost:9092"), "comma-separated Kafka brokers")
 	fs.StringVar(&o.topic, "topic", "iot.dlq", "dead-letter topic")
 	fs.IntVar(&o.limit, "limit", 100, "maximum matching records to replay")
+	fs.IntVar(&o.scanLimit, "scan-limit", 10000, "maximum records inspected, including skips")
 	fs.Func("stage", "required stage: "+strings.Join(contracts.DeadLetterStages(), ", "), func(stage string) error {
 		if o.stage != "" || stage == "" {
 			return errors.New("specify exactly one nonempty stage")
@@ -63,7 +61,7 @@ func parseOptions(args []string) (options, error) {
 		return nil
 	})
 	fs.BoolVar(&o.resumeEarliest, "resume-earliest", false, "accept the reported retention gap and resume at the first retained offset")
-	fs.StringVar(&o.confirm, "confirm", "", "exact plan digest printed by -dry-run")
+	fs.StringVar(&o.confirm, "confirm", "", "exact plan token printed by -dry-run")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "inspect without publishing or committing")
 	fs.DurationVar(&o.idle, "idle-timeout", 5*time.Second, "maximum wait for a Kafka metadata, group or fetch response")
 	if err := fs.Parse(args); err != nil {
@@ -72,21 +70,20 @@ func parseOptions(args []string) (options, error) {
 	o.brokers = runtimeconfig.SplitCSV(*brokers)
 	switch {
 	case o.dryRun == (o.confirm != ""):
-		return o, errors.New("choose -dry-run or -confirm <preview digest>")
+		return o, errors.New("choose -dry-run or -confirm <preview token>")
 	case fs.NArg() != 0:
 		return o, errors.New("unexpected positional arguments")
 	case !slices.Contains(contracts.DeadLetterStages(), o.stage):
 		return o, fmt.Errorf("specify one valid -stage: %s", strings.Join(contracts.DeadLetterStages(), ", "))
-	case o.limit <= 0 || o.idle <= 0:
-		return o, errors.New("-limit and -idle-timeout must be positive")
+	case o.limit <= 0 || o.scanLimit <= 0 || o.idle <= 0:
+		return o, errors.New("-limit, -scan-limit and -idle-timeout must be positive")
 	case len(o.brokers) == 0 || strings.TrimSpace(o.topic) == "":
 		return o, errors.New("-brokers and -topic are required")
 	}
 	if o.confirm != "" {
-		if raw, err := hex.DecodeString(o.confirm); err != nil || len(raw) != 32 {
-			return o, errors.New("-confirm requires the 64 hexadecimal characters printed by -dry-run")
+		if _, err := parseToken(o.confirm); err != nil {
+			return o, err
 		}
-		o.confirm = strings.ToLower(o.confirm)
 	}
 	return o, nil
 }
@@ -111,11 +108,11 @@ func consume(ctx context.Context, o options, source *replaySource) error {
 	}
 	if o.dryRun {
 		log.Printf("dlq-replay done: group=%s stage=%q scanned=%d planned=%d replayed=0 skipped=%d dryRun=true", replayGroupID(o.stage), o.stage, batch.scanned, len(batch.actions), batch.skipped)
-		log.Printf("confirm=%s", batch.digest)
+		log.Printf("confirm=%s", batch.token)
 		return nil
 	}
-	if o.confirm != batch.digest {
-		return errors.New("DLQ plan changed or confirmation invalid; preview again")
+	if o.confirm != batch.token {
+		return errPlanChanged
 	}
 	writer := pipeline.NewBusinessKafkaWriter(o.brokers, "")
 	defer writer.Close()
@@ -152,7 +149,7 @@ func consume(ctx context.Context, o options, source *replaySource) error {
 				continue
 			}
 		} else {
-			err = writer.WriteMessages(ctx, plan.message)
+			err = writer.WriteMessages(ctx, plan.message.Message)
 		}
 		if err != nil {
 			return fmt.Errorf("replay dlq=%s partition=%d offset=%d stage=%s failed: %w", msg.Topic, msg.Partition, msg.Offset, o.stage, err)
@@ -195,7 +192,7 @@ func replayGroupID(stage string) string {
 }
 
 type replayPlan struct {
-	message kafka.Message
+	message pipeline.ReplayMessage
 	ack     *command.AckMessage
 	result  contracts.CommandResult
 }

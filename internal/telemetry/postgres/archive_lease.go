@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -17,34 +16,49 @@ import (
 // database-clock lease rather than updating every source row twice. The
 // three-minute batch deadline leaves a minute for recovery and cleanup.
 func ArchiveBatch(ctx context.Context, db *sql.DB, sink archive.Sink, days int) (int, error) {
-	return application.ArchiveBatch(ctx, sink, days, func(ctx context.Context) (application.ArchiveLease, error) {
-		var generation int64
-		err := db.QueryRowContext(ctx, `INSERT INTO telemetry_archive_status AS s(singleton,failed,generation,lease_until)
+	run, err := BeginArchive(ctx, db)
+	if err != nil {
+		return 0, err
+	}
+	defer run.Release(ctx)
+	return application.ArchiveBatch(ctx, sink, days, run)
+}
+
+var ErrArchiveBusy = errors.New("archive already leased")
+var ErrLeaseLost = errors.New("archive lease lost")
+
+// One generation owns all batches and the final result, even for empty jobs.
+func BeginArchive(ctx context.Context, db *sql.DB) (*ArchiveRun, error) {
+	var generation int64
+	err := db.QueryRowContext(ctx, `INSERT INTO telemetry_archive_status AS s(singleton,failed,generation,lease_until)
  VALUES(true,false,1,clock_timestamp()+interval '4 minutes')
  ON CONFLICT(singleton) DO UPDATE SET generation=s.generation+1, lease_until=clock_timestamp()+interval '4 minutes'
  WHERE s.lease_until IS NULL OR s.lease_until<=clock_timestamp() RETURNING generation`).Scan(&generation)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, errors.New("archive batch already leased")
-		}
-		if err != nil {
-			return nil, err
-		}
-		return &archiveLease{db, generation}, nil
-	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrArchiveBusy
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &ArchiveRun{db, generation}, nil
 }
 
-type archiveLease struct {
+type ArchiveRun struct {
 	db         *sql.DB
 	generation int64
 }
 
-func (l *archiveLease) Release(ctx context.Context) {
-	_, _ = l.db.ExecContext(ctx, `UPDATE telemetry_archive_status SET lease_until=NULL WHERE generation=$1`, l.generation)
+func (l *ArchiveRun) Release(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_, _ = l.db.ExecContext(ctx, `UPDATE telemetry_archive_status SET lease_until=NULL WHERE generation=$1 AND lease_until IS NOT NULL`, l.generation)
 }
-func (l *archiveLease) DeferTenant(ctx context.Context, tenant string, err error) error {
+
+func (l *ArchiveRun) DeferTenant(ctx context.Context, tenant string, err error) error {
 	return deferTenant(ctx, l.db, tenant, l.generation, err)
 }
-func (l *archiveLease) Read(ctx context.Context, days int) (application.Page, error) {
+
+func (l *ArchiveRun) Read(ctx context.Context, days int) (application.Page, error) {
 	started := time.Now()
 	batch, err := readArchiveBatch(ctx, l.db, days)
 	if err != nil && tenantDataError(err) {
@@ -146,7 +160,7 @@ func (b *archiveBatch) finalize(ctx context.Context, db *sql.DB, generation int6
 	var valid bool
 	if err = tx.QueryRowContext(ctx, `SELECT true FROM telemetry_archive_status WHERE generation=$1 AND lease_until>clock_timestamp() FOR UPDATE`, generation).Scan(&valid); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return errors.New("archive lease lost")
+			return ErrLeaseLost
 		}
 		return err
 	}
@@ -183,7 +197,7 @@ func (b *archiveBatch) finalize(ctx context.Context, db *sql.DB, generation int6
 	_, err = tx.ExecContext(ctx, `WITH recovered AS (DELETE FROM telemetry_archive_failures WHERE tenant_id=$1), added AS (
  INSERT INTO telemetry_archives(tenant_id,object_key,sha256,samples,bytes,first_at,last_at)
  VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING verified_at,samples,bytes)
- UPDATE telemetry_archive_status s SET lease_until=NULL,objects=s.objects+1,
+ UPDATE telemetry_archive_status s SET objects=s.objects+1,
  samples=s.samples+a.samples,bytes=s.bytes+a.bytes,verified_at=a.verified_at,last_batch_seconds=$8,last_batch_samples=a.samples,last_batch_bytes=$9 FROM added a`,
 		b.tenant, object.Key, object.Sum, removed, object.Size, start, end, time.Since(started).Seconds(), b.rawBytes)
 	if err != nil {
@@ -193,7 +207,7 @@ func (b *archiveBatch) finalize(ctx context.Context, db *sql.DB, generation int6
 }
 
 // Fence the failure update with the same lease as the success path. A
-// committed batch with a lost database response already released its lease.
+// stale writer cannot defer a tenant after another run has taken over.
 func deferTenant(ctx context.Context, db *sql.DB, tenant string, generation int64, cause error) error {
 	var attempts int
 	err := db.QueryRowContext(ctx, `WITH owned AS (
@@ -213,13 +227,45 @@ func deferTenant(ctx context.Context, db *sql.DB, tenant string, generation int6
 	return &archive.Deferred{Tenant: tenant, Attempts: attempts, Cause: cause}
 }
 
-func PendingArchiveFailures(ctx context.Context, db *sql.DB) error {
+func (l *ArchiveRun) pending(ctx context.Context) (int, error) {
 	var count int
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM telemetry_archive_failures").Scan(&count); err != nil {
+	err := l.db.QueryRowContext(ctx, "SELECT count(*) FROM telemetry_archive_failures").Scan(&count)
+	return count, err
+}
+
+func (l *ArchiveRun) renew(ctx context.Context) error {
+	return l.update(ctx, `UPDATE telemetry_archive_status SET lease_until=clock_timestamp()+interval '4 minutes'
+ WHERE generation=$1 AND lease_until>clock_timestamp()`, l.generation)
+}
+
+func (l *ArchiveRun) update(ctx context.Context, query string, args ...any) error {
+	result, err := l.db.ExecContext(ctx, query, args...)
+	if err != nil {
 		return err
 	}
-	if count > 0 {
-		return fmt.Errorf("%d tenant(s) still awaiting archive retry", count)
+	n, err := result.RowsAffected()
+	if err == nil && n != 1 {
+		return ErrLeaseLost
 	}
-	return nil
+	return err
+}
+
+func (l *ArchiveRun) Ship(ctx context.Context, sink archive.Sink, rawDays, receiptDays, batches int, logf func(string, ...any)) error {
+	return application.Ship(ctx, batches, func(op context.Context) (int, error) {
+		if err := l.renew(op); err != nil {
+			return 0, err
+		}
+		return application.ArchiveBatch(op, sink, rawDays, l)
+	}, application.Maintenance{
+		Pending: l.pending,
+		Refresh: func(op context.Context) error { return l.RefreshArchiveFlow(op, rawDays) },
+		Expire: func(op context.Context) error {
+			if err := l.renew(op); err != nil {
+				return err
+			}
+			op, cancel := context.WithTimeout(op, 3*time.Minute)
+			defer cancel()
+			return ExpireHistory(op, l.db, rawDays, receiptDays, batches)
+		},
+	}, logf)
 }

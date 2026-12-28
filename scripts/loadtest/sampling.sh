@@ -28,8 +28,8 @@ record_sample() {
     if ((streak > peak)); then peak=$streak; fi
     echo "sample_failed source=$src consecutive=$streak epoch=$now" >&2
   fi
-  echo "$last $good $attempts $streak $peak" > "$dir/sample.tmp"
-  mv "$dir/sample.tmp" "$dir/sample.$src"
+  echo "$last $good $attempts $streak $peak" > "$dir/sample.$src.tmp"
+  mv "$dir/sample.$src.tmp" "$dir/sample.$src"
 }
 
 finish_sampling() {
@@ -47,50 +47,49 @@ finish_sampling() {
   return "$failed"
 }
 
-# Docker stats includes active file cache. Count dirty pages, shared memory
-# and kernel charges against the budget, but not clean file cache.
-storage_memory() {
-  docker exec "$project-$1-1" sh -ec '
-    cd /sys/fs/cgroup
-    cat memory.current memory.max memory.stat cpu.stat
-    for kind in cpu io; do
-      if [ -r "$kind.pressure" ]; then
-        sed -n "s/^some .*total=/${kind}_some_us /p" "$kind.pressure"
-      fi
-    done
-  ' | awk '
-    NR == 1 { used=$1 }
-    NR == 2 { limit=$1 }
-    NR > 2 { m[$1]=$2 }
-    END {
-      if (limit+0 <= 0 || used+0 <= 0 || !("active_file" in m && "inactive_file" in m &&
-         "file_dirty" in m && "file_writeback" in m)) exit 1
-      cache=m["active_file"]+m["inactive_file"]-m["file_dirty"]-m["file_writeback"]
-      if (cache < 0) cache=0
-      if (cache > used) exit 1
-      printf "%.2f anon=%d shmem=%d clean_file=%.0f",100*(used-cache)/limit,m["anon"],m["shmem"],cache
-      if ("nr_throttled" in m) printf " nr_throttled=%s throttled_usec=%s",m["nr_throttled"],m["throttled_usec"]
-      if ("cpu_some_us" in m) printf " cpu_some_us=%s",m["cpu_some_us"]
-      if ("io_some_us" in m) printf " io_some_us=%s",m["io_some_us"]
-    }'
+bounded() {
+  python3 -B scripts/loadtest/bounded.py "$@"
 }
-collect_metrics() {
-  local target ok complete=0
-  if "${compose[@]}" exec -T postgres sh -c '
+
+scrape_metrics() {
+  if ! bounded 35 "${compose[@]}" exec -T postgres sh -c '
     for target do
       if body=$(wget -q -T 2 -O - "http://$target/metrics"); then
-        echo "$body" | grep -E "^go_gc_duration_seconds|^go_sql_(wait_count_total|wait_duration_seconds_total|in_use_connections|max_open_connections)|^iot_(kafka_consumer_lag|kafka_lag_sample_up|kafka_broker_reachable|kafka_consecutive_fetch_errors|kafka_last_fetch_timestamp_seconds|backlog_sample_up|backlog_records|backlog_oldest_seconds|device_worker_total|worker_component_up|pipeline_duration_seconds_(sum|count))" | sed "s/^/$target /"
+        echo "$target scrape_ok"
+        echo "$body" | grep -E "^go_gc_duration_seconds|^go_sql_(wait_count_total|wait_duration_seconds_total|in_use_connections|max_open_connections)|^iot_(http_requests_total|kafka_consumer_lag|kafka_lag_sample_up|kafka_broker_reachable|kafka_consecutive_fetch_errors|kafka_last_fetch_timestamp_seconds|backlog_sample_up|backlog_records|backlog_oldest_seconds|device_worker_total|worker_component_up|pipeline_duration_seconds_(sum|count))" | sed "s/^/$target /"
       fi
     done' sh "${targets[@]}" > "$dir/metrics"; then
-    complete=1
+    : > "$dir/metrics"
   fi
-  for target in "${targets[@]}"; do
-    ok=0
-    if ((complete)) && grep -q "^$target go_gc_duration_seconds_count [0-9]" "$dir/metrics"; then
-      ok=1
+  python3 -B scripts/loadtest/metrics.py "$dir/metrics" "$1" "${targets[@]}" > "$dir/checks"
+}
+
+# The first lag probe can predate group creation. Short traffic windows
+# must not depend on whether the next 30-second probe happened to run yet.
+wait_worker_metrics() {
+  local deadline=$((SECONDS+45))
+  while true; do
+    scrape_metrics 0 || return 1
+    if awk '/^(device-worker:|worker-)/ {seen++; if ($3 != 1 || $4 != "ok") bad=1}
+            END {exit !(seen && !bad)}' "$dir/checks"; then
+      return 0
     fi
-    record_sample "$target" "$ok"
+    if ((SECONDS >= deadline)); then
+      echo "Worker metrics unavailable before load" >&2
+      cat "$dir/checks" >&2
+      return 1
+    fi
+    sleep 2
   done
+}
+
+collect_metrics() {
+  local target scraped ok health missing down
+  scrape_metrics "${mixed_traffic:-0}" || return 1
+  while read -r target scraped ok health missing down; do
+    echo "metric_check source=$target scrape=$scraped complete=$ok health=$health missing=$missing down=$down"
+    record_sample "$target" "$ok"
+  done < "$dir/checks"
   while IFS= read -r metric; do
     printf '%s\n' "$metric"
   done < "$dir/metrics"
@@ -98,7 +97,7 @@ collect_metrics() {
 
 collect_postgres() {
   local row
-  if row=$("${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -XqAt -U iot -d iot -c "
+  if row=$(bounded 6 "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -XqAt -U iot -d iot -c "
       SET statement_timeout = '2s';
       SELECT 'postgres_io ' || json_build_object('checkpoints',cp.num_done,
         'checkpoint_write_ms',cp.write_time,'checkpoint_sync_ms',cp.sync_time,
@@ -130,46 +129,9 @@ collect_postgres() {
   fi
 }
 
-collect_stats() {
-  local ids stats free_kib target pg_memory kafka_memory
-  ids=$(docker ps -q --filter "label=com.docker.compose.project=$project") || return 1
-  [[ -n "$ids" ]] || return 1
-  # shellcheck disable=SC2086
-  stats=$(docker stats --no-stream --format '{{.Name}} {{.MemPerc}} cpu={{.CPUPerc}} memory={{.MemUsage}} net={{.NetIO}} disk={{.BlockIO}}' $ids) || return 1
-  free_kib=$(df -Pk . | awk 'END{print $4}') || return 1
-  for target in postgres kafka tdengine emqx "${targets[@]}"; do
-    grep -q "^$project-${target%:*}-1 [0-9.]*% " <<<"$stats" || return 1
-  done
-  echo "snapshot $(date -u +%FT%TZ) disk_free_kib=$free_kib"
-  printf '%s\n' "$stats" | sed 's/^/stats /'
-  pg_memory=$(storage_memory postgres 2>/dev/null || true)
-  kafka_memory=$(storage_memory kafka 2>/dev/null || true)
-  echo "postgres_memory_percent=${pg_memory:-unavailable}"
-  echo "kafka_memory_percent=${kafka_memory:-unavailable}"
-  if awk -v project="$project" -v pg="$pg_memory" -v broker="$kafka_memory" '
-    BEGIN {mem[project "-postgres-1"]=pg; mem[project "-kafka-1"]=broker}
-    (mem[$1]!="" ? mem[$1]+0 : $2+0) >= 90 {stop=1}
-    END {exit !stop}' <<<"$stats" || ((free_kib < 15728640)); then
-    echo "Stopping load: container memory >= 90% or less than 15 GiB disk free" >&2
-    return 1
-  fi
-}
-
-collect_snapshot() {
-  if ! collect_stats; then
-    record_sample stats 0
-    return 1
-  fi
-  record_sample stats 1
-  collect_postgres
-  collect_metrics
-}
-
-monitor_capacity() {
-  # Do not leave a run unguarded if resource monitoring fails.
-  trap 'touch "$dir/monitor_failed"; docker stop --time 3 "$runner" >/dev/null 2>&1 || true' ERR
-  while true; do
-    sleep 5
-    collect_snapshot
+monitor_diagnostics() {
+  while sleep 5; do
+    collect_postgres
+    collect_metrics
   done
 }

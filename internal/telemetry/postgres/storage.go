@@ -5,20 +5,18 @@ import (
 	"database/sql"
 )
 
-// One row per installation, independent of the archive transaction that may
-// have rolled back. A successful empty run also clears a previous failure.
-func RecordArchiveResult(ctx context.Context, db *sql.DB, failed bool) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO telemetry_archive_status AS s(singleton,failed,finished_at,last_success_at)
- VALUES(true,$1,statement_timestamp(),CASE WHEN NOT $1 THEN statement_timestamp() END)
- ON CONFLICT (singleton) DO UPDATE SET failed=excluded.failed,finished_at=excluded.finished_at,
- last_success_at=coalesce(excluded.last_success_at,s.last_success_at)`, failed)
-	return err
+// Finish releases the lease and publishes the result atomically. A contender,
+// expired owner or second completion cannot overwrite the current status.
+func (l *ArchiveRun) Finish(ctx context.Context, failed bool) error {
+	return l.update(ctx, `UPDATE telemetry_archive_status SET lease_until=NULL,failed=$2,finished_at=statement_timestamp(),
+ last_success_at=CASE WHEN $2 THEN last_success_at ELSE statement_timestamp() END
+ WHERE generation=$1 AND lease_until>clock_timestamp()`, l.generation, failed)
 }
 
 // Refresh the rolling flow estimate once per archive job, not per scrape.
 // Align both windows to completed minutes; unresolved receipts also age in.
-func RefreshArchiveFlow(ctx context.Context, db *sql.DB, rawDays int) error {
-	_, err := db.ExecContext(ctx, `WITH bounds AS (
+func (l *ArchiveRun) RefreshArchiveFlow(ctx context.Context, rawDays int) error {
+	return l.update(ctx, `WITH bounds AS (
  SELECT date_trunc('minute',statement_timestamp(),'UTC') AS until_at, make_interval(hours=>24*$1) AS retention
  ), flow AS (
  SELECT coalesce((SELECT sum(samples) FROM telemetry_minutes
@@ -26,8 +24,7 @@ func RefreshArchiveFlow(ctx context.Context, db *sql.DB, rawDays int) error {
  -coalesce((SELECT sum(samples) FROM telemetry_archives
    WHERE verified_at>=until_at-interval '24 hours' AND verified_at<until_at),0) AS net FROM bounds
  )
- UPDATE telemetry_archive_status SET net_due_day=flow.net FROM flow`, rawDays)
-	return err
+ UPDATE telemetry_archive_status SET net_due_day=flow.net FROM flow WHERE generation=$2 AND lease_until>clock_timestamp()`, rawDays, l.generation)
 }
 
 type StorageSnapshot struct {

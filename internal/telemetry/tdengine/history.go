@@ -51,7 +51,7 @@ func (w *Writer) Vehicle(ctx context.Context, tenant, device string, from, to ti
 		return err
 	}
 	defer rows.Close()
-	var sample insight.VehicleSample
+	series := insight.NewVehicleSeries(visit)
 	for rows.Next() {
 		var at time.Time
 		var metric string
@@ -60,12 +60,7 @@ func (w *Writer) Vehicle(ctx context.Context, tenant, device string, from, to ti
 		if err = rows.Scan(&at, &metric, &value, &us, &id); err != nil {
 			return err
 		}
-		if !sample.At.Equal(at) {
-			if !sample.At.IsZero() {
-				visit(sample)
-			}
-			sample = insight.VehicleSample{At: at.UTC()}
-		}
+		sample := insight.VehicleSample{At: at}
 		switch metric {
 		case "speedKmh":
 			sample.Speed = &value
@@ -76,9 +71,10 @@ func (w *Writer) Vehicle(ctx context.Context, tenant, device string, from, to ti
 		case "fuelLevelPct":
 			sample.Fuel = &value
 		}
+		series.Add(sample)
 	}
-	if err = rows.Err(); err == nil && !sample.At.IsZero() {
-		visit(sample)
+	if err = rows.Err(); err == nil {
+		series.Flush()
 	}
 	return err
 }

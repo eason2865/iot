@@ -25,14 +25,33 @@ set -a
 source "$root/local/s3.env"
 set +a
 GOOS=linux CGO_ENABLED=0 go build -o "$root/local/ota-tool" ./cmd/ota-tool
-"${stack[@]}" up -d --wait --wait-timeout 120
-
 if [[ ${1:-} == --benchmark-archive ]]; then
   : "${IOT_POSTGRES_TEST_DSN:?set a disposable PostgreSQL test DSN}"
   if ! [[ ${ARCHIVE_BATCHES:-10} =~ ^([1-9][0-9]?|100)$ ]]; then
     echo "ARCHIVE_BATCHES must be between 1 and 100" >&2
     exit 1
   fi
+  if [[ ${ARCHIVE_TMPFS:-0} == 1 && ${ARCHIVE_BATCHES:-10} -gt 32 ]]; then
+    echo "Limit the disposable 2 GiB object store to 32 batches" >&2
+    exit 1
+  fi
+fi
+if [[ ${1:-} == --benchmark-archive && ${ARCHIVE_TMPFS:-0} == 1 ]]; then
+  # Disposable comparison only. Never redirect the local firmware store.
+  cat > "$dir/tmpfs.yml" <<'EOF'
+services:
+  objects:
+    volumes:
+      - type: tmpfs
+        target: /data
+        tmpfs:
+          size: 2147483648
+EOF
+  stack+=(-f "$dir/tmpfs.yml")
+fi
+"${stack[@]}" up -d --wait --wait-timeout 120
+
+if [[ ${1:-} == --benchmark-archive ]]; then
   IOT_TEST_LOCAL_S3=1 go test -count=1 -run '^$' -bench '^BenchmarkArchiveDuringWrites$' \
     -benchtime="${ARCHIVE_BATCHES:-10}x" ./internal/pipeline
   exit

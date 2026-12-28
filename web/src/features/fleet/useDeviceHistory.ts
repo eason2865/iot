@@ -8,6 +8,8 @@ export function useDeviceHistory(request: Request, path: string, model?: Model, 
     alarm && alarm.rule.metric !== "offline" ? alarm.rule.metric : (model?.metrics[0]?.key ?? ""),
   );
   const interval = ref(24);
+  const appliedMetric = ref(metric.value);
+  const appliedInterval = ref(interval.value);
   const alarmFocus = ref(alarm ? Date.parse(alarm.openedAt) : undefined);
   const history = ref<{
     points: FleetPoint[];
@@ -19,17 +21,24 @@ export function useDeviceHistory(request: Request, path: string, model?: Model, 
   }>();
   const { run, busy: loadingHistory, error: historyError } = usePageRequest();
 
+  function applyHistory() {
+    appliedMetric.value = metric.value;
+    appliedInterval.value = interval.value;
+    alarmFocus.value = undefined;
+    return readHistory();
+  }
+
   function readHistory() {
     history.value = undefined;
     return run(async (current, signal) => {
-      if (!metric.value) return;
+      if (!appliedMetric.value) return;
       const focus = alarmFocus.value;
       const end = focus === undefined ? Date.now() : focus + 15 * 60_000;
-      const start = focus === undefined ? end - interval.value * 3_600_000 : focus - 15 * 60_000;
+      const start = focus === undefined ? end - appliedInterval.value * 3_600_000 : focus - 15 * 60_000;
       const from = new Date(start).toISOString();
       const to = new Date(end).toISOString();
       const params = new URLSearchParams({
-        metric: metric.value,
+        metric: appliedMetric.value,
         from,
         to,
         clock: focus === undefined ? "" : "received",
@@ -40,5 +49,5 @@ export function useDeviceHistory(request: Request, path: string, model?: Model, 
       if (current()) history.value = { ...result, from, to, url };
     });
   }
-  return { metric, interval, alarmFocus, history, historyError, loadingHistory, readHistory };
+  return { metric, interval, appliedMetric, applyHistory, alarmFocus, history, historyError, loadingHistory, readHistory };
 }

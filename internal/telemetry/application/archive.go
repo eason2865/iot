@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"iot/internal/telemetry/archive"
@@ -10,7 +11,7 @@ import (
 
 // Ship counts failed attempts against the same finite budget as successes.
 // Only a durably isolated tenant failure permits progress to another batch.
-func Ship(ctx context.Context, batches int, ship func(context.Context) (int, error), logf func(string, ...any)) error {
+func Ship(ctx context.Context, batches int, ship func(context.Context) (int, error), maintenance Maintenance, logf func(string, ...any)) error {
 	var first error
 	for range batches {
 		if err := ctx.Err(); err != nil {
@@ -37,7 +38,32 @@ func Ship(ctx context.Context, batches int, ship func(context.Context) (int, err
 		elapsed := time.Since(started)
 		logf("verified and archived %d samples elapsed=%v samples_per_second=%.2f", n, elapsed, float64(n)/elapsed.Seconds())
 	}
+	// A known backlog keeps the run red but does not prevent maintenance.
+	// A failed query leaves the state unknown and must stop all later work.
+	if err := ctx.Err(); err != nil {
+		return errors.Join(first, err)
+	}
+	pending, err := maintenance.Pending(ctx)
+	if err != nil {
+		return errors.Join(first, err)
+	}
+	if pending > 0 && first == nil {
+		first = fmt.Errorf("%d tenant(s) still awaiting archive retry", pending)
+	}
+	for _, step := range []func(context.Context) error{maintenance.Refresh, maintenance.Expire} {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(first, err)
+		}
+		if err := step(ctx); err != nil {
+			return errors.Join(first, err)
+		}
+	}
 	return first
+}
+
+type Maintenance struct {
+	Pending         func(context.Context) (int, error)
+	Refresh, Expire func(context.Context) error
 }
 
 // A Page carries the operation that can commit precisely the rows that were read.
@@ -52,27 +78,14 @@ type Page struct {
 type ArchiveLease interface {
 	Read(context.Context, int) (Page, error)
 	DeferTenant(context.Context, string, error) error
-	Release(context.Context)
 }
 
 // ArchiveBatch never evicts before upload verification. Only explicit data
 // errors permit tenant isolation. Unknown failures stop the run.
-func ArchiveBatch(ctx context.Context, sink archive.Sink, days int, acquire func(context.Context) (ArchiveLease, error)) (int, error) {
+func ArchiveBatch(ctx context.Context, sink archive.Sink, days int, lease ArchiveLease) (int, error) {
 	if days < 7 {
 		return 0, errors.New("raw retention must be at least 7 days")
 	}
-	lease, err := acquire(ctx)
-	if err != nil {
-		return 0, err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			lease.Release(cleanup)
-		}
-	}()
 	page, err := lease.Read(ctx, days)
 	count := len(page.Lines)
 	if err == nil {
@@ -100,6 +113,5 @@ func ArchiveBatch(ctx context.Context, sink archive.Sink, days int, acquire func
 		defer cancel()
 		return 0, lease.DeferTenant(cleanup, page.Tenant, err)
 	}
-	committed = true
 	return count, nil
 }

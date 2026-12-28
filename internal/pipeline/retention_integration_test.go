@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"database/sql"
 	"iot/internal/contracts"
 	insight "iot/internal/insights/domain"
 	"iot/internal/objectstore"
 	"iot/internal/telemetry"
-	"iot/internal/telemetry/application"
 	"iot/internal/telemetry/archive"
 	telemetrypg "iot/internal/telemetry/postgres"
 )
@@ -259,7 +259,7 @@ func TestPartitionPreparationAndArchiveMonitoring(t *testing.T) {
 	if _, err := s.db.Exec("SELECT 1 FROM " + part); err != nil {
 		t.Fatal(err)
 	}
-	if err := telemetrypg.RecordArchiveResult(ctx, s.db, true); err != nil {
+	if err := archiveRun(t, s.db).Finish(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	paused, err := telemetrypg.Storage(ctx, s.db, 0)
@@ -273,7 +273,7 @@ func TestPartitionPreparationAndArchiveMonitoring(t *testing.T) {
 	if n, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
-	if err := telemetrypg.RecordArchiveResult(ctx, s.db, false); err != nil {
+	if err := archiveRun(t, s.db).Finish(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	clean, err := telemetrypg.Storage(ctx, s.db, 30)
@@ -326,7 +326,49 @@ func (f archiveHook) Archive(ctx context.Context, _ string, file *os.File, _ str
 	return f(ctx, file)
 }
 
+func archiveRun(t *testing.T, db *sql.DB) *telemetrypg.ArchiveRun {
+	t.Helper()
+	job, err := telemetrypg.BeginArchive(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return job
+}
+
+func refreshFlow(t *testing.T, ctx context.Context, db *sql.DB, days int) error {
+	job := archiveRun(t, db)
+	defer job.Release(ctx)
+	return job.RefreshArchiveFlow(ctx, days)
+}
+
 func TestArchiveLeaseFencesLateWriters(t *testing.T) {
+	t.Run("job status", func(t *testing.T) {
+		s := isolatedPostgresStore(t)
+		ctx := t.Context()
+		old := archiveRun(t, s.db)
+		if _, err := telemetrypg.BeginArchive(ctx, s.db); !errors.Is(err, telemetrypg.ErrArchiveBusy) {
+			t.Fatal(err)
+		}
+		if _, err := s.db.ExecContext(ctx, "UPDATE telemetry_archive_status SET lease_until=now()-interval '1 second'"); err != nil {
+			t.Fatal(err)
+		}
+		next := archiveRun(t, s.db)
+		old.Release(ctx)
+		if err := next.Finish(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := old.Finish(ctx, true); !errors.Is(err, telemetrypg.ErrLeaseLost) {
+			t.Fatal(err)
+		}
+		if err := next.Finish(ctx, true); !errors.Is(err, telemetrypg.ErrLeaseLost) {
+			t.Fatal(err)
+		}
+		st, err := telemetrypg.Storage(ctx, s.db, 30)
+		if err != nil || st.ArchiveFailed != 0 || st.LastSuccess == 0 {
+			t.Fatal(st, err)
+		}
+	})
+
 	s := isolatedPostgresStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -400,7 +442,7 @@ func TestArchiveFlowAndMinuteBudget(t *testing.T) {
 	if n, err := telemetrypg.ArchiveBatch(ctx, s.db, changed, 30); err == nil || !strings.Contains(err.Error(), "mismatch") || n != 0 {
 		t.Fatal(n, err)
 	}
-	if err := telemetrypg.RefreshArchiveFlow(ctx, s.db, 30); err != nil {
+	if err := refreshFlow(t, ctx, s.db, 30); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := telemetrypg.Storage(ctx, s.db, 30)
@@ -486,9 +528,9 @@ func TestArchiveIsolatesTenantFailures(t *testing.T) {
 		}
 	}
 	run := func(sink archive.Sink) error {
-		err := application.Ship(ctx, 4, func(op context.Context) (int, error) { return telemetrypg.ArchiveBatch(op, s.db, sink, 30) }, t.Logf)
-		err = errors.Join(err, telemetrypg.PendingArchiveFailures(ctx, s.db))
-		if statusErr := telemetrypg.RecordArchiveResult(ctx, s.db, err != nil); statusErr != nil {
+		job := archiveRun(t, s.db)
+		err := job.Ship(ctx, sink, 30, 90, 4, t.Logf)
+		if statusErr := job.Finish(ctx, err != nil); statusErr != nil {
 			t.Fatal(statusErr)
 		}
 		return err
@@ -569,10 +611,10 @@ func TestArchiveRetentionAcrossDST(t *testing.T) {
  VALUES ('t','d','dst',1,'telemetry','1',$1,true)`, stamp); err != nil {
 		t.Fatal(err)
 	}
-	if err := telemetrypg.RecordArchiveResult(ctx, s.db, false); err != nil {
+	if err := archiveRun(t, s.db).Finish(ctx, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := telemetrypg.RefreshArchiveFlow(ctx, s.db, days); err != nil {
+	if err := refreshFlow(t, ctx, s.db, days); err != nil {
 		t.Fatal(err)
 	}
 	v, err := telemetrypg.Storage(ctx, s.db, days)

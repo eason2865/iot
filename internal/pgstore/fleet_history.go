@@ -8,7 +8,6 @@ import (
 	"iot/internal/contracts"
 	"iot/internal/productmodel"
 	"iot/internal/telemetry"
-	telemetrypg "iot/internal/telemetry/postgres"
 )
 
 // The timestamp column stays bare in each range predicate, so PostgreSQL can
@@ -36,21 +35,6 @@ func (s *PostgresStore) FleetHistory(ctx context.Context, tenant, device, metric
 	// Round both endpoints up to the clock's representable precision. Rounding
 	// down can include an earlier sample or exclude the final sample.
 	start, end := ceilTime(from, time.Millisecond), ceilTime(to, time.Millisecond)
-	if !received {
-		ready, err := s.historyReady(ctx, tenant, device, start, end)
-		if err != nil {
-			return nil, field, err
-		}
-		if ready {
-			pts, err := s.history.Series(ctx, tenant, device, metric, start, end, time.Time{}, width)
-			for i := range pts {
-				pts[i].At = from.Add(pts[i].At.Sub(start)).UTC()
-			}
-			if err == nil {
-				return pts, field, nil
-			}
-		}
-	}
 	var lower, upper any = start.UnixMilli(), end.UnixMilli()
 	clock, stamp := "ts", "to_timestamp(ts::double precision / 1000)"
 	if received {
@@ -58,27 +42,38 @@ func (s *PostgresStore) FleetHistory(ctx context.Context, tenant, device, metric
 		lower, upper = start, end
 		clock, stamp = "received_at", "received_at"
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT date_bin($6::bigint * interval '1 millisecond', `+stamp+`, $7::timestamptz),
+	window := historyWindow{tenant, device, start, end, received}
+	var points []telemetry.Point
+	err = window.read(ctx, s, func() (bool, error) {
+		pts, err := s.history.Series(ctx, tenant, device, metric, start, end, time.Time{}, width)
+		if err == nil {
+			for i := range pts {
+				pts[i].At = from.Add(pts[i].At.Sub(start)).UTC()
+			}
+			points = pts
+		}
+		return false, err
+	}, func() error {
+		rows, err := s.db.QueryContext(ctx, `SELECT date_bin($6::bigint * interval '1 millisecond', `+stamp+`, $7::timestamptz),
 		AVG((payload->>$3)::numeric), COUNT(*) FROM telemetry_records
 		WHERE tenant_id=$1 AND device_id=$2 AND `+clock+` >= $4 AND `+clock+` < $5
 		AND (NOT $8::boolean OR NOT backfill) AND jsonb_typeof(payload->$3::text)='number' GROUP BY 1 ORDER BY 1`, tenant, device, metric, lower, upper, width.Milliseconds(), start, received)
-	if err != nil {
-		return nil, field, err
-	}
-	defer rows.Close()
-	points := []telemetry.Point{}
-	for rows.Next() {
-		var point telemetry.Point
-		if err := rows.Scan(&point.At, &point.Value, &point.Count); err != nil {
-			return nil, field, err
+		if err != nil {
+			return err
 		}
-		point.At = from.Add(point.At.Sub(start)).UTC()
-		points = append(points, point)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, field, err
-	}
-	if err = telemetrypg.CheckRawCoverage(ctx, s.db, tenant, device, start, end, received); err != nil {
+		defer rows.Close()
+		points = []telemetry.Point{}
+		for rows.Next() {
+			var point telemetry.Point
+			if err := rows.Scan(&point.At, &point.Value, &point.Count); err != nil {
+				return err
+			}
+			point.At = from.Add(point.At.Sub(start)).UTC()
+			points = append(points, point)
+		}
+		return rows.Err()
+	})
+	if err != nil {
 		return nil, field, err
 	}
 	return points, field, nil

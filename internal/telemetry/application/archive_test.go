@@ -12,9 +12,9 @@ import (
 )
 
 type testLease struct {
-	tenant                       string
-	readErr, commitErr           error
-	commits, releases, deferrals int
+	tenant             string
+	readErr, commitErr error
+	commits, deferrals int
 }
 
 func (l *testLease) Read(context.Context, int) (Page, error) {
@@ -26,11 +26,6 @@ func (l *testLease) DeferTenant(ctx context.Context, tenant string, cause error)
 	}
 	l.deferrals++
 	return &archive.Deferred{Tenant: tenant, Cause: cause}
-}
-func (l *testLease) Release(ctx context.Context) {
-	if ctx.Err() == nil {
-		l.releases++
-	}
 }
 
 type testUpload struct {
@@ -69,14 +64,40 @@ func TestArchiveFailureDisposition(t *testing.T) {
 				sink.cancel = cancel
 			}
 			lease := &testLease{tenant: "a", readErr: tc.readErr, commitErr: tc.commitErr}
-			n, err := ArchiveBatch(ctx, sink, 30, func(context.Context) (ArchiveLease, error) { return lease, nil })
+			n, err := ArchiveBatch(ctx, sink, 30, lease)
 			if tc.cancel && !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
 			}
 			var delayed *archive.Deferred
-			if n != 0 || err == nil || errors.As(err, &delayed) != tc.deferred || (lease.commits == 1) != (tc.commitErr != nil) || lease.releases != 1 || (lease.deferrals == 1) != tc.deferred {
+			if n != 0 || err == nil || errors.As(err, &delayed) != tc.deferred || (lease.commits == 1) != (tc.commitErr != nil) || (lease.deferrals == 1) != tc.deferred {
 				t.Fatalf("n=%d err=%v lease=%+v", n, err, lease)
 			}
 		})
+	}
+}
+
+func TestArchiveMaintenanceStopsAtFirstSystemError(t *testing.T) {
+	for _, tc := range []struct {
+		fail, want string
+		pending    int
+	}{
+		{"pending", "p", 0}, {"refresh", "pr", 0}, {"expire", "pre", 0}, {"", "pre", 1}, {"", "pre", 0},
+	} {
+		var steps string
+		step := func(name string) error {
+			steps += name[:1]
+			if tc.fail == name {
+				return errors.New(name)
+			}
+			return nil
+		}
+		err := Ship(t.Context(), 1, func(context.Context) (int, error) { return 0, nil }, Maintenance{
+			Pending: func(context.Context) (int, error) { return tc.pending, step("pending") },
+			Refresh: func(context.Context) error { return step("refresh") },
+			Expire:  func(context.Context) error { return step("expire") },
+		}, t.Logf)
+		if steps != tc.want || (err != nil) != (tc.fail != "" || tc.pending > 0) {
+			t.Fatalf("%+v: %s %v", tc, steps, err)
+		}
 	}
 }

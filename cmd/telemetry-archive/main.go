@@ -20,8 +20,6 @@ import (
 
 	"iot/internal/contracts"
 	"iot/internal/objectstore"
-	"iot/internal/telemetry/application"
-	"iot/internal/telemetry/archive"
 	telemetrypg "iot/internal/telemetry/postgres"
 )
 
@@ -108,11 +106,8 @@ func main() {
 			log.Print("archive stopped before completion")
 			return
 		}
-		statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		statusErr := telemetrypg.RecordArchiveResult(statusCtx, db, err != nil)
-		cancel()
-		if err != nil || statusErr != nil {
-			log.Fatal(errors.Join(err, statusErr))
+		if err != nil {
+			log.Fatal(err)
 		}
 		return
 	}
@@ -139,28 +134,21 @@ func main() {
 }
 
 func shipBatches(ctx context.Context, db *sql.DB, rawDays, receiptDays, batches int) error {
-	store, err := objectstore.OpenArchive()
+	run, err := telemetrypg.BeginArchive(ctx, db)
 	if err != nil {
 		return err
 	}
-	err = application.Ship(ctx, batches, func(batchCtx context.Context) (int, error) {
-		return telemetrypg.ArchiveBatch(batchCtx, db, store, rawDays)
-	}, log.Printf)
+	defer run.Release(ctx)
+	store, err := objectstore.OpenArchive()
+	if err == nil {
+		err = run.Ship(ctx, store, rawDays, receiptDays, batches, log.Printf)
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	// A system failure must not start further retention work. Ship returns
-	// a single Deferred only when it completed its budget without a fatal error.
-	if _, deferred := err.(*archive.Deferred); err != nil && !deferred {
-		return err
-	}
-	// Preserve partial failure even if a later batch succeeded. Previously
-	// deferred tenants also keep the job red on an otherwise empty run.
-	return errors.Join(err,
-		telemetrypg.PendingArchiveFailures(ctx, db),
-		telemetrypg.RefreshArchiveFlow(ctx, db, rawDays),
-		telemetrypg.ExpireHistory(ctx, db, rawDays, receiptDays, batches),
-	)
+	statusCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return errors.Join(err, run.Finish(statusCtx, err != nil))
 }
 
 // Publish only a closed, complete gzip stream. Link refuses to overwrite even

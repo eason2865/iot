@@ -88,9 +88,18 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 		base := []string{"-stage", stage, "-brokers", broker, "-topic", topic, "-limit", limit, "-idle-timeout", "6s"}
 		if len(args) == 0 {
 			preview, err := exec.CommandContext(ctx, "dlq-replay", append(base, "-dry-run")...).CombinedOutput()
-			token := regexp.MustCompile("confirm=([a-f0-9]{64})").FindSubmatch(preview)
+			token := regexp.MustCompile("confirm=([a-f0-9]{64}(?::[0-9]+)+)").FindSubmatch(preview)
 			if err != nil || len(token) != 2 {
 				t.Fatalf("preview %s: %v", preview, err)
+			}
+			if strings.Contains(want, "scanned=4 planned=0") {
+				// Publish after preview. The fifth row must be left to the next run.
+				if err := writer.WriteMessages(ctx, kafka.Message{Value: []byte(`{"stage":"command.ack"}`)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if strings.Contains(want, "replayed=1") && stage == contracts.StageCommandDecode && !strings.Contains(string(preview), `tenantId="t" deviceId="meter" commandId="replay"`) {
+				t.Fatalf("missing command identity: %s", preview)
 			}
 			args = []string{"-confirm", string(token[1])}
 		}
@@ -194,6 +203,7 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 	// skipped durably without changing those stages' independent offsets.
 	run(contracts.StageCommandDecode, "scanned=4 planned=0 replayed=0 skipped=4", "-dry-run")
 	run(contracts.StageCommandDecode, "scanned=4 planned=0 replayed=0 skipped=4")
+	run(contracts.StageCommandDecode, "scanned=1 planned=0 replayed=0 skipped=1")
 	run(contracts.StageCommandDecode, "scanned=0 planned=0 replayed=0")
 	pending, err := store.GetCommandContext(ctx, ids[0])
 	if err != nil || pending.Result != nil || pending.Status != contracts.CommandStatusCreated {

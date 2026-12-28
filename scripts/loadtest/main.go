@@ -73,6 +73,7 @@ func run() error {
 		return fmt.Errorf("use scripts/test-capacity.sh with the disposable Compose database")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), runTimeout(*mixed))
+	startGuard(ctx)
 	defer cancel()
 	pg, err := sql.Open("pgx", os.Getenv("POSTGRES_DSN"))
 	if err != nil {

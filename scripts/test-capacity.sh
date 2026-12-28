@@ -39,11 +39,14 @@ compose=(docker compose -p "$project" -f deploy/e2e/compose.yml -f deploy/e2e/ca
 cleanup() {
   status=$?
   if [[ -n ${monitor:-} ]]; then
-    kill "$monitor" 2>/dev/null || true
+    kill "$monitor" "$diagnostics" 2>/dev/null || true
     wait "$monitor" 2>/dev/null || true
+    wait "$diagnostics" 2>/dev/null || true
     if [[ -f "$dir/monitor_failed" ]]; then status=1; fi
     echo "final_metrics $(date -u +%FT%TZ)"
-    collect_snapshot || status=1
+    if collect_stats; then record_sample stats 1; else status=1; fi
+    collect_postgres
+    collect_metrics || status=1
     finish_sampling || status=1
   fi
   # EMQX can close a subscriber without incrementing queue-drop counters.
@@ -182,7 +185,16 @@ done
 
 runner="$project-generator"
 source scripts/loadtest/sampling.sh
+source scripts/loadtest/guard.sh
+mixed_traffic=0
+for arg in "$@"; do
+  case "$arg" in -mixed|--mixed|-mixed=*|--mixed=*) mixed_traffic=1 ;; esac
+done
+wait_worker_metrics
 init_sampling
-monitor_capacity &
+mounts+=(-e CAPACITY_HEARTBEAT=/runner/sample.stats)
+monitor_diagnostics &
+diagnostics=$!
+guard_capacity &
 monitor=$!
 "${compose[@]}" run --name "$runner" --rm -T "${mounts[@]}" tests /runner/loadtest "$@"

@@ -502,6 +502,7 @@ test("device pages use only the applied site and product filters", async ({page}
 test("access and measurement history load and recover independently", async ({page}) => {
   const metric = {key:"temp", label:"温度", unit:"°C", min:0, max:100};
   const device = {deviceId:"meter", productId:"sensor", modelVersion:1, lifecycle:"active"};
+  const voltage = {key:"voltage",label:"电压",unit:"V",min:0,max:600};
   let accessOK = false, historyOK = true;
   let accessReads = 0, historyReads = 0;
   await page.route("**/console/api/**", route => {
@@ -510,7 +511,7 @@ test("access and measurement history load and recover independently", async ({pa
     if (path.endsWith("/models")) return route.fulfill({json:{items:[],hasMore:false}});
     if (path.endsWith("/devices")) return route.fulfill({json:{items:[device],next:""}});
     if (path.endsWith("/devices/meter")) return route.fulfill({json:device});
-    if (path.endsWith("/versions/1")) return route.fulfill({json:{id:"sensor",version:1,label:"传感器",metrics:[metric]}});
+    if (path.endsWith("/versions/1")) return route.fulfill({json:{id:"sensor",version:1,label:"传感器",metrics:[metric,voltage]}});
     if (path.endsWith("/access")) {
       accessReads++;
       return accessOK ? route.fulfill({json:{productId:"sensor",protocol:"mqtt"}}) : route.fulfill({status:503,body:"access unavailable"});
@@ -519,10 +520,10 @@ test("access and measurement history load and recover independently", async ({pa
       historyReads++;
       const from = Date.parse(new URL(route.request().url()).searchParams.get("from")!);
       const points = [0,1,62,63].map(i => ({at:new Date(from+i*360000).toISOString(),value:i+17,samples:1}));
-      return historyOK ? route.fulfill({json:{metric,points,bucketMs:360000}}) : route.fulfill({status:503,body:"history unavailable"});
+      return historyOK ? route.fulfill({json:{metric:route.request().url().includes("metric=voltage")?voltage:metric,points,bucketMs:360000}}) : route.fulfill({status:503,body:"history unavailable"});
     }
     if (path.endsWith("/shadow")) return route.fulfill({json:{version:1,desired:{},reported:{}}});
-    if (path.endsWith("/insights/temp")) return route.fulfill({json:{profile:{revision:0},recent:[]}});
+    if (path.endsWith("/insights/temp") || path.endsWith("/insights/voltage")) return route.fulfill({json:{profile:{revision:0},recent:[]}});
     throw Error("Unexpected route "+path);
   });
   await page.goto("./#/field/fleet/meter");
@@ -551,6 +552,15 @@ test("access and measurement history load and recover independently", async ({pa
   await retryHistory.click();
   await expect(chart).toBeVisible();
   expect(accessReads).toBe(accessBeforeRetry);
+  const csv = page.getByRole("link", {name:"导出 CSV"});
+  await page.getByRole("combobox", {name:"测点", exact:true}).selectOption("voltage");
+  await expect(page.getByText("测点预测 · 温度")).toBeVisible();
+  await expect(chart).toBeVisible();
+  await expect(csv).toHaveAttribute("href", /metric=temp&/);
+  await page.getByRole("button", {name:"查询", exact:true}).click();
+  await expect(page.getByRole("img", {name:"测点历史曲线，单位 V"})).toBeVisible();
+  await expect(csv).toHaveAttribute("href", /metric=voltage&/);
+  await expect(page.getByText("测点预测 · 电压")).toBeVisible();
 });
 
 test("switching devices cancels old panel reads and preserves the new details", async ({ page }) => {

@@ -34,7 +34,7 @@ func TestUnavailableBrokerIsNotEmpty(t *testing.T) {
 
 func TestReviewedOffsetsAndBufferedTurns(t *testing.T) {
 	parts := []kafka.PartitionAssignment{{ID: 1, Offset: 2}, {ID: 0, Offset: 2}}
-	o := options{topic: "dlq", stage: contracts.StageCommandDecode, limit: 1, dryRun: true, resumeEarliest: true}
+	o := options{topic: "dlq", stage: contracts.StageCommandDecode, limit: 1, scanLimit: 10000, dryRun: true, resumeEarliest: true}
 	committed := false
 	makeSource := func(first map[int]int64, id string) (*replaySource, *int) {
 		s, err := planPartitions(o, parts, first)
@@ -65,10 +65,10 @@ func TestReviewedOffsetsAndBufferedTurns(t *testing.T) {
 		t.Fatalf("batch=%+v reads=%d err=%v", b, *reads, err)
 	}
 	o.dryRun = false
-	o.confirm = b.digest
+	o.confirm = b.token
 	parts[0], parts[1] = parts[1], parts[0]
 	s, _ = makeSource(first, "cmd-1")
-	if other, err := preview(t.Context(), o, s); err != nil || other.digest != b.digest {
+	if other, err := preview(t.Context(), o, s); err != nil || other.token != b.token {
 		t.Fatalf("changed plan: %v", err)
 	}
 	for _, tc := range []struct {
@@ -126,5 +126,49 @@ func TestReplayBoundedRotationAndCommitFailure(t *testing.T) {
 	cancel()
 	if _, err := s.next(ctx); err != context.Canceled {
 		t.Fatalf("consumption continued after revocation: %v", err)
+	}
+}
+
+func TestReplayFreezesTailAndBoundsSkippedRows(t *testing.T) {
+	o := options{topic: "dlq", stage: contracts.StageCommandDecode, limit: 20, scanLimit: 3, dryRun: true}
+	value, _ := json.Marshal(pipeline.DeadLetter{Stage: o.stage, SourceTopic: "iot.command", ValueBase64: base64.StdEncoding.EncodeToString([]byte(`{"id":"cmd-1","dispatchAttempts":1,"tenantId":"t","deviceId":"meter"}`))})
+	other := []byte(`{"stage":"command.ack"}`)
+	rows := [][]byte{value}
+	source := func() *replaySource {
+		s, err := planPartitions(o, []kafka.PartitionAssignment{{ID: 0, Offset: 0}}, map[int]int64{0: 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.fetch = func(_ context.Context, r *kafka.FetchRequest) (*kafka.FetchResponse, error) {
+			var records []kafka.Record
+			for i := r.Offset; i < int64(len(rows)); i++ {
+				records = append(records, kafka.Record{Offset: i, Value: kafka.NewBytes(rows[i])})
+			}
+			return &kafka.FetchResponse{HighWatermark: int64(len(rows)), Records: kafka.NewRecordReader(records...)}, nil
+		}
+		return s
+	}
+	b, err := preview(t.Context(), o, source())
+	if err != nil || len(b.actions) != 1 || b.actions[0].plan.identity() != `tenantId="t" deviceId="meter" commandId="cmd-1"` {
+		t.Fatal(b, err)
+	}
+	rows = append(rows, other, value)
+	o.dryRun, o.confirm = false, b.token
+	got, err := preview(t.Context(), o, source())
+	if err != nil || got.token != b.token || got.scanned != 1 {
+		t.Fatal(got, err)
+	}
+	o.dryRun, o.confirm = true, ""
+	rows = [][]byte{other, other, other, value}
+	b, err = preview(t.Context(), o, source())
+	if err != nil || b.skipped != 3 || len(b.actions) != 0 {
+		t.Fatal(b, err)
+	}
+	o.dryRun, o.confirm = false, b.token
+	var committed int64
+	s := source()
+	s.write = func(m map[string]map[int]int64) error { committed = m[o.topic][0]; return nil }
+	if err := consume(t.Context(), o, s); err != nil || committed != 3 {
+		t.Fatal(committed, err)
 	}
 }

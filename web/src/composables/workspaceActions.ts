@@ -1,7 +1,7 @@
-import { tr } from "../../i18n.ts";
+import { tr } from "../i18n.ts";
 import { onBeforeUnmount, ref } from "vue";
-import type { Request, RequestOptions } from "../../request";
-import { messageOf } from "../../workspace";
+import type { Request, RequestOptions } from "../request";
+import { messageOf } from "../workspace";
 
 // The router keys each workspace by tenant/resource. Once it is gone, stop
 // chained operations (notably upload → registration and lookup → publish).

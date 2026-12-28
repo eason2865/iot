@@ -1,4 +1,4 @@
-import { refreshAfterCommit } from "./workspaceActions";
+import { refreshAfterCommit } from "../../composables/workspaceActions";
 import { tr } from "../../i18n.ts";
 import { ref, type Ref } from "vue";
 import type { Request } from "../../request";

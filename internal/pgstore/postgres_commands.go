@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -36,6 +37,8 @@ func (s *PostgresStore) CreateCommandWithTTL(ctx context.Context, tenantID, devi
 }
 
 func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, key string, payload json.RawMessage, ttlSeconds *int32, bind func(context.Context, *sql.Tx, string) error) (created command.Record, retErr error) {
+	started := time.Now()
+	defer func() { s.commandTiming("create", created.ID, started) }()
 	ctx, span := commandtrace.Start(ctx, "command.create", "", trace.SpanKindInternal)
 	defer func() {
 		if created.ID != "" {
@@ -54,9 +57,12 @@ func (s *PostgresStore) createCommand(ctx context.Context, tenantID, deviceID, k
 		if err != nil {
 			return command.Record{}, err
 		}
+		startedTx := time.Now()
+		var record command.Record
+		defer func() { s.commandTiming("create_tx", record.ID, startedTx) }()
 		defer tx.Rollback()
 		scope := &creationTx{Creation: commandpg.Creation{Context: ctx, Tx: tx}, bind: bind}
-		record, err := run(scope)
+		record, err = run(scope)
 		if err != nil {
 			return command.Record{}, err
 		}
@@ -94,6 +100,7 @@ func (t *creationTx) Insert(request command.Creation) (command.Record, error) {
 }
 
 func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantID, deviceID string, input contracts.CommandResult) (acked command.Record, retErr error) {
+	defer s.commandTiming("ack", id, time.Now())
 	receivedAt := time.Now()
 	if err := contracts.ValidateDeviceIdentity(tenantID, deviceID); err != nil {
 		return command.Record{}, err
@@ -116,6 +123,7 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 	if err != nil {
 		return command.Record{}, err
 	}
+	defer s.commandTiming("ack_tx", id, time.Now())
 	defer tx.Rollback()
 	scope := commandpg.Results{Context: ctx, Tx: tx, Grace: s.ackTimeout}
 	cmd, decision, err := commandapp.Acknowledge(&scope, id, tenantID, deviceID, normalized)
@@ -158,30 +166,35 @@ func (s *PostgresStore) AckCommandResultContext(ctx context.Context, id, tenantI
 }
 
 func (s *PostgresStore) MarkCommandPublishedContext(ctx context.Context, id string, attempt int) error {
+	defer s.commandTiming("published", id, time.Now())
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	return commandpg.Published(ctx, s.db, id, attempt)
 }
 
 func (s *PostgresStore) MarkCommandSentContext(ctx context.Context, cmd command.Record, ackTimeout time.Duration) error {
+	defer s.commandTiming("sent", cmd.ID, time.Now())
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	return commandpg.Delivered(ctx, s.db, cmd.ID, cmd.DeliveryAttempt, ackTimeout)
 }
 
 func (s *PostgresStore) RescheduleCommandContext(ctx context.Context, id string, attempt int, retryAfter time.Duration) error {
+	defer s.commandTiming("retry", id, time.Now())
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	return commandpg.Reschedule(ctx, s.db, id, attempt, retryAfter)
 }
 
 func (s *PostgresStore) ExpireCommandsContext(ctx context.Context) (int64, error) {
+	defer s.commandTiming("expire", "", time.Now())
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	return (commandpg.Sweeper{DB: s.db, Observe: s.observeCommandSweep}).Expire(ctx)
 }
 
 func (s *PostgresStore) RecoverStaleCommandsContext(ctx context.Context, staleFor time.Duration, maxAttempts int) (int64, int64, error) {
+	defer s.commandTiming("recover", "", time.Now())
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	return (commandpg.Sweeper{DB: s.db, Observe: s.observeCommandSweep}).Recover(ctx, staleFor, maxAttempts)
@@ -266,6 +279,7 @@ func (s *PostgresStore) ListCommandsPageContext(ctx context.Context, page readmo
 // the previous admission can win. Consume the entire range atomically so a
 // delayed reminder cannot start a second delivery after lease recovery.
 func (s *PostgresStore) AdmitCommandDelivery(ctx context.Context, event command.Record, lease time.Duration) (command.Record, error) {
+	defer s.commandTiming("admit", event.ID, time.Now())
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	for {
@@ -291,6 +305,7 @@ func (s *PostgresStore) tryAdmitCommandDelivery(ctx context.Context, event comma
 	if err != nil {
 		return command.Record{}, err
 	}
+	defer s.commandTiming("admit_tx", event.ID, time.Now())
 	defer tx.Rollback()
 	if err = requireDownlink(ctx, tx, event.TenantID, event.DeviceID); errors.Is(err, contracts.ErrReadOnlyProtocol) {
 		return command.Record{}, contracts.ErrNotFound
@@ -330,4 +345,14 @@ func (s *PostgresStore) GetCommandContext(ctx context.Context, id string) (comma
 		return command.Record{}, contracts.ErrNotFound
 	}
 	return cmd, err
+}
+
+// Stages are fixed labels. Never put command IDs, request keys or payloads
+// in the time series. Only slow operations emit a correlation ID.
+func (s *PostgresStore) commandTiming(stage, id string, started time.Time) {
+	elapsed := time.Since(started)
+	s.metrics.ObserveDuration("pg_command_"+stage, elapsed)
+	if elapsed >= time.Second {
+		slog.Warn("slow command database operation", "stage", stage, "command_id", id, "elapsed", elapsed)
+	}
 }

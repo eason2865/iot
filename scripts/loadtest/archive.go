@@ -28,7 +28,7 @@ func withArchive(ctx context.Context, pg *sql.DB, run func() error) error {
 	for _, tenant := range []string{"archive-a", "archive-b", "archive-c"} {
 		if _, err = pg.ExecContext(ctx, `INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at,tdengine_written)
   SELECT $1,'d','old-'||i,1,'telemetry','1',jsonb_build_object('soc',i%100,'data',repeat(md5(i::text),256)),
-  statement_timestamp()-interval '960 hours',true FROM generate_series(1,10000) i`, tenant); err != nil {
+  statement_timestamp()-interval '960 hours',true FROM generate_series(1,30000) i`, tenant); err != nil {
 			return err
 		}
 	}
@@ -38,7 +38,7 @@ func withArchive(ctx context.Context, pg *sql.DB, run func() error) error {
 	go func() {
 		// Spread verified batches across the run rather than draining the fixture
 		// during connection warm-up. One tenant's page hits the byte limit first.
-		ticker := time.NewTicker(5 * time.Second)
+		ticker := time.NewTicker(4 * time.Second)
 		defer ticker.Stop()
 		for n := 1; n <= 30; n++ {
 			select {
@@ -75,7 +75,7 @@ func withArchive(ctx context.Context, pg *sql.DB, run func() error) error {
 		return errors.Join(loadErr, err)
 	}
 	fmt.Printf("archive tenants=%d samples=%d verified_receipts=%d remaining=%d\n", tenants, archived, receipts, left)
-	if tenants != 3 || archived != 30000 || receipts != archived || left != 0 {
+	if tenants != 3 || archived != 90000 || receipts != archived || left != 0 {
 		return errors.Join(loadErr, errors.New("archive reconciliation failed"))
 	}
 	return loadErr

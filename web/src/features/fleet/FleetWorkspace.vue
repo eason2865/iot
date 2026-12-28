@@ -11,7 +11,7 @@ import DevicePanels from "./DevicePanels.vue";
 import DeviceFirmware from "./DeviceFirmware.vue";
 import OTAWorkspace from "./OTAWorkspace.vue";
 import type { Alarm, ArchiveEntry, Model, Site } from "./types";
-import { refreshAfterCommit, useWorkspaceActions } from "./workspaceActions";
+import { refreshAfterCommit, useWorkspaceActions } from "../../composables/workspaceActions";
 import { useDeviceList } from "./useDeviceList";
 import { useDeviceSelection } from "./useDeviceSelection";
 import DeviceAlarms from "./DeviceAlarms.vue";

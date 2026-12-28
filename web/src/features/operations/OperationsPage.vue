@@ -4,7 +4,7 @@ import { ref, watch } from "vue";
 import ServiceMonitor from "./ServiceMonitor.vue";
 import ScenarioDiagrams from "./ScenarioDiagrams.vue";
 import AlertSessions, { type AlertRecord } from "./AlertSessions.vue";
-import { usePageRequest } from "../../usePageRequest";
+import { usePageRequest } from "../../composables/usePageRequest";
 import type { Request } from "../../request";
 import type { Monitoring, Page } from "../../workspace";
 const props = defineProps<{

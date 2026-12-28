@@ -6,7 +6,7 @@ import { tr } from "../../i18n.ts";
 import { computed, onMounted, watch } from "vue";
 import { maxDevices, maxBatchMinutes, otaStates as states } from "./ota";
 import type { Request } from "../../request";
-import { useAction, useWorkspaceActions } from "./workspaceActions";
+import { useAction, useWorkspaceActions } from "../../composables/workspaceActions";
 import { useFirmwareUpload } from "./useFirmwareUpload";
 import { useRollout } from "./useRollout";
 const props = withDefaults(

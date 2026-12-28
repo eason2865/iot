@@ -41,6 +41,11 @@ cleanup() {
   if [[ -n ${monitor:-} ]]; then
     kill "$monitor" 2>/dev/null || true
     wait "$monitor" 2>/dev/null || true
+    check_sample_gap "$(cat "$dir/last_sample")" "$(date +%s)"
+    if [[ -s "$dir/sample_gaps" ]]; then
+      cat "$dir/sample_gaps" >&2
+      status=1
+    fi
     # Include the tail of short bursts even when the latency budget was exceeded.
     echo "final_metrics $(date -u +%FT%TZ)"
     collect_metrics
@@ -216,7 +221,15 @@ collect_metrics() {
       printf '%s\n' "$metric"
     done || echo 'Metrics unavailable' >&2
 }
+check_sample_gap() {
+  local gap=$(($2 - $1))
+  if ((gap > 60 || gap < 0)); then
+    echo "sample_gap_seconds=$gap from_epoch=$1 to_epoch=$2" >> "$dir/sample_gaps"
+  fi
+}
+date +%s > "$dir/last_sample"
 (
+  previous=$(cat "$dir/last_sample")
   # Do not leave a day-long run unguarded if Docker stats fails.
   trap 'docker stop --time 3 "$runner" >/dev/null 2>&1 || true' ERR
   while true; do
@@ -226,6 +239,11 @@ collect_metrics() {
     # shellcheck disable=SC2086
     stats=$(docker stats --no-stream --format '{{.Name}} {{.MemPerc}} cpu={{.CPUPerc}} memory={{.MemUsage}} net={{.NetIO}} disk={{.BlockIO}}' $ids)
     free_kib=$(df -Pk . | awk 'END{print $4}')
+    current=$(date +%s)
+    check_sample_gap "$previous" "$current"
+    previous=$current
+    echo "$current" > "$dir/sample.tmp"
+    mv "$dir/sample.tmp" "$dir/last_sample"
     echo "snapshot $(date -u +%FT%TZ) disk_free_kib=$free_kib"
     printf '%s\n' "$stats" | sed 's/^/stats /'
     pg_memory=$(storage_memory postgres 2>/dev/null || true)
@@ -250,6 +268,13 @@ collect_metrics() {
         'wal_sync',wal_sync,'wal_sync_ms',wal_sync_time,
         'receipt_seq_scans',seq_scan,'receipt_seq_rows',seq_tup_read,
         'sessions',(SELECT sessions FROM pg_stat_database WHERE datname=current_database()),
+        'blocked_transactions',(SELECT json_agg(json_build_object(
+          'waiter',w.pid,'blocker',b.pid,'waiter_query_id',w.query_id,'blocker_query_id',b.query_id,
+          'waiter_tx_ms',extract(epoch FROM now()-w.xact_start)*1000,
+          'blocker_tx_ms',extract(epoch FROM now()-b.xact_start)*1000))
+          FROM pg_stat_activity w CROSS JOIN LATERAL unnest(pg_blocking_pids(w.pid)) p(id)
+          LEFT JOIN pg_stat_activity b ON b.pid=p.id
+          WHERE w.wait_event_type='Lock' AND w.datname=current_database()),
         'active_waits',(SELECT json_object_agg(reason,n) FROM (
           SELECT coalesce(wait_event_type || '/' || wait_event,'running') reason,count(*) n FROM pg_stat_activity
           WHERE state='active' AND pid<>pg_backend_pid() GROUP BY 1) waits))

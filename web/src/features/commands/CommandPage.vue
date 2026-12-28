@@ -5,7 +5,7 @@ import { Search } from "@lucide/vue";
 import RecordButton from "../../RecordButton.vue";
 import CommandTimeline from "./CommandTimeline.vue";
 import CommandTable from "./CommandTable.vue";
-import { usePageRequest } from "../../usePageRequest";
+import { usePageRequest } from "../../composables/usePageRequest";
 import { formatPayload, type Request } from "../../request";
 import {
   commandLabel,

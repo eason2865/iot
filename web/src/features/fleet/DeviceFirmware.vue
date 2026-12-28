@@ -2,7 +2,7 @@
 import { tr } from "../../i18n.ts";
 import { ref, watch } from "vue";
 import type { Request } from "../../request";
-import { usePageRequest } from "../../usePageRequest";
+import { usePageRequest } from "../../composables/usePageRequest";
 import { otaStates } from "./ota";
 
 const props = defineProps<{ api: Request; tenant: string; device: string; refreshKey: number }>();

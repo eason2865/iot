@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { useVersionedDraft } from "./useVersionedDraft";
+import { useVersionedDraft } from "../../composables/useVersionedDraft";
 import PendingSubmissions from "./PendingSubmissions.vue";
 import { useJournal } from "./useJournal";
 import { locale, tr } from "../../i18n.ts";
 import { ref, watch } from "vue";
 import { createSubmission } from "./submission";
 import { useSiteDate } from "./useSiteDate";
-import { refreshAfterCommit, useWorkspaceActions } from "./workspaceActions";
+import { refreshAfterCommit, useWorkspaceActions } from "../../composables/workspaceActions";
 import type { Request } from "../../request";
 import type { Grant } from "../../workspace";
 import type { Metric } from "./types";

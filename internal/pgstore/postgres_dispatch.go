@@ -56,6 +56,7 @@ func (s *PostgresStore) ClaimCommandsForDispatchContext(ctx context.Context, lim
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
 	started := time.Now()
+	defer s.commandTiming("dispatch", "", started)
 	rows, err := s.db.QueryContext(ctx, claimDispatchSQL, limit, lease.String(), command.MaxDispatchAttempts)
 	if err != nil {
 		return nil, err

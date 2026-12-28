@@ -1,7 +1,7 @@
 import { ref } from "vue";
 import type { Request } from "../../request";
-import { usePageRequest } from "../../usePageRequest";
-import { refreshAfterCommit, submitWrite } from "../fleet/workspaceActions";
+import { usePageRequest } from "../../composables/usePageRequest";
+import { refreshAfterCommit, submitWrite } from "../../composables/workspaceActions";
 import type { AccessProfile } from "./accessProfile";
 
 // A successful PUT consumes the revision even when the following GET fails.

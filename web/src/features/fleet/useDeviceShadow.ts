@@ -1,6 +1,6 @@
-import { useVersionedDraft } from "./useVersionedDraft";
+import { useVersionedDraft } from "../../composables/useVersionedDraft";
 import { tr } from "../../i18n.ts";
-import { refreshAfterCommit } from "./workspaceActions";
+import { refreshAfterCommit } from "../../composables/workspaceActions";
 import { ref } from "vue";
 import type { Request } from "../../request";
 import { useDeviceAccess } from "../devices/useDeviceAccess";

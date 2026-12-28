@@ -66,8 +66,8 @@ func run() error {
 		return fmt.Errorf("invalid capacity options, see -help")
 	}
 	withBacklog := os.Getenv("CAPACITY_ARCHIVE") == "1"
-	if withBacklog && *mixed < 60*time.Second {
-		return errors.New("archive load requires at least 60s of mixed traffic")
+	if withBacklog && *mixed < 120*time.Second {
+		return errors.New("archive load requires at least 120s of mixed traffic")
 	}
 	if os.Getenv("IOT_E2E") != "1" || os.Getenv("POSTGRES_DSN") != "postgres://iot:e2e@postgres:5432/iot?sslmode=disable" {
 		return fmt.Errorf("use scripts/test-capacity.sh with the disposable Compose database")
@@ -237,9 +237,10 @@ func (f *fleet) reads(ctx context.Context, clients, seconds int) (bool, error) {
 	}
 	fmt.Printf("status clients=%d successes_per_second=%.1f errors=%d\n", clients, float64(len(times))/time.Since(start).Seconds(), failed)
 	fmt.Printf("status_unique_devices=%d total_devices=%d\n", f.uniqueReads.Load(), len(f.meters))
-	report("status", clients, times)
+	latency := summarize(times)
+	latency.report("status", clients)
 	if len(times) == 0 {
 		return false, fmt.Errorf("no status requests completed: %v", first)
 	}
-	return failed > 0 || quantile(times, 95) > 1000, ctx.Err()
+	return failed > 0 || latency.quantile(95) > 1000, ctx.Err()
 }

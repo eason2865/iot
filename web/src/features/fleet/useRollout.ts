@@ -4,7 +4,7 @@ import type { Request } from "../../request";
 import { useCursorPage } from "./cursorPage";
 import { createSubmission, type Journal } from "./submission";
 import type { FirmwareEntry, InventoryDevice } from "./ota";
-import { refreshAfterCommit, finishReads, useAction } from "./workspaceActions";
+import { refreshAfterCommit, finishReads, useAction } from "../../composables/workspaceActions";
 
 type Job = {
   id: string;

@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"iot/internal/telemetry/application"
 	"iot/internal/telemetry/archive"
 )
 
@@ -16,51 +17,47 @@ import (
 // database-clock lease rather than updating every source row twice. The
 // three-minute batch deadline leaves a minute for recovery and cleanup.
 func ArchiveBatch(ctx context.Context, db *sql.DB, sink archive.Sink, days int) (int, error) {
-	if days < 7 {
-		return 0, errors.New("raw retention must be at least 7 days")
-	}
-	var generation int64
-	err := db.QueryRowContext(ctx, `INSERT INTO telemetry_archive_status AS s(singleton,failed,generation,lease_until)
+	return application.ArchiveBatch(ctx, sink, days, func(ctx context.Context) (application.ArchiveLease, error) {
+		var generation int64
+		err := db.QueryRowContext(ctx, `INSERT INTO telemetry_archive_status AS s(singleton,failed,generation,lease_until)
  VALUES(true,false,1,clock_timestamp()+interval '4 minutes')
  ON CONFLICT(singleton) DO UPDATE SET generation=s.generation+1, lease_until=clock_timestamp()+interval '4 minutes'
  WHERE s.lease_until IS NULL OR s.lease_until<=clock_timestamp() RETURNING generation`).Scan(&generation)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, errors.New("archive batch already leased")
-	}
-	if err != nil {
-		return 0, err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			// Even if cleanup fails a crashed writer's lease expires automatically.
-			_, _ = db.ExecContext(cleanup, `UPDATE telemetry_archive_status SET lease_until=NULL WHERE generation=$1`, generation)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, errors.New("archive batch already leased")
 		}
-	}()
+		if err != nil {
+			return nil, err
+		}
+		return &archiveLease{db, generation}, nil
+	})
+}
+
+type archiveLease struct {
+	db         *sql.DB
+	generation int64
+}
+
+func (l *archiveLease) Release(ctx context.Context) {
+	_, _ = l.db.ExecContext(ctx, `UPDATE telemetry_archive_status SET lease_until=NULL WHERE generation=$1`, l.generation)
+}
+func (l *archiveLease) DeferTenant(ctx context.Context, tenant string, err error) error {
+	return deferTenant(ctx, l.db, tenant, l.generation, err)
+}
+func (l *archiveLease) Read(ctx context.Context, days int) (application.Page, error) {
 	started := time.Now()
-	batch, err := readArchiveBatch(ctx, db, days)
-	if err != nil && batch.tenant != "" && tenantDataError(err) {
-		return 0, deferTenant(ctx, db, batch.tenant, generation, err)
+	batch, err := readArchiveBatch(ctx, l.db, days)
+	if err != nil && tenantDataError(err) {
+		return application.Page{Tenant: batch.tenant}, err
 	}
 	if err != nil || len(batch.ids) == 0 {
-		return 0, err
+		return application.Page{}, err
 	}
-	object, err := archive.Upload(ctx, sink, batch.tenant, batch.times[0], batch.lines)
+	lines := batch.lines
 	batch.lines = nil
-	if err == nil {
-		err = batch.finalize(ctx, db, generation, started, object)
-	}
-	if err != nil {
-		// A timeout may leave the batch context unusable. Never let an old
-		// generation penalize a tenant after a replacement has taken over.
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		return 0, deferTenant(cleanup, db, batch.tenant, generation, err)
-	}
-	committed = true
-	return len(batch.ids), nil
+	return application.Page{Tenant: batch.tenant, First: batch.times[0], Lines: lines, Commit: func(ctx context.Context, obj archive.Object) error {
+		return batch.finalize(ctx, l.db, l.generation, started, obj)
+	}}, nil
 }
 
 type archiveBatch struct {

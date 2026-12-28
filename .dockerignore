@@ -1,4 +1,15 @@
 **
 !bin/
 !bin/linux/
-!bin/linux/**
+!bin/linux/*/
+!bin/linux/*/ota-tool
+!bin/linux/*/ops-agent
+!bin/linux/*/management-api
+!bin/linux/*/iot-core
+!bin/linux/*/demo
+!bin/linux/*/telemetry-ingestor
+!bin/linux/*/device-worker
+!bin/linux/*/dlq-replay
+!bin/linux/*/telemetry-archive
+!bin/linux/*/migrate
+!bin/linux/*/modbus-edge

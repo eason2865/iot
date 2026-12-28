@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { tr,locale,switchLanguage } from "./i18n.ts";
-import { provideRequestSession } from "./requestJournal";
+import { provideRequestSession } from "./composables/requestJournal";
 import { ref, watch } from "vue";
 import {
   Blocks,

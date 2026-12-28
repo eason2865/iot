@@ -4,6 +4,7 @@ import { computed, ref, watch } from "vue";
 import { Command as CommandIcon, Plus, Search } from "@lucide/vue";
 import DeviceFirmware from "../fleet/DeviceFirmware.vue";
 import DeviceAccess from "./DeviceAccess.vue";
+import { useDeviceStatus } from "./useDeviceStatus";
 import { useDeviceAccess } from "./useDeviceAccess";
 import { canEditAccess } from "./accessProfile";
 import { displayModel, modelVersionPath } from "../fleet/modelCatalog";
@@ -20,7 +21,7 @@ import {
   type Page,
 } from "../../workspace";
 import { useCommandRequests } from "./commandRequests";
-import { usePageRequest } from "../../usePageRequest";
+import { usePageRequest } from "../../composables/usePageRequest";
 const props = defineProps<{
   base: string;
   tenant: string;
@@ -33,10 +34,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ navigate: [section: string, id: string]; commandCleanupFailed: [id: string] }>();
 type Sample = { backfill?: boolean; msgId: string; type: string; ts: number; payload: unknown };
-type Health = { online: boolean; lastSeenAt: string };
-const devices = ref<Device[]>([]),
-  device = ref<Device>(),
-  health = ref<Health>();
+const devices = ref<Device[]>([]);
 const telemetry = ref<Sample[]>([]),
   commands = ref<CommandRecord[]>([]),
   next = ref("");
@@ -50,20 +48,7 @@ const registering = ref(false),
   ttlSeconds = ref(300);
 const { pending, prepare, finish, forget, markCreated } = useCommandRequests(props.tenant, props.id);
 const { busy, error, run, guard } = usePageRequest();
-const { busy: loadingStatus, error: statusError, run: readStatus } = usePageRequest();
-function loadStatus() {
-  if (!props.id) return;
-  const endpoint = props.base + "/devices/" + encodeURIComponent(props.id);
-  return readStatus(async (current, signal) => {
-    const [d, h] = await Promise.all([
-      props.api<Device>(endpoint, { signal }),
-      props.api<Health>(endpoint + "/status", { signal }),
-    ]);
-    if (!current()) return;
-    device.value = d;
-    health.value = h;
-  });
-}
+const { device, health, loadingStatus, statusError, loadStatus } = useDeviceStatus(props);
 const { busy: sending, error: sendError, run: submit } = usePageRequest();
 const { profile, awaiting: awaitingAccess, busy: loadingAccess, error: accessError, load: accessProfile } =
   useDeviceAccess(props.api, props.base + "/devices/" + encodeURIComponent(props.id) + "/access");

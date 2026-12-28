@@ -1,7 +1,7 @@
 import { computed, onMounted, ref } from "vue";
 import { createConsoleRequest } from "./request";
 import type { Grant } from "./workspace";
-import { usePageRequest } from "./usePageRequest";
+import { usePageRequest } from "./composables/usePageRequest";
 
 export type Session = {
   manageUsers: boolean;

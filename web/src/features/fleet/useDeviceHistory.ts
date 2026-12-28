@@ -1,6 +1,6 @@
 import { ref } from "vue";
 import type { Request } from "../../request";
-import { usePageRequest } from "../../usePageRequest";
+import { usePageRequest } from "../../composables/usePageRequest";
 import type { Alarm, FleetPoint, Metric, Model } from "./types";
 
 export function useDeviceHistory(request: Request, path: string, model?: Model, alarm?: Alarm) {

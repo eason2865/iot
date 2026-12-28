@@ -1,6 +1,6 @@
-import { useRequestJournal } from "../../requestJournal";
+import { useRequestJournal } from "../../composables/requestJournal";
 import type { Request } from "../../request";
-import { submitWrite } from "./workspaceActions";
+import { submitWrite } from "../../composables/workspaceActions";
 import { identity, type Attempt } from "./submission";
 
 export function useJournal(resource: string, api: Request, signal: AbortSignal) {

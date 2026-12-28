@@ -4,7 +4,7 @@ import { tr } from "../../i18n.ts";
 import { useCursorPage } from "./cursorPage";
 import { computed, reactive, ref } from "vue";
 import { useAlarmRules } from "./useAlarmRules";
-import { finishReads, refreshAfterCommit, useAction } from "./workspaceActions";
+import { finishReads, refreshAfterCommit, useAction } from "../../composables/workspaceActions";
 import type { Request } from "../../request";
 import type { Grant } from "../../workspace";
 import type { Alarm, Model, ModelSummary, Rule } from "./types";

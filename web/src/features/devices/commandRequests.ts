@@ -1,5 +1,5 @@
 import { tr } from "../../i18n.ts";
-import { complete, digest, maxAttempts, retryWindow, useRequestJournal } from "../../requestJournal";
+import { complete, digest, maxAttempts, retryWindow, useRequestJournal } from "../../composables/requestJournal";
 
 type Attempt = { digest: string; key: string; at: number; confirmed?: true };
 

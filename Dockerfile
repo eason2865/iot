@@ -6,6 +6,17 @@ FROM scratch
 COPY --from=trust /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 
 ARG TARGETARCH
-COPY bin/linux/${TARGETARCH}/ /usr/local/bin/
+COPY bin/linux/${TARGETARCH}/ota-tool \
+     bin/linux/${TARGETARCH}/ops-agent \
+     bin/linux/${TARGETARCH}/management-api \
+     bin/linux/${TARGETARCH}/iot-core \
+     bin/linux/${TARGETARCH}/demo \
+     bin/linux/${TARGETARCH}/telemetry-ingestor \
+     bin/linux/${TARGETARCH}/device-worker \
+     bin/linux/${TARGETARCH}/dlq-replay \
+     bin/linux/${TARGETARCH}/telemetry-archive \
+     bin/linux/${TARGETARCH}/migrate \
+     bin/linux/${TARGETARCH}/modbus-edge \
+     /usr/local/bin/
 
 EXPOSE 8080

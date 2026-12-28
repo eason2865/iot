@@ -122,6 +122,7 @@ jobs:
           GOARCH: ${{ matrix.arch }}
         run: |
           make image
+          make verify-image
           test "$(docker image inspect iot-app:local --format '{{.Architecture}}')" = "$GOARCH"
           case "$GOARCH" in
             amd64) readelf -h bin/linux/amd64/iot-core | grep 'X86-64'

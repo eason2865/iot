@@ -1,5 +1,5 @@
 import { inject, onScopeDispose, provide, shallowRef, watch, type InjectionKey } from "vue";
-import { tr } from "./i18n.ts";
+import { tr } from "../i18n.ts";
 
 export const maxAttempts = 32;
 export const retryWindow = 24 * 60 * 60 * 1000;

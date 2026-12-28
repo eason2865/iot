@@ -35,10 +35,14 @@ web-build:
 
 build: web-build
 	@mkdir -p "$(BIN_DIR)"
-	@set -e; for bin in $(BINS); do \
-		echo "building $$bin"; \
-		GOOS=$(GOOS) GOARCH=$(GOARCH) CGO_ENABLED=$(CGO_ENABLED) go build -o "$(BIN_DIR)/$$bin" "./cmd/$$bin"; \
-	done
+	@set -eu; \
+	stage=$$(mktemp -d "$(BIN_DIR)/.stage.XXXXXXXX"); \
+	trap 'rm -rf "$$stage"' EXIT; \
+	for bin in $(BINS); do \
+	    echo "building $$bin"; \
+	    GOOS=$(GOOS) GOARCH=$(GOARCH) CGO_ENABLED=$(CGO_ENABLED) go build -o "$$stage/$$bin" "./cmd/$$bin"; \
+	done; \
+	for bin in $(BINS); do mv -f "$$stage/$$bin" "$(BIN_DIR)/$$bin"; done
 
 image-name:
 	@echo "$(APP_IMAGE)"
@@ -46,6 +50,18 @@ image-name:
 image: override GOOS := linux
 image: build
 	docker build --platform "linux/$(GOARCH)" -t "$(APP_IMAGE)" -t iot-app:local .
+
+.PHONY: verify-image
+verify-image:
+	@set -eu; \
+	tmp=$$(mktemp -d); cid=; \
+	trap 'if [ -n "$$cid" ]; then docker rm "$$cid" >/dev/null; fi; rm -rf "$$tmp"' EXIT; \
+	cid=$$(docker create --platform "linux/$(GOARCH)" "$(APP_IMAGE)" /usr/local/bin/iot-core); \
+	docker cp "$$cid:/usr/local/bin/." "$$tmp/bin"; \
+	printf '%s\n' $(BINS) | LC_ALL=C sort > "$$tmp/expected"; \
+	ls -1A "$$tmp/bin" | LC_ALL=C sort > "$$tmp/actual"; \
+	diff -u "$$tmp/expected" "$$tmp/actual"; \
+	for bin in $(BINS); do test -x "$$tmp/bin/$$bin"; done
 
 clean:
 	rm -rf bin coverage.out coverage.html

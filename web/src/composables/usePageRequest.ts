@@ -1,5 +1,5 @@
 import { onBeforeUnmount, ref } from "vue";
-import { messageOf } from "./workspace";
+import { messageOf } from "../workspace";
 
 // Route pages are keyed by tenant and resource. Refreshes and filter changes can
 // also overlap within a page, so only the latest request may update its state.

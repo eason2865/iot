@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { usePageRequest } from "../../usePageRequest";
-import { refreshAfterCommit, submitWrite } from "../fleet/workspaceActions";
+import { usePageRequest } from "../../composables/usePageRequest";
+import { refreshAfterCommit, submitWrite } from "../../composables/workspaceActions";
 import { tr } from "../../i18n.ts";
 import { ref, onMounted, nextTick } from "vue";
 import { Plus, Pencil } from "@lucide/vue";

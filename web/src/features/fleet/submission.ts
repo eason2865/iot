@@ -1,5 +1,5 @@
 import { tr } from "../../i18n.ts";
-import { complete, digest, maxAttempts, retryWindow, type RequestJournal } from "../../requestJournal.ts";
+import { complete, digest, maxAttempts, retryWindow, type RequestJournal } from "../../composables/requestJournal.ts";
 
 export type Attempt = { hash: string; created: number; id: string; version?: number; confirmed?: true };
 export type Journal = RequestJournal<Attempt> & {

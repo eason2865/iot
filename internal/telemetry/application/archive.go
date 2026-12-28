@@ -39,3 +39,61 @@ func Ship(ctx context.Context, batches int, ship func(context.Context) (int, err
 	}
 	return first
 }
+
+// A Page carries the operation that can commit precisely the rows that were read.
+// The adapter retains the generation fence and database row versions.
+type Page struct {
+	Tenant string
+	First  time.Time
+	Lines  [][]byte
+	Commit func(context.Context, archive.Object) error
+}
+
+type ArchiveLease interface {
+	Read(context.Context, int) (Page, error)
+	DeferTenant(context.Context, string, error) error
+	Release(context.Context)
+}
+
+// ArchiveBatch never evicts before upload verification. A data-specific read
+// error carries a tenant. Unscoped read failures stop the entire run.
+func ArchiveBatch(ctx context.Context, sink archive.Sink, days int, acquire func(context.Context) (ArchiveLease, error)) (int, error) {
+	if days < 7 {
+		return 0, errors.New("raw retention must be at least 7 days")
+	}
+	lease, err := acquire(ctx)
+	if err != nil {
+		return 0, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			lease.Release(cleanup)
+		}
+	}()
+	page, err := lease.Read(ctx, days)
+	count := len(page.Lines)
+	if err == nil {
+		if count == 0 {
+			return 0, nil
+		}
+		var obj archive.Object
+		obj, err = archive.Upload(ctx, sink, page.Tenant, page.First, page.Lines)
+		page.Lines = nil
+		if err == nil {
+			err = page.Commit(ctx, obj)
+		}
+	}
+	if err != nil {
+		if page.Tenant == "" {
+			return 0, err
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return 0, lease.DeferTenant(cleanup, page.Tenant, err)
+	}
+	committed = true
+	return count, nil
+}

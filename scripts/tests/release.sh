@@ -26,4 +26,5 @@ mkdir -p "$dir/trust/etc/ssl/certs"
 docker run --rm --network none --entrypoint /bin/cat "$trust" "$bundle" > "$dir/trust$bundle"
 test -s "$dir/trust$bundle"
 docker build --build-context "trust=$dir/trust" --platform "linux/$arch" -f Dockerfile -t "$APP_IMAGE" "$dir"
+make verify-image APP_IMAGE="$APP_IMAGE" GOARCH="$arch"
 scripts/test-release-e2e.sh

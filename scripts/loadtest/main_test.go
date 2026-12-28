@@ -29,8 +29,14 @@ func TestNearestRankMilliseconds(t *testing.T) {
 	for i := range samples {
 		samples[i] = time.Duration(i+1) * time.Millisecond
 	}
+	slices.Reverse(samples)
+	before := slices.Clone(samples)
+	d := summarize(samples)
+	if !slices.Equal(samples, before) {
+		t.Fatal("mutated input")
+	}
 	for p, want := range map[int]float64{50: 10, 95: 19, 99: 20} {
-		if got := quantile(samples, p); got != want {
+		if got := d.quantile(p); got != want {
 			t.Errorf("p%d=%f, want %f", p, got, want)
 		}
 	}

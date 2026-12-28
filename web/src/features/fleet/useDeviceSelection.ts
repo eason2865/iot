@@ -1,9 +1,9 @@
-import { useVersionedDraft } from "./useVersionedDraft";
+import { useVersionedDraft } from "../../composables/useVersionedDraft";
 import { tr } from "../../i18n.ts";
 import { computed, ref, type Ref } from "vue";
 import type { Request } from "../../request";
 import type { Alarm, Device, Model } from "./types";
-import { finishReads, refreshAfterCommit } from "./workspaceActions";
+import { finishReads, refreshAfterCommit } from "../../composables/workspaceActions";
 
 type RegistryChange = { siteId: string } | { secret: string } | { lifecycle: string } | { revoke: true };
 

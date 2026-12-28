@@ -47,6 +47,7 @@ func (budget *mixedBudget) run(ctx context.Context, duration time.Duration, cont
 	started := time.Now()
 	var pending <-chan windowResult
 	check := func(r windowResult) error {
+		generatorCounters(r.end)
 		fmt.Printf("mixed active_s=%d wall_s=%.1f\n", r.end, time.Since(started).Seconds())
 		if r.err != nil || r.stopped != [3]bool{} {
 			if err := budget.snapshot(r.end); err != nil {

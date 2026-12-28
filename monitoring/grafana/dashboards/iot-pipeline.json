@@ -1387,6 +1387,138 @@
           "range": true
         }
       ]
+    },
+    {
+      "id": 37,
+      "type": "timeseries",
+      "title": "最近核验批次的未压缩字节吞吐",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 138,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(((iot_telemetry_archive_batch_bytes{job=\"iot-core\"} / (iot_telemetry_archive_batch_seconds{job=\"iot-core\"} > 0)) and on(instance) topk(1, ((iot_telemetry_storage_snapshot_timestamp_seconds{job=\"iot-core\"} > time() - 120) and (iot_telemetry_storage_sample_up{job=\"iot-core\"} == 1)))))",
+          "legendFormat": "核验吞吐",
+          "refId": "A",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 38,
+      "type": "timeseries",
+      "title": "最近核验批次的平均 JSONL 记录大小",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 138,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(((iot_telemetry_archive_batch_bytes{job=\"iot-core\"} / (iot_telemetry_archive_batch_samples{job=\"iot-core\"} > 0)) and on(instance) topk(1, ((iot_telemetry_storage_snapshot_timestamp_seconds{job=\"iot-core\"} > time() - 120) and (iot_telemetry_storage_sample_up{job=\"iot-core\"} == 1)))))",
+          "legendFormat": "平均字节数",
+          "refId": "A",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 39,
+      "type": "timeseries",
+      "title": "待重试的归档租户",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 146,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(((iot_telemetry_archive_failed_tenants{job=\"iot-core\"}) and on(instance) topk(1, ((iot_telemetry_storage_snapshot_timestamp_seconds{job=\"iot-core\"} > time() - 120) and (iot_telemetry_storage_sample_up{job=\"iot-core\"} == 1)))))",
+          "legendFormat": "租户数",
+          "refId": "A",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 40,
+      "type": "timeseries",
+      "title": "按超期时长下降趋势估算清空时间",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 146,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max((((iot_telemetry_archive_overdue_seconds{job=\"iot-core\"} > 0) / (-deriv(iot_telemetry_archive_overdue_seconds{job=\"iot-core\"}[1h]) > 0) and (iot_telemetry_archive_overdue_seconds{job=\"iot-core\"} offset 1h > 0) and (iot_telemetry_archive_failed_tenants{job=\"iot-core\"} == 0) and (iot_telemetry_archive_failed{job=\"iot-core\"} == 0)) and on(instance) topk(1, ((iot_telemetry_storage_snapshot_timestamp_seconds{job=\"iot-core\"} > time() - 120) and (iot_telemetry_storage_sample_up{job=\"iot-core\"} == 1)))))",
+          "legendFormat": "趋势估算",
+          "refId": "A",
+          "range": true
+        }
+      ]
     }
   ],
   "refresh": "10s",

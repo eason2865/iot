@@ -71,6 +71,17 @@ end
   end
   tests << {input_series: inputs, promql_expr_test: [check(failed,value), check(degraded,bad), check(missing,absent)]}
 end
+panels = JSON.parse(File.read("monitoring/grafana/dashboards/iot-pipeline.json")).fetch("panels")
+capacity = (37..40).map { |id| panels.find { |p| p["id"] == id }.dig("targets", 0, "expr") }
+[["7200-60x70",3000],["7200x70",nil]].each do |series,eta|
+  inputs = {"storage_sample_up"=>"1x70", "storage_snapshot_timestamp_seconds"=>"0+60x70",
+    "archive_batch_bytes"=>"32000x70", "archive_batch_seconds"=>"2x70", "archive_batch_samples"=>"4x70",
+    "archive_overdue_seconds"=>series, "archive_failed_tenants"=>"0x70", "archive_failed"=>"0x70"}.map do |metric,v|
+    {series: %(iot_telemetry_#{metric}{job="iot-core",instance="a"}), values: v}
+  end
+  checks = capacity.zip([16000,8000,0,eta]).map { |exp,v| check(exp,v).merge(eval_time: "70m") }
+  tests << {input_series: inputs, promql_expr_test: checks}
+end
 image = YAML.load_file("monitoring/docker-compose.yml").fetch("services").fetch("prometheus").fetch("image")
 out, status = Open3.capture2e("docker", "run", "--rm", "--network", "none", "-i", "--entrypoint", "/bin/promtool",
   image, "test", "rules", "/dev/stdin", stdin_data: JSON.generate(evaluation_interval: "1m", tests: tests))

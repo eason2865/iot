@@ -237,6 +237,8 @@ Core 每 30 秒采集存储指标。先确认 `iot_telemetry_storage_sample_up=1
 
 创建独立的私有桶，将 `archive.bucket`（`S3_ARCHIVE_BUCKET`）设为实际桶名，并与 `ota.bucket`（`S3_FIRMWARE_BUCKET`）区分。归档目录按对象键定位文件。更换归档桶前按原键复制并校验已有对象，恢复工具也要使用对应的桶名。在 `archive.existingSecret` 指向的 Secret 中提供 `POSTGRES_DSN`、`S3_ENDPOINT`、`S3_REGION`。仅在 `archive.auth=static` 时添加 `S3_ACCESS_KEY` 和 `S3_SECRET_KEY`，临时凭据另需 `S3_SESSION_TOKEN`。归档账号需要业务库归档相关表的读写权限（含 `telemetry_archive_coverage`、`telemetry_archive_status` 和 `telemetry_archive_failures`）、桶内条件创建和读取权限。禁止覆盖、删除，桶的生命周期按业务恢复期设置。默认每 15 分钟运行一次，每轮最多 1,200 批。每批限一个租户、一个 UTC 收件日、10,000 条和约 32 MiB 未压缩 JSONL。按平均每条 S 字节计算，调度上限约为每秒 `1200 × min(10000, floor(33554432 / S)) / 900` 条。8 KiB 和 16 KiB 对应约 5,461 和 2,731 条/秒。每秒 2,500 条且平均 8 KiB 时，每轮至少需要 550 个满批，预留一倍余量需 1,099 批。实际容量取决于平均批量、上传回读耗时和任务运行时间。任务不重叠，超过调度间隔会错过下一轮。
 
+仪表盘显示最近一批的未压缩字节吞吐、平均 JSONL 记录大小和待重试租户数。积压清空时间按最老样本超期秒数除以最近一小时的下降速率估算。需要一小时前和当前均有超期样本、趋势下降且无失败。数据间断、租户切换和流量变化都会影响估算，不用它承诺恢复时间。归档采用快速 gzip 压缩，大载荷请结合[并发基准](load-testing.md#归档与写入并发)和实际存储带宽评估。
+
 每批先取得 4 分钟租约，在事务外压缩、上传并回读，单批处理期限为 3 分钟。提交时检查租约代次、原文版本及回执数。进程在上传后中断可能留下未登记对象，等待租约过期后重试。手动导出与自动归档使用相同的 JSONL 字段，包含 `measurements`。手动导出保留原文。分钟汇总、回执和拒收记录分别按每批最多 10,000 条清理。
 
 在 Grafana 查看最近一小时平均归档速度和最近任务的 24 小时净增量。`iot_telemetry_archive_net_due_24h` 按完整分钟统计跨过原文保留期的样本减去已核验归档量，包含尚未完成时序写入的样本。正值持续且超期时长增长时，用 `iot_telemetry_archive_batch_seconds` 和任务日志核对耗时与批量。暂停或任务失败时，先检查指标新鲜度。

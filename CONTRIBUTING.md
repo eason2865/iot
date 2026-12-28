@@ -45,6 +45,12 @@ Use `type: description` or `type(scope): description`. Choose `feat` for a new f
 
 For example, `refactor(worker): remove duplicate Kafka initialization` describes a cleanup, and `ci: authenticate protoc release lookup` describes a workflow change. Mark a breaking change with `!` before the colon or a `BREAKING CHANGE:` footer explaining the impact. [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/)
 
+## Release versions
+
+Tag each commit on `main` with the next numeric Git tag and push the commit and tag together. A documentation or test-only change gets a Git tag without republishing the application. For a new application release, align the image tag, Helm `appVersion`, regional image example and supported version in [SECURITY.md](SECURITY.md). Use the corresponding three-part chart version, for example `6.39.0` for application `6.39`. For a chart-only release increment the chart version independently and keep the deployed image version.
+
+Record the application version actually tested in [load testing](docs/load-testing.md). Identify a separate harness revision when it changes the measurement. Keep the latest result per scenario and distinguish short runs from uninterrupted long runs.
+
 ## Pull Request Checklist
 
 - Keep changes focused on one topic.

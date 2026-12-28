@@ -30,7 +30,12 @@ func Upload(ctx context.Context, sink Sink, tenant string, first time.Time, line
 	defer os.Remove(f.Name())
 	defer f.Close()
 	digest := sha256.New()
-	out := gzip.NewWriter(io.MultiWriter(f, digest))
+	// Bound compression time on large, poorly compressible records. The
+	// immutable key still covers the exact bytes verified by the sink.
+	out, err := gzip.NewWriterLevel(io.MultiWriter(f, digest), gzip.BestSpeed)
+	if err != nil {
+		return Object{}, err
+	}
 	for _, line := range lines {
 		if err := ctx.Err(); err != nil {
 			return Object{}, err

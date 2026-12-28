@@ -70,6 +70,7 @@ func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
 		sent[o.id] = o
 	}
 	fmt.Printf("%s rate=%d attempted=%d accepted=%d elapsed_s=%.2f max_schedule_lag_ms=%.2f\n", kind, rate, len(offers), len(sent)-found, time.Since(start).Seconds(), float64(maxLag)/float64(time.Millisecond))
+	fmt.Printf("schedule_histogram stage=%s kind=%s upper_ms=1,2,5,10,50,inf counts=%v\n", step.label, kind, scheduleHistogram(offers))
 	if unavailableCount > 0 {
 		fmt.Printf("command_response_failures=%d found_by_key=%d unresolved=%d\n", unavailableCount, found, unavailableCount-found)
 	}

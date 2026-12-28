@@ -190,7 +190,7 @@ runner="$project-generator"
 storage_memory() {
   docker exec "$project-$1-1" sh -ec '
     cd /sys/fs/cgroup
-    cat memory.current memory.max memory.stat
+    cat memory.current memory.max memory.stat cpu.stat
     for kind in cpu io; do
       if [ -r "$kind.pressure" ]; then
         sed -n "s/^some .*total=/${kind}_some_us /p" "$kind.pressure"
@@ -207,6 +207,7 @@ storage_memory() {
       if (cache < 0) cache=0
       if (cache > used) exit 1
       printf "%.2f anon=%d shmem=%d clean_file=%.0f",100*(used-cache)/limit,m["anon"],m["shmem"],cache
+      if ("nr_throttled" in m) printf " nr_throttled=%s throttled_usec=%s",m["nr_throttled"],m["throttled_usec"]
       if ("cpu_some_us" in m) printf " cpu_some_us=%s",m["cpu_some_us"]
       if ("io_some_us" in m) printf " io_some_us=%s",m["io_some_us"]
     }'
@@ -214,19 +215,14 @@ storage_memory() {
 collect_metrics() {
   "${compose[@]}" exec -T postgres sh -c '
     for target do
-      wget -q -T 2 -O - "http://$target/metrics" | grep -E "^go_sql_(wait_count_total|wait_duration_seconds_total|in_use_connections|max_open_connections)|^iot_(kafka_consumer_lag|kafka_lag_sample_up|kafka_broker_reachable|kafka_consecutive_fetch_errors|kafka_last_fetch_timestamp_seconds|backlog_sample_up|backlog_records|backlog_oldest_seconds|device_worker_total|worker_component_up|pipeline_duration_seconds_(sum|count))" | sed "s/^/$target /" || true
+      wget -q -T 2 -O - "http://$target/metrics" | grep -E "^go_gc_duration_seconds|^go_sql_(wait_count_total|wait_duration_seconds_total|in_use_connections|max_open_connections)|^iot_(kafka_consumer_lag|kafka_lag_sample_up|kafka_broker_reachable|kafka_consecutive_fetch_errors|kafka_last_fetch_timestamp_seconds|backlog_sample_up|backlog_records|backlog_oldest_seconds|device_worker_total|worker_component_up|pipeline_duration_seconds_(sum|count))" | sed "s/^/$target /" || true
     done' sh "${targets[@]}" | while IFS= read -r metric; do
       # Compose can split a line across chunks. Keep generator output
       # from landing in the middle of a Prometheus sample.
       printf '%s\n' "$metric"
     done || echo 'Metrics unavailable' >&2
 }
-check_sample_gap() {
-  local gap=$(($2 - $1))
-  if ((gap > 60 || gap < 0)); then
-    echo "sample_gap_seconds=$gap from_epoch=$1 to_epoch=$2" >> "$dir/sample_gaps"
-  fi
-}
+source scripts/loadtest/sampling.sh
 date +%s > "$dir/last_sample"
 (
   previous=$(cat "$dir/last_sample")

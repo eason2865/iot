@@ -135,7 +135,7 @@ A missed offered rate or completion P95 above 2 seconds stops that ramp. The sta
 
 Check the exit code before interpreting counts. Kafka must return valid topic metadata and assign all partitions to this invocation. Run only one CLI per stage at a time. Each partition is scanned to its first observed high watermark, subject to the overall replay limit. A connection, group, fetch or commit error exits nonzero. `-idle-timeout` bounds Kafka response waits. A timeout does not prove the queue is empty.
 
-   The CLI checks every earliest offset before publishing. For `expired offsets [a,b)`, check backups for the gap. If accepted, inspect the same stage with `-resume-earliest -dry-run`, then remove `-dry-run` to resume at b. This cannot restore records deleted by Kafka. The CLI randomizes the starting order and rotates after at most 16 records per partition.
+The CLI checks every earliest offset before publishing. For `expired offsets [a,b)`, check backups for the gap. If accepted, inspect the same stage with `-resume-earliest -dry-run`, then remove `-dry-run` to resume at b. This cannot restore records deleted by Kafka. The CLI randomizes the starting order and rotates after at most 16 records per partition.
 
 On a real run the CLI commits other stages’ offsets in batches of up to 256 records, on a matching decision or at scan end. A temporary execution failure stops before acknowledging the failed record. A dry run commits nothing.
 

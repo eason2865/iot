@@ -241,6 +241,10 @@ Core 每 30 秒采集存储指标。先确认 `iot_telemetry_storage_sample_up=1
 
 手动和定时归档共用一份 4 分钟的数据库租约。每次任务有独立代次，每批开始和清理前续租。并发任务遇到 `archive already leased` 会退出，不改写运行中任务的结果。失去租约的任务不能发布最终状态。检查待重试租户或刷新流量统计失败时停止后续维护，已登记的租户退避不阻止清理。每批在事务外压缩、上传并回读，单批处理期限为 3 分钟。提交时检查租约代次、原文版本及回执数。进程在上传后中断可能留下未登记对象，等待租约过期后重试。手动导出与自动归档使用相同的 JSONL 字段，包含 `measurements`。手动导出保留原文。分钟汇总、回执和拒收记录分别按每批最多 10,000 条清理。
 
+实时写入受归档影响时，可设置 `archive.mibPerSecond`（命令行 `-ship -mib-per-second=N`）。默认值 0 关闭节流。正整数按未压缩 JSONL 的 MiB/s 控制连续两批的启动间隔。首批立即执行，批内仍可能出现 I/O 峰值。每批耗时抵扣等待时间，等待不占用数据库事务或下一批的处理期限。单批吞吐不含等待时间。
+
+先估算到期原文的字节速率，再留出追赶积压的余量。检查 `archive.batches` 与任务的一小时执行期限。例如每批 32 MiB，限速 8 MiB/s 时，1,200 批约需 80 分钟。应减少单轮批数或提高限速，同时检查全天净增量及最老样本超期时长。
+
 在 Grafana 查看最近一小时平均归档速度和最近任务的 24 小时净增量。`iot_telemetry_archive_net_due_24h` 按完整分钟统计跨过原文保留期的样本减去已核验归档量，包含尚未完成时序写入的样本。正值持续且超期时长增长时，用 `iot_telemetry_archive_batch_seconds` 和任务日志核对耗时与批量。暂停或任务失败时，先检查指标新鲜度。
 
 观察 `iot_telemetry_archive_batch_samples`、`iot_telemetry_archive_batch_bytes` 和 `iot_telemetry_archive_batch_seconds`，分别记录最近一个非空批次的条数、未压缩字节数和处理秒数。字节数除以条数或耗时可估算记录大小或处理速率。清空时间约为待归档条数除以实际归档速率与新增到期速率之差。差值不为正时积压无法清空。另查 `iot_telemetry_archive_failed_tenants`、`iot_telemetry_storage_bytes{store="coverage"}` 和 `iot_database_snapshot_duration_seconds`，跟踪失败租户、覆盖表增长与各副本统计成本。

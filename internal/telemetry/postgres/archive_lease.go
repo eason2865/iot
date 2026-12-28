@@ -21,7 +21,8 @@ func ArchiveBatch(ctx context.Context, db *sql.DB, sink archive.Sink, days int) 
 		return 0, err
 	}
 	defer run.Release(ctx)
-	return application.ArchiveBatch(ctx, sink, days, run)
+	batch, err := application.ArchiveBatch(ctx, sink, days, run)
+	return batch.Samples, err
 }
 
 var ErrArchiveBusy = errors.New("archive already leased")
@@ -69,7 +70,7 @@ func (l *ArchiveRun) Read(ctx context.Context, days int) (application.Page, erro
 	}
 	lines := batch.lines
 	batch.lines = nil
-	return application.Page{Tenant: batch.tenant, First: batch.times[0], Lines: lines, Commit: func(ctx context.Context, obj archive.Object) error {
+	return application.Page{Tenant: batch.tenant, First: batch.times[0], Lines: lines, RawBytes: batch.rawBytes, Commit: func(ctx context.Context, obj archive.Object) error {
 		return batch.finalize(ctx, l.db, l.generation, started, obj)
 	}}, nil
 }
@@ -249,12 +250,16 @@ func (l *ArchiveRun) update(ctx context.Context, query string, args ...any) erro
 	return err
 }
 
-func (l *ArchiveRun) Ship(ctx context.Context, sink archive.Sink, rawDays, receiptDays, batches int, logf func(string, ...any)) error {
-	return application.Ship(ctx, batches, func(op context.Context) (int, error) {
-		if err := l.renew(op); err != nil {
-			return 0, err
-		}
-		return application.ArchiveBatch(op, sink, rawDays, l)
+func (l *ArchiveRun) Next(ctx context.Context, sink archive.Sink, days int) (application.Batch, error) {
+	if err := l.renew(ctx); err != nil {
+		return application.Batch{}, err
+	}
+	return application.ArchiveBatch(ctx, sink, days, l)
+}
+
+func (l *ArchiveRun) Ship(ctx context.Context, sink archive.Sink, rawDays, receiptDays int, limits application.Limits, logf func(string, ...any)) error {
+	return application.Ship(ctx, limits, func(op context.Context) (application.Batch, error) {
+		return l.Next(op, sink, rawDays)
 	}, application.Maintenance{
 		Pending: l.pending,
 		Refresh: func(op context.Context) error { return l.RefreshArchiveFlow(op, rawDays) },
@@ -264,7 +269,7 @@ func (l *ArchiveRun) Ship(ctx context.Context, sink archive.Sink, rawDays, recei
 			}
 			op, cancel := context.WithTimeout(op, 3*time.Minute)
 			defer cancel()
-			return ExpireHistory(op, l.db, rawDays, receiptDays, batches)
+			return ExpireHistory(op, l.db, rawDays, receiptDays, limits.Batches)
 		},
 	}, logf)
 }

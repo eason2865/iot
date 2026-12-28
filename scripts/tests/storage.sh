@@ -23,6 +23,10 @@ if [[ ${1:-} == --benchmark-archive ]]; then
     echo "ARCHIVE_WRITERS must be between 1 and 4" >&2
     exit 1
   fi
+  if ! [[ ${ARCHIVE_MIB_PER_SECOND:-0} =~ ^(0|[1-9][0-9]*)$ ]] || [[ ${ARCHIVE_WORKLOAD:-} == write && ${ARCHIVE_MIB_PER_SECOND:-0} != 0 ]]; then
+    echo "ARCHIVE_MIB_PER_SECOND requires a nonnegative integer and archive work" >&2
+    exit 1
+  fi
   if [[ ${ARCHIVE_REQUIRE_RATE:-0} != 0 ]]; then
     if [[ $ARCHIVE_REQUIRE_RATE != 1 || ! ${ARCHIVE_WORKLOAD:-} =~ ^(mixed|write)$ ]]; then
       echo "Use ARCHIVE_REQUIRE_RATE=1 with ARCHIVE_WORKLOAD=write or mixed" >&2

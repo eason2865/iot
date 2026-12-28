@@ -165,13 +165,18 @@ ruby -ryaml -rjson -e '
     container["env"].include?({"name"=>"S3_AUTH", "value"=>"aws"})
 ' <<< "$manifest"
 
-helm template iot charts/iot "${regional[@]}" --set archive.suspend=false,archive.rawDays=45,archive.receiptDays=120 \
+helm template iot charts/iot "${regional[@]}" --set archive.suspend=false,archive.rawDays=45,archive.receiptDays=120,archive.mibPerSecond=12 \
   --show-only templates/telemetry-archive.yaml | ruby -ryaml -e '
     spec = YAML.load(STDIN.read).fetch("spec")
     args = spec.dig("jobTemplate","spec","template","spec","containers",0,"args")
     abort "Wrong active retention policy" unless spec["suspend"] == false &&
-      args.include?("-raw-days=45") && args.include?("-receipt-days=120")
+      args.include?("-raw-days=45") && args.include?("-receipt-days=120") && args.include?("-mib-per-second=12")
   '
+
+if helm template iot charts/iot "${regional[@]}" --set archive.mibPerSecond=-1 >/dev/null 2>&1; then
+  echo 'Accepted a negative archive rate' >&2
+  exit 1
+fi
 
 gateway=(--set gateway.enabled=true,gateway.name=edge,gateway.namespace=infra,gateway.sectionName=https,gateway.host=console.example.com)
 helm template iot charts/iot -f charts/iot/values-production.yaml "${gateway[@]}" | ruby -ryaml -e '

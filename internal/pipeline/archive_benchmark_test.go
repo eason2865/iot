@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"iot/internal/telemetry/application"
 	"iot/internal/telemetry/archive"
 	telemetrypg "iot/internal/telemetry/postgres"
 )
@@ -59,6 +60,14 @@ func benchmarkArchive(b *testing.B, large bool) {
 	if mode == "archive" {
 		writers = 0
 	}
+	limits := application.Limits{Batches: b.N}
+	if value := os.Getenv("ARCHIVE_MIB_PER_SECOND"); value != "" {
+		rate, err := strconv.Atoi(value)
+		if err != nil || rate < 0 || mode == "write" && rate > 0 {
+			b.Fatal("ARCHIVE_MIB_PER_SECOND requires a nonnegative integer and archive work")
+		}
+		limits.MiBPerSecond = rate
+	}
 	s := isolatedPostgresStore(b)
 	sink := &timedSink{Sink: testArchiveStore(b)}
 	ctx := b.Context()
@@ -73,11 +82,20 @@ func benchmarkArchive(b *testing.B, large bool) {
 			b.Fatal(err)
 		}
 	}
+	var run *telemetrypg.ArchiveRun
+	if mode != "write" {
+		var err error
+		run, err = telemetrypg.BeginArchive(ctx, s.db)
+		if err != nil {
+			b.Fatal(err)
+		}
+		defer run.Release(ctx)
+	}
 	var walStart string
 	if err := s.db.QueryRowContext(ctx, "SELECT pg_current_wal_insert_lsn()::text").Scan(&walStart); err != nil {
 		b.Fatal(err)
 	}
-	var commit time.Duration
+	var commit, paced time.Duration
 	b.ResetTimer()
 	finishWrites := seed.start(ctx, writers)
 	removed := 0
@@ -88,7 +106,9 @@ func benchmarkArchive(b *testing.B, large bool) {
 		time.Sleep(time.Duration(b.N*batch) * time.Second / archiveTargetRate)
 	}
 	for i := 0; mode != "write" && i < b.N; i++ {
-		n, err := telemetrypg.ArchiveBatch(ctx, s.db, sink, 30)
+		started := time.Now()
+		batch, err := run.Next(ctx, sink, 30)
+		n := batch.Samples
 		if n > 0 && err == nil {
 			commit += time.Since(sink.verified)
 		}
@@ -100,6 +120,13 @@ func benchmarkArchive(b *testing.B, large bool) {
 		if err != nil {
 			archiveErr = err
 			break
+		}
+		if i+1 < b.N && limits.MiBPerSecond > 0 {
+			wait := time.Now()
+			if archiveErr = limits.Wait(ctx, started, batch.RawBytes); archiveErr != nil {
+				break
+			}
+			paced += time.Since(wait)
 		}
 	}
 	writes := finishWrites()
@@ -115,6 +142,11 @@ func benchmarkArchive(b *testing.B, large bool) {
 	b.ReportMetric(wal/(1<<20)/b.Elapsed().Seconds(), "WAL-MiB/s")
 	b.ReportMetric(float64(writers), "writers")
 	writes.report(b)
+	b.ReportMetric(paced.Seconds(), "paced-s")
+	b.ReportMetric(float64(limits.MiBPerSecond), "limit-MiB/s")
+	if mode == "mixed" {
+		b.ReportMetric(float64(live-removed)/b.Elapsed().Seconds(), "net-rows/s")
+	}
 	b.ReportMetric(sink.elapsed.Seconds()*1000/float64(b.N), "object-ms/batch")
 	b.ReportMetric(commit.Seconds()*1000/float64(b.N), "finalize-ms/batch")
 	b.ReportMetric(float64(live), "live")

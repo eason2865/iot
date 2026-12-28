@@ -6,6 +6,7 @@ import (
 	"os"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"iot/internal/telemetry/archive"
@@ -69,8 +70,8 @@ func TestArchiveFailureDisposition(t *testing.T) {
 				t.Fatal(err)
 			}
 			var delayed *archive.Deferred
-			if n != 0 || err == nil || errors.As(err, &delayed) != tc.deferred || (lease.commits == 1) != (tc.commitErr != nil) || (lease.deferrals == 1) != tc.deferred {
-				t.Fatalf("n=%d err=%v lease=%+v", n, err, lease)
+			if n.Samples != 0 || err == nil || errors.As(err, &delayed) != tc.deferred || (lease.commits == 1) != (tc.commitErr != nil) || (lease.deferrals == 1) != tc.deferred {
+				t.Fatalf("n=%v err=%v lease=%+v", n, err, lease)
 			}
 		})
 	}
@@ -91,7 +92,7 @@ func TestArchiveMaintenanceStopsAtFirstSystemError(t *testing.T) {
 			}
 			return nil
 		}
-		err := Ship(t.Context(), 1, func(context.Context) (int, error) { return 0, nil }, Maintenance{
+		err := Ship(t.Context(), Limits{Batches: 1}, func(context.Context) (Batch, error) { return Batch{}, nil }, Maintenance{
 			Pending: func(context.Context) (int, error) { return tc.pending, step("pending") },
 			Refresh: func(context.Context) error { return step("refresh") },
 			Expire:  func(context.Context) error { return step("expire") },
@@ -100,4 +101,57 @@ func TestArchiveMaintenanceStopsAtFirstSystemError(t *testing.T) {
 			t.Fatalf("%+v: %s %v", tc, steps, err)
 		}
 	}
+}
+
+func TestArchivePacing(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		limit         int
+		elapsed, want time.Duration
+	}{
+		{"disabled", 0, time.Second, 2 * time.Second},
+		{"credit work time", 8, time.Second, 5 * time.Second},
+		{"slow batch", 8, 5 * time.Second, 10 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				err := Ship(t.Context(), Limits{Batches: 2, MiBPerSecond: tc.limit}, func(ctx context.Context) (Batch, error) {
+					deadline, _ := ctx.Deadline()
+					if time.Until(deadline) != 3*time.Minute {
+						t.Fatal("pacing consumed batch deadline")
+					}
+					time.Sleep(tc.elapsed)
+					return Batch{Samples: 10, RawBytes: 32 << 20}, nil
+				}, noMaintenance(), t.Logf)
+				if err != nil || time.Since(start) != tc.want {
+					t.Fatalf("elapsed=%v err=%v", time.Since(start), err)
+				}
+			})
+		})
+	}
+}
+
+func noMaintenance() Maintenance {
+	return Maintenance{
+		Pending: func(context.Context) (int, error) { return 0, nil },
+		Refresh: func(context.Context) error { return nil },
+		Expire:  func(context.Context) error { return nil },
+	}
+}
+
+func TestArchivePacingCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		time.AfterFunc(time.Second, cancel)
+		calls := 0
+		err := Ship(ctx, Limits{Batches: 2, MiBPerSecond: 1}, func(context.Context) (Batch, error) {
+			calls++
+			return Batch{Samples: 1, RawBytes: 32 << 20}, nil
+		}, Maintenance{}, t.Logf)
+		if !errors.Is(err, context.Canceled) || calls != 1 {
+			t.Fatalf("calls=%d err=%v", calls, err)
+		}
+	})
 }

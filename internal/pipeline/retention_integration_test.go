@@ -18,6 +18,7 @@ import (
 	insight "iot/internal/insights/domain"
 	"iot/internal/objectstore"
 	"iot/internal/telemetry"
+	"iot/internal/telemetry/application"
 	"iot/internal/telemetry/archive"
 	telemetrypg "iot/internal/telemetry/postgres"
 )
@@ -529,7 +530,7 @@ func TestArchiveIsolatesTenantFailures(t *testing.T) {
 	}
 	run := func(sink archive.Sink) error {
 		job := archiveRun(t, s.db)
-		err := job.Ship(ctx, sink, 30, 90, 4, t.Logf)
+		err := job.Ship(ctx, sink, 30, 90, application.Limits{Batches: 4}, t.Logf)
 		if statusErr := job.Finish(ctx, err != nil); statusErr != nil {
 			t.Fatal(statusErr)
 		}
@@ -638,7 +639,10 @@ func TestArchiveByteBudgetAcrossEqualTimestamps(t *testing.T) {
  jsonb_build_object('data',repeat('x',8192)) FROM generate_series(1,$1::int) i ORDER BY i`, rows); err != nil {
 		t.Fatal(err)
 	}
-	n, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, 30)
+	job := archiveRun(t, s.db)
+	defer job.Release(ctx)
+	first, err := job.Next(ctx, verifiedSink{}, 30)
+	n := first.Samples
 	if err != nil || n <= 0 || n >= rows {
 		t.Fatalf("first page=%d err=%v", n, err)
 	}
@@ -650,10 +654,13 @@ func TestArchiveByteBudgetAcrossEqualTimestamps(t *testing.T) {
  FROM telemetry_archive_status`).Scan(&size, &left, &next); err != nil {
 		t.Fatal(err)
 	}
+	if first.RawBytes != size {
+		t.Fatalf("pacing uses %d bytes, status recorded %d", first.RawBytes, size)
+	}
 	if size > 32<<20 || size < (32<<20)-9000 || left != rows-n || next != fmt.Sprintf("page-%d", n+1) {
 		t.Fatalf("bytes=%d removed=%d left=%d next=%s", size, n, left, next)
 	}
-	if count, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); err != nil || count != left {
-		t.Fatalf("second page=%d want=%d err=%v", count, left, err)
+	if second, err := job.Next(ctx, verifiedSink{}, 30); err != nil || second.Samples != left || second.RawBytes <= 0 || second.RawBytes >= size {
+		t.Fatalf("second page=%+v want=%d err=%v", second, left, err)
 	}
 }

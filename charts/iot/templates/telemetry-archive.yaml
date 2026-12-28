@@ -1,5 +1,6 @@
 {{- $a := .Values.archive -}}
 {{- if $a.enabled }}
+{{- if not (regexMatch "^(0|[1-9][0-9]*)$" (toString $a.mibPerSecond)) }}{{ fail "archive.mibPerSecond must be a nonnegative integer" }}{{ end }}
 {{- if not (kindIs "bool" $a.suspend) }}{{ fail "archive.suspend must be a boolean" }}{{ end }}
 {{- if or (lt (int $a.staleAfterSeconds) 1) (lt (int $a.rawDays) 7) (le (int $a.receiptDays) (int $a.rawDays)) (lt (int $a.batches) 1) }}
 {{- fail "archive requires receiptDays > rawDays >= 7 and positive batches and staleAfterSeconds" }}
@@ -34,7 +35,7 @@ spec:
             - name: archive
               image: {{ include "iot.appImage" . | quote }}
               command: ["/usr/local/bin/telemetry-archive"]
-              args: ["-ship", "-raw-days={{ $a.rawDays }}", "-receipt-days={{ $a.receiptDays }}", "-batches={{ $a.batches }}"]
+              args: ["-ship", "-raw-days={{ $a.rawDays }}", "-receipt-days={{ $a.receiptDays }}", "-batches={{ $a.batches }}", "-mib-per-second={{ $a.mibPerSecond }}"]
               env:
                 - name: S3_AUTH
                   value: {{ $a.auth | quote }}

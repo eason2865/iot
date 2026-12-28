@@ -20,14 +20,16 @@ import (
 
 	"iot/internal/contracts"
 	"iot/internal/objectstore"
+	"iot/internal/telemetry/application"
 	telemetrypg "iot/internal/telemetry/postgres"
 )
 
 type options struct {
-	tenant, out, restore          string
-	ship                          bool
-	rawDays, receiptDays, batches int
-	from, to                      time.Time
+	tenant, out, restore string
+	ship                 bool
+	rawDays, receiptDays int
+	limits               application.Limits
+	from, to             time.Time
 }
 
 func parseOptions(args []string) (options, error) {
@@ -40,7 +42,8 @@ func parseOptions(args []string) (options, error) {
 	fs.BoolVar(&o.ship, "ship", false, "archive completed batches to S3 and evict verified raw payloads")
 	fs.IntVar(&o.rawDays, "raw-days", 30, "online payload days, including rejected samples")
 	fs.IntVar(&o.receiptDays, "receipt-days", 90, "deduplication days")
-	fs.IntVar(&o.batches, "batches", 1200, "maximum batches per run")
+	fs.IntVar(&o.limits.Batches, "batches", 1200, "maximum batches per run")
+	fs.IntVar(&o.limits.MiBPerSecond, "mib-per-second", 0, "pace archive batches by uncompressed JSONL MiB/s (0 disables pacing)")
 	fs.StringVar(&o.restore, "restore", "", "download one catalogued object to -out and verify before publishing")
 	if err := fs.Parse(args); err != nil {
 		return o, err
@@ -55,11 +58,11 @@ func parseOptions(args []string) (options, error) {
 		if supplied["tenant"] || supplied["out"] || supplied["restore"] || supplied["from"] || supplied["to"] {
 			return o, errors.New("-ship cannot be combined with export or restore options")
 		}
-		if o.rawDays < 7 || o.receiptDays <= o.rawDays || o.batches < 1 {
-			return o, errors.New("require receipt-days > raw-days >= 7 and positive batches")
+		if o.rawDays < 7 || o.receiptDays <= o.rawDays || o.limits.Batches < 1 || o.limits.MiBPerSecond < 0 {
+			return o, errors.New("require receipt-days > raw-days >= 7, positive batches and nonnegative mib-per-second")
 		}
-	case supplied["raw-days"] || supplied["receipt-days"] || supplied["batches"]:
-		return o, errors.New("retention and batch options require -ship")
+	case supplied["raw-days"] || supplied["receipt-days"] || supplied["batches"] || supplied["mib-per-second"]:
+		return o, errors.New("retention, rate and batch options require -ship")
 	case !contracts.IsValidTenantID(o.tenant) || o.out == "":
 		return o, errors.New("valid -tenant and -out required")
 	case supplied["restore"]:
@@ -101,7 +104,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if o.ship {
-		err = shipBatches(ctx, db, o.rawDays, o.receiptDays, o.batches)
+		err = shipBatches(ctx, db, o)
 		if ctx.Err() != nil && errors.Is(err, context.Canceled) {
 			log.Print("archive stopped before completion")
 			return
@@ -133,7 +136,7 @@ func main() {
 	fmt.Printf("exported=%d skipped=%d sha256=%s\n", stats.Exported, stats.Skipped, checksum)
 }
 
-func shipBatches(ctx context.Context, db *sql.DB, rawDays, receiptDays, batches int) error {
+func shipBatches(ctx context.Context, db *sql.DB, o options) error {
 	run, err := telemetrypg.BeginArchive(ctx, db)
 	if err != nil {
 		return err
@@ -141,7 +144,7 @@ func shipBatches(ctx context.Context, db *sql.DB, rawDays, receiptDays, batches 
 	defer run.Release(ctx)
 	store, err := objectstore.OpenArchive()
 	if err == nil {
-		err = run.Ship(ctx, store, rawDays, receiptDays, batches, log.Printf)
+		err = run.Ship(ctx, store, o.rawDays, o.receiptDays, o.limits, log.Printf)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()

@@ -156,6 +156,8 @@ archive:
   receiptDays: 90
   # At 8 KiB per row, 1,200 full 32 MiB pages per 15 minutes allow 5,461/s before runtime limits.
   batches: 1200
+  # Uncompressed JSONL MiB/s between batch starts. Zero disables pacing.
+  mibPerSecond: 0
 
 # Spread across available nodes/zones; ScheduleAnyway supports small clusters.
 topologySpread:

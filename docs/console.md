@@ -2,6 +2,8 @@
 
 控制台位于 management-api 的 `/console/`。前端在 `web/` 独立开发，Vite 构建的静态文件随 Go 网关发布。页面显示按租户隔离的设备、最近上报、遥测、命令和执行结果。用户可以下发命令，或在命令详情中按需调用 ops-agent。
 
+登录页可切换「账号登录」和「统一登录」。账号登录使用人员账号和个人访问密钥。启用 [OIDC 统一登录](#oidc-统一登录) 后，选择「前往统一登录」即可在组织的身份验证页面登录，成功后返回原控制台页面。
+
 首次打开时，中文浏览器使用简体中文，其他浏览器使用英文。登录页和控制台顶栏右侧都有语言和主题按钮。点击翻译图标可切换中英文，切换语言会重新加载页面，请先保存草稿。主题默认跟随系统，点击月亮或太阳图标可立即切换深浅色，当前输入不受影响。浏览器会记住选择。
 
 手机和平板窄屏下，点击顶栏左侧的菜单按钮可切换租户、打开已授权页面或退出登录。设备、命令、告警等列表会按可用宽度排成单列或双列卡片。点选设备工作台中的设备或告警后，页面会定位到详情。分时预测表可在表格内左右滑动，首列保留当地时间，方便对照。
@@ -214,7 +216,7 @@ Worker 启动时在业务库的 `fleet_webhook_destinations` 登记接收端所�
 
 ## 初始账号与服务凭据
 
-此版本使用独立的人员账号和随机访问密钥。每人生成一个密钥，通过团队的凭据管理工具交给本人。在服务端只保存个人密钥的 SHA-256 十六进制摘要。所有网关副本使用同一份配置。以下命令生成一组材料，输出的个人密钥和签名密钥均需保密。
+本地账号使用独立的随机访问密钥。为每位使用账号登录的人员生成一个密钥，通过团队的凭据管理工具交给本人。在服务端只保存个人密钥的 SHA-256 十六进制摘要。所有网关副本使用同一份配置。以下命令生成一组材料，输出的个人密钥和签名密钥均需保密。
 
 ```sh
 person_key=$(openssl rand -hex 32)
@@ -250,6 +252,35 @@ openssl rand -hex 32  # sessionKey
 - 授予 `diagnose` 可调用命令诊断和设备告警分析。启用诊断时配置已有的 ops-agent 和 management-api 单命令读取凭据。网关默认访问 `http://ops-agent:8084`，也可通过 `CONSOLE_AGENT_URL` 指定。模型、Prometheus 或 Tempo 的可用性在诊断页分别显示。
 - 会话有效期八小时，通过 HttpOnly、SameSite=Strict Cookie 传递。对外发布时使用 HTTPS；本机环回地址可用 HTTP。修改 Secret 后滚动更新全部网关副本。移除账号、轮换个人密钥摘要或会话签名密钥，会使对应旧会话失效。静态模式的下发操作记录在网关日志中。启用持久化人员目录后，人员权限和密钥轮换由数据库管理。
 
+## OIDC 统一登录
+
+自动创建和更新账号需要[持久化人员目录](#启用持久化人员目录和操作审计)。使用库所有者执行当前的 `deploy/console/access.sql`，再按下文授予网关运行权限。已有控制台库也可重复执行该脚本。
+
+1. 在组织的身份提供方注册机密 Web 客户端，启用授权码流程和 PKCE S256，回调使用 GET。将回调地址精确登记为对外控制台所在域名下的 `/console/api/oidc/callback`。本地测试可使用 `http://localhost:18080/console/api/oidc/callback`。
+2. 将下方示例中的 `oidc` 字段合并到已有的 `CONSOLE_CONFIG` 顶层。保留原有的 `sessionKey`、租户凭据和本地管理员。所有网关副本使用同一份 Secret 和人员库，更新配置后滚动重启。
+3. 网关从 `issuer` 发现端点，申请 `openid profile email`，验证 ID Token 后按 `(iss, sub)` 识别用户。身份提供方应在 ID Token 中返回显示名 `name` 或 `preferred_username`。仅当 `email_verified` 为真时保存邮箱。
+
+```json
+{
+  "oidc": {
+    "issuer": "https://login.example.org/realms/factory",
+    "clientId": "iot-console",
+    "clientSecret": "<客户端密钥>",
+    "redirectURL": "https://iot.example.org/console/api/oidc/callback"
+  }
+}
+```
+
+| 场景 | 处理方式 |
+| --- | --- |
+| 首次登录 | 自动创建仅支持统一登录的账号，默认待授权。管理员在「人员与角色」核对身份提供方 `iss` 和用户标识 `sub`，分配租户后用户重新登录。 |
+| 自动授予查看权限 | 仅在该身份提供方允许登录的所有人都应有权查看指定租户时，才在 `oidc` 内加入 `"defaultTenants": ["factory"]`。只在建档时生效。 |
+| 再次登录 | 同步显示名、已验证邮箱和最近登录时间。账号标识、租户、角色、停用状态与授权版本保持不变。停用账号无法登录。 |
+| 关联已有本地账号 | 首次统一登录前，在 `oidc` 内加入 `"subjects": {"组织颁发的唯一sub": "operator"}`。核对标识后再绑定，一人一账号。姓名、邮箱和同名账号均不触发自动合并。保留该映射以允许后续统一登录。 |
+| 仅配置静态账号 | 没有 `CONSOLE_DB_DSN` 时必须显式配置 `subjects`，只允许绑定的本地账号登录，不自动建档。 |
+
+建档或关联账号与审计记录在同一事务内写入。退出控制台只清除控制台会话，组织账号可能仍已登录。组织停权时请同步停用控制台账号以撤销现有会话。不要在代理日志中记录回调查询参数、Cookie 或客户端密钥。
+
 ## 构建和部署
 
 使用 Node.js 26、pnpm 12.30.1 和项目规定的 Go 工具链。`make build` 会先安装锁定的前端依赖，进行 TypeScript 检查并构建，再将页面嵌入网关二进制。直接使用 `go run ./cmd/management-api` 时，先运行 `make web-build`。
@@ -261,7 +292,7 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 
 将镜像导入本地节点或推送到集群可访问的仓库，在当前部署 values 中增加 `console.existingSecret: iot-console`，保留原环境参数执行 Helm 升级。该 Secret 只挂到 management-api。单机运行可直接设置进程的 `CONSOLE_CONFIG` 环境变量。
 
-本地网关转发到 18080 后，在浏览器打开 `http://localhost:18080/console/`。使用配置中的人员账号和个人访问密钥登录。前端开发可在 `web/` 执行 `pnpm install --frozen-lockfile` 和 `pnpm dev`，打开 Vite 输出的地址加 `/console/`；开发服务器默认转发至本机 18080。直接启动源码网关时，改用 `VITE_API_TARGET=http://127.0.0.1:8080 pnpm dev`。
+本地网关转发到 18080 后，在浏览器打开 `http://localhost:18080/console/`。可使用本地账号或配置好的统一登录。前端开发可在 `web/` 执行 `pnpm install --frozen-lockfile` 和 `pnpm dev`，打开 Vite 输出的地址加 `/console/`；开发服务器默认转发至本机 18080。直接启动源码网关时，改用 `VITE_API_TARGET=http://127.0.0.1:8080 pnpm dev`。
 
 ## AI 告警助手
 
@@ -297,7 +328,7 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 
 ## 启用持久化人员目录和操作审计
 
-1. 在业务库所在的 PostgreSQL 实例中新建控制台库，或使用单独的实例。两个连接串可以共用主机和端口，分别指定库名和运行账号。使用库所有者执行 `psql "$OWNER_DSN" -v ON_ERROR_STOP=1 -f deploy/console/access.sql`。为网关创建运行账号，授予该库的 CONNECT、schema 的 USAGE、`console_accounts` 的 SELECT/INSERT/UPDATE、`console_audit` 的 SELECT/INSERT 和 UPDATE(finished_at,http_status,command_id,target,changes)，以及 `console_audit_id_seq` 的 USAGE 权限。
+1. 在业务库所在的 PostgreSQL 实例中新建控制台库，或使用单独的实例。两个连接串可以共用主机和端口，分别指定库名和运行账号。使用库所有者执行 `psql "$OWNER_DSN" -v ON_ERROR_STOP=1 -f deploy/console/access.sql`。为网关创建运行账号，授予该库的 CONNECT、schema 的 USAGE、`console_accounts` 和 `console_oidc_identities` 的 SELECT/INSERT/UPDATE、`console_audit` 的 SELECT/INSERT 和 UPDATE(finished_at,http_status,command_id,target,changes)，以及 `console_audit_id_seq` 的 USAGE 权限。
 2. 将运行账号 DSN 写入控制台 Secret 的 `CONSOLE_DB_DSN`。在 `CONSOLE_CONFIG.users` 中为指定的初始管理员显式设置 `"manageUsers":true`。查看审计需另授 `"audit":true`。启用 Helm 的 `console.managedAccess=true` 并沿用 `console.existingSecret`。单机部署设置同名环境变量。
 3. 首次启动时，网关在一个事务中导入配置账号并记录初始授权。多个副本共享该数据库。后续重启保留目录里的变更；已有目录允许从 Secret 移除初始 users。签名密钥和各租户服务凭据继续由 Secret 管理。
 4. 人员管理员在「人员与角色」开通账号、选择授权租户和操作权限。平台值班员、审计员和人员管理员是三个可组合的固定角色，授权范围跨租户。保存前通过组织的凭据管理渠道交付个人密钥，数据库只保存摘要。管理员修改本人授权需由另一名管理员操作。

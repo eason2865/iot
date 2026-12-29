@@ -6,6 +6,18 @@ CREATE TABLE IF NOT EXISTS console_accounts (
     revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0)
 );
 
+-- A console account can be linked to one verified identity. Profile fields
+-- are for display only. Grants and account revisions stay in console_accounts.
+CREATE TABLE IF NOT EXISTS console_oidc_identities (
+    issuer text NOT NULL,
+    subject text NOT NULL,
+    username text NOT NULL UNIQUE REFERENCES console_accounts(username),
+    display_name text NOT NULL,
+    email text NOT NULL,
+    last_login_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (issuer, subject)
+);
+
 CREATE TABLE IF NOT EXISTS console_audit (
     id bigserial PRIMARY KEY,
     started_at timestamptz NOT NULL DEFAULT clock_timestamp(),

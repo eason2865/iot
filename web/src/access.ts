@@ -7,8 +7,15 @@ export type Access = {
   platformAlerts?: boolean;
   tenants: Record<string, Grant>;
 };
-export type Person = Access & { username: string; revision: number };
+export type Person = Access & {
+  username: string;
+  revision: number;
+  oidcOnly?: boolean;
+  oidc?: { issuer: string; subject: string; displayName: string; email: string };
+};
 export const actions: Record<string, string> = {
+  "account.oidc.create": tr('统一登录开通人员'),
+  "account.oidc.link": tr('关联统一登录身份'),
   "account.bootstrap": tr('初始化人员'),
   "alert.dlq.replay": tr('确认单条死信重放'),
   "alert.shadow.confirm": tr('确认助手采样周期修改'),

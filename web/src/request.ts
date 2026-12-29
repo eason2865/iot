@@ -1,7 +1,7 @@
 import { locale, tr } from "./i18n.ts";
 import { LosslessNumber, parse, stringify } from "lossless-json";
 
-export type RequestOptions = string | { method?: string; lossless?: boolean; signal?: AbortSignal };
+export type RequestOptions = string | { method?: string; lossless?: boolean; signal?: AbortSignal; onHeaders?: (headers: Headers) => void };
 
 export type Request = <T>(
   path: string,
@@ -28,7 +28,7 @@ export function createConsoleRequest<S>(session: { value: S | undefined }): Requ
     body?: unknown,
     key?: string,
   ): Promise<T> {
-    const { method = "GET", lossless, signal } =
+    const { method = "GET", lossless, signal, onHeaders } =
       typeof options === "string" ? { method: options } : options;
     const requestingSession = session.value;
     const payload = body instanceof Blob ? body : JSON.stringify(body);
@@ -43,6 +43,7 @@ export function createConsoleRequest<S>(session: { value: S | undefined }): Requ
       },
       body: payload,
     });
+    if (!signal?.aborted) onHeaders?.(res.headers);
     if (!res.ok) {
       if (
         res.status === 401 &&

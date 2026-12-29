@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { tr } from "./i18n";
+import LoginCard from "./LoginCard.vue";
 import DisplayControls from "./DisplayControls.vue";
 import { provideRequestSession } from "./composables/requestJournal";
 import { ref, watch } from "vue";
@@ -27,7 +28,7 @@ import PeopleManager from "./features/access/PeopleManager.vue";
 import AuditEvents from "./features/access/AuditEvents.vue";
 
 const {
-  session, api, loginName, loginKey, initializing, busy, error,
+  session, api, loginName, loginKey, loginMode, oidcEnabled, initializing, busy, error,
   signIn, logout, refreshingAccess, refreshAccess,
 } = useConsoleSession();
 provideRequestSession(() => session.value?.user);
@@ -72,31 +73,18 @@ function refreshPage() {
 }
 </script>
 <template>
-  <div v-if="!session" class="login">
-    <form class="loginCard" @submit.prevent="authenticate">
-      <div class="login-toolbar">
-        <div class="mark"><Network /></div>
-        <DisplayControls />
-      </div>
-      <h1>{{ tr('设备运维控制台') }}</h1>
-      <label
-        >{{ tr('人员账号') }}<input
-          v-model.trim="loginName"
-          required
-          autocomplete="username"
-          autofocus /></label
-      ><label
-        >{{ tr('个人访问密钥') }}<input
-          v-model="loginKey"
-          required
-          type="password"
-          autocomplete="current-password"
-      /></label>
-      <p v-if="initializing" role="status">{{ tr('正在检查登录状态…') }}</p>
-      <p v-if="error" role="alert">{{ error }}</p>
-      <button class="primary" :disabled="busy">{{ tr('登录') }}</button>
-    </form>
-  </div>
+  <LoginCard
+    v-if="!session"
+    v-model:name="loginName"
+    v-model:access-key="loginKey"
+    v-model:mode="loginMode"
+    :oidc-enabled="oidcEnabled"
+    :initializing="initializing"
+    :error="error"
+    :busy="busy"
+    @update:mode="error = ''"
+    @submit="authenticate"
+  />
   <div v-else class="shell">
     <component
       :is="compact ? 'dialog' : 'aside'"
@@ -157,9 +145,9 @@ function refreshPage() {
           </nav>
           <div class="account">
             <span class="avatar">{{
-              session.user.slice(0, 1).toUpperCase()
+              (session.displayName || session.user).slice(0, 1).toUpperCase()
             }}</span
-            ><span>{{ session.user }}</span
+            ><span :title="session.user">{{ session.displayName || session.user }}</span
             ><button :aria-label="tr('退出')" :title="tr('退出')" :disabled="busy" @click="logout">
               <LogOut />
             </button>

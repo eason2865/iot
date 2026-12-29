@@ -27,7 +27,7 @@ Product models can enable signed firmware updates with hardware matching, staged
 
 ## Console
 
-The console at `/console/` combines a tenant overview, device details, command diagnostics, service monitoring, and the AI Alert Assistant. The personnel and audit pages are available to authorized operators when persistent access management is enabled.
+Sign in with a local account or [OIDC single sign-on](docs/console.md#oidc-统一登录). The persistent directory provisions users by issuer and subject. The console at `/console/` combines a tenant overview, device details, command diagnostics, service monitoring, and the AI Alert Assistant. The personnel and audit pages are available to authorized operators when persistent access management is enabled.
 
 ![Tenant workspace showing device totals, telemetry trends, recent commands, and service health](docs/images/console/overview.webp)
 

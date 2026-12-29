@@ -6,7 +6,7 @@ Security updates are provided for the latest released version.
 
 | Version | Supported |
 | --- | --- |
-| 6.53 | Yes |
+| 6.54 | Yes |
 
 ## Operations agent credentials
 
@@ -15,6 +15,8 @@ Issue a separate operator token and single-command read credential for each tena
 ## Console access management
 
 Platform personnel administration and audit access are independent cross-tenant roles. Grant them explicitly. Install the console schema using a separate database owner and give the gateway the runtime privileges listed in [console setup](docs/console.md). The gateway reads account authorization on every authenticated API request. Role and key changes invalidate preceding sessions across replicas. Console audit events include permission changes and HTTP outcomes. Treat audit records as restricted operations data.
+
+For [OIDC sign-in](docs/console.md#oidc-统一登录), protect the client secret and session key, restrict access to the identity directory and redact callback query strings. Verify the issuer and subject before linking a local account. Profile names and email addresses carry no authorization. Console logout does not end the provider session. Disable the console account to revoke active console sessions.
 
 ## Reporting a Vulnerability
 

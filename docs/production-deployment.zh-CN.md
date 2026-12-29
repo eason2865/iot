@@ -145,6 +145,8 @@ helm template iot charts/iot -n iot \
 
 ### 控制台入口
 
+如需 [OIDC 统一登录和自动建档](console.md#oidc-统一登录)，启用 `console.managedAccess`，在人员库执行[控制台建表脚本](../deploy/console/access.sql)，授予网关对 `console_oidc_identities` 的 SELECT、INSERT 和 UPDATE 权限。登记外部 HTTPS 回调路径 `/console/api/oidc/callback`，在各副本共享的 `CONSOLE_CONFIG` Secret 中配置 `oidc`。保证网关能够访问身份提供方的发现、令牌和公钥端点。入口日志须排除回调查询参数。新建人员默认待授权，离职时需同步停用其控制台账号。
+
 EKS 示例使用 [AWS Load Balancer Controller](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/annotations/) 创建内网 ALB，仅监听 HTTPS 443。预先安装控制器，为 `ingress.host` 准备同区域 ACM 证书，由控制器[按域名发现证书](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/cert_discovery/)。使用 IP 目标模式时，负载均衡必须能访问 Pod 的 8080 端口。确认 `/readyz` 健康后，将内网 DNS 指向 ALB。
 
 固件登记可能长时间没有响应数据。区域示例将 [ALB 空闲超时](https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-load-balancer-attributes.html)设为 310 秒，覆盖网关 300 秒的写入期限。自建集群的 HTTPRoute 将请求和后端请求超时均设为 310 秒，需要 Gateway API v1.2.0 或更高版本以及支持[路由超时](https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#timeouts-optional)的控制器。额外的反向代理也需核对超时设置。

@@ -46,8 +46,10 @@ type Access struct {
 
 type account struct {
 	Access
-	Digest   string `json:"keyHash"`
-	Revision int64  `json:"-"`
+	binding     string
+	displayName string
+	Digest      string `json:"keyHash"`
+	Revision    int64  `json:"-"`
 }
 
 type credential struct {
@@ -56,6 +58,7 @@ type credential struct {
 }
 
 type config struct {
+	OIDC       *oidcConfig           `json:"oidc,omitempty"`
 	AlertToken string                `json:"alertToken,omitempty"`
 	GrafanaURL string                `json:"grafanaURL,omitempty"`
 	SessionKey string                `json:"sessionKey"`
@@ -64,6 +67,7 @@ type config struct {
 }
 
 type gateway struct {
+	sso            *oidcLogin
 	objects        *objectstore.Store
 	downloadOrigin string
 	firmwareKeys   map[string]map[string][]byte
@@ -106,6 +110,13 @@ func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *
 	if raw != "" {
 		if err := contracts.DecodeRequestJSON(strings.NewReader(raw), &g.config); err != nil || len(g.SessionKey) < 32 || (db == nil && len(g.Users) == 0) {
 			return nil, errors.New("invalid console configuration")
+		}
+		if g.OIDC != nil {
+			var err error
+			g.sso, err = newOIDCLogin(g.OIDC, db == nil, g.Users, g.Tenants)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if g.GrafanaURL != "" {
 			u, err := url.Parse(g.GrafanaURL)
@@ -156,11 +167,17 @@ func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *
 		http.ServeFileFS(w, r, assets, "static/dist/assets/"+f)
 	})
 	g.mux.HandleFunc("POST /console/api/session", g.login)
-	g.mux.HandleFunc("DELETE /console/api/session", func(w http.ResponseWriter, r *http.Request) { g.cookie(w, r, "", -1); w.WriteHeader(204) })
+	g.mux.HandleFunc("DELETE /console/api/session", func(w http.ResponseWriter, r *http.Request) {
+		g.cookie(w, r, "", -1)
+		if g.sso != nil {
+			setFlowCookie(w, r, "", -1)
+		}
+		w.WriteHeader(204)
+	})
 	g.mux.HandleFunc("GET /console/api/session", func(w http.ResponseWriter, r *http.Request) {
 		a := current(r)
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"user": a.name, "tenants": a.Tenants, "grafanaURL": g.GrafanaURL, "platformAlerts": a.PlatformAlerts, "manageUsers": a.ManageUsers, "audit": a.Audit, "fleet": g.fleet != nil, "deviceAccess": g.access != nil, "otaUploadOrigin": g.uploadOrigin})
+		json.NewEncoder(w).Encode(map[string]any{"user": a.name, "displayName": a.displayName, "tenants": a.Tenants, "grafanaURL": g.GrafanaURL, "platformAlerts": a.PlatformAlerts, "manageUsers": a.ManageUsers, "audit": a.Audit, "fleet": g.fleet != nil, "deviceAccess": g.access != nil, "otaUploadOrigin": g.uploadOrigin})
 	})
 	g.mux.HandleFunc("GET /console/api/monitoring", g.platformOps)
 	g.mux.HandleFunc("GET /console/api/alerts", g.platformOps)
@@ -229,6 +246,19 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "控制台尚未配置人员账号", 503)
 		return
 	}
+	if g.sso != nil {
+		// These two exact routes are the only unauthenticated OIDC endpoints.
+		switch {
+		case r.URL.Path == "/console/api/session":
+			w.Header().Set("X-Console-OIDC", "1")
+		case r.URL.Path == "/console/api/oidc/start" && r.Method == http.MethodPost:
+			g.startOIDC(w, r)
+			return
+		case r.URL.Path == oidcCallback && r.Method == http.MethodGet:
+			g.finishOIDC(w, r)
+			return
+		}
+	}
 	if strings.HasPrefix(r.URL.Path, "/console/api/") && !(r.URL.Path == "/console/api/session" && (r.Method == "POST" || r.Method == "DELETE")) {
 		person, err := g.authenticate(r)
 		if err != nil {
@@ -247,6 +277,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type session struct {
 	User    string
 	Expires int64
+	Binding string `json:",omitempty"`
 }
 
 func (g *gateway) mac(data string, a account) string {
@@ -258,14 +289,22 @@ func (g *gateway) mac(data string, a account) string {
 	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
 }
 
-func (g *gateway) cookie(w http.ResponseWriter, r *http.Request, value string, age int) {
+func secureCookie(r *http.Request) bool {
 	// Local development uses loopback HTTP. Public hostnames require HTTPS.
 	host := r.URL.Hostname()
 	if host == "" {
 		u := url.URL{Host: r.Host}
 		host = u.Hostname()
 	}
-	http.SetCookie(w, &http.Cookie{Name: "iot_console", Path: "/console/", Value: value, MaxAge: age, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil || (host != "localhost" && host != "127.0.0.1" && host != "::1")})
+	return r.TLS != nil || !loopbackHost(host)
+}
+
+func loopbackHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+func (g *gateway) cookie(w http.ResponseWriter, r *http.Request, value string, age int) {
+	http.SetCookie(w, &http.Cookie{Name: "iot_console", Path: "/console/", Value: value, MaxAge: age, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secureCookie(r)})
 }
 
 type personKey struct{}
@@ -290,7 +329,7 @@ func (g *gateway) authenticate(r *http.Request) (person, error) {
 	if err != nil {
 		return person{}, err
 	}
-	if a.Digest == "" || a.Disabled || !hmac.Equal([]byte(sig), []byte(g.mac(data, a))) {
+	if (claim.Binding == "" && a.Digest == "") || (claim.Binding != "" && claim.Binding != a.binding) || a.Disabled || !hmac.Equal([]byte(sig), []byte(g.mac(data, a))) {
 		return person{}, nil
 	}
 	return person{claim.User, a}, nil
@@ -313,11 +352,18 @@ func (g *gateway) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "账号或访问密钥有误", 401)
 		return
 	}
+	if g.sso != nil {
+		setFlowCookie(w, r, "", -1)
+	}
+	g.issueSession(w, r, in.User, a, "")
+	w.WriteHeader(204)
+}
+
+func (g *gateway) issueSession(w http.ResponseWriter, r *http.Request, name string, a account, binding string) {
 	const age = 8 * 60 * 60
-	payload, _ := json.Marshal(session{in.User, time.Now().Unix() + age})
+	payload, _ := json.Marshal(session{User: name, Expires: time.Now().Unix() + age, Binding: binding})
 	data := base64.RawURLEncoding.EncodeToString(payload)
 	g.cookie(w, r, data+"."+g.mac(data, a), age)
-	w.WriteHeader(204)
 }
 
 func (g *gateway) registerCommandDiagnosis() {

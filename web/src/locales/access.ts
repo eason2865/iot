@@ -1,4 +1,9 @@
 export default {
+  "统一登录开通人员": "Provision OIDC account",
+  "关联统一登录身份": "Link OIDC identity",
+  "统一登录账号不支持个人访问密钥": "This account uses single sign-on only. Personal access keys are disabled.",
+  "待授权": "Pending access",
+  "统一登录验证成功，账号待授权。请联系管理员分配租户后重新登录。": "Identity verified. Ask an administrator for tenant access, then sign in again.",
   "授权变化": "Permission changes",
   "账号尚未开通": "Account not yet created",
   "已设置新的个人访问密钥": "New personal access key set",

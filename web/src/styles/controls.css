@@ -225,9 +225,6 @@ pre {
   align-items: center;
   justify-content: space-between;
 }
-.loginCard > button {
-  width: 100%;
-}
 .registration {
   width: min(440px, 92vw);
   border: 1px solid var(--border);

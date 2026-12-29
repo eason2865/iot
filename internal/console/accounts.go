@@ -57,11 +57,26 @@ func (g *gateway) bootstrapAccounts() error {
 
 func (g *gateway) lookup(ctx context.Context, name string) (account, error) {
 	if g.db == nil {
-		return g.Users[name], nil
+		a := g.Users[name]
+		if g.sso != nil {
+			a.binding = g.sso.staticBindings[name]
+		}
+		return a, nil
 	}
 	var a account
 	var data []byte
-	err := g.db.QueryRowContext(ctx, "SELECT key_hash,access,revision FROM console_accounts WHERE username=$1", name).Scan(&a.Digest, &data, &a.Revision)
+	var err error
+	if g.sso == nil {
+		err = g.db.QueryRowContext(ctx, "SELECT key_hash,access,revision FROM console_accounts WHERE username=$1", name).Scan(&a.Digest, &data, &a.Revision)
+	} else {
+		var subject string
+		err = g.db.QueryRowContext(ctx, `SELECT a.key_hash,a.access,a.revision,COALESCE(i.subject,''),COALESCE(i.display_name,'')
+ FROM console_accounts a LEFT JOIN console_oidc_identities i ON i.username=a.username AND i.issuer=$2
+ WHERE a.username=$1`, name, g.OIDC.Issuer).Scan(&a.Digest, &data, &a.Revision, &subject, &a.displayName)
+		if subject != "" && g.OIDC.matches(subject, name, a.Digest != "") {
+			a.binding = g.sso.binding(subject)
+		}
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return account{}, nil
 	}
@@ -84,9 +99,16 @@ func validName(s string) bool {
 	return s != "" && s != "." && s != ".." && len(s) <= 128 && s == strings.TrimSpace(s) && utf8.ValidString(s) && !strings.ContainsAny(s, "/\\") && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
+type directoryIdentity struct {
+	oidcProfile
+	Issuer string `json:"issuer"`
+}
+
 type accountRow struct {
-	Username string `json:"username"`
-	Revision int64  `json:"revision"`
+	OIDC     *directoryIdentity `json:"oidc,omitempty"`
+	OIDCOnly bool               `json:"oidcOnly,omitempty"`
+	Username string             `json:"username"`
+	Revision int64              `json:"revision"`
 	Access
 }
 
@@ -100,7 +122,10 @@ func (g *gateway) listAccounts(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "需要人员管理权限", 403)
 		return
 	}
-	rows, err := g.db.QueryContext(r.Context(), `SELECT username,revision,access FROM console_accounts WHERE username COLLATE "C" > $1 ORDER BY username COLLATE "C" LIMIT 51`, r.URL.Query().Get("cursor"))
+	rows, err := g.db.QueryContext(r.Context(), `SELECT a.username,a.revision,a.access,a.key_hash='',
+ COALESCE(i.issuer,''),COALESCE(i.subject,''),COALESCE(i.display_name,''),COALESCE(i.email,'')
+ FROM console_accounts a LEFT JOIN console_oidc_identities i USING(username)
+ WHERE a.username COLLATE "C" > $1 ORDER BY a.username COLLATE "C" LIMIT 51`, r.URL.Query().Get("cursor"))
 	if err != nil {
 		http.Error(w, "人员目录暂不可用", 503)
 		return
@@ -115,9 +140,13 @@ func (g *gateway) listAccounts(w http.ResponseWriter, r *http.Request) {
 		}
 		var row accountRow
 		var data []byte
-		if rows.Scan(&row.Username, &row.Revision, &data) != nil || json.Unmarshal(data, &row.Access) != nil {
+		var profile directoryIdentity
+		if rows.Scan(&row.Username, &row.Revision, &data, &row.OIDCOnly, &profile.Issuer, &profile.Subject, &profile.DisplayName, &profile.Email) != nil || json.Unmarshal(data, &row.Access) != nil {
 			http.Error(w, "读取人员失败", 503)
 			return
+		}
+		if profile.Subject != "" {
+			row.OIDC = &profile
 		}
 		items = append(items, row)
 	}
@@ -206,7 +235,8 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	var old json.RawMessage
 	var rev int64
-	err = tx.QueryRowContext(ctx, "SELECT revision,access FROM console_accounts WHERE username=$1 FOR UPDATE", name).Scan(&rev, &old)
+	var oidcOnly bool
+	err = tx.QueryRowContext(ctx, "SELECT revision,access,key_hash='' FROM console_accounts WHERE username=$1 FOR UPDATE", name).Scan(&rev, &old, &oidcOnly)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "读取人员失败", 503)
 		return
@@ -217,6 +247,10 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	if !create && rev == 0 {
 		http.Error(w, "账号不存在", 404)
+		return
+	}
+	if oidcOnly && in.Key != "" {
+		http.Error(w, "统一登录账号不支持个人访问密钥", 400)
 		return
 	}
 	if in.Revision != rev {

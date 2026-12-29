@@ -20,6 +20,7 @@ const people = ref<Person[]>([]),
   cursor = ref("");
 const modal = ref<HTMLDialogElement>(),
   editing = ref(false),
+  oidcOnly = ref(false),
   saving = ref(false),
   formError = ref(""),
   name = ref(""),
@@ -44,9 +45,13 @@ function load(more = false, committed = false) {
   });
 }
 onMounted(() => load());
+function pending(p: Person) {
+  return p.oidcOnly && !p.disabled && !Object.keys(p.tenants).length;
+}
 async function open(p?: Person) {
   name.value = p?.username || "";
   revision.value = p?.revision || 0;
+  oidcOnly.value = !!p?.oidcOnly;
   key.value = "";
   showKey.value = false;
   formError.value = "";
@@ -129,10 +134,18 @@ async function save() {
       </thead>
       <tbody>
         <tr v-for="p in people" :key="p.username">
-          <td>{{ p.username }}</td>
-          <td>{{ roles(p) }}</td>
+          <td>
+            {{ p.username }}
+            <div v-if="p.oidc" class="identity-detail">
+              <strong>OIDC</strong> {{ p.oidc.displayName }}
+              <div v-if="p.oidc.email">{{ p.oidc.email }}</div>
+              <div>iss · {{ p.oidc.issuer }}</div>
+              <div>sub · {{ p.oidc.subject }}</div>
+            </div>
+          </td>
+          <td>{{ pending(p) ? "—" : roles(p) }}</td>
           <td>{{ Object.keys(p.tenants || {}).join("、") || "—" }}</td>
-          <td>{{ p.disabled ? tr('已停用') : tr('已启用') }}</td>
+          <td>{{ p.disabled ? tr('已停用') : pending(p) ? tr('待授权') : tr('已启用') }}</td>
           <td>
             <span v-if="p.username === user">{{ tr('当前账号') }}</span
             ><button v-else class="row-action" @click="open(p)">
@@ -164,7 +177,8 @@ async function save() {
             maxlength="128"
             autofocus
         /></label>
-        <label class="field"
+        <p v-if="oidcOnly" class="muted">{{ tr('统一登录账号不支持个人访问密钥') }}</p>
+        <label v-else class="field"
           >{{ revision ? tr('更换个人访问密钥（可选）') : tr('个人访问密钥')
           }}<input
             v-model="key"
@@ -174,7 +188,7 @@ async function save() {
             maxlength="256"
             autocomplete="new-password"
         /></label>
-        <div class="key-actions">
+        <div v-if="!oidcOnly" class="key-actions">
           <button type="button" @click="newKey">{{ tr('生成随机密钥') }}</button
           ><button type="button" @click="showKey = !showKey">
             {{ showKey ? tr('隐藏密钥') : tr('显示密钥') }}
@@ -249,3 +263,13 @@ async function save() {
     </form>
   </dialog>
 </template>
+
+<style scoped>
+.identity-detail {
+  color: var(--muted);
+  font-size: 12px;
+  max-width: 32ch;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+</style>

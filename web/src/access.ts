@@ -1,4 +1,5 @@
 import { tr } from "./i18n.ts";
+import { label } from "./permissions.ts";
 import type { Grant } from "./workspace";
 export type Access = {
   disabled?: boolean;
@@ -14,6 +15,9 @@ export type Person = Access & {
   oidc?: { issuer: string; subject: string; displayName: string; email: string };
 };
 export const actions: Record<string, string> = {
+  "role.create": tr("新增角色"),
+  "role.update": tr("编辑角色"),
+  "role.delete": tr("删除角色"),
   "account.oidc.create": tr('统一登录开通人员'),
   "account.oidc.link": tr('关联统一登录身份'),
   "account.bootstrap": tr('初始化人员'),
@@ -58,11 +62,13 @@ export const businessWriteLabel = tr('业务写入（含命令下发、规则修
 export const deviceManagementLabel = tr('设备管理与凭据维护');
 
 export function permissions(g: Grant) {
+  if (g.roles || g.permissions)
+    return [...(g.roles ?? []), ...(g.permissions ?? []).map(label)].join(" · ");
   return [
     tr('查看'),
     g.registerDevices && deviceManagementLabel,
     g.write && businessWriteLabel,
-    g.diagnose && tr('命令诊断'),
+    g.diagnose && tr('诊断分析'),
   ]
     .filter(Boolean)
     .join("、");

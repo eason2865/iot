@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import RecordTable from "../../RecordTable.vue";
+import { label, type Permission } from "../../permissions";
 import { stamp } from "../../workspace";
 import { tr } from "../../i18n.ts";
 import { ref, watch } from "vue";
@@ -19,7 +20,7 @@ type Event = {
   target: string;
   command: string;
   status: number | null;
-  changes?: { before: Access | null; after: Access; keyChanged: boolean };
+  changes?: { roleBefore?: Permission[]; roleAfter?: Permission[]; before: Access | null; after: Access; keyChanged: boolean };
 };
 const empty = () => ({
   actor: "",
@@ -122,7 +123,12 @@ defineExpose({ refreshDisabled: busy });
           <td>{{ e.actor }}</td>
           <td>
             {{ actions[e.action] || e.action }}
-            <AccessChangePopover v-if="e.changes" :changes="e.changes" />
+            <details v-if="e.changes && e.action.startsWith('role.')">
+              <summary>{{ tr('权限变化') }}</summary>
+              <p>{{ tr('变更前') }} · {{ e.changes.roleBefore?.map(label).join(' / ') || "—" }}</p>
+              <p>{{ tr('变更后') }} · {{ e.changes.roleAfter?.map(label).join(' / ') || "—" }}</p>
+            </details>
+            <AccessChangePopover v-else-if="e.changes" :changes="e.changes" />
           </td>
           <td>{{ e.tenant || "—" }}</td>
           <td>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { can } from "../../permissions";
 import RecordTable from "../../RecordTable.vue";
 import { stamp } from "../../workspace";
 import PendingSubmissions from "./PendingSubmissions.vue";
@@ -15,7 +16,7 @@ const props = withDefaults(
     jobId?: string;
     api: Request;
     base: string;
-    editable: boolean;
+    grant: import("../../workspace").Grant;
     uploadOrigin?: string;
     refreshKey: number;
     modelLabel?: (id: string) => string;
@@ -81,10 +82,10 @@ watch(() => props.refreshKey, refresh);
   <p v-if="jobId && busy" role="status">{{ tr('正在读取发布任务…') }}</p>
   <section v-if="!jobId" class="ota-panel">
     <h2>{{ tr('OTA 固件升级') }}</h2>
-    <PendingSubmissions v-if="editable" :entries="entries" :journal="journal" :busy="busy" @inspect="item => act(() => open(item.id))" />
+    <PendingSubmissions v-if="can(grant,'ota:publish')" :entries="entries" :journal="journal" :busy="busy" @inspect="item => act(() => open(item.id))" />
     <p v-if="firmwareError" role="alert" class="error">{{ firmwareError }}</p>
     <p v-if="firmwareNotice" role="status">{{ firmwareNotice }}</p>
-    <form v-if="editable" class="filterbar lookup" @submit.prevent="manageFirmware(publish)">
+    <form v-if="can(grant,'ota:firmware')" class="filterbar lookup" @submit.prevent="manageFirmware(publish)">
       <label
         >{{ tr('签名固件清单（JSON）') }}<input
           type="file"
@@ -130,7 +131,7 @@ watch(() => props.refreshKey, refresh);
       {{ tr('加载更多固件') }}
     </button>
     <p v-if="inventoryError" role="alert" class="error">{{ inventoryError }}</p>
-    <form v-if="editable && options.length" @submit.prevent="!refreshDisabled && act(create)">
+    <form v-if="can(grant,'ota:publish') && options.length" @submit.prevent="!refreshDisabled && act(create)">
       <h3>{{ tr('分批升级') }}</h3>
       <div class="filterbar lookup">
         <label
@@ -232,21 +233,21 @@ watch(() => props.refreshKey, refresh);
       {{ states[detail.rollout.status] }}
     </h3>
     <p class="muted">{{ tr('任务') }} {{ detail.rollout.id }} {{ tr('· 当前第') }} {{ detail.rollout.batch }} {{ tr('批') }}</p>
-    <div v-if="editable" class="filterbar">
+    <div class="filterbar ota-controls">
       <button
-        v-if="detail.rollout.status === 'running'"
+        v-if="can(grant,'ota:pause') && detail.rollout.status === 'running'"
         :disabled="busy"
         @click="act(() => control('pause'))"
       >
         {{ tr('暂停发布') }}</button
       ><button
-        v-if="detail.rollout.status === 'paused'"
+        v-if="can(grant,'ota:resume') && detail.rollout.status === 'paused'"
         :disabled="busy"
         @click="act(() => control('resume'))"
       >
         {{ tr('继续发布') }}</button
       ><button
-        v-if="['running', 'paused'].includes(detail.rollout.status)"
+        v-if="can(grant,'ota:cancel') && ['running', 'paused'].includes(detail.rollout.status)"
         :disabled="busy"
         @click="act(() => control('cancel'))"
       >
@@ -274,6 +275,7 @@ watch(() => props.refreshKey, refresh);
   </section>
 </template>
 <style scoped>
+.ota-controls:empty { display: none; }
 .ota-panel fieldset {
   border: 1px solid var(--line);
   margin: 12px 0;

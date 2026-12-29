@@ -28,8 +28,7 @@ func (g *gateway) submitCommand(r *http.Request, key string, req managementwire.
 }
 
 func commandRequestKey(w http.ResponseWriter, r *http.Request) string {
-	if !current(r).Tenants[r.PathValue("tenant")].Write {
-		http.Error(w, "没有此操作权限", http.StatusForbidden)
+	if !requirePermission(w, r, "command:send") {
 		return ""
 	}
 	device := r.PathValue("device")

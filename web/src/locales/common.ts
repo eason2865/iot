@@ -222,7 +222,6 @@ export default {
   "此设备当前不能接收 MQTT 指令": "This device cannot currently receive MQTT commands",
   "死信队列读取失败": "Failed to read dead letters",
   "没有此操作权限": "Insufficient permissions",
-  "没有此租户的写权限": "No write permission for this tenant",
   "登录请求无效": "Invalid sign-in request",
   "确认已过期，请重新提出修改": "Confirmation expired. Request the change again.",
   "租户或诊断权限无效": "Invalid tenant or diagnostic permission",

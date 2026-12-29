@@ -18,6 +18,8 @@ import { commandLabel, type CommandRecord, type Overview, type Monitoring } from
 const props = defineProps<{
   summary: Overview;
   commands: CommandRecord[];
+  showCommands: boolean;
+  showDevices: boolean;
   commandsError: string;
   monitor?: Monitoring;
   monitorError: string;
@@ -37,7 +39,7 @@ const cards = computed(() => [
     icon: Cpu,
     detail: tr('当前租户'),
     tone: "mint",
-    section: "devices",
+    section: props.showDevices ? "devices" : undefined,
   },
   {
     label: tr('遥测上报'),
@@ -52,7 +54,7 @@ const cards = computed(() => [
     icon: Send,
     detail: tr('近 24 小时 · 条'),
     tone: "violet",
-    section: "commands",
+    section: props.showCommands ? "commands" : undefined,
   },
   {
     label: tr('异常命令'),
@@ -166,7 +168,7 @@ const fmt = (offset: number) =>
       @open="emit('navigate', 'monitoring')"
     />
   </div>
-  <section class="recent">
+  <section v-if="showCommands" class="recent">
     <div class="panel-heading">
       <div class="panel-title">
         <ListChecks />

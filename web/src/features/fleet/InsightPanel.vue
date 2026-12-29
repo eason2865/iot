@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { can } from "../../permissions";
 import { useVersionedDraft } from "../../composables/useVersionedDraft";
 import PendingSubmissions from "./PendingSubmissions.vue";
 import { useJournal } from "./useJournal";
@@ -124,7 +125,7 @@ async function evaluate() {
       {{ error }} <button v-if="!workspace" @click="act(load)">{{ tr('重试') }}</button>
     </p>
     <template v-if="profile && workspace">
-      <PendingSubmissions v-if="grant.write" :entries="entries" :journal="journal" :busy="busy"
+      <PendingSubmissions v-if="can(grant,'forecast:run')" :entries="entries" :journal="journal" :busy="busy"
         @inspect="item => act(async () => { selected = item.id; await openRun() })" />
       <button type="button" :disabled="busy" @click="act(load)">{{ tr('重新读取预测配置') }}</button>
       <div v-if="conflict" role="status">
@@ -137,7 +138,7 @@ async function evaluate() {
         <button :disabled="busy" @click="acceptProfile(workspace.profile)">{{ tr('放弃草稿，使用最新预测配置') }}</button>
       </div>
       <form @submit.prevent="act(save)">
-        <fieldset :disabled="busy || !grant.write">
+        <fieldset :disabled="busy || !can(grant,'forecast:configure')">
           <legend>{{ tr('预测配置') }}</legend>
           <div class="filterbar">
             <label
@@ -171,13 +172,13 @@ async function evaluate() {
             >
           </div>
           <StorageSettings v-if="profile.storage" v-model="profile.storage" />
-          <button v-if="grant.write" :disabled="conflict || (!dirty && !!profile.revision)">
+          <button v-if="can(grant,'forecast:configure')" :disabled="conflict || (!dirty && !!profile.revision)">
             {{ tr('保存配置') }}
           </button>
         </fieldset>
       </form>
       <form
-        v-if="profile.revision && grant.write"
+        v-if="profile.revision && can(grant, 'forecast:run')"
         class="filterbar lookup"
         @submit.prevent="act(generate)"
       >
@@ -234,7 +235,7 @@ async function evaluate() {
           @evaluate="act(evaluate)"
         />
         <form
-          v-if="workspace.chatEnabled && grant.write"
+          v-if="workspace.chatEnabled && can(grant,'forecast:ask')"
           class="filterbar lookup"
           @submit.prevent="act(ask)"
         >
@@ -262,7 +263,7 @@ async function evaluate() {
               >
             </p>
             <button
-              v-if="grant.write"
+              v-if="can(grant,'forecast:run')"
               :disabled="
                 busy || dirty || !profile.storage || result.profile.revision !== profile.revision
               "

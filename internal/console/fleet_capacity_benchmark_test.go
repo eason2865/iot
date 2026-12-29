@@ -108,11 +108,13 @@ func BenchmarkFleetMixedLoad(b *testing.B) {
 	}
 	table, indexes := size()
 	var forecast, overview, chart, csv, admission, visibility []time.Duration
+	actor := person{account: account{Access: Access{Tenants: map[string]Grant{"t": {Permissions: []string{"history:export"}}}}}}
+	reader := context.WithValue(b.Context(), personKey{}, actor)
 	readHistory := func(i int, format string) error {
 		end := time.Now().UTC()
 		span := 31 * 24 * time.Hour
 		q := url.Values{"metric": {"soc"}, "from": {end.Add(-span).Format(time.RFC3339Nano)}, "to": {end.Format(time.RFC3339Nano)}, "format": {format}}
-		r := httptest.NewRequestWithContext(b.Context(), "GET", "/history?"+q.Encode(), nil)
+		r := httptest.NewRequestWithContext(reader, "GET", "/history?"+q.Encode(), nil)
 		r.SetPathValue("tenant", "t")
 		r.SetPathValue("device", fmt.Sprintf("battery-%d", i%capacityDevices+1))
 		w := httptest.NewRecorder()

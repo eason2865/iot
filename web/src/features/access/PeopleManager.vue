@@ -5,19 +5,24 @@ import { refreshAfterCommit, submitWrite } from "../../composables/workspaceActi
 import { tr } from "../../i18n.ts";
 import { ref, onMounted, nextTick } from "vue";
 import { Plus, Pencil } from "@lucide/vue";
-import { businessWriteLabel, deviceManagementLabel, roles, type Access, type Person } from "../../access";
+import RoleManager from "./RoleManager.vue";
+import TenantGrantEditor from "./TenantGrantEditor.vue";
+import type { TenantRole } from "../../permissions";
+import { roles, type Access, type Person } from "../../access";
 import type { Request } from "../../request";
-const props = defineProps<{ api: Request; user: string }>();
+const props = defineProps<{ api: Request; user: string; ownRoles: string[] }>();
 type Directory = {
   items: Person[];
   nextCursor: string;
   tenants: string[];
+  roles?: TenantRole[];
   diagnosable: Record<string, boolean>;
   alertsAvailable: boolean;
 };
 const people = ref<Person[]>([]),
   catalog = ref<Directory>(),
   cursor = ref("");
+const editingRoles = ref<TenantRole[]>([]);
 const modal = ref<HTMLDialogElement>(),
   editing = ref(false),
   oidcOnly = ref(false),
@@ -49,6 +54,7 @@ function pending(p: Person) {
   return p.oidcOnly && !p.disabled && !Object.keys(p.tenants).length;
 }
 async function open(p?: Person) {
+  editingRoles.value = catalog.value?.roles ?? [];
   name.value = p?.username || "";
   revision.value = p?.revision || 0;
   oidcOnly.value = !!p?.oidcOnly;
@@ -64,6 +70,12 @@ async function open(p?: Person) {
         tenants: JSON.parse(JSON.stringify(p.tenants || {})),
       }
     : { tenants: {} };
+  for (const grant of Object.values(access.value.tenants)) {
+    if (grant.permissions || grant.roles) {
+      grant.roles ??= [];
+      grant.permissions ??= [];
+    }
+  }
   editing.value = true;
   await nextTick();
   modal.value?.showModal();
@@ -89,6 +101,16 @@ async function save() {
     formError.value = tr('请选择至少一个租户');
     return;
   }
+  const roleRevisions: Record<string, number> = Object.create(null);
+  for (const grant of Object.values(access.value.tenants)) {
+    if (grant.permissions && !grant.permissions.length && !grant.roles?.length) {
+      formError.value = tr("请选择角色或至少一项权限");
+      return;
+    }
+    for (const role of editingRoles.value) {
+      if (grant.roles?.includes(role.name)) roleRevisions[role.name] = role.revision;
+    }
+  }
   formError.value = "";
   saving.value = true;
   try {
@@ -101,6 +123,7 @@ async function save() {
         username: name.value,
         revision: revision.value,
         access: access.value,
+        roleRevisions,
         key: key.value,
       },
     ));
@@ -114,6 +137,7 @@ async function save() {
 }
 </script>
 <template>
+  <RoleManager v-if="catalog" :own-roles="ownRoles" :roles="catalog.roles ?? []" :api="api" :busy="busy" @saved="load(false,true)" />
   <section class="grid">
     <div class="panel-heading padded">
       <h2>{{ tr('人员目录') }}</h2>
@@ -144,7 +168,12 @@ async function save() {
             </div>
           </td>
           <td>{{ pending(p) ? "—" : roles(p) }}</td>
-          <td>{{ Object.keys(p.tenants || {}).join("、") || "—" }}</td>
+          <td>
+            <div v-for="(grant, tenant) in p.tenants" :key="tenant">
+              {{ tenant }} <small v-if="grant.roles?.length" class="muted">· {{ grant.roles.join(" / ") }}</small>
+            </div>
+            <span v-if="!Object.keys(p.tenants || {}).length">—</span>
+          </td>
           <td>{{ p.disabled ? tr('已停用') : pending(p) ? tr('待授权') : tr('已启用') }}</td>
           <td>
             <span v-if="p.username === user">{{ tr('当前账号') }}</span
@@ -207,26 +236,8 @@ async function save() {
                 "
               />{{ t }}</label
             >
-            <div v-if="access.tenants[t]" class="checks">
-              <span>{{ tr('可查看') }}</span
-              ><label
-                ><input
-                  type="checkbox"
-                  v-model="access.tenants[t].registerDevices"
-                />{{ deviceManagementLabel }}</label
-              ><label
-                ><input
-                  type="checkbox"
-                  v-model="access.tenants[t].write"
-                />{{ businessWriteLabel }}</label
-              ><label
-                ><input
-                  type="checkbox"
-                  :disabled="!catalog.diagnosable[t]"
-                  v-model="access.tenants[t].diagnose"
-                />{{ tr('命令诊断') }}</label
-              >
-            </div>
+            <TenantGrantEditor v-if="access.tenants[t]" v-model="access.tenants[t]"
+              :roles="editingRoles" :diagnosable="!!catalog.diagnosable[t]" />
           </div>
         </fieldset>
         <fieldset>

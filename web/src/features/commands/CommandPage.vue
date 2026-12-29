@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { can } from "../../permissions";
 import { tr } from "../../i18n.ts";
 import { ref, watch } from "vue";
 import { Search } from "@lucide/vue";
@@ -153,9 +154,10 @@ watch(
     <dl>
       <dt>{{ tr('设备') }}</dt>
       <dd>
-        <RecordButton @click="emit('navigate', 'devices', command.deviceId)">
+        <RecordButton v-if="can(grant, 'device:view')" @click="emit('navigate', 'devices', command.deviceId)">
           {{ command.deviceId }}
         </RecordButton>
+        <span v-else>{{ command.deviceId }}</span>
       </dd>
       <template v-if="command.expiresAt">
         <dt>{{ tr('下发截止') }}</dt>
@@ -181,7 +183,7 @@ watch(
       command.result ? formatPayload(command.result, 2) : tr('暂无设备回执')
     }}</pre>
     <button
-      v-if="grant?.diagnose"
+      v-if="can(grant, 'command:diagnose')"
       class="primary"
       @click="diagnose"
       :disabled="diagnosing"

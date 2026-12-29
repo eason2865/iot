@@ -8,6 +8,30 @@ import (
 	"iot/internal/managementwire"
 )
 
+func needsAgent(grant Grant) bool {
+	return grant.Can("command:diagnose") || grant.Can("alarm:analyze")
+}
+
+func allow(ids ...string) func(Grant) bool {
+	return func(grant Grant) bool {
+		for _, id := range ids {
+			if grant.Can(id) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+func requirePermission(w http.ResponseWriter, r *http.Request, id string) bool {
+	grant, ok := current(r).Tenants[r.PathValue("tenant")]
+	if !ok || !grant.Can(id) {
+		http.Error(w, "没有此操作权限", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
 func (g *gateway) tenantRoute(method, path, action string, allowed func(Grant) bool, handle http.HandlerFunc, writeTimeout ...time.Duration) {
 	// Leave time to persist the audit outcome and write an upstream timeout.
 	deadline := managementwire.RPCTimeout + 2*time.Second

@@ -31,34 +31,32 @@ const historyTimeout = 8 * time.Second
 const fleetPrefix = "/console/api/tenants/{tenant}/fleet"
 
 func (g *gateway) registerFleet() {
-	read := func(_ Grant) bool { return true }
-	manage := func(grant Grant) bool { return grant.RegisterDevices }
-	write := func(grant Grant) bool { return grant.Write }
-	diagnose := func(grant Grant) bool { return grant.Diagnose }
+	read := allow("fleet:view")
+	deviceDetail := allow("device:view", "fleet:view")
 
 	g.fleetRoute("GET", "/archives", "", read, func(w http.ResponseWriter, r *http.Request) {
 		out, err := g.fleet.ListTelemetryArchives(r.Context(), &corev1.ArchiveRequest{Tenant: r.PathValue("tenant"), After: r.URL.Query().Get("after")})
 		protoResult(w, out, err)
 	})
 	g.fleetRoute("GET", "/models", "", read, g.fleetModels)
-	g.fleetRoute("GET", "/models/{product}/versions/{version}", "", read, g.getFleetModel)
-	g.fleetRoute("POST", "/models", "fleet.model.publish", manage, g.publishFleetModel)
+	g.fleetRoute("GET", "/models/{product}/versions/{version}", "", deviceDetail, g.getFleetModel)
+	g.fleetRoute("POST", "/models", "fleet.model.publish", allow("model:publish"), g.publishFleetModel)
 	g.fleetRoute("GET", "/devices", "", read, g.fleetDevices)
-	g.fleetRoute("POST", "/devices/import", "fleet.import", manage, g.importFleetDevices)
-	g.fleetRoute("GET", "/devices/{device}", "", read, g.readFleetDevice)
-	g.fleetRoute("PATCH", "/devices/{device}", "fleet.device.update", manage, g.updateFleetDevice)
+	g.fleetRoute("POST", "/devices/import", "fleet.import", allow("device:import"), g.importFleetDevices)
+	g.fleetRoute("GET", "/devices/{device}", "", deviceDetail, g.readFleetDevice)
+	g.fleetRoute("PATCH", "/devices/{device}", "fleet.device.update", allow("device:site", "device:enable", "device:disable", "device:retire", "device:rotate-secret", "device:revoke"), g.updateFleetDevice)
 	g.fleetRoute("GET", "/devices/{device}/shadow", "", read, g.readShadow)
-	g.fleetRoute("PUT", "/devices/{device}/shadow", "fleet.shadow.update", write, g.writeShadow)
+	g.fleetRoute("PUT", "/devices/{device}/shadow", "fleet.shadow.update", allow("shadow:update"), g.writeShadow)
 	g.tenantRoute("GET", fleetPrefix+"/devices/{device}/history", "", read, g.fleetHistory, historyTimeout+2*time.Second)
 	g.fleetRoute("GET", "/sites", "", read, g.energySites)
 	g.fleetRoute("GET", "/rules", "", read, g.fleetRules)
-	g.fleetRoute("POST", "/rules", "fleet.rule.create", write, g.addFleetRule)
+	g.fleetRoute("POST", "/rules", "fleet.rule.create", allow("alarm:rule:create", "alarm:rule:update"), g.addFleetRule)
 	g.fleetRoute("GET", "/webhook-failures", "", read, g.failedWebhookDeliveries)
-	g.fleetRoute("POST", "/webhook-failures/{delivery}/retries", "fleet.webhook.retry", write, g.retryWebhookDelivery)
+	g.fleetRoute("POST", "/webhook-failures/{delivery}/retries", "fleet.webhook.retry", allow("webhook:retry"), g.retryWebhookDelivery)
 	g.fleetRoute("GET", "/alarms", "", read, g.fleetAlarms)
 	g.fleetRoute("GET", "/alarms/{alarm}", "", read, g.getFleetAlarm)
-	g.fleetRoute("POST", "/alarms/{alarm}/confirmation", "fleet.alarm.confirm", write, g.confirmFleetAlarm)
-	g.tenantRoute("POST", fleetPrefix+"/alarms/{alarm}/analysis", "fleet.alarm.analysis", diagnose, g.analyzeFleetAlarm, agentWriteTimeout)
+	g.fleetRoute("POST", "/alarms/{alarm}/confirmation", "fleet.alarm.confirm", allow("alarm:confirm"), g.confirmFleetAlarm)
+	g.tenantRoute("POST", fleetPrefix+"/alarms/{alarm}/analysis", "fleet.alarm.analysis", allow("alarm:analyze"), g.analyzeFleetAlarm, agentWriteTimeout)
 }
 
 func (g *gateway) fleetRoute(method, path, action string, allowed func(Grant) bool, handle http.HandlerFunc) {
@@ -169,6 +167,23 @@ func (g *gateway) importFleetDevices(w http.ResponseWriter, r *http.Request) {
 func (g *gateway) updateFleetDevice(w http.ResponseWriter, r *http.Request) {
 	var input device.Update
 	if decodeTenantRequest(w, r, &input) {
+		// A single PATCH can request several changes. Authorize every field
+		// before forwarding any of them to Core.
+		if input.SiteID != nil && !requirePermission(w, r, "device:site") ||
+			input.Secret != "" && !requirePermission(w, r, "device:rotate-secret") ||
+			input.Revoke && !requirePermission(w, r, "device:revoke") {
+			return
+		}
+		if input.Lifecycle != "" {
+			id := map[string]string{"active": "device:enable", "disabled": "device:disable", "retired": "device:retire"}[input.Lifecycle]
+			if id == "" {
+				invalidTenantRequest(w)
+				return
+			}
+			if !requirePermission(w, r, id) {
+				return
+			}
+		}
 		_, err := g.fleet.UpdateFleetDevice(r.Context(), &corev1.UpdateFleetDeviceRequest{
 			TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device"), SiteId: input.SiteID,
 			Revision: input.Revision, Lifecycle: input.Lifecycle, Secret: input.Secret, Revoke: input.Revoke,
@@ -206,6 +221,9 @@ func (g *gateway) fleetHistory(w http.ResponseWriter, r *http.Request) {
 	from, err := time.Parse(time.RFC3339Nano, q.Get("from"))
 	to, endErr := time.Parse(time.RFC3339Nano, q.Get("to"))
 	format := q.Get("format")
+	if format == "csv" && !requirePermission(w, r, "history:export") {
+		return
+	}
 	clock := q.Get("clock")
 	if err != nil || endErr != nil || (format != "" && format != "csv") || (clock != "" && clock != "received") {
 		invalidTenantRequest(w)
@@ -279,6 +297,13 @@ func (g *gateway) addFleetRule(w http.ResponseWriter, r *http.Request) {
 		ReplacesID int64 `json:"replacesId,string"`
 	}
 	if decodeTenantRequest(w, r, &rule) {
+		permission := "alarm:rule:create"
+		if rule.ReplacesID != 0 {
+			permission = "alarm:rule:update"
+		}
+		if !requirePermission(w, r, permission) {
+			return
+		}
 		if rule.ModelVersion < 0 || rule.ModelVersion > math.MaxInt32 {
 			invalidTenantRequest(w)
 			return

@@ -70,8 +70,8 @@ func otaList[T proto.Message](fn func(context.Context, *pb.OTAListRequest, ...gr
 	}
 }
 func (g *gateway) registerOTA() {
-	read := func(Grant) bool { return true }
-	release := func(grant Grant) bool { return grant.RegisterDevices && grant.Write }
+	read := allow("ota:view")
+	release := allow("ota:firmware")
 	g.fleetRoute("GET", "/devices/{device}/firmware", "", read, func(w http.ResponseWriter, r *http.Request) {
 		out, err := g.ota.DeviceFirmware(r.Context(), &pb.OTADeviceKey{Tenant: r.PathValue("tenant"), Device: r.PathValue("device")})
 		protoResult(w, out, err)
@@ -114,7 +114,7 @@ func (g *gateway) registerOTA() {
 		_, err := g.ota.PublishFirmware(r.Context(), &pb.PublishFirmwareRequest{Tenant: r.PathValue("tenant"), Firmware: f})
 		protoResult(w, nil, err)
 	}, 5*time.Minute)
-	g.fleetRoute("POST", "/ota/jobs", "ota.rollout.create", release, func(w http.ResponseWriter, r *http.Request) {
+	g.fleetRoute("POST", "/ota/jobs", "ota.rollout.create", allow("ota:publish"), func(w http.ResponseWriter, r *http.Request) {
 		in := new(pb.CreateRolloutRequest)
 		// Up to 500 IDs of 64 bytes, each byte potentially escaped as \uXXXX.
 		if !decodeProtoBody(w, r, in, rolloutRequestLimit) {
@@ -131,9 +131,18 @@ func (g *gateway) registerOTA() {
 		out, err := g.ota.ReadRollout(r.Context(), key(r))
 		protoResult(w, out, err)
 	})
-	g.fleetRoute("POST", "/ota/jobs/{job}/control", "ota.rollout.control", release, func(w http.ResponseWriter, r *http.Request) {
+	g.fleetRoute("POST", "/ota/jobs/{job}/control", "ota.rollout.control", allow("ota:pause", "ota:resume", "ota:cancel"), func(w http.ResponseWriter, r *http.Request) {
 		in := new(pb.RolloutControl)
 		if !protoBody(w, r, in) {
+			return
+		}
+		switch in.Action {
+		case "pause", "resume", "cancel":
+			if !requirePermission(w, r, "ota:"+in.Action) {
+				return
+			}
+		default:
+			invalidTenantRequest(w)
 			return
 		}
 		in.Key = key(r)

@@ -1,5 +1,7 @@
 import { locale, tr } from "./i18n.ts";
 export type Grant = {
+  permissions?: import("./permissions.ts").Permission[];
+  roles?: string[];
   write: boolean;
   diagnose: boolean;
   registerDevices?: boolean;

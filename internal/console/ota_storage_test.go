@@ -158,7 +158,7 @@ func TestLargeFirmwareRegistration(t *testing.T) {
 	if res.StatusCode != http.StatusOK {
 		t.Fatal(res.Status)
 	}
-	actor := person{account: account{Access: Access{Tenants: map[string]Grant{"t": {Write: true, RegisterDevices: true}}}}}
+	actor := person{account: account{Access: Access{Tenants: map[string]Grant{"t": {Permissions: []string{"ota:firmware"}}}}}}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), personKey{}, actor)))
 	}))

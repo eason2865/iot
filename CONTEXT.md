@@ -93,6 +93,7 @@ The Insights domain computes storage schedules and compares energy costs at loca
 - `internal/pgstore` 协调跨领域 PostgreSQL 事务，管理收件、命令和死信发件箱的持久化。`internal/readmodel` 定义查询结果、游标、分页规则和响应字节预算。
 - `internal/pipeline` 编排 MQTT 收件、Kafka 发布与消费、Worker 回执和时序补偿。通过接口使用发件箱和时序存储。`internal/telemetry/tdengine` 实现批量写入和历史查询。
 - `internal/httpkit` 提供服务健康检查、鉴权和请求日志。`internal/managementroute` 解析管理路径与参数，`internal/instrument` 记录服务指标。
+- `internal/iam` defines tenant permissions, preset bundles and required read access. The gateway and Vue console share its permission catalog. Platform roles are independent of tenant roles.
 - `internal/console` provides authenticated console routes and serves the Vue console. Vue pages live under `web/src/features/` by workspace, including devices, commands, fleet operations, access management and platform monitoring.
 - `internal/bootstrap`: Core、接入服务和 Worker 共用的 PostgreSQL 与 Kafka 启动配置，以及接入服务和 Worker 的运行时装配。
 - `internal/observability`: 跨服务的结构化日志、请求 ID 传播、追踪配置及导出器生命周期。

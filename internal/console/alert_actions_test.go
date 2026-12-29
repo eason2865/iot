@@ -90,7 +90,10 @@ func TestAlertConfirmationBoundary(t *testing.T) {
 	actor.Tenants["t"] = Grant{}
 	call(g.confirmAlertAction, body, "t", id, 403)
 	call(g.alertConversation, "{}", "t", id, 403)
-	actor.Tenants["t"] = Grant{Write: true}
+	actor.Tenants["t"] = Grant{Permissions: []string{"command:send"}}
+	call(g.confirmAlertAction, body, "t", id, 403)
+	call(g.alertConversation, "{}", "t", id, 403)
+	actor.Tenants["t"] = Grant{Permissions: []string{"shadow:update"}}
 	actor.PlatformAlerts = false
 	call(g.confirmAlertAction, body, "t", id, 403)
 	actor.PlatformAlerts = true

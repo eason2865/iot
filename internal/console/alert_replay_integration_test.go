@@ -98,6 +98,15 @@ func TestConcurrentSelectedReplay(t *testing.T) {
 		t.Fatalf("preview: %d %s", w.Code, w.Body)
 	}
 	confirm, _ := json.Marshal(map[string]string{"token": preview.Preview.Token})
+	// A different write permission cannot redeem a replay token, even if
+	// the operator still has access to the same tenant and alert.
+	actor.Tenants["alpha"] = Grant{Permissions: []string{"command:send"}}
+	denied := httptest.NewRecorder()
+	g.confirmAlertAction(denied, request(string(confirm)))
+	if denied.Code != http.StatusForbidden {
+		t.Fatalf("expected forbidden replay, got %d", denied.Code)
+	}
+	actor.Tenants["alpha"] = Grant{Permissions: []string{"dlq:replay"}}
 	done := make(chan *httptest.ResponseRecorder, 2)
 	for range 2 {
 		go func() { w := httptest.NewRecorder(); g.confirmAlertAction(w, request(string(confirm))); done <- w }()

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { tr } from "./i18n";
+import { can } from "./permissions";
 import LoginCard from "./LoginCard.vue";
 import DisplayControls from "./DisplayControls.vue";
 import { provideRequestSession } from "./composables/requestJournal";
@@ -34,7 +35,7 @@ const {
 provideRequestSession(() => session.value?.user);
 const {
   locationKey, fleetVisit, fleetTab, tenant, grant, visibleNav, section, id,
-  rolloutId, title, platformView, sub, go, fleetNavigate, navigate,
+  rolloutId, title, platformView, sub, go, enterTenant, fleetNavigate, navigate,
   pageKey, permissionError,
 } = useConsoleNavigation(session);
 const refreshKey = ref(0);
@@ -64,7 +65,7 @@ async function authenticate() {
     !session.value.tenants[tenant.value] ||
     !visibleNav.value.some((n) => n.key === section.value)
   )
-    go(Object.keys(session.value.tenants)[0], "overview");
+    enterTenant(Object.keys(session.value.tenants)[0]);
 }
 
 function refreshPage() {
@@ -110,7 +111,7 @@ function refreshPage() {
           <TenantSwitcher
             :current="tenant"
             :tenants="Object.keys(session.tenants)"
-            @select="go($event, 'overview')"
+            @select="enterTenant($event)"
           />
           <nav :aria-label="tr('主导航')">
             <template
@@ -235,6 +236,8 @@ function refreshPage() {
           :key="pageKey"
           :base="sub"
           :tenant="tenant"
+          :show-commands="can(grant,'command:view')"
+          :show-devices="can(grant,'device:view')"
           :platform="session.platformAlerts"
           :api="api"
           :refresh-key="refreshKey"
@@ -245,6 +248,7 @@ function refreshPage() {
           ref="activePage"
           :key="pageKey"
           :tenant="tenant"
+          :grant="grant"
           :monitoring="section === 'monitoring'"
           :grafanaURL="session.grafanaURL"
           :api="api"
@@ -257,7 +261,7 @@ function refreshPage() {
           :job-id="rolloutId"
           :base="sub + '/fleet'"
           :api="api"
-          :editable="!!(grant.write && grant.registerDevices)"
+          :grant="grant"
           :refresh-key="refreshKey"
         />
         <FleetWorkspace
@@ -276,6 +280,7 @@ function refreshPage() {
         <PeopleManager
           v-else-if="section === 'people'"
           :key="pageKey + refreshKey"
+          :own-roles="Object.values(session.tenants).flatMap(g => g.roles ?? [])"
           :api="api"
           :user="session.user"
         />
@@ -289,7 +294,7 @@ function refreshPage() {
         <TenantAccess
           v-else-if="section === 'tenants'"
           :tenants="session.tenants"
-          @select="go($event, 'overview')"
+          @select="enterTenant($event)"
         />
       </template>
     </main>

@@ -84,6 +84,9 @@ func (g *gateway) alertConversation(w http.ResponseWriter, r *http.Request) {
 		g.inspectAlert(w, r, tool.Name)
 		return
 	case contracts.ReadDeviceCommands:
+		if !requirePermission(w, r, "device:view") {
+			return
+		}
 		g.listDeviceCommands(w, r, tool.Target)
 		return
 	case contracts.ProposeDeviceCommand:
@@ -91,6 +94,9 @@ func (g *gateway) alertConversation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if tool.Name == contracts.ReadCommandStatus {
+		if !requirePermission(w, r, "command:view") {
+			return
+		}
 		if g.core == nil {
 			http.Error(w, "命令服务暂不可用", 503)
 			return
@@ -107,6 +113,9 @@ func (g *gateway) alertConversation(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]any{"observed": true, "answer": fmt.Sprintf(localized(r, "租户 %s · 设备 %s · 命令 %s\n状态：%s", "Tenant %s · Device %s · Command %s\nStatus: %s"), tenant, cmd.DeviceID, cmd.ID, cmd.Status)})
 		return
 	}
+	if tool.Name == contracts.ReadDeviceShadow && !requirePermission(w, r, "fleet:view") {
+		return
+	}
 	if tool.Name != contracts.ReadDeviceShadow && tool.Name != contracts.ProposeInterval {
 		invalidTenantRequest(w)
 		return
@@ -115,8 +124,7 @@ func (g *gateway) alertConversation(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "设备工作台暂不可用", 503)
 		return
 	}
-	if tool.Name == contracts.ProposeInterval && !current(r).Tenants[tenant].Write {
-		http.Error(w, "没有此租户的写权限", 403)
+	if tool.Name == contracts.ProposeInterval && !requirePermission(w, r, "shadow:update") {
 		return
 	}
 	device := &corev1.FleetDeviceRequest{TenantId: tenant, DeviceId: tool.Target}
@@ -206,10 +214,6 @@ func (g *gateway) confirmAlertAction(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := current(r)
 	tenant := r.PathValue("tenant")
-	if !actor.Tenants[tenant].Write {
-		http.Error(w, "没有此租户的写权限", 403)
-		return
-	}
 	if !extendAgentDeadline(w) {
 		return
 	}
@@ -235,6 +239,10 @@ func (g *gateway) confirmAlertAction(w http.ResponseWriter, r *http.Request) {
 	}
 	if time.Now().Unix() >= a.Expires {
 		http.Error(w, "确认已过期，请重新提出修改", 410)
+		return
+	}
+	required := map[string]string{contracts.ProposeDeviceCommand: "command:send", "replay": "dlq:replay", contracts.ProposeInterval: "shadow:update"}
+	if !requirePermission(w, r, required[a.Kind]) {
 		return
 	}
 	if a.Kind == contracts.ProposeDeviceCommand {

@@ -29,27 +29,28 @@ func (g *gateway) registerManagement(metrics *instrument.Metrics) {
 
 	register("GET "+base+"/devices/{device}/command-request", "", g.lookupCommandRequest)
 	register("POST "+base+"/devices/{device}/commands", "command.create", g.createDeviceCommand)
-	register("POST "+base+"/devices", "device.register", g.resource(managementwire.RegisterDevice))
-	for path, read := range map[string]managementwire.Resource{
-		"/overview":                   managementwire.Read(managementwire.TenantOverview),
-		"/devices":                    managementwire.Read(managementwire.ListDevices),
-		"/devices/{device}":           managementwire.Read(managementwire.GetDevice),
-		"/devices/{device}/status":    managementwire.Read(managementwire.GetDeviceStatus),
-		"/devices/{device}/telemetry": managementwire.Read(managementwire.ListTelemetry),
-		"/devices/{device}/commands":  managementwire.Read(managementwire.ListCommands),
-		"/commands":                   managementwire.Read(managementwire.ListCommands),
-		"/commands/{command}":         managementwire.Read(managementwire.GetCommand),
+	register("POST "+base+"/devices", "device.register", g.resource("device:create", managementwire.RegisterDevice))
+	for path, route := range map[string]struct {
+		permission string
+		read       managementwire.Resource
+	}{
+		"/overview":                   {"overview:view", managementwire.Read(managementwire.TenantOverview)},
+		"/devices":                    {"device:view", managementwire.Read(managementwire.ListDevices)},
+		"/devices/{device}":           {"device:view", managementwire.Read(managementwire.GetDevice)},
+		"/devices/{device}/status":    {"device:view", managementwire.Read(managementwire.GetDeviceStatus)},
+		"/devices/{device}/telemetry": {"device:view", managementwire.Read(managementwire.ListTelemetry)},
+		"/devices/{device}/commands":  {"command:view", managementwire.Read(managementwire.ListCommands)},
+		"/commands":                   {"command:view", managementwire.Read(managementwire.ListCommands)},
+		"/commands/{command}":         {"command:view", managementwire.Read(managementwire.GetCommand)},
 	} {
-		register("GET "+base+path, "", g.resource(read))
+		register("GET "+base+path, "", g.resource(route.permission, route.read))
 	}
 }
 
-func (g *gateway) resource(handle managementwire.Resource) http.HandlerFunc {
+func (g *gateway) resource(permission string, handle managementwire.Resource) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tenant := r.PathValue("tenant")
-		grant, ok := current(r).Tenants[tenant]
-		if !ok || (r.Method == http.MethodPost && !grant.RegisterDevices) {
-			http.Error(w, "没有此操作权限", http.StatusForbidden)
+		if !requirePermission(w, r, permission) {
 			return
 		}
 		if _, configured := g.Tenants[tenant]; !configured || g.core == nil {

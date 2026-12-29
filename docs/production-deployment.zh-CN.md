@@ -145,6 +145,8 @@ helm template iot charts/iot -n iot \
 
 ### 控制台入口
 
+使用持久化人员目录时，部署新版网关前在控制台库执行 [access.sql](../deploy/console/access.sql)，已有库可重复执行。除[人员与审计权限](console.md#启用持久化人员目录和操作审计)外，运行账号需要 `console_roles` 的 SELECT、INSERT、UPDATE、DELETE 和 `console_role_revision_seq` 的 USAGE。管理员在「人员与角色」按租户分配角色和单项权限。
+
 如需 [OIDC 统一登录和自动建档](console.md#oidc-统一登录)，启用 `console.managedAccess`，在人员库执行[控制台建表脚本](../deploy/console/access.sql)，授予网关对 `console_oidc_identities` 的 SELECT、INSERT 和 UPDATE 权限。登记外部 HTTPS 回调路径 `/console/api/oidc/callback`，在各副本共享的 `CONSOLE_CONFIG` Secret 中配置 `oidc`。保证网关能够访问身份提供方的发现、令牌和公钥端点。入口日志须排除回调查询参数。新建人员默认待授权，离职时需同步停用其控制台账号。
 
 EKS 示例使用 [AWS Load Balancer Controller](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/annotations/) 创建内网 ALB，仅监听 HTTPS 443。预先安装控制器，为 `ingress.host` 准备同区域 ACM 证书，由控制器[按域名发现证书](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/cert_discovery/)。使用 IP 目标模式时，负载均衡必须能访问 Pod 的 8080 端口。确认 `/readyz` 健康后，将内网 DNS 指向 ALB。
@@ -345,7 +347,7 @@ tracing:
 
 平台值班人员可从控制台左侧「AI 告警助手」查看报告并追问。按[控制台配置](console.md)设置平台级账号权限和独立凭据。仅在控制台接收补充分析时可省略两个外部渠道的配置。
 
-告警会话使用模型的 JSON 对象输出模式选择固定工具。设备查询沿用当前登录租户授权；修改 MQTT 设备采样周期还需要租户的 `write` 权限和一次单独确认。写入由管理网关调用 Core，Agent 使用现有只读取证凭据。启用 `console.podLogs=true` 后，网关通过命名空间 Role 列出 Pod 并读取日志。单条重放需要执行 `deploy/console/access.sql`，向网关授权重放表的 SELECT、INSERT 和 UPDATE(completed_at)，并允许网关读取死信主题、写入已配置的业务主题。物模型指令和死信重放均需租户写权限及人工确认。[会话操作说明](console.md#ai-告警助手)
+告警会话使用模型的 JSON 对象输出模式选择固定工具。设备查询沿用当前登录租户授权；修改 MQTT 设备采样周期还需要租户的 `shadow:update` 权限和一次单独确认。写入由管理网关调用 Core，Agent 使用现有只读取证凭据。启用 `console.podLogs=true` 后，网关通过命名空间 Role 列出 Pod 并读取日志。单条重放需要执行 `deploy/console/access.sql`，向网关授权重放表的 SELECT、INSERT 和 UPDATE(completed_at)，并允许网关读取死信主题、写入已配置的业务主题。物模型指令和死信重放分别要求 `command:send` 和 `dlq:replay`，均需人工确认。[会话操作说明](console.md#ai-告警助手)
 
 原始告警由 Grafana 联系人直接发送。一个联系人可组合钉钉、企业微信、邮件、Slack、Microsoft Teams 和通用 Webhook。自建 Grafana 使用邮件时先配置 SMTP。另加一个指向 Agent 的 Webhook，即可按服务和时间窗生成补充报告。报告可在控制台查看，也可由 Agent 同时投递到钉钉机器人和 HTTPS 通知网关。[Grafana 联系人配置](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/)
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { can } from "../../permissions";
 import RecordTable from "../../RecordTable.vue";
 import { tr } from "../../i18n.ts";
 import { computed, ref, watch } from "vue";
@@ -201,14 +202,14 @@ watch(
   <div class="heading">
     <h1>{{ id ? tr('设备详情') : tr('设备管理') }}</h1>
     <button
-      v-if="!id && grant.registerDevices"
+      v-if="!id && can(grant, 'device:create')"
       class="primary"
       @click="registering = true"
     >
       <Plus />{{ tr('注册设备') }}
     </button>
     <button
-      v-if="device && grant.write && lifecycle !== 'retired'"
+      v-if="device && can(grant, 'command:send') && lifecycle !== 'retired'"
       class="primary"
       @click="editing = !editing"
     >
@@ -245,19 +246,19 @@ watch(
       <dt>{{ tr('最近上报') }}</dt>
       <dd>{{ stamp(health?.lastSeenAt) }}</dd>
     </dl>
-    <button v-if="fleetEnabled" @click="emit('navigate', 'fleet', device.deviceId)">{{ tr('测点历史与影子') }}</button>
+    <button v-if="fleetEnabled && can(grant, 'fleet:view')" @click="emit('navigate', 'fleet', device.deviceId)">{{ tr('测点历史与影子') }}</button>
     <p v-if="modelError" role="alert">{{ tr('读取设备物模型失败：') }}{{ modelError }} <button @click="loadBoundModel">{{ tr('重试') }}</button></p>
-    <DeviceFirmware v-if="!modelError && boundModel?.supportsOta" :api="api" :tenant="tenant" :device="id" :refresh-key="refreshKey" />
+    <DeviceFirmware v-if="can(grant,'ota:view') && !modelError && boundModel?.supportsOta" :api="api" :tenant="tenant" :device="id" :refresh-key="refreshKey" />
     <details ref="accessPanel" v-if="accessEnabled && (profile || !modelError)" @toggle="event => { if ((event.target as HTMLDetailsElement).open) accessProfile(); }">
       <summary>{{ tr('接入配置') }}</summary>
       <p v-if="accessError" role="alert">{{ accessError }}
         <button :disabled="loadingAccess" @click="accessProfile()">{{ tr('重新读取') }}</button>
       </p>
       <p v-if="lifecycle === 'retired'">{{ tr('设备已退役，接入配置只读。') }}</p>
-      <DeviceAccess v-if="profile" :profile="profile" :metrics="boundModel?.metrics" :editable="canEditAccess(grant.registerDevices, lifecycle)" :busy="awaitingAccess || loadingAccess || loadingModel || !!modelError" @save="accessProfile" @reload="accessProfile()" />
+      <DeviceAccess v-if="profile" :profile="profile" :metrics="boundModel?.metrics" :editable="canEditAccess(can(grant, 'device:access'), lifecycle)" :busy="awaitingAccess || loadingAccess || loadingModel || !!modelError" @save="accessProfile" @reload="accessProfile()" />
     </details>
     <p v-if="sendError" class="error" role="alert">{{ sendError }}</p>
-    <template v-if="grant.write && !sending">
+    <template v-if="can(grant, 'command:send') && !sending">
       <p v-for="attempt in pending" :key="attempt.key" class="filterbar">
         {{ stamp(attempt.at) }} · {{ attempt.confirmed ? tr('提交已成功') : tr('命令结果尚未确认') }}
         <button @click="lookupCommand(attempt.key)">{{ tr('查询下发结果') }}</button>
@@ -284,6 +285,7 @@ watch(
       >
         {{ tr('遥测记录') }}</button
       ><button
+        v-if="can(grant,'command:view')"
         :aria-pressed="tab === 'commands'"
         @click="switchTab('commands')"
         :disabled="sending"

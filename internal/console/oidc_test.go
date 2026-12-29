@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -194,7 +195,7 @@ func TestOIDCLoginAcrossReplicas(t *testing.T) {
 		User string
 		Access
 	}
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &access) != nil || access.User != "reader" || access.ManageUsers || len(access.Tenants) != 1 || access.Tenants["factory"] != (Grant{}) {
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &access) != nil || access.User != "reader" || access.ManageUsers || len(access.Tenants) != 1 || !reflect.DeepEqual(access.Tenants["factory"], Grant{}) {
 		t.Fatal(w.Body.String())
 	}
 	if w = serveLogin(b, "GET", callback, "", flow); loginCookie(w, "iot_console") != nil {

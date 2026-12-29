@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { can } from "../../permissions";
 import { revealDetail } from "../../compactScreen";
 import RecordTable from "../../RecordTable.vue";
 import { stamp } from "../../workspace";
@@ -158,7 +159,7 @@ defineExpose({ load, refreshDisabled });
       <h2>{{ tr('业务规则') }}</h2>
       <p v-if="ruleAction.failure" class="error" role="alert">{{ ruleAction.failure }}</p>
       <p v-if="ruleAction.message" role="status">{{ ruleAction.message }}</p>
-      <form v-if="grant.write" class="filterbar lookup" @submit.prevent="ruleAction.run(createRule)">
+      <form v-if="can(grant,'alarm:rule:create') || can(grant,'alarm:rule:update')" class="filterbar lookup" @submit.prevent="ruleAction.run(createRule)">
         <label
           >{{ tr('产品与版本') }}<select
             :value="ruleModelKey"
@@ -213,7 +214,7 @@ defineExpose({ load, refreshDisabled });
           <button type="button" :disabled="ruleAction.busy" @click="resetRule">{{ tr("使用最新规则") }}</button>
         </template>
         <span v-if="thresholdHint" role="alert" class="error">{{ thresholdHint }}</span>
-        <button :disabled="ruleAction.busy || alarmBusy || !ruleModel || resolvingRule || awaitingRule || ruleConflict || !!thresholdHint">
+        <button v-if="can(grant, existingRule ? 'alarm:rule:update' : 'alarm:rule:create')" :disabled="ruleAction.busy || alarmBusy || !ruleModel || resolvingRule || awaitingRule || ruleConflict || !!thresholdHint">
           {{ existingRule ? tr('替换规则') : tr('添加规则') }}
         </button>
       </form>
@@ -288,7 +289,7 @@ defineExpose({ load, refreshDisabled });
             <th>{{ tr('事件 ID') }}</th>
             <th>{{ tr('设备告警') }}</th>
             <th>{{ tr('事件时间') }}</th>
-            <th v-if="grant.write">{{ tr('操作') }}</th>
+            <th v-if="can(grant,'webhook:retry')">{{ tr('操作') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -296,7 +297,7 @@ defineExpose({ load, refreshDisabled });
             <td>{{ item.id }}</td>
             <td>#{{ item.alarmId }} · {{ webhookEventLabel(item.event) }}</td>
             <td>{{ stamp(item.createdAt) }}</td>
-            <td v-if="grant.write">
+            <td v-if="can(grant,'webhook:retry')">
               <button :disabled="delivery.busy" @click="delivery.run(() => retryDelivery(item))">{{ tr('补发通知') }}</button>
             </td>
           </tr>
@@ -322,14 +323,14 @@ defineExpose({ load, refreshDisabled });
       <p v-if="openedAlarm.note">{{ openedAlarm.note }}</p>
       <button :disabled="alarmBusy" @click="emit('history', openedAlarm!)">{{ tr('查看告警时段曲线') }}</button>
       <form
-        v-if="grant.write && !openedAlarm.confirmedAt && !confirmed.has(openedAlarm.id)"
+        v-if="can(grant,'alarm:confirm') && !openedAlarm.confirmedAt && !confirmed.has(openedAlarm.id)"
         class="filterbar lookup"
         @submit.prevent="alarmAction.run(confirmAlarm)"
       >
         <label>{{ tr('处理记录') }}<input v-model="note" :disabled="alarmBusy" maxlength="300" /></label
         ><button :disabled="alarmBusy">{{ tr('确认告警') }}</button>
       </form>
-      <form v-if="grant.diagnose" class="filterbar lookup" @submit.prevent="analyze">
+      <form v-if="can(grant,'alarm:analyze')" class="filterbar lookup" @submit.prevent="analyze">
         <label
           >{{ tr('向 AI 告警助手追问') }}<input
             v-model="question"

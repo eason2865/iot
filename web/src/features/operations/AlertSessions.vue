@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import RecordTable from "../../RecordTable.vue";
-import { stamp } from "../../workspace";
+import { can } from "../../permissions";
+import { stamp, type Grant } from "../../workspace";
 import { tr } from "../../i18n.ts";
 import ActionConfirmation, { type ActionPreview } from "./ActionConfirmation.vue";
 import type { Request } from "../../request";
@@ -31,8 +32,10 @@ type Message = { role: "user" | "assistant"; content: string; observed?: boolean
 const props = defineProps<{
   alerts: AlertRecord[];
   tenant: string;
+  grant: Grant;
   api: Request;
 }>();
+const previewPermission = { command: "command:send", interval: "shadow:update", replay: "dlq:replay" } as const;
 const query = ref(""),
   state = ref("");
 const visible = computed(() =>
@@ -214,9 +217,9 @@ function onEnter(event: KeyboardEvent) {
               <div>{{ tr('原始错误') }} {{ stamp(row.at) }} · {{ row.device || tr('租户未识别') }}</div>
               <div>{{ tr('来源') }} {{ row.source }}<span v-if="!row.source.includes('/')"> · {{ row.sourcePartition }} / {{ row.sourceOffset }}</span></div>
               <div v-if="row.reason">{{ row.reason }}</div><p>{{ row.impact }}</p>
-              <button v-if="row.replayable" :disabled="!!pending" type="button" @click="ask(tr('预览重放 · 分区 ') + row.ref.partition + tr(' / 偏移 ') + row.ref.offset, 'replay-previews', row)">{{ tr('预览单条重放') }}</button>
+              <button v-if="row.replayable && can(grant, 'dlq:replay')" :disabled="!!pending" type="button" @click="ask(tr('预览重放 · 分区 ') + row.ref.partition + tr(' / 偏移 ') + row.ref.offset, 'replay-previews', row)">{{ tr('预览单条重放') }}</button>
             </details>
-            <ActionConfirmation v-if="turn.preview" :preview="turn.preview" :alert-id="selected.id" :api="api" @outcome="turn.outcome = $event" />
+            <ActionConfirmation v-if="turn.preview && turn.preview.tenant === tenant && can(grant, previewPermission[turn.preview.kind])" :preview="turn.preview" :alert-id="selected.id" :api="api" @outcome="turn.outcome = $event" />
           </div>
           <template v-if="pending">
             <div class="turn user"><div class="speaker">{{ tr('你') }}</div><p>{{ pending }}</p></div>

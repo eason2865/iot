@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { can } from "../../permissions";
 import { revealDetail } from "../../compactScreen";
 import PendingSubmissions from "./PendingSubmissions.vue";
 import { useJournal } from "./useJournal";
@@ -180,7 +181,7 @@ async function showDevice(target: Device | string, alarm?: Alarm) {
     <button :aria-pressed="tab === 'alarms'" :disabled="busy" @click="run(() => openTab('alarms'))">
       <BellRing />{{ tr('设备告警') }}
     </button>
-    <button :aria-pressed="tab === 'ota'" :disabled="busy" @click="run(() => openTab('ota'))">
+    <button v-if="can(grant, 'ota:view')" :aria-pressed="tab === 'ota'" :disabled="busy" @click="run(() => openTab('ota'))">
       <Download />{{ tr('OTA 固件升级') }}
     </button>
     <button :aria-pressed="tab === 'archives'" :disabled="busy" @click="run(() => openTab('archives'))">
@@ -206,10 +207,10 @@ async function showDevice(target: Device | string, alarm?: Alarm) {
     :key="root"
     :base="root"
     :api="api"
-    :editable="!!(grant.write && grant.registerDevices)"
+    :grant="grant"
     :refresh-key="refreshKey"
   />
-  <PendingSubmissions v-if="tab === 'models' && grant.registerDevices" :entries="entries" :journal="journal" :busy="busy"
+  <PendingSubmissions v-if="tab === 'models' && can(grant, 'model:publish')" :entries="entries" :journal="journal" :busy="busy"
     @inspect="item => run(async () => { inspectedModel = await definition(item.id, item.version!) })" />
   <ProductModels
     v-if="tab === 'models'"
@@ -224,7 +225,7 @@ async function showDevice(target: Device | string, alarm?: Alarm) {
         })
     "
     :busy="busy"
-    :editable="!!grant.registerDevices"
+    :editable="can(grant, 'model:publish')"
     @publish="(model) => run(() => publishModel(model))"
   />
   <EnergySites
@@ -249,7 +250,7 @@ async function showDevice(target: Device | string, alarm?: Alarm) {
       <button :disabled="busy">{{ tr('筛选') }}</button>
     </form>
     <form
-      v-if="grant.registerDevices"
+      v-if="can(grant, 'device:import')"
       class="filterbar lookup"
       @submit.prevent="run(importDevices)"
     >
@@ -274,7 +275,7 @@ async function showDevice(target: Device | string, alarm?: Alarm) {
       <h2>{{ selected.deviceId }}</h2>
       <p v-if="deviceModel" class="muted">{{ deviceModel.label }} · v{{ deviceModel.version }}</p>
       <DeviceFirmware
-        v-if="deviceModel?.supportsOta"
+        v-if="can(grant, 'ota:view') && deviceModel?.supportsOta"
         :key="selected.deviceId"
         :api="api"
         :tenant="tenant"
@@ -282,19 +283,21 @@ async function showDevice(target: Device | string, alarm?: Alarm) {
         :refresh-key="refreshKey"
       />
       <template
-        v-if="grant.registerDevices && selected.lifecycle && selected.lifecycle !== 'retired'"
+        v-if="selected.lifecycle && selected.lifecycle !== 'retired'"
       >
-        <p v-if="siteConflict" role="status">
+        <p v-if="can(grant,'device:site') && siteConflict" role="status">
           {{ tr('设备台账已更新，当前站点为') }} {{ selected.siteId || tr('未分配') }}{{ tr('。草稿仍基于旧版本。') }}
           <button :disabled="busy" @click="resetSite">{{ tr('放弃草稿，使用最新台账') }}</button>
         </p>
         <form
+          v-if="can(grant,'device:site') || can(grant,'device:retire') || can(grant, selected.lifecycle === 'active' ? 'device:disable' : 'device:enable')"
           class="filterbar lookup"
           @submit.prevent="run(() => updateDevice({ siteId: siteEdit.trim() }))"
         >
-          <label>{{ tr('所属站点') }}<input v-model="siteEdit" :disabled="busy" maxlength="64" /></label
-          ><button :disabled="busy">{{ tr('保存站点') }}</button>
+          <label v-if="can(grant,'device:site')">{{ tr('所属站点') }}<input v-model="siteEdit" :disabled="busy" maxlength="64" /></label
+          ><button v-if="can(grant,'device:site')" :disabled="busy">{{ tr('保存站点') }}</button>
           <button
+            v-if="can(grant, selected.lifecycle === 'active' ? 'device:disable' : 'device:enable')"
             type="button"
             :disabled="busy"
             @click="
@@ -308,6 +311,7 @@ async function showDevice(target: Device | string, alarm?: Alarm) {
             {{ selected.lifecycle === "active" ? tr('停用') : tr('启用') }}
           </button>
           <button
+            v-if="can(grant, 'device:retire')"
             type="button"
             :disabled="busy"
             @click="
@@ -318,15 +322,16 @@ async function showDevice(target: Device | string, alarm?: Alarm) {
             {{ tr('退役') }}
           </button>
         </form>
-        <p v-if="secretConflict" role="status">
+        <p v-if="can(grant,'device:rotate-secret') && secretConflict" role="status">
           {{ tr('设备台账已更新，密钥草稿仍基于旧版本。') }}
           <button :disabled="busy" @click="resetSecret">{{ tr('放弃密钥草稿') }}</button>
         </p>
         <form
+          v-if="can(grant,'device:rotate-secret') || can(grant,'device:revoke')"
           class="filterbar lookup"
           @submit.prevent="run(() => updateDevice({ secret: nextSecret }))"
         >
-          <label
+          <label v-if="can(grant, 'device:rotate-secret')"
             >{{ tr('新设备密钥（16～72 个 UTF-8 字节）') }}<input
               v-model="nextSecret"
               :disabled="busy"
@@ -334,9 +339,10 @@ async function showDevice(target: Device | string, alarm?: Alarm) {
               required
               autocomplete="new-password"
           /></label>
-          <button :disabled="busy || !nextSecret">{{ tr('轮换密钥') }}</button>
+          <button v-if="can(grant, 'device:rotate-secret')" :disabled="busy || !nextSecret">{{ tr('轮换密钥') }}</button>
           <button
             type="button"
+            v-if="can(grant,'device:revoke')"
             :disabled="busy || selected.revoked"
             @click="confirm(tr('确认吊销此设备的凭据？')) && run(() => updateDevice({ revoke: true }))"
           >

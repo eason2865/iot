@@ -6,9 +6,10 @@ import ScenarioDiagrams from "./ScenarioDiagrams.vue";
 import AlertSessions, { type AlertRecord } from "./AlertSessions.vue";
 import { usePageRequest } from "../../composables/usePageRequest";
 import type { Request } from "../../request";
-import type { Monitoring, Page } from "../../workspace";
+import type { Grant, Monitoring, Page } from "../../workspace";
 const props = defineProps<{
   tenant: string;
+  grant: Grant;
   monitoring: boolean;
   grafanaURL?: string;
   api: Request;
@@ -44,6 +45,7 @@ watch(
     v-else-if="!busy && !error"
     :alerts="alerts"
     :tenant="tenant"
+    :grant="grant"
     :api="api"
   />
   <p v-if="busy" role="status">{{ tr('正在读取…') }}</p>

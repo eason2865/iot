@@ -86,6 +86,9 @@ func (g *gateway) lookup(ctx context.Context, name string) (account, error) {
 	if err = json.Unmarshal(data, &a.Access); err != nil {
 		return account{}, err
 	}
+	if err := g.resolveRoles(ctx, name, &a); err != nil {
+		return account{}, err
+	}
 	// A removed infrastructure credential immediately makes that tenant inaccessible.
 	for t := range a.Tenants {
 		if _, ok := g.Tenants[t]; !ok {
@@ -161,7 +164,14 @@ func (g *gateway) listAccounts(w http.ResponseWriter, r *http.Request) {
 		diagnosable[t] = g.agent != "" && c.Operator != ""
 	}
 	sort.Strings(tenants)
-	reply(w, map[string]any{"items": items, "nextCursor": cursor, "tenants": tenants, "diagnosable": diagnosable, "alertsAvailable": g.agent != "" && g.AlertToken != ""})
+	// Release the directory cursor before requesting another connection on full pages.
+	rows.Close()
+	roles, err := readRoles(r.Context(), g.db)
+	if err != nil {
+		http.Error(w, "人员目录暂不可用", 503)
+		return
+	}
+	reply(w, map[string]any{"roles": roles, "items": items, "nextCursor": cursor, "tenants": tenants, "diagnosable": diagnosable, "alertsAvailable": g.agent != "" && g.AlertToken != ""})
 }
 
 func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
@@ -171,10 +181,11 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Username string  `json:"username"`
-		Key      string  `json:"key"`
-		Revision int64   `json:"revision"`
-		Access   *Access `json:"access"`
+		Username      string           `json:"username"`
+		Key           string           `json:"key"`
+		Revision      int64            `json:"revision"`
+		Access        *Access          `json:"access"`
+		RoleRevisions map[string]int64 `json:"roleRevisions"`
 	}
 	if contracts.DecodeRequestJSON(http.MaxBytesReader(w, r.Body, 64<<10), &in) != nil || in.Access == nil {
 		http.Error(w, "人员配置无效", 400)
@@ -204,13 +215,6 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "平台运维尚未配置", 400)
 		return
 	}
-	for t, grant := range in.Access.Tenants {
-		c, ok := g.Tenants[t]
-		if !ok || (grant.Diagnose && (c.Operator == "" || g.agent == "")) {
-			http.Error(w, "租户或诊断权限无效", 400)
-			return
-		}
-	}
 	ctx := r.Context()
 	tx, err := g.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -218,19 +222,7 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	// Mutations serialize across replicas. Recheck the actor under the lock so
-	// an already revoked administrator cannot commit a previously admitted edit.
-	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(148373, 1)"); err != nil {
-		http.Error(w, "变更失败", 503)
-		return
-	}
-	var fresh bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM console_accounts WHERE username=$1 AND revision=$2 AND access @> '{"manageUsers":true}' AND NOT access @> '{"disabled":true}')`, actor.name, actor.Revision).Scan(&fresh); err != nil {
-		http.Error(w, "无法核验权限", 503)
-		return
-	}
-	if !fresh {
-		http.Error(w, "请重新登录", 401)
+	if !lockAdministrator(w, r, tx) || !g.validateGrants(w, r, tx, in.Access.Tenants, in.RoleRevisions) {
 		return
 	}
 	var old json.RawMessage
@@ -287,4 +279,24 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(map[string]any{"username": name, "revision": rev + 1})
+}
+
+func lockAdministrator(w http.ResponseWriter, r *http.Request, tx *sql.Tx) bool {
+	ctx, actor := r.Context(), current(r)
+	// Mutations serialize across replicas. Recheck the actor under the lock so
+	// an already revoked administrator cannot commit a previously admitted edit.
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(148373, 1)"); err != nil {
+		http.Error(w, "变更失败", 503)
+		return false
+	}
+	var fresh bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM console_accounts WHERE username=$1 AND revision=$2 AND access @> '{"manageUsers":true}' AND NOT access @> '{"disabled":true}')`, actor.name, actor.Revision).Scan(&fresh); err != nil {
+		http.Error(w, "无法核验权限", 503)
+		return false
+	}
+	if !fresh {
+		http.Error(w, "请重新登录", 401)
+		return false
+	}
+	return true
 }

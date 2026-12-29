@@ -72,10 +72,13 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 		if action == "ota.rollout.control" {
 			target = r.PathValue("job")
 		}
+		if action == "role.update" || action == "role.delete" {
+			target = r.PathValue("role")
+		}
 		if action == "account.update" {
 			target = r.PathValue("user")
 		}
-		if action == "device.register" || action == "account.create" || action == "fleet.model.publish" || action == "ota.rollout.create" || action == "ota.firmware.publish" || action == "ota.firmware.upload" {
+		if action == "device.register" || action == "role.create" || action == "account.create" || action == "fleet.model.publish" || action == "ota.rollout.create" || action == "ota.firmware.publish" || action == "ota.firmware.upload" {
 			limit := int64(1 << 20)
 			if action != "device.register" {
 				limit = 64 << 10
@@ -90,6 +93,7 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 				DeviceID  string `json:"deviceId"`
 				ProductID string `json:"id"`
 				Username  string `json:"username"`
+				Role      string `json:"name"`
 				Product   string `json:"product"`
 			}
 			if json.Unmarshal(raw, &ids) == nil {
@@ -100,6 +104,8 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 					target = ids.Product
 				case "fleet.model.publish", "ota.rollout.create":
 					target = ids.ProductID
+				case "role.create":
+					target = ids.Role
 				case "account.create":
 					target = ids.Username
 				}
@@ -125,7 +131,7 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 		}
 		// An interrupted cross-service write retains the intent as unconfirmed.
 		// Finalize even if the browser disconnected after the upstream committed.
-		if !(action == "account.create" || action == "account.update") || result.code >= 300 {
+		if !(action == "account.create" || action == "account.update" || action == "role.create" || action == "role.update" || action == "role.delete") || result.code >= 300 {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), auditFinishTimeout)
 			_, err = g.db.ExecContext(ctx, "UPDATE console_audit SET http_status=$2,finished_at=clock_timestamp(),command_id=$3 WHERE id=$1 AND finished_at IS NULL", id, result.code, scope.command)
 			cancel()

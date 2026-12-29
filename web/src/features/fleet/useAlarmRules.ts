@@ -1,3 +1,4 @@
+import { can } from "../../permissions";
 import { useVersionedDraft } from "../../composables/useVersionedDraft";
 import { tr } from "../../i18n.ts";
 import { useCursorPage, type CursorPage } from "./cursorPage";
@@ -44,7 +45,7 @@ export function useAlarmRules(props: {
   // The selected metric may already have a rule beyond the visible list page.
   const lookup = computed(() => {
     const { productId, modelVersion, metric } = rule.value;
-    if (!props.grant.write || !nextRule.value || listedRule.value || !productId || !metric)
+    if ((!can(props.grant,'alarm:rule:create') && !can(props.grant,'alarm:rule:update')) || !nextRule.value || listedRule.value || !productId || !metric)
       return "";
     return new URLSearchParams({
       productId,
@@ -111,6 +112,7 @@ export function useAlarmRules(props: {
     if (draft.conflict.value) throw Error(tr("规则已变更，请核对当前规则和草稿"));
     if (resolvingRule.value || awaitingRule.value) throw Error(tr('正在读取当前规则，请稍后重试'));
     const previous = existingRule.value;
+    if (!can(props.grant, previous ? "alarm:rule:update" : "alarm:rule:create")) return false;
     if (previous && !globalThis.confirm(tr('替换当前规则并关闭它的活动告警？历史记录将保留原阈值。')))
       return false;
     await request("/rules", "POST", { ...rule.value, replacesId: previous?.id });

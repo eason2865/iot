@@ -1,10 +1,22 @@
 .access-dialog {
-  width: min(590px, 94vw);
+  width: min(760px, 94vw);
+  scroll-padding-bottom: 88px;
   max-height: 90dvh;
   border: 1px solid var(--border);
   border-radius: 12px;
   color: inherit;
   padding: 24px;
+}
+.access-dialog .form-actions {
+  position: sticky;
+  bottom: -24px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  padding: 12px 0;
+  margin-bottom: -12px;
+}
+@media (max-width: 960px) {
+  .access-dialog .form-actions { bottom: -16px; }
 }
 .access-dialog::backdrop {
   background: var(--veil);

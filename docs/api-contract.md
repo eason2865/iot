@@ -168,9 +168,17 @@ REST acknowledgement body:
   another attempt with the same command ID. Devices must deduplicate command IDs.
   A device-reported `acked` result is not independent proof of physical success.
 
+## Console roles and permissions
+
+Console session permissions apply per tenant. The [catalog](../internal/iam/permissions.json) lists each ID, preset, Chinese and English labels, and required read permissions. `GET /console/api/session` returns each tenant’s effective role and direct permission union. Required reads are derived from the catalog. The standalone management token API has its own access checks.
+
+With a persistent directory, a personnel administrator can use `GET /console/api/accounts` to read role definitions and original account assignments. Create a role with `POST /console/api/roles` and a JSON body such as `{"name":"dispatch","permissions":["command:send"]}`. Use `PUT /console/api/roles/{name}` with the same name, current revision and new permissions. DELETE on that path takes the name and revision. Remove assignments before deletion.
+
+When saving an account, include the selected role names in `access.tenants.{tenant}.roles`, optional direct grants in `permissions`, and the reviewed versions in a top-level `roleRevisions` map keyed by role name. A stale role or account returns 409. A changed role invalidates affected sessions. Requests without the required action permission return 403.
+
 ## Device access profiles
 
-The console reads or replaces a profile at `/console/api/tenants/{tenant}/devices/{device}/access` (GET or PUT). Updating it requires the tenant device registration grant. The product ID must match the registered device. Modeled devices validate register mappings against their bound version. Unmodeled devices can map arbitrary valid measurement names. Send the revision from GET on every PUT. A stale revision returns 409. A switch to Modbus requires all pending commands and OTA targets to finish. Modbus profiles allow telemetry collection only.
+The console reads or replaces a profile at `/console/api/tenants/{tenant}/devices/{device}/access` (GET or PUT). Updating it requires `device:access`. The product ID must match the registered device. Modeled devices validate register mappings against their bound version. Unmodeled devices can map arbitrary valid measurement names. Send the revision from GET on every PUT. A stale revision returns 409. A switch to Modbus requires all pending commands and OTA targets to finish. Modbus profiles allow telemetry collection only.
 
 ```json
 {"revision":0,"productId":"energy-storage","protocol":"modbus-tcp","unitId":1,"registers":[{"metric":"soc","address":0,"table":"holding","encoding":"uint16","scale":0.1}]}
@@ -186,9 +194,9 @@ MQTT telemetry may carry `backfill: true` for buffered samples. Omission or `fal
 
 ## Product models and fleet operations
 
-A console session can list its tenant's model versions at
+A console session with `fleet:view` can list its tenant's model versions at
 `GET /console/api/tenants/{tenant}/fleet/models`. A session with the
-`registerDevices` grant can publish a model to the same resource with POST.
+`model:publish` permission can publish a model to the same resource with POST.
 
 ```json
 {"id":"fleet-terminal","label":"Vehicle terminal","version":1,"metrics":[{"key":"speedKmh","label":"Speed","unit":"km/h","min":0,"max":120}],"commands":[{"name":"capture","parameters":[{"key":"samples","min":1,"max":8}]}]}
@@ -281,7 +289,7 @@ Under the same tenant and alert path, GET `logs` returns bounded, sanitized pod 
 
 Each Worker runs four senders. Each sender claims one event at a time, up to 32 events per batch. A delivery cycle allows eight attempts per event. The final attempt remains pending until its lease ends or delivery succeeds.
 
-The console lists exhausted device alarm deliveries at `GET /console/api/tenants/{tenant}/fleet/webhook-failures`. The response contains up to 50 `items` ordered by descending event ID. Each item has string `id` and `alarmId`, `event` (`opened`, `recovered`, `rule_replaced` or `retired`) and `createdAt`. Pass the nonempty string cursor as `?before={next}` for the next page. Keep IDs as decimal strings in browser clients. A tenant writer can queue another delivery cycle with `POST /console/api/tenants/{tenant}/fleet/webhook-failures/{id}/retries`. A 204 response means queued. A 409 means there is no eligible exhausted event for that tenant and ID. Redelivery uses the original ID and signed body. The receiver can use event IDs to order late retries of earlier alarm transitions.
+The console lists exhausted device alarm deliveries at `GET /console/api/tenants/{tenant}/fleet/webhook-failures`. The response contains up to 50 `items` ordered by descending event ID. Each item has string `id` and `alarmId`, `event` (`opened`, `recovered`, `rule_replaced` or `retired`) and `createdAt`. Pass the nonempty string cursor as `?before={next}` for the next page. Keep IDs as decimal strings in browser clients. A user with `webhook:retry` can queue another delivery cycle with `POST /console/api/tenants/{tenant}/fleet/webhook-failures/{id}/retries`. A 204 response means queued. A 409 means there is no eligible exhausted event for that tenant and ID. Redelivery uses the original ID and signed body. The receiver can use event IDs to order late retries of earlier alarm transitions.
 
 Forecast profiles require an IANA `timeZone`. Storage settings require an ISO currency code in `currency`. A day may span 23 or 25 hours. Use the returned start, interval and forecast length to reconstruct the time axis. Console requests use `Accept-Language: en` or `zh-CN` for interactive answers.
 
@@ -292,7 +300,7 @@ Measurement forecasts, immutable storage plans, review and optional model APIs a
 
 Under `/console/api/tenants/{tenant}/fleet/devices/{device}/vehicle`, POST to `/report` with a local calendar date and IANA time zone, for example `{"date":"2026-12-07","timeZone":"America/Los_Angeles","plannedKm":100,"reservePct":20}`. Omit planned distance to skip the trip estimate. The report uses the model version bound to the device. It requires `speedKmh` (km/h) and `odometerKm` (km) and includes `tractionBatterySocPct` and `fuelLevelPct` only when defined in percent. The report includes daily readings, observed distance, gaps, low-charge coverage and overlapping alarms. The optional estimate uses the most recent charge from the last 15 minutes and seven days of paired odometer and charge readings, independent of the report date. Missing optional measurements and distance estimates are omitted. An unavailable estimate includes a reason.
 
-POST to `/questions` with the same body and a `question` of 1–500 characters to return `{answer,evidence}`. The language model selects relevant report topics. Core formats numeric answers and trip advice from the returned evidence, including when a model responds with unstructured text. Reading the report requires tenant access. Questions require tenant write access and the shared language model. [Vehicle workspace](console.md#车辆助手)
+POST to `/questions` with the same body and a `question` of 1–500 characters to return `{answer,evidence}`. The language model selects relevant report topics. Core formats numeric answers and trip advice from the returned evidence, including when a model responds with unstructured text. Reading the report requires `fleet:view`. Questions require `vehicle:ask` and the shared language model. [Vehicle workspace](console.md#车辆助手)
 
 See the [OTA API and device integration guide](ota.md) for signed firmware releases, batched jobs, progress and reboot verification. Set `supportsOta` to true when publishing a custom model version to enable upgrades for devices registered against it. The field defaults to false. Release signing keys are scoped to tenant and product.
 

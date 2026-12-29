@@ -47,7 +47,9 @@ func TestConsoleIDsRoundTripAboveSafeInteger(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"replacesId":"9007199254740993"}`))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	g.addFleetRule(w, req)
+	req.SetPathValue("tenant", "t")
+	actor := person{account: account{Access: Access{Tenants: map[string]Grant{"t": {Permissions: []string{"alarm:rule:update"}}}}}}
+	g.addFleetRule(w, req.WithContext(context.WithValue(req.Context(), personKey{}, actor)))
 	if w.Code >= 300 || client.replaced != id {
 		t.Fatal(w.Code, w.Body.String(), client.replaced)
 	}

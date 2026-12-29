@@ -14,8 +14,7 @@ func insightKey(r *http.Request) *pb.InsightKey {
 }
 func (g *gateway) registerInsights() {
 	const base = "/devices/{device}/insights/{metric}"
-	read := func(Grant) bool { return true }
-	write := func(grant Grant) bool { return grant.Write }
+	read := allow("fleet:view")
 	const vehicle = fleetPrefix + "/devices/{device}/vehicle"
 	vehicleInput := func(w http.ResponseWriter, r *http.Request) *pb.VehicleReportRequest {
 		in := new(pb.VehicleReportRequest)
@@ -33,7 +32,7 @@ func (g *gateway) registerInsights() {
 			protoResult(w, out, err)
 		}
 	}, 25*time.Second)
-	g.tenantRoute("POST", vehicle+"/questions", "insight.vehicle.question", write, func(w http.ResponseWriter, r *http.Request) {
+	g.tenantRoute("POST", vehicle+"/questions", "insight.vehicle.question", allow("vehicle:ask"), func(w http.ResponseWriter, r *http.Request) {
 		if in := vehicleInput(w, r); in != nil {
 			out, err := g.insights.VehicleQuestion(r.Context(), in, managementwire.WithCallTimeout(55*time.Second))
 			protoResult(w, out, err)
@@ -43,7 +42,7 @@ func (g *gateway) registerInsights() {
 		out, err := g.insights.GetProfile(r.Context(), insightKey(r))
 		protoResult(w, out, err)
 	})
-	g.fleetRoute("PUT", base, "insight.profile.save", write, func(w http.ResponseWriter, r *http.Request) {
+	g.fleetRoute("PUT", base, "insight.profile.save", allow("forecast:configure"), func(w http.ResponseWriter, r *http.Request) {
 		profile := new(pb.InsightProfile)
 		if !protoBody(w, r, profile) {
 			return
@@ -51,7 +50,7 @@ func (g *gateway) registerInsights() {
 		out, err := g.insights.SaveProfile(r.Context(), &pb.SaveInsightProfile{Key: insightKey(r), Profile: profile})
 		protoResult(w, out, err)
 	})
-	g.tenantRoute("POST", fleetPrefix+base+"/runs", "insight.run.create", write, func(w http.ResponseWriter, r *http.Request) {
+	g.tenantRoute("POST", fleetPrefix+base+"/runs", "insight.run.create", allow("forecast:run"), func(w http.ResponseWriter, r *http.Request) {
 		in := new(pb.InsightRunRequest)
 		if !protoBody(w, r, in) {
 			return
@@ -74,7 +73,7 @@ func (g *gateway) registerInsights() {
 		out, err := g.insights.ReviewRun(ctx, readRun(r))
 		protoResult(w, out, err)
 	}, reviewTimeout+2*time.Second)
-	g.tenantRoute("POST", fleetPrefix+base+"/runs/{id}/suggestions", "insight.scenario.suggest", write, func(w http.ResponseWriter, r *http.Request) {
+	g.tenantRoute("POST", fleetPrefix+base+"/runs/{id}/suggestions", "insight.scenario.suggest", allow("forecast:ask"), func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Question string `json:"question"`
 		}

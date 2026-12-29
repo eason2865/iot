@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Include new domain, application and persistence subpackages automatically.
-domains=(./internal/{command,contracts,device,telemetry,alarm,energy,readmodel,productmodel})
+domains=(./internal/{command,iam,contracts,device,telemetry,alarm,energy,readmodel,productmodel})
 applications=()
 stores=()
 packages=$(go list ./internal/...)

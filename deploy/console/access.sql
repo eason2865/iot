@@ -6,6 +6,14 @@ CREATE TABLE IF NOT EXISTS console_accounts (
     revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0)
 );
 
+-- Role names are immutable. Recreating a deleted name must not reuse its revision.
+CREATE SEQUENCE IF NOT EXISTS console_role_revision_seq;
+CREATE TABLE IF NOT EXISTS console_roles (
+    name text PRIMARY KEY,
+    permissions jsonb NOT NULL CHECK (jsonb_typeof(permissions)='array' AND jsonb_array_length(permissions)>0),
+    revision bigint NOT NULL DEFAULT nextval('console_role_revision_seq')
+);
+
 -- A console account can be linked to one verified identity. Profile fields
 -- are for display only. Grants and account revisions stay in console_accounts.
 CREATE TABLE IF NOT EXISTS console_oidc_identities (

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { can } from "../../permissions";
 import { tr } from "../../i18n.ts";
 import { computed, watch } from "vue";
 import { Activity, Download } from "@lucide/vue";
@@ -78,7 +79,7 @@ watch(
       :profile="access"
       :metrics="deviceModel?.metrics"
       :editable="
-        canEditAccess(grant.registerDevices, selected.lifecycle)
+        canEditAccess(can(grant, 'device:access'), selected.lifecycle)
       "
       :busy="busy || loadingConfig"
       @save="(profile) => save(() => saveAccess(profile))"
@@ -105,7 +106,7 @@ watch(
     <form
       v-if="
         shadow &&
-        grant.write &&
+        can(grant, 'shadow:update') &&
         (!selected.lifecycle || selected.lifecycle === 'active') &&
         !selected.revoked
       "
@@ -139,7 +140,7 @@ watch(
       :api="api"
       :base="root + path + '/vehicle'"
       :metrics="deviceModel.metrics"
-      :writable="!!grant.write"
+      :writable="can(grant, 'vehicle:ask')"
     />
     <h3><Activity aria-hidden="true" /> {{ tr('测点历史') }}</h3>
     <form
@@ -162,7 +163,7 @@ watch(
       >
       <button :disabled="busy">{{ tr('查询') }}</button>
       <a
-        v-if="history"
+        v-if="history && can(grant, 'history:export')"
         class="button-link"
         :href="'/console/api' + root + history.url + '&format=csv'"
         ><Download />{{ tr('导出 CSV') }}</a

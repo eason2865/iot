@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc"
 
 	"iot/internal/contracts"
+	"iot/internal/iam"
 	"iot/internal/instrument"
 	"iot/internal/objectstore"
 	corev1 "iot/proto/core/v1"
@@ -29,11 +30,7 @@ import (
 //go:embed all:static
 var assets embed.FS
 
-type Grant struct {
-	RegisterDevices bool `json:"registerDevices,omitempty"`
-	Write           bool `json:"write"`
-	Diagnose        bool `json:"diagnose"`
-}
+type Grant = iam.Grant
 
 type Access struct {
 	ManageUsers    bool `json:"manageUsers,omitempty"`
@@ -142,7 +139,7 @@ func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *
 			}
 			for t, grant := range a.Tenants {
 				c, ok := g.Tenants[t]
-				if !ok || (grant.Diagnose && (c.Operator == "" || g.agent == "")) {
+				if !ok || !grant.Valid() || len(grant.Roles) > 0 || (needsAgent(grant) && (c.Operator == "" || g.agent == "")) {
 					return nil, errors.New("invalid console tenant grant")
 				}
 			}
@@ -153,6 +150,9 @@ func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *
 			return nil, err
 		}
 		g.mux.HandleFunc("GET /console/api/accounts", g.listAccounts)
+		g.mux.HandleFunc("POST /console/api/roles", g.audited("role.create", g.changeRole))
+		g.mux.HandleFunc("PUT /console/api/roles/{role}", g.audited("role.update", g.changeRole))
+		g.mux.HandleFunc("DELETE /console/api/roles/{role}", g.audited("role.delete", g.changeRole))
 		g.mux.HandleFunc("POST /console/api/accounts", g.audited("account.create", g.changeAccount))
 		g.mux.HandleFunc("PUT /console/api/accounts/{user}", g.audited("account.update", g.changeAccount))
 		g.mux.HandleFunc("GET /console/api/audit-events", g.listAudit)
@@ -380,7 +380,7 @@ func (g *gateway) registerCommandDiagnosis() {
 
 func (g *gateway) diagnoseCommand(w http.ResponseWriter, r *http.Request) {
 	tenant, command := r.PathValue("tenant"), r.PathValue("command")
-	if !current(r).Tenants[tenant].Diagnose {
+	if !current(r).Tenants[tenant].Can("command:diagnose") {
 		http.Error(w, "没有此操作权限", 403)
 		return
 	}

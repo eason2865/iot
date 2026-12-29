@@ -1,3 +1,4 @@
+import { can, menuAllowed } from "./permissions";
 import { computed, onMounted, onUnmounted, ref, type Ref } from "vue";
 import { Activity, BellRing, Users, ClipboardList, Cpu, Layers3, LayoutDashboard, Terminal } from "@lucide/vue";
 import { locale, tr } from "./i18n.ts";
@@ -75,6 +76,7 @@ export function useConsoleNavigation(session: Ref<Session | undefined>) {
   const visibleNav = computed(() =>
     nav.filter(
       (n) =>
+        menuAllowed(grant.value,n.key) &&
         (!n.platform || session.value?.platformAlerts) &&
         (!n.fleet || session.value?.fleet) &&
         (!n.permission ||
@@ -84,7 +86,7 @@ export function useConsoleNavigation(session: Ref<Session | undefined>) {
     ),
   );
   const section = computed(
-    () => nav.find((n) => n.key === path.value[1])?.key || "overview",
+    () => nav.find((n) => n.key === path.value[1])?.key || visibleNav.value[0]?.key || "tenants",
   );
   const id = computed(() => path.value[2] || "");
   const rolloutId = computed(() => section.value === "fleet" && id.value === "ota" && path.value[3] === "jobs" ? path.value[4] || "" : "");
@@ -101,6 +103,10 @@ export function useConsoleNavigation(session: Ref<Session | undefined>) {
     ["alerts", "monitoring"].includes(section.value),
   );
   const sub = computed(() => "/tenants/" + encodeURIComponent(tenant.value));
+  function enterTenant(t: string) {
+    const target = nav.find(n => !n.platform && !n.permission && (!n.fleet || session.value?.fleet) && menuAllowed(session.value?.tenants[t], n.key));
+    go(t, target?.key || "tenants");
+  }
   function go(t: string, s: string, item = "") {
     location.hash =
       "/" + [t, s, ...(item ? [item] : [])].map(encodeURIComponent).join("/");
@@ -126,7 +132,8 @@ export function useConsoleNavigation(session: Ref<Session | undefined>) {
   );
   const permissionError = computed(() => {
     if (!grant.value) return tr('当前账号无权访问此租户');
-    if (!visibleNav.value.some((item) => item.key === section.value))
+    if ((section.value === "fleet" && (rolloutId.value || fleetTab.value === "ota") && !can(grant.value, "ota:view")) ||
+        !visibleNav.value.some((item) => item.key === section.value))
       return tr('当前账号缺少访问权限');
     return "";
   });
@@ -135,7 +142,7 @@ export function useConsoleNavigation(session: Ref<Session | undefined>) {
   onUnmounted(() => window.removeEventListener("hashchange", hashChange));
   return {
     locationKey, fleetVisit, fleetTab, tenant, grant, visibleNav, section, id,
-    rolloutId, title, platformView, sub, go, fleetNavigate, navigate,
+    rolloutId, title, platformView, sub, go, enterTenant, fleetNavigate, navigate,
     pageKey, permissionError,
   };
 }

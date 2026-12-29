@@ -3,6 +3,7 @@ package console
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -122,7 +123,7 @@ func TestOIDCConcurrentFirstLoginAndIssuerIsolation(t *testing.T) {
 		t.Fatal("unverified email saved", err)
 	}
 	account, err := a.lookup(t.Context(), name)
-	if err != nil || len(account.Tenants) != 1 || account.Tenants["factory"] != (Grant{}) || account.ManageUsers {
+	if err != nil || len(account.Tenants) != 1 || !reflect.DeepEqual(account.Tenants["factory"], Grant{}) || account.ManageUsers {
 		t.Fatal("expected only read access", err)
 	}
 	other := oidcGateway(t, testIssuer(t, ""), testOrigin, db, defaults)

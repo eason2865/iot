@@ -17,6 +17,8 @@ const props = defineProps<{
   base: string;
   tenant: string;
   platform: boolean;
+  showCommands: boolean;
+  showDevices: boolean;
   api: Request;
   refreshKey: number;
 }>();
@@ -36,7 +38,7 @@ watch(
       summary.value = undefined;
       const [overview, recent, targets] = await Promise.allSettled([
         props.api<Overview>(props.base + "/overview", { signal }),
-        props.api<Page<CommandRecord>>(props.base + "/commands?pageSize=5", { signal }),
+        props.showCommands ? props.api<Page<CommandRecord>>(props.base + "/commands?pageSize=5", { signal }) : Promise.resolve({items: []}),
         props.platform
           ? props.api<Monitoring>("/monitoring", { signal })
           : Promise.resolve(undefined),
@@ -83,6 +85,8 @@ watch(
     v-if="summary"
     :summary="summary"
     :commands="commands"
+    :show-commands="showCommands"
+    :show-devices="showDevices"
     :commands-error="commandsError"
     :platform="platform"
     :monitor="monitor"

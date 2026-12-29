@@ -90,8 +90,7 @@ func (g *gateway) commandPayload(w http.ResponseWriter, r *http.Request, a *aler
 }
 
 func (g *gateway) previewDeviceCommand(w http.ResponseWriter, r *http.Request, t contracts.AlertTool) {
-	if !current(r).Tenants[r.PathValue("tenant")].Write {
-		http.Error(w, "没有此租户的写权限", 403)
+	if !requirePermission(w, r, "command:send") {
 		return
 	}
 	a := newAlertAction(r, t.Name)

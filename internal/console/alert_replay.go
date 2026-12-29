@@ -43,8 +43,7 @@ func (g *gateway) previewReplay(w http.ResponseWriter, r *http.Request) {
 	if !alertAccess(w, r) || !extendAgentDeadline(w) {
 		return
 	}
-	if !current(r).Tenants[r.PathValue("tenant")].Write {
-		http.Error(w, "没有此租户的写权限", 403)
+	if !requirePermission(w, r, "dlq:replay") {
 		return
 	}
 	var ref letterRef

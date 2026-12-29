@@ -2,6 +2,7 @@
 import RecordTable from "../../RecordTable.vue";
 import { tr } from "../../i18n.ts";
 import { ArrowRight, Layers3 } from "@lucide/vue";
+import { label } from "../../permissions";
 import { businessWriteLabel, deviceManagementLabel } from "../../access";
 import type { Grant } from "../../workspace";
 defineProps<{ tenants: Record<string, Grant> }>();
@@ -29,9 +30,11 @@ const emit = defineEmits<{ select: [tenant: string] }>();
           <td>{{ t }}</td>
           <td>
             <div class="grant-list">
-              <span>{{ tr('查看') }}</span><span v-if="g.write">{{ businessWriteLabel }}</span
+              <span v-for="role in g.roles" :key="role">{{ role }}</span>
+              <span v-for="id in g.permissions" :key="id">{{ label(id) }}</span>
+              <span v-if="!g.permissions && !g.roles">{{ tr('查看') }}</span><span v-if="g.write">{{ businessWriteLabel }}</span
               ><span v-if="g.registerDevices">{{ deviceManagementLabel }}</span
-              ><span v-if="g.diagnose">{{ tr('命令诊断') }}</span>
+              ><span v-if="g.diagnose">{{ tr('诊断分析') }}</span>
             </div>
           </td>
           <td>

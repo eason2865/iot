@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"iot/internal/telemetry/application"
-	"iot/internal/telemetry/archive"
 	telemetrypg "iot/internal/telemetry/postgres"
 )
 
@@ -70,7 +69,7 @@ func benchmarkArchive(b *testing.B, large bool) {
 		limits.MiBPerSecond = rate
 	}
 	s := isolatedPostgresStore(b)
-	sink := &timedSink{Sink: testArchiveStore(b)}
+	sink := testArchiveStore(b)
 	ctx := b.Context()
 	batch := 10000
 	if large {
@@ -96,7 +95,7 @@ func benchmarkArchive(b *testing.B, large bool) {
 	if err := s.db.QueryRowContext(ctx, "SELECT pg_current_wal_insert_lsn()::text").Scan(&walStart); err != nil {
 		b.Fatal(err)
 	}
-	var commit, paced time.Duration
+	var read, encode, object, commit, paced time.Duration
 	b.ResetTimer()
 	finishWrites := seed.start(ctx, writers)
 	removed := 0
@@ -111,7 +110,10 @@ func benchmarkArchive(b *testing.B, large bool) {
 		batch, err := run.Next(ctx, sink, 30)
 		n := batch.Samples
 		if n > 0 && err == nil {
-			commit += time.Since(sink.verified)
+			read += batch.ReadTime
+			encode += batch.EncodeTime
+			object += batch.ObjectTime
+			commit += batch.CommitTime
 		}
 		if n == 0 && err == nil {
 			b.Error("premature end of backlog")
@@ -148,7 +150,9 @@ func benchmarkArchive(b *testing.B, large bool) {
 	if mode == "mixed" {
 		b.ReportMetric(float64(live-removed)/b.Elapsed().Seconds(), "net-rows/s")
 	}
-	b.ReportMetric(sink.elapsed.Seconds()*1000/float64(b.N), "object-ms/batch")
+	b.ReportMetric(read.Seconds()*1000/float64(b.N), "read-ms/batch")
+	b.ReportMetric(encode.Seconds()*1000/float64(b.N), "encode-ms/batch")
+	b.ReportMetric(object.Seconds()*1000/float64(b.N), "object-ms/batch")
 	b.ReportMetric(commit.Seconds()*1000/float64(b.N), "finalize-ms/batch")
 	b.ReportMetric(float64(live), "live")
 	b.ReportMetric(float64(removed), "removed")
@@ -172,7 +176,8 @@ func benchmarkArchive(b *testing.B, large bool) {
 	// reconciliation and before any rounding in the benchmark report.
 	if os.Getenv("ARCHIVE_REQUIRE_RATE") == "1" && strconv.Itoa(b.N) == os.Getenv("ARCHIVE_BATCHES") {
 		if err := checkArchiveRate(mode, live, removed, b.Elapsed()); err != nil {
-			b.Fatalf("verified %d live rows and %d archived rows, max lag %s: %v", live, removed, writes.lag, err)
+			b.Fatalf("verified %d live rows and %d archived rows in %s, max lag %s, read=%v encode=%v object=%v finalize=%v WAL=%.2f MiB/s: %v",
+				live, removed, b.Elapsed(), writes.lag, read, encode, object, commit, wal/(1<<20)/b.Elapsed().Seconds(), err)
 		}
 	}
 }
@@ -185,21 +190,6 @@ func checkArchiveRate(mode string, live, removed int, elapsed time.Duration) err
 		return fmt.Errorf("archive fell behind by %d rows", live-removed)
 	}
 	return nil
-}
-
-// Upload and verification run outside the final PostgreSQL transaction.
-type timedSink struct {
-	archive.Sink
-	verified time.Time
-	elapsed  time.Duration
-}
-
-func (s *timedSink) Archive(ctx context.Context, key string, f *os.File, hash string, size int64) error {
-	start := time.Now()
-	err := s.Sink.Archive(ctx, key, f, hash, size)
-	s.verified = time.Now()
-	s.elapsed += s.verified.Sub(start)
-	return err
 }
 
 type archiveWriter struct {

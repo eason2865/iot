@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"iot/internal/telemetry/archive"
@@ -17,8 +18,26 @@ type Limits struct {
 }
 
 type Batch struct {
-	Samples  int
-	RawBytes int
+	Samples    int
+	RawBytes   int
+	ReadTime   time.Duration
+	EncodeTime time.Duration
+	ObjectTime time.Duration
+	CommitTime time.Duration
+}
+
+// Only time the sink call as remote I/O. Local compression, hashing and
+// temporary file cleanup belong to encoding, not to the database commit.
+type timedSink struct {
+	archive.Sink
+	elapsed time.Duration
+}
+
+func (s *timedSink) Archive(ctx context.Context, key string, f *os.File, hash string, size int64) error {
+	start := time.Now()
+	err := s.Sink.Archive(ctx, key, f, hash, size)
+	s.elapsed = time.Since(start)
+	return err
 }
 
 // Wait before starting the next page, outside the commit transaction and
@@ -70,7 +89,9 @@ func Ship(ctx context.Context, limits Limits, ship func(context.Context) (Batch,
 			break
 		}
 		elapsed := time.Since(started)
-		logf("verified and archived %d samples elapsed=%v samples_per_second=%.2f raw_bytes=%d", batch.Samples, elapsed, float64(batch.Samples)/elapsed.Seconds(), batch.RawBytes)
+		logf("verified and archived %d samples elapsed=%v samples_per_second=%.2f raw_bytes=%d read=%v encode=%v object=%v finalize=%v",
+			batch.Samples, elapsed, float64(batch.Samples)/elapsed.Seconds(), batch.RawBytes,
+			batch.ReadTime, batch.EncodeTime, batch.ObjectTime, batch.CommitTime)
 		if i+1 < limits.Batches {
 			if err := limits.Wait(ctx, started, batch.RawBytes); err != nil {
 				return errors.Join(first, err)
@@ -126,20 +147,27 @@ func ArchiveBatch(ctx context.Context, sink archive.Sink, days int, lease Archiv
 	if days < 7 {
 		return Batch{}, errors.New("raw retention must be at least 7 days")
 	}
+	started := time.Now()
 	page, err := lease.Read(ctx, days)
-	count := len(page.Lines)
+	batch := Batch{Samples: len(page.Lines), RawBytes: page.RawBytes, ReadTime: time.Since(started)}
 	if err == nil {
-		if count == 0 {
+		if batch.Samples == 0 {
 			return Batch{}, nil
 		}
 		var obj archive.Object
-		obj, err = archive.Upload(ctx, sink, page.Tenant, page.First, page.Lines)
+		timed := timedSink{Sink: sink}
+		started = time.Now()
+		obj, err = archive.Upload(ctx, &timed, page.Tenant, page.First, page.Lines)
+		batch.ObjectTime = timed.elapsed
+		batch.EncodeTime = time.Since(started) - timed.elapsed
 		page.Lines = nil
 		if err == nil {
 			err = ctx.Err()
 		}
 		if err == nil {
+			started = time.Now()
 			err = page.Commit(ctx, obj)
+			batch.CommitTime = time.Since(started)
 		}
 	}
 	if err != nil {
@@ -153,5 +181,5 @@ func ArchiveBatch(ctx context.Context, sink archive.Sink, days int, lease Archiv
 		defer cancel()
 		return Batch{}, lease.DeferTenant(cleanup, page.Tenant, err)
 	}
-	return Batch{Samples: count, RawBytes: page.RawBytes}, nil
+	return batch, nil
 }

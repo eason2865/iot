@@ -13,13 +13,19 @@ import (
 )
 
 type testLease struct {
-	tenant             string
-	readErr, commitErr error
-	commits, deferrals int
+	tenant               string
+	readErr, commitErr   error
+	commits, deferrals   int
+	readTime, commitTime time.Duration
 }
 
 func (l *testLease) Read(context.Context, int) (Page, error) {
-	return Page{Tenant: l.tenant, First: time.Unix(1, 0), Lines: [][]byte{[]byte("{}")}, Commit: func(context.Context, archive.Object) error { l.commits++; return l.commitErr }}, l.readErr
+	time.Sleep(l.readTime)
+	return Page{Tenant: l.tenant, First: time.Unix(1, 0), Lines: [][]byte{[]byte("{}")}, Commit: func(context.Context, archive.Object) error {
+		l.commits++
+		time.Sleep(l.commitTime)
+		return l.commitErr
+	}}, l.readErr
 }
 func (l *testLease) DeferTenant(ctx context.Context, tenant string, cause error) error {
 	if ctx.Err() != nil || tenant != l.tenant {
@@ -30,11 +36,13 @@ func (l *testLease) DeferTenant(ctx context.Context, tenant string, cause error)
 }
 
 type testUpload struct {
+	delay  time.Duration
 	cancel context.CancelFunc
 	err    error
 }
 
 func (s testUpload) Archive(ctx context.Context, _ string, _ *os.File, _ string, _ int64) error {
+	time.Sleep(s.delay)
 	if s.cancel != nil {
 		s.cancel()
 	}
@@ -152,6 +160,18 @@ func TestArchivePacingCancellation(t *testing.T) {
 		}, Maintenance{}, t.Logf)
 		if !errors.Is(err, context.Canceled) || calls != 1 {
 			t.Fatalf("calls=%d err=%v", calls, err)
+		}
+	})
+}
+
+func TestArchiveBatchSeparatesStageTimes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lease := &testLease{tenant: "t", readTime: time.Second, commitTime: 3 * time.Second}
+		sink := testUpload{delay: 2 * time.Second}
+		batch, err := ArchiveBatch(t.Context(), sink, 30, lease)
+		if err != nil || batch.Samples != 1 || batch.ReadTime != lease.readTime ||
+			batch.ObjectTime != sink.delay || batch.EncodeTime != 0 || batch.CommitTime != lease.commitTime {
+			t.Fatalf("batch=%+v err=%v", batch, err)
 		}
 	})
 }

@@ -25,12 +25,29 @@ storage_memory() {
       if ("io_some_us" in m) printf " io_some_us=%s",m["io_some_us"]
     }'
 }
+
+# A stalled Docker CLI can produce partial output. Only accept one complete
+# response, with at most 15s total for stats inside the 45s watchdog budget.
+container_stats() {
+  local result rc
+  local -a query=(docker stats --no-stream --format '{{.Name}} {{.MemPerc}} cpu={{.CPUPerc}} memory={{.MemUsage}} net={{.NetIO}} disk={{.BlockIO}}' "$@")
+  if result=$(bounded 10 "${query[@]}"); then
+    printf '%s\n' "$result"
+    return 0
+  else
+    rc=$?
+  fi
+  ((rc == 124)) || return "$rc"
+  echo 'resource_probe_retry source=docker_stats reason=timeout retry_seconds=5' >&2
+  bounded 5 "${query[@]}"
+}
+
 collect_stats() {
   local ids stats free_kib docker_kib target pg_memory kafka_memory
   ids=$(bounded 4 docker ps -q --filter "label=com.docker.compose.project=$project") || return 1
   [[ -n "$ids" ]] || return 1
   # shellcheck disable=SC2086
-  stats=$(bounded 10 docker stats --no-stream --format '{{.Name}} {{.MemPerc}} cpu={{.CPUPerc}} memory={{.MemUsage}} net={{.NetIO}} disk={{.BlockIO}}' $ids) || return 1
+  stats=$(container_stats $ids) || return 1
   free_kib=$(bounded 4 df -Pk . | awk 'END{print $4}') || return 1
   docker_kib=$(bounded 4 docker exec "$project-postgres-1" sh -ec 'df -Pk / "$PGDATA"' |
     awk 'NR>1 && $4~/^[0-9]+$/ {if(!n++ || $4<low)low=$4} END{if(!n)exit 1;print low}') || return 1

@@ -5,6 +5,64 @@ from pathlib import Path
 
 
 class SamplingTest(unittest.TestCase):
+    def test_resource_guard_retry_and_stop(self):
+        script = """
+            set -o pipefail
+            source scripts/loadtest/sampling.sh
+            source scripts/loadtest/guard.sh
+            dir=$1 mode=$2 project=test runner=generator
+            targets=(worker:8080)
+            sleep() { [[ ! -f "$dir/calls" ]]; }
+            storage_memory() { echo 30; }
+            bounded() {
+                case "$2 $3" in
+                    'docker ps') printf 'abc\\ndef\\n' ;;
+                    'docker stats')
+                        echo "$1 ${@:7}" >> "$dir/calls"
+                        case "$mode:$1" in
+                            recover:10|timeout:*|retry_hot:10)
+                                echo 'test-worker-1 99% partial'
+                                return 124 ;;
+                            error:*) return 1 ;;
+                        esac
+                        for name in postgres kafka tdengine emqx; do
+                            echo "test-$name-1 20% ok"
+                        done
+                        case "$mode" in
+                            missing) return 0 ;;
+                            hot|retry_hot) echo 'test-worker-1 90% hot' ;;
+                            *) echo 'test-worker-1 25% ok' ;;
+                        esac ;;
+                    'df -Pk') echo 'host 0 0 20000000' ;;
+                    'docker exec')
+                        echo 'filesystem size used free'
+                        if [[ $mode == disk ]]; then echo 'data 0 0 15728639'
+                        else echo 'data 0 0 20000000'; fi ;;
+                    'docker stop') touch "$dir/stopped" ;;
+                    *) return 2 ;;
+                esac
+            }
+            init_sampling
+            guard_capacity
+        """
+        for mode in ('recover', 'timeout', 'error', 'missing', 'hot', 'retry_hot', 'disk'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
+                result = subprocess.run(["bash", "-euc", script, "test", folder, mode],
+                                        capture_output=True, text=True, timeout=5)
+                directory = Path(folder)
+                failed = mode != 'recover'
+                self.assertEqual(result.returncode, int(failed), result.stderr)
+                self.assertEqual((directory / 'monitor_failed').exists(), failed)
+                self.assertEqual((directory / 'stopped').exists(), failed)
+                self.assertEqual((directory / 'sample.stats').read_text().split()[1:],
+                                 ['0', '1', '1', '1'] if failed else ['1', '1', '0', '0'])
+                calls = ['10 abc def']
+                if mode in ('recover', 'timeout', 'retry_hot'):
+                    calls.append('5 abc def')
+                self.assertEqual((directory / 'calls').read_text().splitlines(), calls)
+                self.assertEqual(result.stderr.count('resource_probe_retry'), len(calls) - 1)
+                self.assertNotIn('partial', result.stdout)
+
     def test_gaps_and_clock_reversal(self):
         with tempfile.TemporaryDirectory() as directory:
             subprocess.run(["bash", "-euc", """

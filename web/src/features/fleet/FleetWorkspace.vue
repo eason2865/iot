@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { revealDetail } from "../../compactScreen";
 import PendingSubmissions from "./PendingSubmissions.vue";
 import { useJournal } from "./useJournal";
 import { tr } from "../../i18n.ts";
@@ -10,7 +11,7 @@ import FleetDeviceList from "./FleetDeviceList.vue";
 import DevicePanels from "./DevicePanels.vue";
 import DeviceFirmware from "./DeviceFirmware.vue";
 import OTAWorkspace from "./OTAWorkspace.vue";
-import type { Alarm, ArchiveEntry, Model, Site } from "./types";
+import type { Alarm, ArchiveEntry, Device, Model, Site } from "./types";
 import { refreshAfterCommit, useWorkspaceActions } from "../../composables/workspaceActions";
 import { useDeviceList } from "./useDeviceList";
 import { useDeviceSelection } from "./useDeviceSelection";
@@ -66,6 +67,7 @@ const {
   refreshDevice,
   updateDevice,
 } = useDeviceSelection(request, definition, loadDevices, message);
+const deviceDetail = ref<HTMLElement>();
 const inspectedModel = ref<Model>();
 const energyModels = ref<Model[]>([]);
 const moreSites = ref(false);
@@ -93,8 +95,10 @@ async function openTab(next: typeof tab.value) {
   }
   if (next === "devices") {
     await loadDevices();
-    if (!selected.value && props.deviceId) await selectDevice(props.deviceId);
-    else await refreshDevice();
+    if (!selected.value && props.deviceId) {
+      await selectDevice(props.deviceId);
+      await revealDetail(deviceDetail);
+    } else await refreshDevice();
   }
   if (next === "alarms") {
     visitedAlarms.value = true;
@@ -151,8 +155,13 @@ watch(
 async function openAlarmHistory(alarm: Alarm) {
   tab.value = "devices";
   await applyDeviceFilters("");
-  await selectDevice(alarm.deviceId, alarm);
-  emit("navigate", alarm.deviceId, "devices");
+  await showDevice(alarm.deviceId, alarm);
+}
+
+async function showDevice(target: Device | string, alarm?: Alarm) {
+  await selectDevice(target, alarm);
+  emit("navigate", typeof target === "string" ? target : target.deviceId, "devices");
+  await revealDetail(deviceDetail);
 }
 </script>
 
@@ -228,7 +237,7 @@ async function openAlarmHistory(alarm: Alarm) {
     @devices="(id) => run(() => openSiteDevices(id))"
   />
 
-  <div v-show="tab === 'devices'">
+  <div v-show="tab === 'devices'" class="fleet-panels">
     <form class="filterbar lookup" @submit.prevent="run(applyDeviceFilters)">
       <label>{{ tr('站点') }}<input v-model="site" :placeholder="tr('完整站点 ID')" /></label>
       <label
@@ -257,11 +266,11 @@ async function openAlarmHistory(alarm: Alarm) {
     </form>
     <FleetDeviceList
       :devices="devices" :busy="busy" :has-next="hasNext" :model-label="modelLabel"
-      @select="(d) => run(async () => { await selectDevice(d); emit('navigate', d.deviceId, 'devices'); })"
+      @select="(d) => run(() => showDevice(d))"
       @more="run(() => loadDevices(true))"
     />
 
-    <section v-if="selected">
+    <section v-if="selected" ref="deviceDetail" tabindex="-1">
       <h2>{{ selected.deviceId }}</h2>
       <p v-if="deviceModel" class="muted">{{ deviceModel.label }} · v{{ deviceModel.version }}</p>
       <DeviceFirmware

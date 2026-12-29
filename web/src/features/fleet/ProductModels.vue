@@ -1,10 +1,17 @@
 <script setup lang="ts">
+import { revealDetail } from "../../compactScreen";
+import RecordTable from "../../RecordTable.vue";
 import { tr } from "../../i18n.ts";
-import { ref, toRaw } from "vue";
+import { ref, toRaw, watch } from "vue";
 import type { Metric, Model, ModelCommand, ModelSummary } from "./types";
 
-defineProps<{ models: ModelSummary[]; more: boolean; detail?: Model; editable: boolean; busy: boolean }>();
+const props = defineProps<{ models: ModelSummary[]; more: boolean; detail?: Model; editable: boolean; busy: boolean }>();
 const emit = defineEmits<{ publish: [model: Omit<Model, "version">]; more: []; inspect: [model: ModelSummary] }>();
+
+const definition = ref<HTMLElement>();
+watch(() => props.detail, model => {
+  if (model) void revealDetail(definition);
+});
 
 const commands = ref<ModelCommand[]>([]);
 const supportsOta = ref(false);
@@ -41,7 +48,7 @@ function publish() {
 <template>
   <section class="grid">
     <h2 class="padded">{{ tr('已发布物模型') }}</h2>
-    <table>
+    <RecordTable>
       <thead><tr><th>{{ tr('产品') }}</th><th>{{ tr('版本') }}</th><th>{{ tr('测点') }}</th><th>{{ tr('OTA 固件升级') }}</th><th>{{ tr('定义') }}</th></tr></thead>
       <tbody>
         <tr v-for="model in models" :key="model.id + '@' + model.version">
@@ -52,10 +59,10 @@ function publish() {
           <td><button type="button" :disabled="busy" @click="emit('inspect', model)">{{ tr('查看定义') }}</button></td>
         </tr>
       </tbody>
-    </table>
+    </RecordTable>
     <button v-if="more" :disabled="busy" @click="emit('more')">{{ tr('加载更多模型') }}</button>
   </section>
-  <section v-if="detail">
+  <section v-if="detail" ref="definition" tabindex="-1">
     <h2>{{ detail.label }} · v{{ detail.version }}</h2>
     <p>{{ tr('测点：') }}{{ detail.metrics.map(m => m.label).join("、") }}</p>
     <p>{{ tr('指令：') }}{{ detail.commands?.map(c => c.name).join("、") || "—" }}</p>

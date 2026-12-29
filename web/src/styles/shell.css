@@ -54,9 +54,6 @@ aside {
   height: 23px;
   stroke-width: 2;
 }
-.mobile-menu {
-  display: none;
-}
 .tenant {
   display: block;
   margin: 0 5px 23px;

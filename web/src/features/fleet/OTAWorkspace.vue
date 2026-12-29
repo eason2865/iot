@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecordTable from "../../RecordTable.vue";
 import { stamp } from "../../workspace";
 import PendingSubmissions from "./PendingSubmissions.vue";
 import { useJournal } from "./useJournal";
@@ -106,7 +107,7 @@ watch(() => props.refreshKey, refresh);
         {{ upload ? tr('上传并登记') : tr('验签并登记') }}
       </button>
     </form>
-    <table v-if="releases.length">
+    <RecordTable v-if="releases.length">
       <thead>
         <tr>
           <th>{{ tr('产品') }}</th>
@@ -123,7 +124,7 @@ watch(() => props.refreshKey, refresh);
           <td>{{ e.firmware.version }}</td>
         </tr>
       </tbody>
-    </table>
+    </RecordTable>
     <p v-else class="muted">{{ tr('暂无已登记的固件。') }}</p>
     <button v-if="nextFirmware" :disabled="firmwareBusy" @click="manageFirmware(() => loadFirmware(true))">
       {{ tr('加载更多固件') }}
@@ -200,7 +201,7 @@ watch(() => props.refreshKey, refresh);
     </form>
     <h3>{{ tr('发布任务') }}</h3>
     <button :disabled="busy || inventoryBusy" @click="act(refreshJobs)">{{ tr('刷新状态') }}</button>
-    <table v-if="jobs.length">
+    <RecordTable v-if="jobs.length">
       <thead>
         <tr>
           <th>{{ tr('产品 / 固件') }}</th>
@@ -221,7 +222,7 @@ watch(() => props.refreshKey, refresh);
           <td>{{ states[j.status] }}</td>
         </tr>
       </tbody>
-    </table>
+    </RecordTable>
     <p v-else class="muted">{{ tr('暂无发布任务。') }}</p>
     <button v-if="nextJob" :disabled="busy" @click="act(() => loadJobs(true))">{{ tr('加载更多任务') }}</button>
   </section>
@@ -252,7 +253,7 @@ watch(() => props.refreshKey, refresh);
         {{ tr('取消未领取任务') }}
       </button>
     </div>
-    <table>
+    <RecordTable>
       <thead>
         <tr>
           <th>{{ tr('设备') }}</th>
@@ -269,7 +270,7 @@ watch(() => props.refreshKey, refresh);
           <td>{{ t.detail || "—" }}</td>
         </tr>
       </tbody>
-    </table>
+    </RecordTable>
   </section>
 </template>
 <style scoped>
@@ -286,5 +287,8 @@ watch(() => props.refreshKey, refresh);
 }
 .ota-panel fieldset input {
   width: auto;
+}
+@media (max-width: 960px) {
+  .ota-panel fieldset label { max-width: 100%; margin-right: 0; min-height: 40px; }
 }
 </style>

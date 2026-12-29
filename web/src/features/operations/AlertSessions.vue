@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecordTable from "../../RecordTable.vue";
 import { stamp } from "../../workspace";
 import { tr } from "../../i18n.ts";
 import ActionConfirmation, { type ActionPreview } from "./ActionConfirmation.vue";
@@ -141,7 +142,7 @@ function onEnter(event: KeyboardEvent) {
     >
   </div>
   <section class="grid">
-    <table v-if="visible.length">
+    <RecordTable v-if="visible.length">
       <thead>
         <tr>
           <th>{{ tr('告警') }}</th>
@@ -166,7 +167,7 @@ function onEnter(event: KeyboardEvent) {
           <td>{{ deliveryLabel[item.delivery] }}</td>
         </tr>
       </tbody>
-    </table>
+    </RecordTable>
     <p v-else class="empty">
       {{ alerts.length ? tr('没有匹配的告警') : tr('暂无平台告警') }}
     </p>
@@ -250,7 +251,7 @@ function onEnter(event: KeyboardEvent) {
   color: var(--ink); background: var(--canvas); box-shadow: -16px 0 60px #02081066;
   overflow: hidden;
 }
-.chat-drawer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.chat-drawer[open] { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; }
 .chat-drawer::backdrop { background: #03081075; }
 .chat-context, .chat-compose { background: var(--panel); padding: 16px 20px; }
 .chat-context { border-bottom: 1px solid var(--border); }
@@ -291,5 +292,15 @@ function onEnter(event: KeyboardEvent) {
 @media (max-width: 600px) {
   .chat-drawer { width: 100%; border: 0; border-radius: 0; }
   .chat-context, .chat-compose, .chat-history { padding-inline: 14px; }
+  .composer button, .context-heading button { width: 44px; }
+}
+@media (max-width: 960px) {
+  .chat-context { max-height: 25dvh; overflow: auto; }
+  .suggestions { flex-wrap: nowrap; overflow-x: auto; }
+  .suggestions button { flex: none; }
+  .chat-compose { max-height: 42dvh; overflow: auto; }
+}
+@media (max-height: 500px) {
+  .chat-context, .chat-compose { padding-block: 6px; }
 }
 </style>

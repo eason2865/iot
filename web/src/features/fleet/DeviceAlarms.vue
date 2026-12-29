@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { revealDetail } from "../../compactScreen";
+import RecordTable from "../../RecordTable.vue";
 import { stamp } from "../../workspace";
 import { tr } from "../../i18n.ts";
 import { useCursorPage } from "./cursorPage";
@@ -93,11 +95,13 @@ async function retryDelivery(item: FailedDelivery) {
   await refreshAfterCommit(() => loadFailures());
 }
 
+const alarmDetail = ref<HTMLElement>();
 function selectAlarm(alarm: Alarm) {
   analysisRevision++;
   analyzing.value = false;
   alarmAction.message = "";
   openedAlarm.value = alarm;
+  void revealDetail(alarmDetail);
   note.value = question.value = answer.value = "";
 }
 async function confirmAlarm() {
@@ -149,7 +153,7 @@ defineExpose({ load, refreshDisabled });
 </script>
 
 <template>
-  <div>
+  <div class="fleet-panels">
     <section>
       <h2>{{ tr('业务规则') }}</h2>
       <p v-if="ruleAction.failure" class="error" role="alert">{{ ruleAction.failure }}</p>
@@ -214,7 +218,7 @@ defineExpose({ load, refreshDisabled });
         </button>
       </form>
       <p v-if="lookupError" role="alert">{{ lookupError }}</p>
-      <table v-if="rules.length">
+      <RecordTable v-if="rules.length">
         <thead>
           <tr>
             <th>{{ tr('产品') }}</th>
@@ -234,7 +238,7 @@ defineExpose({ load, refreshDisabled });
             <td>{{ r.durationSeconds }} {{ tr('秒') }}</td>
           </tr>
         </tbody>
-      </table>
+      </RecordTable>
       <p v-else class="muted">{{ tr('尚未配置规则') }}</p>
       <button v-if="nextRule" :disabled="ruleAction.busy" @click="ruleAction.run(() => loadRules(true))">
         {{ tr('加载更多规则') }}
@@ -244,7 +248,7 @@ defineExpose({ load, refreshDisabled });
       <h2 class="padded">{{ tr('设备告警记录') }}</h2>
       <p v-if="alarmAction.message" role="status">{{ alarmAction.message }}</p>
       <p v-if="alarmAction.failure" class="error" role="alert">{{ alarmAction.failure }}</p>
-      <table v-if="alarms.length">
+      <RecordTable v-if="alarms.length">
         <thead>
           <tr>
             <th>{{ tr('告警') }}</th>
@@ -268,7 +272,7 @@ defineExpose({ load, refreshDisabled });
             </td>
           </tr>
         </tbody>
-      </table>
+      </RecordTable>
       <p v-else class="empty">{{ tr('暂无设备告警') }}</p>
       <button v-if="nextAlarm" :disabled="alarmBusy" @click="alarmAction.run(() => loadAlarms(true))">
         {{ tr('加载更多') }}
@@ -278,7 +282,7 @@ defineExpose({ load, refreshDisabled });
       <h2 class="padded">{{ tr('通知投递失败') }}</h2>
       <p v-if="delivery.failure" class="error" role="alert">{{ delivery.failure }}</p>
       <p v-if="delivery.message" role="status">{{ delivery.message }}</p>
-      <table v-if="failedDeliveries.length">
+      <RecordTable v-if="failedDeliveries.length">
         <thead>
           <tr>
             <th>{{ tr('事件 ID') }}</th>
@@ -297,13 +301,13 @@ defineExpose({ load, refreshDisabled });
             </td>
           </tr>
         </tbody>
-      </table>
+      </RecordTable>
       <p v-else class="empty">{{ tr('暂无重试耗尽的通知') }}</p>
       <button v-if="nextFailure" :disabled="delivery.busy" @click="delivery.run(() => loadFailures(true))">
         {{ tr('加载更多通知') }}
       </button>
     </section>
-    <section v-if="openedAlarm">
+    <section v-if="openedAlarm" ref="alarmDetail" tabindex="-1">
       <h2>{{ openedAlarm.deviceId }} · {{ metricLabel(openedAlarm.rule) }}</h2>
       <dl>
         <dt>{{ tr('触发') }}</dt>

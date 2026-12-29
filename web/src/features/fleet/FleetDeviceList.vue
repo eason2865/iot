@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecordTable from "../../RecordTable.vue";
 import { tr } from "../../i18n.ts";
 import { stamp } from "../../workspace";
 import type { Device } from "./types";
@@ -14,7 +15,7 @@ const labels: Record<string, string> = { active: tr('启用'), disabled: tr('停
 </script>
 <template>
   <section class="grid">
-    <table v-if="devices.length">
+    <RecordTable v-if="devices.length">
       <thead>
         <tr>
           <th>{{ tr('设备') }}</th>
@@ -40,7 +41,7 @@ const labels: Record<string, string> = { active: tr('启用'), disabled: tr('停
           <td>{{ stamp(d.lastSeenAt) }}</td>
         </tr>
       </tbody>
-    </table>
+    </RecordTable>
     <p v-else class="empty">{{ tr('暂无匹配的设备') }}</p>
     <button v-if="hasNext" :disabled="busy" @click="emit('more')">
       {{ tr('加载更多') }}

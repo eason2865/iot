@@ -148,10 +148,6 @@ tbody tr:hover {
   .record-icon {
     display: none;
   }
-  .record-button,
-  .row-action {
-    min-height: 40px;
-  }
 }
 .pill,
 .grant-list span {

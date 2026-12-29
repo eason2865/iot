@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecordTable from "../../RecordTable.vue";
 import { tr } from "../../i18n.ts";
 import { computed, ref, watch } from "vue";
 import { Command as CommandIcon, Plus, Search } from "@lucide/vue";
@@ -292,7 +293,7 @@ watch(
     </div>
   </section>
   <section v-if="!id || device" class="grid">
-    <table v-if="!id">
+    <RecordTable v-if="!id">
       <thead>
         <tr>
           <th>{{ tr('设备 ID') }}</th>
@@ -311,8 +312,8 @@ watch(
           <td>{{ stamp(d.createdAt) }}</td>
         </tr>
       </tbody>
-    </table>
-    <table v-else-if="id && tab === 'telemetry'">
+    </RecordTable>
+    <RecordTable v-else-if="id && tab === 'telemetry'">
       <thead>
         <tr>
           <th>{{ tr('上报时间') }}</th>
@@ -331,7 +332,7 @@ watch(
           </td>
         </tr>
       </tbody>
-    </table>
+    </RecordTable>
     <CommandTable
       v-else
       :rows="commands"

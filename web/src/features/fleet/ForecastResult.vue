@@ -202,6 +202,10 @@ strong {
   max-height: 350px;
   overflow: auto;
 }
+@media (max-width: 960px) {
+  .scroll :is(td, th) { padding: 10px; white-space: nowrap; }
+  .scroll :is(td, th):first-child { position: sticky; left: 0; background: var(--raised); }
+}
 details {
   margin: 12px 0;
 }

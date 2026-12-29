@@ -829,11 +829,31 @@
   [data-theme="light"] .sun, :root:not([data-theme="light"]) .moon { display: none; }
   :lang(en) h1 { max-width: 23ch; text-wrap: balance; }
   .step code { overflow-wrap: anywhere; }
+  .display-action.nav-toggle { display: none; }
   @media (max-width: 1140px) {
     .nav .brand .full { display: none; }
   }
   @media (max-width: 680px) {
-    .nav { gap: 4px; padding-block: 10px; }
+    html { scroll-padding-top: 64px; }
+    .nav { gap: 4px; padding-block: 10px; min-height: 60px; }
+    .nav .brand { margin-right: auto; }
+    .display-action.nav-toggle { display: grid; }
+    .nav-toggle[aria-expanded="false"] + .nav-links { display: none; }
+    .nav-links {
+      display: grid;
+      position: absolute;
+      inset: 100% 0 auto;
+      gap: 0;
+      padding: 6px 18px;
+      max-height: calc(100dvh - 64px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      background: var(--nav);
+      border-bottom: 1px solid var(--border);
+      box-shadow: 0 14px 25px #0002;
+    }
+    .nav-links a { display: flex; align-items: center; min-height: 44px; }
+    .nav-links a + a { border-top: 1px solid var(--border); }
     h1 { font-size: clamp(1.9rem, 9vw, 2.9rem); }
     .nav-actions .btn { margin-left: 3px; padding: 0; width: 38px; }
     .nav-actions .btn span, .eyebrow .sep, .eyebrow .license { display: none; }
@@ -865,7 +885,11 @@
       </span>
       <span>IoT Platform<span class="full" data-en=" · Open-source IoT"> · 开源物联网平台</span></span>
     </a>
-    <nav class="nav-links" data-en-aria-label="Main navigation" aria-label="主导航">
+    <button type="button" id="navToggle" class="display-action nav-toggle" aria-label="导航菜单"
+      data-en-aria-label="Navigation menu" aria-controls="siteLinks" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+    </button>
+    <nav id="siteLinks" class="nav-links" data-en-aria-label="Main navigation" aria-label="主导航">
       <a href="#capabilities" data-en="Capabilities">产品能力</a>
       <a href="#architecture" data-en="Architecture">服务架构</a>
       <a href="#console" data-en="Console">控制台</a>
@@ -1509,6 +1533,21 @@
     });
     systemDark.addEventListener('change', displayTheme);
     displayLanguage();
+
+    const navToggle = document.getElementById('navToggle');
+    const closeNav = () => navToggle.setAttribute('aria-expanded', 'false');
+    document.addEventListener('click', event => {
+      if (navToggle.contains(event.target)) {
+        navToggle.setAttribute('aria-expanded', String(navToggle.getAttribute('aria-expanded') !== 'true'));
+      } else closeNav();
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && navToggle.getAttribute('aria-expanded') === 'true') {
+        closeNav();
+        navToggle.focus();
+      }
+    });
+    window.matchMedia('(max-width: 680px)').addEventListener('change', closeNav);
 
     var header = document.getElementById('siteHeader');
     var onScroll = function () {

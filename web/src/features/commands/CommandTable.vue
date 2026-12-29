@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecordTable from "../../RecordTable.vue";
 import { tr } from "../../i18n.ts";
 import RecordButton from "../../RecordButton.vue";
 import { commandLabel, stamp, type CommandRecord } from "../../workspace";
@@ -6,7 +7,7 @@ defineProps<{ rows: CommandRecord[] }>();
 const emit = defineEmits<{ open: [id: string] }>();
 </script>
 <template>
-  <table>
+  <RecordTable>
     <thead>
       <tr>
         <th>{{ tr('命令 ID') }}</th>
@@ -27,5 +28,5 @@ const emit = defineEmits<{ open: [id: string] }>();
         <td>{{ stamp(c.updatedAt) }}</td>
       </tr>
     </tbody>
-  </table>
+  </RecordTable>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecordTable from "../../RecordTable.vue";
 import { tr } from "../../i18n.ts";
 import type { Model, Site } from "./types";
 
@@ -20,7 +21,7 @@ const columns = [
       <h2>{{ tr('站点指标') }}</h2>
       <p class="muted">{{ tr('每个测点分别汇总最近 15 分钟的最新值。覆盖数为贡献该指标的设备数。') }}</p>
     </div>
-    <table v-if="sites.length">
+    <RecordTable v-if="sites.length">
       <thead>
         <tr>
           <th>{{ tr('站点') }}</th>
@@ -46,13 +47,13 @@ const columns = [
           </td>
         </tr>
       </tbody>
-    </table>
+    </RecordTable>
     <p v-else class="empty">{{ tr('暂无站点设备') }}</p>
     <button v-if="more" :disabled="busy" @click="emit('more')">{{ tr('加载更多站点') }}</button>
   </section>
   <section v-for="model in models" :key="model.id">
     <h2>{{ model.label }} · v{{ model.version }}</h2>
-    <table>
+    <RecordTable>
       <thead>
         <tr><th>{{ tr('测点') }}</th><th>{{ tr('字段') }}</th><th>{{ tr('单位') }}</th><th>{{ tr('范围') }}</th></tr>
       </thead>
@@ -64,7 +65,7 @@ const columns = [
           <td>{{ field.min }} ～ {{ field.max }}</td>
         </tr>
       </tbody>
-    </table>
+    </RecordTable>
   </section>
 </template>
 

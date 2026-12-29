@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecordTable from "../../RecordTable.vue";
 import { locale, tr } from "../../i18n.ts";
 import RecordButton from "../../RecordButton.vue";
 import { computed, ref } from "vue";
@@ -176,7 +177,7 @@ const fmt = (offset: number) =>
       </button>
     </div>
     <p v-if="commandsError" role="status">{{ commandsError }}</p>
-    <table v-else-if="commands.length">
+    <RecordTable v-else-if="commands.length">
       <thead>
         <tr>
           <th>{{ tr('命令 ID') }}</th>
@@ -199,7 +200,7 @@ const fmt = (offset: number) =>
           </td>
         </tr>
       </tbody>
-    </table>
+    </RecordTable>
     <div v-else class="empty compact-empty"><Clock3 />{{ tr('当前租户尚无命令记录') }}</div>
   </section>
 </template>

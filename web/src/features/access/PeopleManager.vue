@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecordTable from "../../RecordTable.vue";
 import { usePageRequest } from "../../composables/usePageRequest";
 import { refreshAfterCommit, submitWrite } from "../../composables/workspaceActions";
 import { tr } from "../../i18n.ts";
@@ -116,7 +117,7 @@ async function save() {
       </button>
     </div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <table>
+    <RecordTable>
       <thead>
         <tr>
           <th>{{ tr('账号') }}</th>
@@ -140,7 +141,7 @@ async function save() {
           </td>
         </tr>
       </tbody>
-    </table>
+    </RecordTable>
     <p v-if="busy" class="empty">{{ tr('正在读取人员…') }}</p>
     <button v-if="cursor" :disabled="busy" @click="load(true)">{{ tr('加载更多') }}</button>
   </section>

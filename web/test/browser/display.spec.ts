@@ -39,6 +39,15 @@ test("project site translates in place and remembers language and theme on mobil
   await expect(root).toHaveAttribute("lang", "en");
   await expect(page.locator("#overviewPreview")).toHaveAttribute("src", "assets/console-overview.en.webp");
   expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(375);
+  const menu = page.getByRole("button", { name: "Navigation menu" });
+  await menu.click();
+  const nav = page.getByRole("navigation", { name: "Main navigation" });
+  await expect(nav.getByRole("link")).toHaveCount(5);
+  await expect(nav.getByRole("link", { name: "Quick start" })).toBeInViewport();
+  await nav.getByRole("link", { name: "Quick start" }).click();
+  await expect(page).toHaveURL(/#quickstart$/);
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await expect(nav).toBeHidden();
   await page.getByRole("button", { name: "简体中文" }).click();
   await expect(root).toHaveAttribute("lang", "zh-CN");
   await expect(page.getByRole("button", { name: "切换到浅色主题" })).toBeVisible();

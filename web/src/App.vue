@@ -3,6 +3,7 @@ import { tr } from "./i18n";
 import DisplayControls from "./DisplayControls.vue";
 import { provideRequestSession } from "./composables/requestJournal";
 import { ref, watch } from "vue";
+import { useCompactScreen } from "./compactScreen";
 import {
   Blocks,
   ChevronRight,
@@ -35,15 +36,26 @@ const {
   rolloutId, title, platformView, sub, go, fleetNavigate, navigate,
   pageKey, permissionError,
 } = useConsoleNavigation(session);
-const refreshKey = ref(0),
-  menuOpen = ref(false);
+const refreshKey = ref(0);
+const compact = useCompactScreen();
+const sidebar = ref<HTMLElement>();
+function closeMenu() {
+  if (sidebar.value instanceof HTMLDialogElement) sidebar.value.close();
+}
+function openMenu() {
+  if (sidebar.value instanceof HTMLDialogElement) sidebar.value.showModal();
+}
+watch(compact, closeMenu);
 const commandCleanupWarning = ref("");
 const activePage = ref<{ refreshDisabled: boolean }>();
 watch([locationKey, session], () => {
   if (section.value !== "commands" || id.value !== commandCleanupWarning.value) commandCleanupWarning.value = "";
-  menuOpen.value = false;
+  closeMenu();
   error.value = "";
 });
+watch(fleetVisit, () => {
+  if (compact.value) window.scrollTo(0, 0);
+}, { flush: "post" });
 
 async function authenticate() {
   if (!(await signIn()) || !session.value) return;
@@ -86,17 +98,24 @@ function refreshPage() {
     </form>
   </div>
   <div v-else class="shell">
-    <aside :class="{ expanded: menuOpen }">
+    <component
+      :is="compact ? 'dialog' : 'aside'"
+      id="console-menu"
+      ref="sidebar"
+      :aria-label="tr('导航菜单')"
+      @click.self="closeMenu"
+    >
       <div class="sidebar-content">
         <div class="brand">
-          <span class="mark"><Network /></span><span>IoT Console</span
-          ><button
+          <span class="mark"><Network /></span><span>IoT Console</span>
+          <button
+            v-if="compact"
             class="mobile-menu"
-            :aria-label="tr('导航菜单')"
-            :aria-expanded="menuOpen"
-            @click="menuOpen = !menuOpen"
+            :aria-label="tr('关闭')"
+            autofocus
+            @click="closeMenu"
           >
-            <component :is="menuOpen ? X : Menu" />
+            <X />
           </button>
         </div>
         <div class="aside-body">
@@ -121,7 +140,7 @@ function refreshPage() {
                   :class="{ active: section === n.key }"
                   :aria-current="section === n.key ? 'page' : undefined"
                   @click="
-                    menuOpen = false;
+                    closeMenu();
                     go(tenant, n.key);
                   "
                 >
@@ -147,10 +166,20 @@ function refreshPage() {
           </div>
         </div>
       </div>
-    </aside>
+    </component>
     <main>
       <header>
-        <div class="crumb">
+        <template v-if="compact">
+          <button class="mobile-menu" :aria-label="tr('导航菜单')" aria-haspopup="dialog"
+            aria-controls="console-menu" @click="openMenu">
+            <Menu />
+          </button>
+          <div class="mobile-tenant" :title="tenant">
+            <span class="mark"><Network /></span>
+            <b>{{ tenant }}</b>
+          </div>
+        </template>
+        <div v-else class="crumb">
           <Blocks />
           <span>{{
             platformView

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecordTable from "../../RecordTable.vue";
 import { tr } from "../../i18n.ts";
 import { ArrowRight, Layers3 } from "@lucide/vue";
 import { businessWriteLabel, deviceManagementLabel } from "../../access";
@@ -15,7 +16,7 @@ const emit = defineEmits<{ select: [tenant: string] }>();
       </div>
       <span class="muted">{{ Object.keys(tenants).length }} {{ tr('个租户') }}</span>
     </div>
-    <table>
+    <RecordTable>
       <thead>
         <tr>
           <th>{{ tr('租户') }}</th>
@@ -40,6 +41,6 @@ const emit = defineEmits<{ select: [tenant: string] }>();
           </td>
         </tr>
       </tbody>
-    </table>
+    </RecordTable>
   </section>
 </template>

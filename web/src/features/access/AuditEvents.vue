@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RecordTable from "../../RecordTable.vue";
 import { stamp } from "../../workspace";
 import { tr } from "../../i18n.ts";
 import { ref, watch } from "vue";
@@ -102,7 +103,7 @@ defineExpose({ refreshDisabled: busy });
   </form>
   <p v-if="error" role="alert">{{ error }}</p>
   <section class="grid">
-    <table>
+    <RecordTable>
       <thead>
         <tr>
           <th>{{ tr('时间') }}</th>
@@ -138,7 +139,7 @@ defineExpose({ refreshDisabled: busy });
           </td>
         </tr>
       </tbody>
-    </table>
+    </RecordTable>
     <p v-if="busy" class="empty">{{ tr('正在读取审计记录…') }}</p>
     <p v-else-if="!events.length && !error" class="empty">{{ tr('暂无匹配的操作记录') }}</p>
     <button v-if="cursor" :disabled="busy" @click="load(true)">{{ tr('加载更多') }}</button>

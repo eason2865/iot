@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"io"
 	"time"
 
 	"iot/internal/telemetry/archive"
@@ -27,14 +27,14 @@ type Batch struct {
 	CommitTime time.Duration
 }
 
-// Only time the sink call as remote I/O. Local compression, hashing and
-// temporary file cleanup belong to encoding, not to the database commit.
+// Only time the sink call as remote I/O. Compression and hashing
+// belong to encoding, not to the database commit.
 type timedSink struct {
 	archive.Sink
 	elapsed time.Duration
 }
 
-func (s *timedSink) Archive(ctx context.Context, key string, f *os.File, hash string, size int64) error {
+func (s *timedSink) Archive(ctx context.Context, key string, f io.ReadSeeker, hash string, size int64) error {
 	start := time.Now()
 	err := s.Sink.Archive(ctx, key, f, hash, size)
 	s.elapsed = time.Since(start)

@@ -5,6 +5,21 @@ from pathlib import Path
 
 
 class SamplingTest(unittest.TestCase):
+    def test_host_swap_uses_system_page_size(self):
+        for counters, page_size, expected in (
+            ("Swapins:  12000000.\nSwapouts:  3.\n", 16384, "196608000000 out_bytes=49152"),
+            ("pswpin 0\npswpout 10\n", 4096, "0 out_bytes=40960"),
+            ("pswpin 0\n", 4096, None),
+        ):
+            with self.subTest(page_size=page_size, counters=counters):
+                result = subprocess.run(["bash", "-c", 'source scripts/loadtest/sampling.sh; parse_swap "$1"',
+                                         "test", str(page_size)], input=counters, capture_output=True, text=True)
+                if expected is None:
+                    self.assertNotEqual(result.returncode, 0)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), "host_swap in_bytes=" + expected)
+
     def test_resource_guard_retry_and_stop(self):
         script = """
             set -o pipefail

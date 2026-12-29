@@ -128,7 +128,7 @@ func (s *Store) Verify(ctx context.Context, key, hash string, size int64) error 
 	return nil
 }
 
-func (s *Store) Archive(ctx context.Context, key string, f *os.File, hash string, size int64) error {
+func (s *Store) Archive(ctx context.Context, key string, f io.ReadSeeker, hash string, size int64) error {
 	if _, err := f.Seek(0, 0); err != nil {
 		return err
 	}

@@ -249,7 +249,11 @@ Core 每 30 秒采集存储指标。先确认 `iot_telemetry_storage_sample_up=1
 
 在 Grafana 查看最近一小时平均归档速度和最近任务的 24 小时净增量。`iot_telemetry_archive_net_due_24h` 按完整分钟统计跨过原文保留期的样本减去已核验归档量，包含尚未完成时序写入的样本。正值持续且超期时长增长时，用 `iot_telemetry_archive_batch_seconds` 和任务日志核对耗时与批量。暂停或任务失败时，先检查指标新鲜度。
 
-归档落后时，先比较成功批次日志中的四段耗时。`read` 包括数据库读取及 JSONL 准备，`encode` 包括压缩、哈希和临时文件操作，`object` 包括上传与回读校验，`finalize` 是删除已校验原文和更新回执等操作所在的数据库事务。批次总耗时还包含租约续期，批间限速等待单独计算。
+如果归档时在线写入变慢，先对照检查点日志、WAL 同步耗时、数据文件读写和宿主机换页量。为数据库连接、后台维护和文件缓存预留内存。对象存储与数据库共用主机时，分别核算内存和磁盘带宽。用实际保留期和载荷跨多个检查点复测后再调整生产参数。
+
+自动归档在内存中压缩，每批 JSONL 最多 32 MiB，换行也计入。任务可以预读下一页，内存预算需覆盖两页原文、当前压缩结果和运行时开销。上传与回读校验通过后，任务才会在同一事务中删除该批原文并更新回执。
+
+归档落后时，先比较成功批次日志中的四段耗时。`read` 包括数据库读取及 JSONL 准备，`encode` 包括内存压缩和哈希计算，`object` 包括上传与回读校验，`finalize` 是删除已校验原文和更新回执等操作所在的数据库事务。批次总耗时还包含租约续期，批间限速等待单独计算。
 
 观察 `iot_telemetry_archive_batch_samples`、`iot_telemetry_archive_batch_bytes` 和 `iot_telemetry_archive_batch_seconds`，分别记录最近一个非空批次的条数、未压缩字节数和处理秒数。字节数除以条数或耗时可估算记录大小或处理速率。清空时间约为待归档条数除以实际归档速率与新增到期速率之差。差值不为正时积压无法清空。另查 `iot_telemetry_archive_failed_tenants`、`iot_telemetry_storage_bytes{store="coverage"}` 和 `iot_database_snapshot_duration_seconds`，跟踪失败租户、覆盖表增长与各副本统计成本。
 

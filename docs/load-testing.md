@@ -9,7 +9,7 @@
 | 场景 | 实测版本 | 严格验收 |
 | --- | --- | --- |
 | 万设备混合负载与多租户归档并发 | 6.39 | 4 / 4 个窗口通过，归档对账通过 |
-| 归档与写入并发 | 6.49 | 三轮对账均通过，写入速率均未达标 |
+| 归档与写入并发 | 6.50 | 三轮写入和归档均达标，仍有短时排队 |
 | 万设备混合负载 120 秒 | 6.47 | 4 / 4 个窗口通过 |
 | 万设备每秒 2,500 条遥测，两轮各 120 秒 | 6.29 | 8 / 8 个窗口通过 |
 | TDengine 补偿批量写入 | 6.26 | 单项基准，未覆盖全链路 |
@@ -33,31 +33,37 @@
 
 两路写入共用一个发流计划，每 100 毫秒安排 250 条，目标每秒 2,500 条。每组从空库预置 200,000 条到期原文，单条附加独立生成的 8 KiB 伪随机 Base64 文本。使用 PostgreSQL 19、[容量测试配置](../deploy/e2e/capacity.yml)和本地 S3 兼容存储。完成 50 批归档后停止发流，等已开始的写入完成再计算速率。
 
-数据库内存上限 3 GiB，共享缓冲 1 GiB，使用 LZ4 压缩，关闭归档节流。连续三轮均从独立的空库和空对象存储开始，启用 `ARCHIVE_REQUIRE_RATE=1`。**三轮数据对账均通过，写入速率均低于目标，严格验收未通过。**
+PostgreSQL 容器内存上限 3 GiB，`shared_buffers=2GB`、`max_wal_size=8GB`、`wal_init_zero=off`，使用 LZ4 压缩原文。保留同步提交、`fsync` 和整页写保护。对象存储使用磁盘卷，内存上限 512 MiB，Go 运行时软限制 256 MiB。关闭归档节流，开启 `ARCHIVE_REQUIRE_RATE=1`。**三轮独立冷启动均通过数据对账及速率检查。**
 
-| 轮次 | 新写入条数 | 写入条/秒 | 归档条/秒 | 单批写入 P95 | 最大调度滞后 | WAL MiB/s | 严格验收 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | 142,000 | 2,497.44 | 3,483.27 | 373.29 ms | 1.83 s | 44.76 | 未通过 |
-| 2 | 144,250 | 1,855.83 | 2,548.02 | 717.25 ms | 19.92 s | 34.13 | 未通过 |
-| 3 | 172,500 | 1,515.06 | 1,739.48 | 1,159.84 ms | 46.03 s | 27.68 | 未通过 |
+| 轮次 | 新写入条数 | 写入条/秒 | 归档条/秒 | 单批写入 P95 | 最大调度滞后 | WAL MiB/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 104,250 | 2,502.60 | 4,754.40 | 179.9 ms | 194.8 ms | 26.52 |
+| 2 | 109,000 | 2,502.10 | 4,546.29 | 169.2 ms | 224.4 ms | 26.37 |
+| 3 | 108,000 | 2,503.71 | 4,591.33 | 159.8 ms | 141.6 ms | 26.42 |
 
-每轮 50 批归档并回读校验 198,052 条，剩余 1,948 条到期原文。预读命中 49 / 50 批，每条压缩后平均约 6,420 字节。三轮归档量均超过同期新写入量，但第三轮的归档速率也降至每秒 2,500 条以下。新写入的记录尚未到期，不能将新写入量与已归档量的差值当作到期积压。实际积压可结合[生产归档指标](production-deployment.zh-CN.md)判断。
+每轮回读校验并归档 198,052 条，到期原文剩余 1,948 条，预读命中 49 / 50 批。压缩后每条约 6,420 字节。计时约 42 至 44 秒，发流按批启动，最后一批完整计数，速率可略高于目标。三轮分别有 102、82、83 个写入批次耗时超过 100 毫秒。平均速率达标仍有瞬时积压。
 
-| 轮次 | 前台读取 | 压缩和临时文件处理 | 对象上传与回读校验 | 数据库收尾 |
+| 轮次 | 前台读取 | 内存压缩和哈希 | 对象上传与回读校验 | 数据库收尾 |
 | --- | ---: | ---: | ---: | ---: |
-| 1 | 17.60 ms | 74.23 ms | 723.81 ms | 299.94 ms |
-| 2 | 40.09 ms | 86.65 ms | 927.62 ms | 484.53 ms |
-| 3 | 74.81 ms | 142.65 ms | 1,194.68 ms | 813.70 ms |
+| 1 | 13.84 ms | 64.39 ms | 597.2 ms | 156.0 ms |
+| 2 | 11.69 ms | 64.80 ms | 634.8 ms | 158.9 ms |
+| 3 | 19.99 ms | 61.62 ms | 617.1 ms | 163.0 ms |
 
-以上为单批平均耗时。三轮均以上传与回读校验、数据库收尾事务耗时为主。数据库和对象存储共享磁盘，测试期间观察到 WAL 写入等待，当前结果不能单独确定瓶颈。单条附加的 8 KiB 文本在目标负载下就需要约 19.53 MiB/s 的原文处理能力，限速时还要为 JSONL 元数据与积压恢复留出余量。
+以上为单批平均耗时。每批压缩数据直接从内存上传，省去每轮约 1.27 GB 的本地临时文件写入。三轮计时期间均未触发新的检查点请求。
 
-基准直接写入 PostgreSQL，计时不含预置数据，也不经过 MQTT 和 Worker。将 `IOT_POSTGRES_TEST_DSN` 指向隔离测试库，每组使用新实例。脚本会创建并清理临时对象存储和测试 schema，数据库由调用方提供。
+单独将 `CAPACITY_MAX_WAL_SIZE` 调回 `4GB` 复跑一轮。计时期间出现两次检查点请求，整页镜像累计约 1,054 MiB，WAL 生成速率为 44.85 MiB/s。写入 2,502.10 条/秒，归档 3,212.61 条/秒，单批写入 P95 为 223.8 ms，最大调度滞后为 401.3 ms。该轮也通过速率检查。短测仅覆盖一次检查点压力场景，未验证连续多轮检查点下的稳定性。
+
+单条附加的 8 KiB 文本在目标负载下就需要约 19.53 MiB/s 的原文处理能力，限速时还要为 JSONL 元数据与积压恢复留出余量。
+
+基准直接写入 PostgreSQL，计时不含预置数据，也不经过 MQTT 和 Worker。默认从空库和空对象存储开始，仅绑定本机随机端口，退出后清理本轮容器、网络和数据卷。显式设置 `IOT_POSTGRES_TEST_DSN` 时复用指定的隔离 PostgreSQL 19 实例，仅清理测试 schema，数据库参数由调用方管理。
 
 ```bash
 ARCHIVE_WORKLOAD=mixed ARCHIVE_BATCHES=50 ARCHIVE_WRITERS=2 ARCHIVE_REQUIRE_RATE=1 bash scripts/tests/storage.sh --benchmark-archive
 ```
 
-- `read-ms/batch`、`encode-ms/batch`、`object-ms/batch`、`finalize-ms/batch` 分别统计前台读取、压缩与本地文件处理、对象上传与校验、数据库收尾事务的每批平均耗时。`prefetched` 是实际使用预读结果的批次数。前台读取包括等待预读结束的时间，和上传或提交重叠的部分只统计一次。速率验收失败时，诊断信息中的四项耗时为整轮累计值。
+- `CAPACITY_SHARED_BUFFERS`、`CAPACITY_MAX_WAL_SIZE`、`CAPACITY_WAL_INIT_ZERO` 可分别覆盖压测库设置。不同负载的默认值见下文。生产环境先核算连接、内存和磁盘余量，再用实际工作集和存储做对照。[PostgreSQL WAL 参数说明](https://www.postgresql.org/docs/19/runtime-config-wal.html)介绍了日志段初始化和检查点设置。
+- `requested-checkpoints` 统计请求的检查点数量，`WAL-FPI-MiB` 统计整页镜像。比较 `WAL-init-ms`、`WAL-write-ms`、`WAL-sync-ms` 可区分新段初始化、普通写入和同步。这些是整个实例的累计统计差值，存在刷新延迟。两条 `host_swap` 的计数差值包含预置期和同期其他进程的换页量。
+- `read-ms/batch`、`encode-ms/batch`、`object-ms/batch`、`finalize-ms/batch` 分别统计前台读取、内存压缩与哈希计算、对象上传与校验、数据库收尾事务的每批平均耗时。`prefetched` 是实际使用预读结果的批次数。前台读取包括等待预读结束的时间，和上传或提交重叠的部分只统计一次。速率验收失败时，诊断信息中的四项耗时为整轮累计值。
 - `ARCHIVE_MIB_PER_SECOND` 与 Helm 的 `archive.mibPerSecond` 使用相同的未压缩 JSONL 计量方式。0 关闭节流，正整数控制批间节奏。`paced-s` 记录累计等待秒数。
 - `ARCHIVE_WRITERS` 默认为 1，可取 1 至 4。它只影响基准写入并发，不改变应用连接池。输出的 `p95-insert-ms` 包含载荷生成和提交，`over-interval` 是超过 100 毫秒的批次数，`max-lag-ms` 是实际开始写入与计划时刻的最大差值。
 - 默认检查数据对账。对 `write` 或 `mixed` 额外设置 `ARCHIVE_REQUIRE_RATE=1` 后，正式轮平均写入速率低于每秒 2,500 条时返回非零退出码，按未舍入的数值判定。混合负载还要求归档条数不少于新写入条数。两项均通过后仍要检查瞬时滞后。
@@ -205,7 +211,7 @@ CAPACITY_PARTITIONS=6 CAPACITY_WORKERS=2 scripts/test-capacity.sh \
 
 延长测试可将 `-mixed` 改为 `5m`、`1h` 或 `24h`。同时记录 `active_s` 和 `wall_s`，前者累计计划发送时间，后者还包含窗口间的核验时间。建连和重连单独计时。压测容器日志轮转，每个容器最多保留两个 10 MiB 日志文件。长测前单独核算数据库、消息队列与宿主机输出日志的增长量。
 
-[24 小时长测命令](#复跑本次测试)使用的隔离库设有 3 GiB 容器内存上限、1 GiB 共享缓冲、4 GiB 的 `max_wal_size`、15 分钟检查点超时和 WAL 压缩。压测 Kafka 默认保留 2 小时日志，分段上限为 32 MiB 或 30 分钟，主题单独设置的保留期优先。
+[24 小时长测命令](#复跑本次测试)使用的隔离库设有 3 GiB 容器内存上限、1 GiB 共享缓冲、4 GiB 的 `max_wal_size`、`wal_init_zero=on`、15 分钟检查点超时和 WAL 压缩。压测 Kafka 默认保留 2 小时日志，分段上限为 32 MiB 或 30 分钟，主题单独设置的保留期优先。
 
 `-soak` 只适用于混合模式。窗口 P95 超标、网关重试耗尽或任务推迟到窗口结束后才开始（`late_starts`）时，记录 `budget_violation`，继续测量，最终判为失败。调度最多额外等待 5 秒，发送量不足、没有可核验的数据、设备断开或数据核验失败仍会提前停止。若数据库时间早于发送或收件时间，使用发起至查到结果的单调时钟耗时作为保守上界，记录 `clock_upper_bounds`。单窗口核验最多等待 4 分钟，覆盖后台补偿等待期。状态查询和带幂等键的命令在 HTTP 502、503、504，或收到响应头前出现可重试的网络错误时，最多额外请求两次。命令始终复用同一个键。收到成功状态后须完整读取至响应结束，并校验不超过 1 MiB 的单份 JSON。即使已读到完整 JSON，传输中途断开仍算失败。状态 GET 读取正文时出现可重试的传输错误也可重试，总次数上限不变。核对 `http_retries` 与每次 `http_retry` 日志。重试成功也要检查上游故障。
 
@@ -264,9 +270,13 @@ Kafka 消费组稳定后，发流前等待各 Worker 首次完整、健康的采
 
 压测库配置 `bgwriter_delay=50ms`、`bgwriter_lru_maxpages=512` 和 `default_toast_compression=lz4`。对比相邻 `postgres_io` 采样中的 `client_relation_write_bytes`（前台关系文件写入字节数）、`bgwriter_buffers`（后台写出的缓冲页数）和 `bgwriter_limit_hits`（后台写入达到单轮上限的次数）增量，判断写入压力是否转移到前台。计数覆盖整套压测数据库实例。
 
-压测库开启 `track_wal_io_timing`。对相邻两次 `postgres_io` 采样，用 `wal_sync_ms` 增量除以 `wal_sync` 增量，得到区间内每次 WAL 同步的平均毫秒数。写入耗时同理，使用 `wal_write_ms` 和 `wal_write`。计数没有增长或重置时跳过该区间。对照 Worker 的 `telemetry_complete` 和 Kafka 消息年龄，区分数据库等待与消费积压。`telemetry_receipt`、`tdengine_write`、`telemetry_complete` 都按操作计时。一次操作可能包含多条遥测。Grafana 的 `iot_tdengine_write_total{result="ok"}` 按成功写入的遥测条数计数，重试可能重复写入。用生成器逐条核验结果统计完成量。
+压测库开启 `track_wal_io_timing` 和 `track_io_timing`。对相邻两次 `postgres_io` 采样，用 `wal_sync_ms` 增量除以 `wal_sync` 增量，得到区间内每次 WAL 同步的平均毫秒数。写入耗时同理，使用 `wal_write_ms` 和 `wal_write`。这两组值只统计普通 WAL I/O。单独用 `wal_init_bytes`、`wal_init_write_ms`、`wal_init_sync_ms` 观察新日志段的初始化。计数没有增长或重置时跳过该区间。对照 Worker 的 `telemetry_complete` 和 Kafka 消息年龄，区分数据库等待与消费积压。`telemetry_receipt`、`tdengine_write`、`telemetry_complete` 都按操作计时。一次操作可能包含多条遥测。Grafana 的 `iot_tdengine_write_total{result="ok"}` 按成功写入的遥测条数计数，重试可能重复写入。用生成器逐条核验结果统计完成量。
 
 `wal_unflushed_bytes` 是采样时 WAL 插入位置和持久化位置的字节差。`wal_buffers_full` 和 `wal_fpi` 是累计值，分别记录 WAL 缓冲区写满次数和整页镜像数量。如果未刷盘字节持续上升，同时出现 `LWLock/WALWrite` 或 `IO/WALSync` 等待，对照宿主机存储延迟和检查点时间。瞬时值为零也可能漏掉两次采样之间的阻塞。
+
+`host_swap` 记录宿主机的累计换入和换出字节数，不支持时显示 `unavailable`。可将相邻采样的增量与数据库等待、容器内存和磁盘写入量一起核对。
+
+检查 `checkpoints_requested`、`wal_fpi_bytes` 增量和数据库日志，确认检查点的触发原因和整页镜像写入量。用 `client_relation_extend_ms`、`client_relation_read_ms`、`client_relation_write_ms` 区分客户端后端进程在数据文件扩展、读取和写回上的等待。累计时间包含并行进程，不能直接当成单次请求耗时。
 
 Worker 的 Kafka 消费按分区顺序处理，每个消费循环最多并行处理 6 个分区，排队和在途消息共享 8 MiB 预算。预算耗尽时会暂停继续拉取。TDengine 已写入、PostgreSQL 完成标记未确认的遥测，计入 `iot_device_worker_total{kind="telemetry",result="mark_error"}`，不计入 `ok`。结合待写行数和最老记录年龄检查后续补偿。
 

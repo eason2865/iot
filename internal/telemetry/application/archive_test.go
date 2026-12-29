@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 	"errors"
-	"os"
+	"io"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -41,7 +41,7 @@ type testUpload struct {
 	err    error
 }
 
-func (s testUpload) Archive(ctx context.Context, _ string, _ *os.File, _ string, _ int64) error {
+func (s testUpload) Archive(ctx context.Context, _ string, _ io.ReadSeeker, _ string, _ int64) error {
 	time.Sleep(s.delay)
 	if s.cancel != nil {
 		s.cancel()

@@ -39,6 +39,41 @@ func BenchmarkArchiveDuringWrites(b *testing.B) {
 	b.Run("8KiB", func(b *testing.B) { benchmarkArchive(b, true) })
 }
 
+// These are cluster-wide cumulative counters. Use a disposable instance.
+// Timing and statistics flushes can lag, so only reconciled rows and wall
+// time determine whether the benchmark passes.
+type archiveIO struct {
+	requested, fpiBytes, initBytes int64
+	initMS, writeMS, syncMS        float64
+}
+
+func readArchiveIO(b *testing.B, db *sql.DB) archiveIO {
+	b.Helper()
+	var v archiveIO
+	err := db.QueryRowContext(b.Context(), `SELECT num_requested, wal_fpi_bytes,
+ sum(write_bytes) FILTER (WHERE context='init'),
+ sum(io.write_time + fsync_time) FILTER (WHERE context='init'),
+ sum(io.write_time) FILTER (WHERE context='normal'),
+ sum(fsync_time) FILTER (WHERE context='normal')
+ FROM pg_stat_io io CROSS JOIN pg_stat_checkpointer CROSS JOIN pg_stat_wal
+ WHERE object='wal' GROUP BY num_requested, wal_fpi_bytes`).Scan(&v.requested, &v.fpiBytes, &v.initBytes, &v.initMS, &v.writeMS, &v.syncMS)
+	if err != nil {
+		b.Fatal(err)
+	}
+	return v
+}
+
+func (v archiveIO) delta(prev archiveIO) map[string]float64 {
+	return map[string]float64{
+		"requested-checkpoints": float64(v.requested - prev.requested),
+		"WAL-FPI-MiB":           float64(v.fpiBytes-prev.fpiBytes) / (1 << 20),
+		"WAL-init-MiB":          float64(v.initBytes-prev.initBytes) / (1 << 20),
+		"WAL-init-ms":           v.initMS - prev.initMS,
+		"WAL-write-ms":          v.writeMS - prev.writeMS,
+		"WAL-sync-ms":           v.syncMS - prev.syncMS,
+	}
+}
+
 func benchmarkArchive(b *testing.B, large bool) {
 	if b.N > 100 {
 		b.Fatal("use a fixed -benchtime between 1x and 100x")
@@ -91,6 +126,7 @@ func benchmarkArchive(b *testing.B, large bool) {
 		defer run.Release(ctx)
 		next = run.Batches(sink, 30, limits)
 	}
+	ioStart := readArchiveIO(b, s.db)
 	var walStart string
 	if err := s.db.QueryRowContext(ctx, "SELECT pg_current_wal_insert_lsn()::text").Scan(&walStart); err != nil {
 		b.Fatal(err)
@@ -145,6 +181,10 @@ func benchmarkArchive(b *testing.B, large bool) {
 	if err := s.db.QueryRowContext(ctx, "SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),$1::pg_lsn)", walStart).Scan(&wal); err != nil {
 		b.Fatal(err)
 	}
+	ioDelta := readArchiveIO(b, s.db).delta(ioStart)
+	for name, value := range ioDelta {
+		b.ReportMetric(value, name)
+	}
 	b.ReportMetric(wal/(1<<20)/b.Elapsed().Seconds(), "WAL-MiB/s")
 	b.ReportMetric(float64(writers), "writers")
 	p95 := writes.report(b)
@@ -180,6 +220,8 @@ func benchmarkArchive(b *testing.B, large bool) {
 	// reconciliation and before any rounding in the benchmark report.
 	if os.Getenv("ARCHIVE_REQUIRE_RATE") == "1" && strconv.Itoa(b.N) == os.Getenv("ARCHIVE_BATCHES") {
 		if err := checkArchiveRate(mode, live, removed, b.Elapsed()); err != nil {
+			// Go omits ReportMetric output for failed benchmarks.
+			b.Logf("PostgreSQL I/O changes: %v", ioDelta)
 			b.Fatalf("verified %d live rows and %d archived rows in %s, max lag %s, p95 insert %s, read=%v prefetched=%d encode=%v object=%v finalize=%v stored=%d B WAL=%.2f MiB/s: %v",
 				live, removed, b.Elapsed(), writes.lag, p95, read, prefetched, encode, object, commit, stored, wal/(1<<20)/b.Elapsed().Seconds(), err)
 		}

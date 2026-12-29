@@ -109,8 +109,8 @@ func readArchiveBatch(ctx context.Context, db *sql.DB, days int, first archiveCu
  ORDER BY received_at,id LIMIT 10000
  )
  SELECT id,tenant_id,received_at,row_version,`+archiveJSON+`
- FROM batch WHERE total<=33554432 OR total=payload_bytes
- ORDER BY received_at,id`, days, first.tenant, first.stamp, first.id)
+ FROM batch WHERE total<=$5 OR total=payload_bytes
+ ORDER BY received_at,id`, days, first.tenant, first.stamp, first.id, archive.MaxPageBytes)
 	if err != nil {
 		return b, err
 	}
@@ -125,7 +125,7 @@ func readArchiveBatch(ctx context.Context, db *sql.DB, days int, first archiveCu
 			return b, err
 		}
 		total += len(line) + 1
-		if total > 32<<20 && len(b.ids) > 0 {
+		if total > archive.MaxPageBytes && len(b.ids) > 0 {
 			b.next = &archiveCursor{b.tenant, stamp, id}
 			break
 		}

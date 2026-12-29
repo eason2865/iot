@@ -6,23 +6,29 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
-	"os"
 	"testing"
 	"time"
 )
 
 type captureSink struct{ compressed []byte }
 
-func (s *captureSink) Archive(_ context.Context, _ string, f *os.File, _ string, size int64) error {
-	var err error
-	s.compressed, err = io.ReadAll(io.NewSectionReader(f, 0, size))
+func (s *captureSink) Archive(_ context.Context, _ string, f io.ReadSeeker, _ string, size int64) error {
+	end, err := f.Seek(0, io.SeekEnd)
+	if err != nil || end != size {
+		return fmt.Errorf("seek to compressed size %d: got %d, err=%v", size, end, err)
+	}
+	if _, err = f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	s.compressed, err = io.ReadAll(f)
 	return err
 }
 
-func TestUploadFlushesBeforeHashAndSize(t *testing.T) {
+func TestUploadFinalizesBeforeHashAndSize(t *testing.T) {
 	data := make([]byte, 256<<10)
 	_, _ = rand.New(rand.NewSource(1)).Read(data)
 	for _, line := range [][]byte{[]byte("{}"), []byte(fmt.Sprintf(`{"data":"%s"}`, base64.StdEncoding.EncodeToString(data)))} {
@@ -86,5 +92,27 @@ func TestRepeatedReadingsKeepDictionaryCompression(t *testing.T) {
 	}
 	if compressionLevel(lines) != gzip.BestSpeed {
 		t.Fatal("repeated values should retain dictionary compression")
+	}
+}
+
+func TestUploadDoesNotStageOnDisk(t *testing.T) {
+	// A read-only CronJob has no writable scratch directory.
+	t.Setenv("TMPDIR", t.TempDir()+"/missing")
+	sink := new(captureSink)
+	if _, err := Upload(t.Context(), sink, "t", time.Unix(0, 0), [][]byte{[]byte("{}")}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUploadRejectsOversizedPageBeforeStaging(t *testing.T) {
+	line := make([]byte, 1<<20)
+	var lines [][]byte
+	for range 32 {
+		lines = append(lines, line)
+	}
+	sink := new(captureSink)
+	_, err := Upload(t.Context(), sink, "t", time.Unix(0, 0), lines)
+	if !errors.Is(err, ErrTenantData) || sink.compressed != nil {
+		t.Fatalf("oversized JSONL page: uploaded=%v err=%v", sink.compressed != nil, err)
 	}
 }

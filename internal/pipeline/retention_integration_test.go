@@ -25,7 +25,7 @@ import (
 
 type failingSink struct{}
 
-func (failingSink) Archive(context.Context, string, *os.File, string, int64) error {
+func (failingSink) Archive(context.Context, string, io.ReadSeeker, string, int64) error {
 	return errors.New("object verification failed")
 }
 
@@ -173,7 +173,7 @@ func TestHistorySurvivesVerifiedRawEviction(t *testing.T) {
 
 type verifiedSink struct{}
 
-func (verifiedSink) Archive(context.Context, string, *os.File, string, int64) error { return nil }
+func (verifiedSink) Archive(context.Context, string, io.ReadSeeker, string, int64) error { return nil }
 
 func TestArchiveCoverageIsDeviceScoped(t *testing.T) {
 	ctx := t.Context()
@@ -321,9 +321,9 @@ func TestRejectionRetentionKeepsDecisionAfterPayloadRemoval(t *testing.T) {
 	}
 }
 
-type archiveHook func(context.Context, *os.File) error
+type archiveHook func(context.Context, io.ReadSeeker) error
 
-func (f archiveHook) Archive(ctx context.Context, _ string, file *os.File, _ string, _ int64) error {
+func (f archiveHook) Archive(ctx context.Context, _ string, file io.ReadSeeker, _ string, _ int64) error {
 	return f(ctx, file)
 }
 
@@ -385,7 +385,7 @@ func TestArchiveLeaseFencesLateWriters(t *testing.T) {
 	}
 	// With one connection, a DB transaction surviving into object storage
 	// would deadlock both normal writes and a competing job.
-	interrupted := archiveHook(func(ctx context.Context, f *os.File) error {
+	interrupted := archiveHook(func(ctx context.Context, f io.ReadSeeker) error {
 		if _, err := f.Seek(0, 0); err != nil {
 			return err
 		}
@@ -436,7 +436,7 @@ func TestArchiveFlowAndMinuteBudget(t *testing.T) {
 	if err := s.db.QueryRow("SELECT count(*) FROM telemetry_minutes WHERE minute_at<now()-interval '90 days'").Scan(&left); err != nil || left != 1 {
 		t.Fatal(left, err)
 	}
-	changed := archiveHook(func(ctx context.Context, _ *os.File) error {
+	changed := archiveHook(func(ctx context.Context, _ io.ReadSeeker) error {
 		_, err := s.db.ExecContext(ctx, "UPDATE telemetry_records SET payload='{\"corrected\":true}' WHERE msg_id='archive'")
 		return err
 	})
@@ -465,7 +465,7 @@ func TestArchiveWhileTelemetryArrives(t *testing.T) {
 		t.Fatal(err)
 	}
 	uploading, release := make(chan struct{}), make(chan struct{})
-	sink := archiveHook(func(ctx context.Context, _ *os.File) error {
+	sink := archiveHook(func(ctx context.Context, _ io.ReadSeeker) error {
 		close(uploading)
 		select {
 		case <-release:
@@ -512,7 +512,7 @@ func allowRetry(t *testing.T, s *testStore) {
 
 type tenantSink struct{ verifiedSink }
 
-func (s tenantSink) Archive(ctx context.Context, key string, f *os.File, sum string, size int64) error {
+func (s tenantSink) Archive(ctx context.Context, key string, f io.ReadSeeker, sum string, size int64) error {
 	if strings.HasPrefix(key, "broken/") {
 		return fmt.Errorf("%w: tenant object rejected", archive.ErrTenantData)
 	}
@@ -688,7 +688,7 @@ func TestArchivePrefetchGuards(t *testing.T) {
 				limits.MiBPerSecond = 1
 			}
 			calls := 0
-			sink := archiveHook(func(context.Context, *os.File) error {
+			sink := archiveHook(func(context.Context, io.ReadSeeker) error {
 				calls++
 				if calls == 1 && scenario == "upload failed" {
 					return errors.New("failed upload")

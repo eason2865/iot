@@ -119,18 +119,47 @@ collect_metrics() {
   done < "$dir/metrics"
 }
 
+# Docker's guest can have plenty of cache while the host pages out the VM.
+# Read cumulative host counters so diagnostics do not depend on sample spacing.
+parse_swap() {
+  awk -v size="$1" '
+    $1=="Swapins:"  || $1=="pswpin"  {ins=$2}
+    $1=="Swapouts:" || $1=="pswpout" {outs=$2}
+    END {
+      if (size+0<=0 || ins !~ /^[0-9]+[.]?$/ || outs !~ /^[0-9]+[.]?$/) exit 1
+      printf "host_swap in_bytes=%.0f out_bytes=%.0f\n", ins*size, outs*size
+    }'
+}
+
+collect_host_swap() {
+  local size
+  size=$(getconf PAGESIZE) || return 1
+  if [[ -r /proc/vmstat ]]; then
+    parse_swap "$size" < /proc/vmstat
+  elif command -v vm_stat >/dev/null; then
+    vm_stat | parse_swap "$size"
+  else
+    return 1
+  fi
+}
+
 collect_postgres() {
   local row
+  collect_host_swap || echo "host_swap unavailable"
   if row=$(bounded 6 "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -XqAt -U iot -d iot -c "
       SET statement_timeout = '2s';
-      SELECT 'postgres_io ' || json_build_object('checkpoints',cp.num_done,
+      SELECT 'postgres_io ' || json_build_object('checkpoints',cp.num_done,'checkpoints_requested',cp.num_requested,
         'checkpoint_write_ms',cp.write_time,'checkpoint_sync_ms',cp.sync_time,
-        'client_relation_write_bytes',io.client_bytes,'bgwriter_buffers',bg.buffers_clean,
+        'client_relation_write_bytes',io.client_bytes,'client_relation_write_ms',io.client_write_ms,
+        'client_relation_read_ms',io.client_read_ms,'client_relation_extend_ms',io.client_extend_ms,
+        'bgwriter_buffers',bg.buffers_clean,
         'bgwriter_limit_hits',bg.maxwritten_clean,
-        'wal_bytes',wal_bytes,'wal_fpi',wal_fpi,'wal_buffers_full',wal_buffers_full,
+        'wal_bytes',wal_bytes,'wal_fpi',wal_fpi,'wal_fpi_bytes',wal_fpi_bytes,'wal_buffers_full',wal_buffers_full,
         'wal_unflushed_bytes',greatest(0,pg_wal_lsn_diff(pg_current_wal_insert_lsn(),pg_current_wal_flush_lsn())),
         'wal_write',wal_write,'wal_write_ms',wal_write_time,
         'wal_sync',wal_sync,'wal_sync_ms',wal_sync_time,
+        'wal_init_bytes',wal_init_bytes,'wal_init_write',wal_init_write,'wal_init_write_ms',wal_init_write_time,
+        'wal_init_sync',wal_init_sync,'wal_init_sync_ms',wal_init_sync_time,
         'receipt_seq_scans',seq_scan,'receipt_seq_rows',seq_tup_read,
         'sessions',(SELECT sessions FROM pg_stat_database WHERE datname=current_database()),
         'blocked_transactions',(SELECT json_agg(json_build_object(
@@ -145,12 +174,19 @@ collect_postgres() {
           WHERE state='active' AND pid<>pg_backend_pid() GROUP BY 1) waits))
       FROM pg_stat_checkpointer cp CROSS JOIN pg_stat_wal CROSS JOIN pg_stat_user_tables
       CROSS JOIN pg_stat_bgwriter bg
-      CROSS JOIN (SELECT sum(writes) FILTER (WHERE object='wal') wal_write,
-                         sum(write_time) FILTER (WHERE object='wal') wal_write_time,
-                         sum(fsyncs) FILTER (WHERE object='wal') wal_sync,
-                         sum(fsync_time) FILTER (WHERE object='wal') wal_sync_time,
-                         sum(write_bytes) FILTER (WHERE backend_type='client backend' AND object='relation') client_bytes
-                  FROM pg_stat_io) io
+      CROSS JOIN (SELECT sum(writes) FILTER (WHERE context='normal') wal_write,
+                         sum(write_time) FILTER (WHERE context='normal') wal_write_time,
+                         sum(fsyncs) FILTER (WHERE context='normal') wal_sync,
+                         sum(fsync_time) FILTER (WHERE context='normal') wal_sync_time,
+                         sum(write_bytes) FILTER (WHERE context='init') wal_init_bytes,
+                         sum(writes) FILTER (WHERE context='init') wal_init_write,
+                         sum(write_time) FILTER (WHERE context='init') wal_init_write_time,
+                         sum(fsyncs) FILTER (WHERE context='init') wal_init_sync,
+                         sum(fsync_time) FILTER (WHERE context='init') wal_init_sync_time
+                  FROM pg_stat_io WHERE object='wal') wal
+      CROSS JOIN (SELECT sum(write_bytes) client_bytes, sum(write_time) client_write_ms,
+                         sum(read_time) client_read_ms, sum(extend_time) client_extend_ms
+                  FROM pg_stat_io WHERE backend_type='client backend' AND object='relation') io
       WHERE relid='telemetry_receipts'::regclass") && [[ $row == "postgres_io {"*"}" ]]; then
     echo "$row"
     record_sample postgres 1

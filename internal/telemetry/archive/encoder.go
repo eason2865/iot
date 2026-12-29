@@ -1,19 +1,20 @@
 package archive
 
 import (
-	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
-	"os"
 	"time"
 )
 
+// MaxPageBytes includes the newline after each JSON record.
+const MaxPageBytes = 32 << 20
+
 type Sink interface {
-	Archive(ctx context.Context, key string, f *os.File, hash string, size int64) error
+	Archive(ctx context.Context, key string, f io.ReadSeeker, hash string, size int64) error
 }
 
 type Object struct {
@@ -25,15 +26,18 @@ type Object struct {
 // only after the sink has verified the transferred bytes.
 func Upload(ctx context.Context, sink Sink, tenant string, first time.Time, lines [][]byte) (Object, error) {
 	var object Object
-	f, err := os.CreateTemp("", "iot-archive-*")
-	if err != nil {
-		return Object{}, err
+	// Keep just one compressed page in memory. The digest determines the key
+	// before PUT and a seekable body allows the SDK to retry the same bytes.
+	raw := 0
+	for _, line := range lines {
+		if len(line) >= MaxPageBytes-raw {
+			return Object{}, fmt.Errorf("%w: JSONL page exceeds %d bytes", ErrTenantData, MaxPageBytes)
+		}
+		raw += len(line) + 1
 	}
-	defer os.Remove(f.Name())
-	defer f.Close()
-	digest := sha256.New()
-	buffer := bufio.NewWriterSize(io.MultiWriter(f, digest), 128<<10)
-	out, err := gzip.NewWriterLevel(buffer, compressionLevel(lines))
+	var compressed bytes.Buffer
+	compressed.Grow(raw + raw/100 + 128) // Leave room for incompressible blocks.
+	out, err := gzip.NewWriterLevel(&compressed, compressionLevel(lines))
 	if err != nil {
 		return Object{}, err
 	}
@@ -52,15 +56,10 @@ func Upload(ctx context.Context, sink Sink, tenant string, first time.Time, line
 	if err = out.Close(); err != nil {
 		return Object{}, err
 	}
-	if err = buffer.Flush(); err != nil {
-		return Object{}, err
-	}
-	if object.Size, err = f.Seek(0, io.SeekCurrent); err != nil {
-		return Object{}, err
-	}
-	object.Sum = fmt.Sprintf("%x", digest.Sum(nil))
+	object.Size = int64(compressed.Len())
+	object.Sum = fmt.Sprintf("%x", sha256.Sum256(compressed.Bytes()))
 	object.Key = fmt.Sprintf("%s/%s/%s.jsonl.gz", tenant, first.UTC().Format("2006/01/02"), object.Sum)
-	if err = sink.Archive(ctx, object.Key, f, object.Sum, object.Size); err != nil {
+	if err = sink.Archive(ctx, object.Key, bytes.NewReader(compressed.Bytes()), object.Sum, object.Size); err != nil {
 		return Object{}, err
 	}
 	return object, nil

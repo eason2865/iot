@@ -939,7 +939,7 @@
       <div class="sec-head reveal">
         <div class="sec-no">02 / ARCHITECTURE</div>
         <h2>平台服务与现场采集</h2>
-        <p>管理网关、核心服务、遥测接入和设备处理独立部署。运维 Agent 和现场 Modbus 采集器按需启用。</p>
+        <p>管理网关、核心服务、遥测接入和设备处理独立部署。运维 Agent、遥测归档任务和现场 Modbus 采集器按需启用。</p>
       </div>
       <div class="split">
         <div class="reveal">
@@ -963,6 +963,10 @@
             <div class="svc">
               <code>ops-agent</code>
               <p><b>可选运维诊断。</b>经网关读取命令状态，从 Prometheus 与 Tempo 获取指标与链路证据，支持自部署或云端模型接入。</p>
+            </div>
+            <div class="svc">
+              <code>telemetry-archive</code>
+              <p><b>可选遥测归档。</b>按计划把已核验的原始遥测归档到 S3，支持限速、批次校验与失败隔离，不阻塞在线写入。</p>
             </div>
             <div class="svc">
               <code>modbus-edge</code>
@@ -1202,7 +1206,7 @@
             </div>
             <div class="check">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
-              <div><b>Apache 2.0。</b>可私有化部署，可二次开发；开发检查为 <code>make fmt-check</code>、<code>make test</code>、<code>make build</code>。</div>
+              <div><b>Apache 2.0。</b>可私有化部署，可二次开发；开发检查为 <code>make fmt-check</code>、<code>make test</code>、<code>make build</code>，完整门禁用 <code>make test-all</code>。</div>
             </div>
           </div>
           <p style="margin:26px 0 0;font-size:13.5px;color:var(--dim)">

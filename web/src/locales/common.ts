@@ -1,4 +1,6 @@
 export default {
+  "切换到浅色主题": "Switch to light theme",
+  "切换到深色主题": "Switch to dark theme",
   "工作空间": "Workspace",
   "平台运维": "Operations",
   "访问管理": "Access",

@@ -65,9 +65,9 @@ const duration = new Intl.NumberFormat(locale, { maximumSignificantDigits: 4 });
 .trace-heading h3 { margin: 0; }
 .trace-state, .trace-tag, .trace-error { font-size: 12px; border-radius: 5px; padding: 2px 7px; }
 .trace-state { background: var(--raised); color: var(--muted); }
-.trace-state[data-state="partial"], .trace-state[data-state="unavailable"] { background: #49361f; color: var(--amber); }
+.trace-state[data-state="partial"], .trace-state[data-state="unavailable"] { background: var(--warning-wash); color: var(--amber); }
 .trace-tag { color: var(--accent); background: var(--accent-wash); }
-.trace-error { color: var(--rose); background: #432833; }
+.trace-error { color: var(--rose); background: var(--error-wash); }
 .command-timeline ol { list-style: none; margin: 0; padding: 0; }
 .command-timeline li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; padding: 4px 0 16px 22px; }
 .command-timeline li::before { content: ""; position: absolute; left: 3px; top: 14px; bottom: -14px; width: 2px; background: var(--border); }

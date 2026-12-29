@@ -166,7 +166,7 @@ tbody tr:hover {
 .pill[data-state="failed"],
 .pill[data-state="expired"],
 .pill[data-state="timeout"] {
-  background: #432833;
+  background: var(--error-wash);
   color: var(--rose);
 }
 .pill[data-state="acked"] {
@@ -209,10 +209,10 @@ pre {
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  background: radial-gradient(ellipse at 30% 25%, #183c46 0, transparent 48%), radial-gradient(ellipse at 80% 70%, #272341, transparent 50%), var(--canvas);
+  background: radial-gradient(ellipse at 30% 25%, var(--login-glow) 0, transparent 48%), radial-gradient(ellipse at 80% 70%, var(--login-halo), transparent 50%), var(--canvas);
 }
 .loginCard {
-  box-shadow: 0 20px 90px #03080f88;
+  box-shadow: 0 20px 90px var(--shadow);
   border-top-color: var(--accent);
   width: min(92vw, 400px);
   padding: 32px;
@@ -224,7 +224,12 @@ pre {
 .loginCard label {
   display: block;
 }
-.loginCard button {
+.login-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.loginCard > button {
   width: 100%;
 }
 .registration {

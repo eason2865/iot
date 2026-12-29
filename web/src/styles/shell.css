@@ -8,7 +8,7 @@ aside {
   border-right: 1px solid var(--border);
 }
 .sidebar-content {
-  background: linear-gradient(180deg, #152332 0, var(--nav) 200px);
+  background: linear-gradient(180deg, var(--nav-glow) 0, var(--nav) 200px);
   color: var(--ink);
   position: sticky;
   top: 0;
@@ -158,7 +158,13 @@ header {
   min-height: 65px;
   border-bottom: 1px solid var(--border);
 }
+.refresh {
+  flex: none;
+}
 .crumb {
+  margin-right: auto;
+  overflow: hidden;
+  white-space: nowrap;
   min-width: 0;
   color: var(--muted);
   font-size: 12px;
@@ -170,6 +176,10 @@ header {
 }
 .crumb svg:nth-of-type(2) {
   width: 12px;
+}
+.crumb span, .crumb b {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .crumb b {
   font-weight: 550;

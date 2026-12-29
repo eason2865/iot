@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>IoT Platform — 开源多租户物联网平台</title>
-<meta name="description" content="IoT Platform 是开源多租户物联网平台：MQTT 直连与 Modbus 边缘采集、可靠遥测链路、有回执的设备命令、可发布产品物模型、分批签名 OTA、测点预测与 AI 运维诊断，提供 Vue 控制台与 REST API。" />
+<title data-en="IoT Platform — Open-source, multi-tenant IoT">IoT Platform — 开源多租户物联网平台</title>
+<meta name="description" data-en-content="Connect MQTT and Modbus devices, collect telemetry, track command results and roll out signed firmware with an open-source, multi-tenant IoT console and REST API." content="IoT Platform 是开源多租户物联网平台：MQTT 直连与 Modbus 边缘采集、可靠遥测链路、有回执的设备命令、可发布产品物模型、分批签名 OTA、测点预测与 AI 运维诊断，提供 Vue 控制台与 REST API。" />
 <meta name="theme-color" content="#0a1019" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a1019'/%3E%3Cpath d='M9 22V13m7 11V9m7 13v-6' stroke='%2357ddcb' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E" />
 <style>
@@ -211,6 +211,7 @@
     letter-spacing: -0.035em;
     font-weight: 680;
   }
+  h1 > span:first-child { display: block; }
   h1 .grad {
     background: linear-gradient(96deg, #6ee7d8 0%, var(--accent) 40%, var(--blue) 100%);
     -webkit-background-clip: text;
@@ -761,31 +762,136 @@
     .stack-inner { gap: 12px; }
     .brand span.full { display: none; }
   }
+  :root { color-scheme: dark; }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --canvas: #f8fbfe;
+    --nav: #fff;
+    --panel: #fff;
+    --raised: #edf4fa;
+    --border: #d9e4ed;
+    --line: #bacddd;
+    --ink: #122c43;
+    --soft: #405e78;
+    --muted: #48637b;
+    --dim: #546e85;
+    --accent: #007668;
+    --accent-wash: #ddf5ef;
+    --blue: #2366aa;
+    --violet: #7044b7;
+    --amber: #955900;
+  }
+  [data-theme="light"] .site-header { background: #ffffffde; border-color: var(--border); }
+  [data-theme="light"] .btn-primary {
+    color: white;
+    background: linear-gradient(120deg, #087f72, #006b65);
+    box-shadow: 0 8px 16px -10px #047f73a6;
+  }
+  [data-theme="light"] .grad {
+    background-image: linear-gradient(100deg, var(--accent), var(--blue));
+  }
+  [data-theme="light"] :is(.card, .solution, .chip, .eyebrow, .browser, .diagram, .code-card) {
+    background-color: var(--panel);
+  }
+  [data-theme="light"] :is(.browser, .diagram, .code-card) { box-shadow: 0 16px 54px #1e405016; }
+  [data-theme="light"] :is(.browser-bar, .code-head) { background: var(--raised); }
+  [data-theme="light"] .browser-url { background: var(--panel); }
+  [data-theme="light"] .browser-bar .dot { background: #90a9be; }
+  [data-theme="light"] .live { box-shadow: 0 0 0 3px var(--accent-wash); }
+  [data-theme="light"] body::after {
+    background-image: linear-gradient(to right, #405e780a 1px, transparent 1px),
+                      linear-gradient(to bottom, #405e780a 1px, transparent 1px);
+  }
+  .nav-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+  .nav-actions .btn { margin-left: 12px; }
+  .display-action {
+    color: var(--soft);
+    background: transparent;
+    border: 0;
+    border-radius: 8px;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    width: 40px;
+    height: 40px;
+  }
+  .display-action:hover { background: var(--accent-wash); color: var(--accent); }
+  .display-action svg {
+    width: 21px;
+    height: 21px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.85;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  [data-theme="light"] .sun, :root:not([data-theme="light"]) .moon { display: none; }
+  :lang(en) h1 { max-width: 23ch; text-wrap: balance; }
+  .step code { overflow-wrap: anywhere; }
+  @media (max-width: 1140px) {
+    .nav .brand .full { display: none; }
+  }
+  @media (max-width: 680px) {
+    .nav { gap: 4px; padding-block: 10px; }
+    h1 { font-size: clamp(1.9rem, 9vw, 2.9rem); }
+    .nav-actions .btn { margin-left: 3px; padding: 0; width: 38px; }
+    .nav-actions .btn span, .eyebrow .sep, .eyebrow .license { display: none; }
+    .nav-actions .btn svg { width: 19px; height: 19px; }
+    .brand { gap: 7px; }
+    .eyebrow { height: auto; min-height: 32px; line-height: 1.25; font-size: 11px; }
+    .eyebrow b { flex: none; font-size: 9px; }
+    .hero-actions { flex-wrap: wrap; }
+    .solution { grid-template-columns: 40px minmax(0, 1fr); padding: 20px; gap: 14px; }
+    .start-grid > *, .split > * { min-width: 0; }
+    .diagram { margin: 0; }
+  }
+  @media (max-width: 359px) {
+    .nav-actions { gap: 0; }
+    .nav .brand { font-size: 14px; }
+    .nav-actions .btn { margin-left: 0; width: 34px; }
+  }
 </style>
 </head>
 <body>
 
 <header class="site-header" id="siteHeader">
   <div class="wrap nav">
-    <a class="brand" href="#top" aria-label="IoT Platform 首页">
+    <a class="brand" href="#top" data-en-aria-label="IoT Platform home" aria-label="IoT Platform 首页">
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
           <path d="M6 18V12M12 18V7M18 18v-4" color="#57ddcb" stroke="#57ddcb"/>
         </svg>
       </span>
-      <span>IoT Platform<span class="full"> · 开源物联网平台</span></span>
+      <span>IoT Platform<span class="full" data-en=" · Open-source IoT"> · 开源物联网平台</span></span>
     </a>
-    <nav class="nav-links" aria-label="主导航">
-      <a href="#capabilities">产品能力</a>
-      <a href="#architecture">服务架构</a>
-      <a href="#console">控制台</a>
-      <a href="#solutions">行业方案</a>
-      <a href="#quickstart">快速开始</a>
+    <nav class="nav-links" data-en-aria-label="Main navigation" aria-label="主导航">
+      <a href="#capabilities" data-en="Capabilities">产品能力</a>
+      <a href="#architecture" data-en="Architecture">服务架构</a>
+      <a href="#console" data-en="Console">控制台</a>
+      <a href="#solutions" data-en="Solutions">行业方案</a>
+      <a href="#quickstart" data-en="Quick start">快速开始</a>
     </nav>
-    <a class="btn btn-ghost" href="https://github.com/eason2865/iot" target="_blank" rel="noopener">
-      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.4c.58.1.79-.25.79-.55v-2.1c-3.2.7-3.88-1.35-3.88-1.35-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.04 1.78 2.73 1.27 3.4.97.1-.75.4-1.27.73-1.56-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.12 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.7 5.4-5.27 5.69.41.36.78 1.06.78 2.14v3.17c0 .3.2.66.8.55A11.5 11.5 0 0 0 12 .5Z"/></svg>
-      GitHub
-    </a>
+    <div class="nav-actions">
+      <button type="button" class="display-action" id="languageBtn" aria-label="English" title="English">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M2 5h12M8 2v3M12 5c-1 5-4.5 9-9 11M5 9l6 6M12 22l5-12 5 12M14 18h6"/>
+        </svg>
+      </button>
+      <button type="button" class="display-action" id="themeBtn" aria-label="切换到浅色主题">
+        <svg viewBox="0 0 24 24" class="moon" aria-hidden="true">
+          <path d="M20.9 13A9 9 0 1 1 11 3.1 7 7 0 0 0 20.9 13Z"/>
+        </svg>
+        <svg viewBox="0 0 24 24" class="sun" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/>
+        </svg>
+      </button>
+      <a aria-label="GitHub" class="btn btn-ghost" href="https://github.com/eason2865/iot" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.4c.58.1.79-.25.79-.55v-2.1c-3.2.7-3.88-1.35-3.88-1.35-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.04 1.78 2.73 1.27 3.4.97.1-.75.4-1.27.73-1.56-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.12 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.7 5.4-5.27 5.69.41.36.78 1.06.78 2.14v3.17c0 .3.2.66.8.55A11.5 11.5 0 0 0 12 .5Z"/></svg>
+        <span>GitHub</span>
+      </a>
+    </div>
   </div>
 </header>
 
@@ -796,34 +902,32 @@
     <section class="hero" style="padding-bottom:0">
       <div class="eyebrow">
         <b>OPEN SOURCE</b>
-        <span>Apache 2.0</span>
+        <span class="license">Apache 2.0</span>
         <span class="sep">/</span>
         <span class="live" aria-hidden="true"></span>
-        <span>多租户 · 可私有化部署</span>
+        <span data-en="Multi-tenant · Self-hosted">多租户 · 可私有化部署</span>
       </div>
-      <h1>连接现场设备，<span class="grad">统一运营</span>每一组数据</h1>
-      <p class="hero-lead">
-        IoT Platform 把设备接入、遥测采集、命令下发、物模型与 OTA 固件升级收进同一套平台。
-        原生 MQTT 直连与 Modbus 边缘采集并行，配套 Vue 控制台、REST API 与可观测链路，
-        让仪表、传感器和工业设备进入统一的可运营体系。
+      <h1><span data-en="Connect your devices. ">连接现场设备</span><span class="grad" data-en="Manage them">统一运营</span><span data-en=" in one place.">每一组数据</span></h1>
+      <p class="hero-lead" data-en="Connect meters, sensors and industrial equipment over MQTT or through a Modbus gateway. Use the Vue console or REST API to track telemetry, send commands, publish product models and roll out firmware.">
+        IoT Platform 将设备接入、遥测采集、命令下发、物模型与 OTA 固件升级集中在同一平台。通过 MQTT 直连或 Modbus 边缘采集接入仪表、传感器和工业设备，使用 Vue 控制台或 REST API 管理设备。
       </p>
       <div class="hero-actions">
         <a class="btn btn-primary" href="#quickstart">
-          查看快速开始
+          <span data-en="Get started">查看快速开始</span>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
         </a>
         <a class="btn btn-ghost" href="https://github.com/eason2865/iot" target="_blank" rel="noopener">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.4c.58.1.79-.25.79-.55v-2.1c-3.2.7-3.88-1.35-3.88-1.35-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.04 1.78 2.73 1.27 3.4.97.1-.75.4-1.27.73-1.56-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.12 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.7 5.4-5.27 5.69.41.36.78 1.06.78 2.14v3.17c0 .3.2.66.8.55A11.5 11.5 0 0 0 12 .5Z"/></svg>
-          浏览仓库
+          <span data-en="View repository">浏览仓库</span>
         </a>
       </div>
       <div class="hero-meta">
-        <span class="chip"><i></i>MQTT 直连</span>
-        <span class="chip"><i></i>Modbus TCP 边缘采集</span>
-        <span class="chip"><i></i>命令回执闭环</span>
-        <span class="chip"><i></i>租户级隔离</span>
-        <span class="chip"><i></i>可发布产品物模型</span>
-        <span class="chip"><i></i>分批签名 OTA</span>
+        <span class="chip"><i></i><span data-en="Direct MQTT">MQTT 直连</span></span>
+        <span class="chip"><i></i><span data-en="Modbus TCP at the edge">Modbus TCP 边缘采集</span></span>
+        <span class="chip"><i></i><span data-en="Command receipts">命令回执闭环</span></span>
+        <span class="chip"><i></i><span data-en="Tenant isolation">租户级隔离</span></span>
+        <span class="chip"><i></i><span data-en="Versioned product models">可发布产品物模型</span></span>
+        <span class="chip"><i></i><span data-en="Signed OTA rollouts">分批签名 OTA</span></span>
       </div>
 
       <div class="shot reveal">
@@ -835,12 +939,12 @@
               http://127.0.0.1:18080/console/
             </span>
           </div>
-          <img src="assets/console-overview.webp" width="1440" height="1071"
-               alt="IoT Platform 控制台工作台总览：注册设备、遥测趋势、最近命令与服务抓取状态" />
+          <img id="overviewPreview" src="assets/console-overview.webp" width="1440" height="1071"
+               data-en-alt="IoT console overview with device counts, telemetry trends, recent commands and service health" alt="IoT Platform 控制台工作台总览：注册设备、遥测趋势、最近命令与服务抓取状态" />
         </div>
         <div class="browser-caption">
-          <span>租户工作台 · 设备数量、遥测趋势、最近命令与服务健康一屏可见</span>
-          <span>Vue 控制台 / 内置 REST API</span>
+          <span data-en="Device counts, telemetry trends, recent commands and service health">租户工作台 · 设备数量、遥测趋势、最近命令与服务健康一屏可见</span>
+          <span data-en="Vue console / REST API">Vue 控制台 / 内置 REST API</span>
         </div>
       </div>
     </section>
@@ -849,7 +953,7 @@
   <!-- 技术栈 -->
   <div class="stack">
     <div class="wrap stack-inner">
-      <span class="stack-label">技术底座</span>
+      <span class="stack-label" data-en="Technology">技术底座</span>
       <div class="stack-list">
         <span>EMQX</span><span>Kafka</span><span>PostgreSQL</span><span>TDengine</span>
         <span>Kubernetes / Helm</span><span>Prometheus</span><span>Grafana</span><span>OpenTelemetry</span>
@@ -862,72 +966,72 @@
     <section id="capabilities">
       <div class="sec-head reveal">
         <div class="sec-no">01 / CAPABILITIES</div>
-        <h2>从接入到升级，一条完整的设备运营链</h2>
-        <p>不是零散的工具拼装，而是围绕租户、设备、遥测、命令与固件五个核心对象设计的一体化平台。</p>
+        <h2 data-en="From device onboarding to firmware updates">从接入到升级，一条完整的设备运营链</h2>
+        <p data-en="Manage tenants, devices, telemetry, commands and firmware together.">在同一平台管理租户、设备、遥测、命令与固件。</p>
       </div>
       <div class="grid-3">
         <article class="card reveal">
           <div class="card-ico">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 7v5c0 4.5 3.4 7.7 8 9 4.6-1.3 8-4.5 8-9V7z"/><path d="m9 12 2 2 4-4"/></svg>
           </div>
-          <h3>多租户隔离与审计</h3>
-          <p>每台 MQTT 设备使用独立凭据，topic 权限限定到所属租户与设备。控制台支持人员账号、租户授权与平台角色，并可启用持久化人员目录与操作审计。</p>
+          <h3 data-en="Tenant isolation and auditing">多租户隔离与审计</h3>
+          <p data-en="Each MQTT device has unique credentials and access only to its own tenant and device topics. Assign tenant permissions and platform roles, and enable persistent user accounts and audit logs as needed.">每台 MQTT 设备使用独立凭据，topic 权限限定到所属租户与设备。控制台支持人员账号、租户授权与平台角色，并可启用持久化人员目录与操作审计。</p>
         </article>
         <article class="card reveal">
           <div class="card-ico">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18V9M9.3 18V5M14.7 18v-6M20 18v-9"/></svg>
           </div>
-          <h3>MQTT 与工业边缘采集</h3>
-          <p>原生 MQTT 设备接入 EMQX；只读 Modbus TCP 采集器配置寄存器映射，断网时用缓存配置继续采样并落盘，恢复后按原采样时间补传。</p>
+          <h3 data-en="MQTT and industrial gateways">MQTT 与工业边缘采集</h3>
+          <p data-en="MQTT devices connect directly to EMQX. The read-only Modbus TCP collector maps registers to measurements, buffers samples on disk during outages and forwards them with their original timestamps.">原生 MQTT 设备接入 EMQX；只读 Modbus TCP 采集器配置寄存器映射，断网时用缓存配置继续采样并落盘，恢复后按原采样时间补传。</p>
         </article>
         <article class="card reveal">
           <div class="card-ico">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V6"/><path d="M4.5 12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3"/></svg>
           </div>
-          <h3>可恢复的遥测链路</h3>
-          <p>PostgreSQL 收件记录与 Kafka 解耦接收和处理，Worker 可补写未完成的时序数据。失败消息可从死信队列检查并按阶段重放，历史补传不污染当前状态。</p>
+          <h3 data-en="Recoverable telemetry">可恢复的遥测链路</h3>
+          <p data-en="PostgreSQL records incoming messages before Kafka distributes the work. Workers can finish pending writes. Inspect dead letters and replay eligible messages by stage. Backfills preserve the current device state.">PostgreSQL 收件记录与 Kafka 解耦接收和处理，Worker 可补写未完成的时序数据。失败消息可从死信队列检查并按阶段重放，历史补传不污染当前状态。</p>
         </article>
         <article class="card reveal">
           <div class="card-ico">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/><path d="M21 3v6h-6"/><path d="m9 12 2 2 4-4"/></svg>
           </div>
-          <h3>有回执的设备命令</h3>
-          <p>命令支持下发有效期与幂等重试。命令中心区分下发失败、设备执行失败、过期和超时，迟到回执与原状态一起展示。</p>
+          <h3 data-en="Commands with receipts">有回执的设备命令</h3>
+          <p data-en="Set a delivery deadline and retry with the same idempotency key. The console distinguishes delivery failures, device errors, expiry and timeouts. Late results appear alongside the original outcome.">命令支持下发有效期与幂等重试。命令中心区分下发失败、设备执行失败、过期和超时，迟到回执与原状态一起展示。</p>
         </article>
         <article class="card reveal">
           <div class="card-ico">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3M12 18v3M4.8 7.5l2.6 1.5M16.6 15l2.6 1.5M4.8 16.5l2.6-1.5M16.6 9l2.6-1.5"/><circle cx="12" cy="12" r="3.4"/></svg>
           </div>
-          <h3>可观测与 AI 运维</h3>
-          <p>Prometheus 指标、Grafana 看板告警、OpenTelemetry 采样链路。Ops Agent 根据命令状态、指标和采样链路生成诊断。控制台网关按权限读取 Pod 日志、检查死信，并执行值班人员确认的处置操作。</p>
+          <h3 data-en="Observability and AI diagnostics">可观测与 AI 运维</h3>
+          <p data-en="Ops Agent uses command state, Prometheus metrics and sampled traces to investigate incidents. With the right permissions, operators can view pod logs, inspect dead letters and confirm actions in the console.">Prometheus 指标、Grafana 看板告警、OpenTelemetry 采样链路。Ops Agent 根据命令状态、指标和采样链路生成诊断。控制台网关按权限读取 Pod 日志、检查死信，并执行值班人员确认的处置操作。</p>
         </article>
         <article class="card reveal">
           <div class="card-ico">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="M12 3v18M4 7.5l8 4.5 8-4.5"/></svg>
           </div>
-          <h3>可发布的产品物模型</h3>
-          <p>租户可发布模型版本，定义数值测点、单位、有效范围与指令参数。已绑定模型的设备共用测点曲线、CSV 导出、阈值与离线告警，MQTT 设备支持采样周期影子。</p>
+          <h3 data-en="Versioned product models">可发布的产品物模型</h3>
+          <p data-en="Define numeric measurements, units, valid ranges and command parameters. Devices bound to a model share charts, CSV export and alarm rules. MQTT devices can sync sampling intervals through a device shadow.">租户可发布模型版本，定义数值测点、单位、有效范围与指令参数。已绑定模型的设备共用测点曲线、CSV 导出、阈值与离线告警，MQTT 设备支持采样周期影子。</p>
         </article>
         <article class="card reveal">
           <div class="card-ico">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
           </div>
-          <h3>OTA 固件升级</h3>
-          <p>物模型声明 supportsOta 后按硬件与固件版本匹配设备。签名清单约束发布，分批推进并在失败达到阈值时暂停；设备经认证 HTTPS 领取、验签、断点续传并回报安装结果。</p>
+          <h3 data-en="OTA firmware updates">OTA 固件升级</h3>
+          <p data-en="For models with supportsOta enabled, select devices by hardware and firmware version. Signed rollouts pause at a failure threshold. Devices authenticate over HTTPS, verify the manifest, resume downloads and report results.">物模型声明 supportsOta 后按硬件与固件版本匹配设备。签名清单约束发布，分批推进并在失败达到阈值时暂停；设备经认证 HTTPS 领取、验签、断点续传并回报安装结果。</p>
         </article>
         <article class="card reveal">
           <div class="card-ico">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18V6"/><path d="M4 18h16"/><path d="m7 14 4-4 3 3 5-6"/></svg>
           </div>
-          <h3>测点预测与储能建议</h3>
-          <p>按租户、设备与绑定测点配置预测，支持本地同类日或独立时序 API。储能建议结合站点负荷、电池映射与分段购电价求解，目标日结束后用实测数据回算。</p>
+          <h3 data-en="Forecasts and storage plans">测点预测与储能建议</h3>
+          <p data-en="Forecast a measurement using similar days or a time series API. Build a storage plan from site load, battery readings and electricity tariffs. Compare forecasts with actual readings after the target day.">按租户、设备与绑定测点配置预测，支持本地同类日或独立时序 API。储能建议结合站点负荷、电池映射与分段购电价求解，目标日结束后用实测数据回算。</p>
         </article>
         <article class="card reveal">
           <div class="card-ico">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16h14"/><path d="M6.5 16l1.2-4.5A2 2 0 0 1 9.6 10h4.8a2 2 0 0 1 1.9 1.5L17.5 16"/><circle cx="8" cy="18" r="1.6"/><circle cx="16" cy="18" r="1.6"/></svg>
           </div>
-          <h3>车联网日报与助手</h3>
-          <p>内置 connected-vehicle 模型，按日汇总里程、车速、电量、油量与告警，估算下一趟里程耗电；车辆助手复用共享语言模型回答单车数据问题。</p>
+          <h3 data-en="Vehicle reports and assistant">车联网日报与助手</h3>
+          <p data-en="The connected-vehicle model tracks daily mileage, speed, battery, fuel and alarms. Estimate energy for the next trip or ask the assistant about a specific vehicle.">内置 connected-vehicle 模型，按日汇总里程、车速、电量、油量与告警，估算下一趟里程耗电；车辆助手复用共享语言模型回答单车数据问题。</p>
         </article>
       </div>
     </section>
@@ -938,52 +1042,52 @@
     <section id="architecture" style="padding-top:24px">
       <div class="sec-head reveal">
         <div class="sec-no">02 / ARCHITECTURE</div>
-        <h2>平台服务与现场采集</h2>
-        <p>管理网关、核心服务、遥测接入和设备处理独立部署。运维 Agent、遥测归档任务和现场 Modbus 采集器按需启用。</p>
+        <h2 data-en="Platform services and edge collection">平台服务与现场采集</h2>
+        <p data-en="Deploy the gateway, core, telemetry ingestor and device worker independently. Add Ops Agent, scheduled telemetry archives and field collectors as needed.">管理网关、核心服务、遥测接入和设备处理独立部署。运维 Agent、遥测归档任务和现场 Modbus 采集器按需启用。</p>
       </div>
       <div class="split">
         <div class="reveal">
           <div class="svc-list">
             <div class="svc">
               <code>management-api</code>
-              <p><b>管理与控制。</b>对外提供 Vue 控制台与 REST API，通过 gRPC 调用 <code>iot-core</code>，处理租户、设备与命令创建等操作。</p>
+              <p><b data-en="Management gateway.">管理与控制。</b><span data-en=" Serves the Vue console and REST API. Calls">对外提供 Vue 控制台与 REST API，通过 gRPC 调用</span> <code>iot-core</code><span data-en=" over gRPC to manage tenants, devices and commands.">，处理租户、设备与命令创建等操作。</span></p>
             </div>
             <div class="svc">
               <code>iot-core</code>
-              <p><b>核心业务。</b>承载租户、设备身份、产品物模型、遥测查询、命令状态与 ACK，以及测点洞察和固件发布编排。</p>
+              <p><b data-en="Core services.">核心业务。</b><span data-en=" Manages device identities, tenants, product models, telemetry queries, commands, receipts, forecasts and firmware rollouts.">承载租户、设备身份、产品物模型、遥测查询、命令状态与 ACK，以及测点洞察和固件发布编排。</span></p>
             </div>
             <div class="svc">
               <code>telemetry-ingestor</code>
-              <p><b>设备数据入口。</b>从 EMQX 接收 MQTT 遥测，校验信封与设备标识，持久化收件记录并向 Kafka 发布事件。</p>
+              <p><b data-en="Telemetry intake.">设备数据入口。</b><span data-en=" Receives MQTT telemetry from EMQX, validates message envelopes and device IDs, stores receipts and publishes events to Kafka.">从 EMQX 接收 MQTT 遥测，校验信封与设备标识，持久化收件记录并向 Kafka 发布事件。</span></p>
             </div>
             <div class="svc">
               <code>device-worker</code>
-              <p><b>数据处理与下行。</b>消费 Kafka 事件，将物模型测点与消息摘要写入 TDengine，处理命令投递与 ACK 更新，并评估离线规则、投递签名告警 Webhook。</p>
+              <p><b data-en="Processing and delivery.">数据处理与下行。</b><span data-en=" Consumes Kafka events, writes measurements and message summaries to TDengine, delivers commands, records results, checks offline rules and sends signed webhooks.">消费 Kafka 事件，将物模型测点与消息摘要写入 TDengine，处理命令投递与 ACK 更新，并评估离线规则、投递签名告警 Webhook。</span></p>
             </div>
             <div class="svc">
               <code>ops-agent</code>
-              <p><b>可选运维诊断。</b>经网关读取命令状态，从 Prometheus 与 Tempo 获取指标与链路证据，支持自部署或云端模型接入。</p>
+              <p><b data-en="Optional diagnostics.">可选运维诊断。</b><span data-en=" Reads command status through the gateway and gathers metrics and traces from Prometheus and Tempo. Supports hosted or self-managed models.">经网关读取命令状态，从 Prometheus 与 Tempo 获取指标与链路证据，支持自部署或云端模型接入。</span></p>
             </div>
             <div class="svc">
               <code>telemetry-archive</code>
-              <p><b>可选遥测归档。</b>按计划把已核验的原始遥测归档到 S3，支持限速、批次校验与失败隔离，不阻塞在线写入。</p>
+              <p><b data-en="Optional telemetry archives.">可选遥测归档。</b><span data-en=" Moves verified raw telemetry to S3 on a schedule. Rate limits, batch verification and failure isolation help protect live writes.">按计划把已核验的原始遥测归档到 S3，支持限速、批次校验与失败隔离，不阻塞在线写入。</span></p>
             </div>
             <div class="svc">
               <code>modbus-edge</code>
-              <p><b>现场采集。</b>运行在设备侧的只读 Modbus TCP 进程，持久化最近配置与未确认遥测，断网恢复后按原采样时间补传。</p>
+              <p><b data-en="Edge collection.">现场采集。</b><span data-en=" Reads Modbus TCP registers on site, persists the latest configuration and unconfirmed samples, and forwards readings with their original timestamps after reconnection.">运行在设备侧的只读 Modbus TCP 进程，持久化最近配置与未确认遥测，断网恢复后按原采样时间补传。</span></p>
             </div>
           </div>
-          <div class="flowline" aria-label="遥测数据链路">
-            <span>设备</span><span class="arw">→</span><b>EMQX</b><span class="arw">→</span><span>ingestor</span><span class="arw">→</span><b>Kafka</b><span class="arw">→</span><span>worker</span><span class="arw">→</span><b>TDengine</b>
+          <div class="flowline" data-en-aria-label="Telemetry flow" aria-label="遥测数据链路">
+            <span data-en="Devices">设备</span><span class="arw">→</span><b>EMQX</b><span class="arw">→</span><span>ingestor</span><span class="arw">→</span><b>Kafka</b><span class="arw">→</span><span>worker</span><span class="arw">→</span><b>TDengine</b>
           </div>
-          <div class="flowline" aria-label="OTA 固件升级链路">
-            <span>发布方</span><span class="arw">→</span><b>ota-tool 签名</b><span class="arw">→</span><span>清单登记</span><span class="arw">→</span><b>Core 分批</b><span class="arw">→</span><span>设备领取</span><span class="arw">→</span><span>设备验签与下载校验</span><span class="arw">→</span><b>回报版本</b>
+          <div class="flowline" data-en-aria-label="OTA firmware rollout" aria-label="OTA 固件升级链路">
+            <span data-en="Publisher">发布方</span><span class="arw">→</span><b data-en="Sign with ota-tool">ota-tool 签名</b><span class="arw">→</span><span data-en="Register manifest">清单登记</span><span class="arw">→</span><b data-en="Stage rollout">Core 分批</b><span class="arw">→</span><span data-en="Fetch task">设备领取</span><span class="arw">→</span><span data-en="Verify and download">设备验签与下载校验</span><span class="arw">→</span><b data-en="Report version">回报版本</b>
           </div>
         </div>
         <figure class="diagram reveal">
-          <img src="assets/architecture.svg" width="1120" height="1400"
-               alt="IoT 平台服务部署总图：现场设备、应用服务、消息与存储组件以及可观测系统" loading="lazy" />
-          <figcaption>服务部署总图：展示现场设备、应用服务、消息与存储组件，以及监控、诊断与告警通知链路。</figcaption>
+          <img src="assets/architecture.svg" data-en-src="assets/architecture.en.svg" width="1120" height="1576"
+               data-en-alt="IoT architecture showing field devices, application services, messaging, storage and observability" alt="IoT 平台服务部署总图：现场设备、应用服务、消息与存储组件以及可观测系统" loading="lazy" />
+          <figcaption data-en="Devices and services connect through messaging, storage, monitoring, diagnostics and notification systems.">服务部署总图：展示现场设备、应用服务、消息与存储组件，以及监控、诊断与告警通知链路。</figcaption>
         </figure>
       </div>
     </section>
@@ -994,43 +1098,43 @@
     <section id="commands" style="padding-top:24px">
       <div class="sec-head reveal">
         <div class="sec-no">03 / COMMAND LIFECYCLE</div>
-        <h2>每一次下发，都有状态与结果</h2>
-        <p>命令中心可查看派发状态、执行结果、超时和迟到的设备回执。</p>
+        <h2 data-en="Track each command from request to result">每一次下发，都有状态与结果</h2>
+        <p data-en="Review dispatch status, execution results, timeouts and late device responses in the command center.">命令中心可查看派发状态、执行结果、超时和迟到的设备回执。</p>
       </div>
       <div class="split rev">
         <figure class="diagram reveal">
-          <img src="assets/command-cycle.svg" width="1240" height="882"
-               alt="命令从创建、派发到设备回执或超时，以及诊断查询的时序图" loading="lazy" />
-          <figcaption>命令时序：创建 → 派发 → 设备回执或超时 → 诊断查询。</figcaption>
+          <img src="assets/command-cycle.svg" data-en-src="assets/command-cycle.en.svg" width="1240" height="882"
+               data-en-alt="Command creation, dispatch, device receipts, timeouts and diagnostics" alt="命令从创建、派发到设备回执或超时，以及诊断查询的时序图" loading="lazy" />
+          <figcaption data-en="Command flow from creation and dispatch to receipt, timeout and diagnosis.">命令时序：创建 → 派发 → 设备回执或超时 → 诊断查询。</figcaption>
         </figure>
         <div class="reveal">
           <div class="steps">
             <div class="step">
               <span class="step-num">1</span>
               <div>
-                <h4>创建与落库</h4>
-                <p>通过 REST API 或控制台创建命令，写入 PostgreSQL 状态，可复用幂等键安全重试。</p>
+                <h4 data-en="Create and store">创建与落库</h4>
+                <p data-en="Submit a command through the REST API or console. PostgreSQL stores its state, and the same idempotency key lets you retry safely.">通过 REST API 或控制台创建命令，写入 PostgreSQL 状态，可复用幂等键安全重试。</p>
               </div>
             </div>
             <div class="step">
               <span class="step-num">2</span>
               <div>
-                <h4>派发到设备</h4>
-                <p>经 Kafka 与 device-worker 投递到 MQTT，设备执行后，通过 <code>tenant/{tenantId}/device/{deviceId}/ack</code> 上报结果。</p>
+                <h4 data-en="Deliver to the device">派发到设备</h4>
+                <p><span data-en="Kafka and device-worker route the command to MQTT. The device executes it and reports the result on">经 Kafka 与 device-worker 投递到 MQTT，设备执行后，通过</span> <code>tenant/{tenantId}/device/{deviceId}/ack</code> <span data-en=".">上报结果。</span></p>
               </div>
             </div>
             <div class="step">
               <span class="step-num">3</span>
               <div>
-                <h4>回执与超时</h4>
-                <p>Worker 将设备结果与命令事件一并提交到 PostgreSQL，再发送 <code>ack-receipt</code>。设备收到业务回执后停止重发，并保留结果用于去重。</p>
+                <h4 data-en="Record results and timeouts">回执与超时</h4>
+                <p><span data-en="The worker commits the result and command events to PostgreSQL before sending">Worker 将设备结果与命令事件一并提交到 PostgreSQL，再发送</span> <code>ack-receipt</code><span data-en=". The device then stops retrying and retains the result for deduplication.">。设备收到业务回执后停止重发，并保留结果用于去重。</span></p>
               </div>
             </div>
             <div class="step">
               <span class="step-num">4</span>
               <div>
-                <h4>诊断与取证</h4>
-                <p>Ops Agent 汇总命令状态、Worker 抓取健康度与采样链路。需要处置时，有租户写权限的操作员可在告警会话中确认设备指令或采样周期变更。</p>
+                <h4 data-en="Investigate a command">诊断与取证</h4>
+                <p data-en="Ops Agent collects command status, worker scrape health and sampled traces. Operators with tenant write access can confirm device commands or sampling interval changes in an alert session.">Ops Agent 汇总命令状态、Worker 抓取健康度与采样链路。需要处置时，有租户写权限的操作员可在告警会话中确认设备指令或采样周期变更。</p>
               </div>
             </div>
           </div>
@@ -1044,80 +1148,80 @@
     <section id="console" style="padding-top:24px">
       <div class="sec-head wide reveal">
         <div class="sec-no">04 / CONSOLE</div>
-        <h2>为值班与运维而设计的控制台</h2>
-        <p>租户工作台、设备台账、命令诊断、测点预测与平台监控在同一入口完成，权限与审计跟随账号。</p>
+        <h2 data-en="A console for on-call teams">为值班与运维而设计的控制台</h2>
+        <p data-en="Review devices, diagnose commands, forecast readings and monitor the platform. Permissions and audit records follow each operator. These examples show the Chinese console.">租户工作台、设备台账、命令诊断、测点预测与平台监控在同一入口完成，权限与审计跟随账号。</p>
       </div>
       <div class="reveal">
-        <div class="tabs" role="tablist" aria-label="控制台页面">
-          <button class="tab" role="tab" id="tab-insights" aria-controls="panel-insights" aria-selected="true">AI 测点助手</button>
-          <button class="tab" role="tab" id="tab-vehicle" aria-controls="panel-vehicle" aria-selected="false">车辆助手</button>
-          <button class="tab" role="tab" id="tab-audit" aria-controls="panel-audit" aria-selected="false">操作审计</button>
-          <button class="tab" role="tab" id="tab-device" aria-controls="panel-device" aria-selected="false">设备详情</button>
-          <button class="tab" role="tab" id="tab-monitoring" aria-controls="panel-monitoring" aria-selected="false">平台监控</button>
-          <button class="tab" role="tab" id="tab-ota" aria-controls="panel-ota" aria-selected="false">OTA 固件升级</button>
-          <button class="tab" role="tab" id="tab-alert" aria-controls="panel-alert" aria-selected="false">告警助手</button>
+        <div class="tabs" role="tablist" data-en-aria-label="Console views" aria-label="控制台页面">
+          <button class="tab" role="tab" id="tab-insights" aria-controls="panel-insights" aria-selected="true" data-en="Forecast assistant">AI 测点助手</button>
+          <button class="tab" role="tab" id="tab-vehicle" aria-controls="panel-vehicle" aria-selected="false" data-en="Vehicle assistant">车辆助手</button>
+          <button class="tab" role="tab" id="tab-audit" aria-controls="panel-audit" aria-selected="false" data-en="Audit log">操作审计</button>
+          <button class="tab" role="tab" id="tab-device" aria-controls="panel-device" aria-selected="false" data-en="Device details">设备详情</button>
+          <button class="tab" role="tab" id="tab-monitoring" aria-controls="panel-monitoring" aria-selected="false" data-en="Monitoring">平台监控</button>
+          <button class="tab" role="tab" id="tab-ota" aria-controls="panel-ota" aria-selected="false" data-en="OTA updates">OTA 固件升级</button>
+          <button class="tab" role="tab" id="tab-alert" aria-controls="panel-alert" aria-selected="false" data-en="Alert assistant">告警助手</button>
         </div>
         <div class="shot-panel active" id="panel-insights" role="tabpanel" aria-labelledby="tab-insights">
           <div class="browser">
             <div class="browser-bar" aria-hidden="true">
               <span class="dot"></span><span class="dot"></span><span class="dot"></span>
-              <span class="browser-url">/console/ · 测点预测与 AI 助手</span>
+              <span class="browser-url" data-en="/console/ · Forecasts and AI insights">/console/ · 测点预测与 AI 助手</span>
             </div>
-            <img src="assets/insights-assistant.webp" width="1440" height="1100" alt="AI 测点助手：车速预测曲线、基线对比与 AI 解读" loading="lazy" />
+            <img src="assets/insights-assistant.webp" width="1440" height="1100" data-en-alt="Vehicle speed forecast with a baseline and AI interpretation" alt="AI 测点助手：车速预测曲线、基线对比与 AI 解读" loading="lazy" />
           </div>
         </div>
         <div class="shot-panel" id="panel-vehicle" role="tabpanel" aria-labelledby="tab-vehicle">
           <div class="browser">
             <div class="browser-bar" aria-hidden="true">
               <span class="dot"></span><span class="dot"></span><span class="dot"></span>
-              <span class="browser-url">/console/ · 车辆助手</span>
+              <span class="browser-url" data-en="/console/ · Vehicle assistant">/console/ · 车辆助手</span>
             </div>
-            <img src="assets/vehicle-assistant.webp" width="1440" height="940" alt="车辆日报、剩余电量估算与行程问答" loading="lazy" />
+            <img src="assets/vehicle-assistant.webp" width="1440" height="940" data-en-alt="Vehicle report, remaining charge estimate and trip questions" alt="车辆日报、剩余电量估算与行程问答" loading="lazy" />
           </div>
         </div>
         <div class="shot-panel" id="panel-audit" role="tabpanel" aria-labelledby="tab-audit">
           <div class="browser">
             <div class="browser-bar" aria-hidden="true">
               <span class="dot"></span><span class="dot"></span><span class="dot"></span>
-              <span class="browser-url">/console/ · 操作审计</span>
+              <span class="browser-url" data-en="/console/ · Audit log">/console/ · 操作审计</span>
             </div>
-            <img src="assets/audit.webp" width="1440" height="940" alt="操作审计的筛选条件与按时间排列的操作记录" loading="lazy" />
+            <img src="assets/audit.webp" width="1440" height="940" data-en-alt="Audit filters and events in time order" alt="操作审计的筛选条件与按时间排列的操作记录" loading="lazy" />
           </div>
         </div>
         <div class="shot-panel" id="panel-device" role="tabpanel" aria-labelledby="tab-device">
           <div class="browser">
             <div class="browser-bar" aria-hidden="true">
               <span class="dot"></span><span class="dot"></span><span class="dot"></span>
-              <span class="browser-url">/console/ · 设备详情</span>
+              <span class="browser-url" data-en="/console/ · Device details">/console/ · 设备详情</span>
             </div>
-            <img src="assets/console-device.webp" width="1440" height="964" alt="设备详情页展示固件状态、最近发布任务、接入配置与遥测记录" loading="lazy" />
+            <img src="assets/console-device.webp" width="1440" height="964" data-en-alt="Firmware, recent rollouts, connectivity settings and telemetry for a device" alt="设备详情页展示固件状态、最近发布任务、接入配置与遥测记录" loading="lazy" />
           </div>
         </div>
         <div class="shot-panel" id="panel-monitoring" role="tabpanel" aria-labelledby="tab-monitoring">
           <div class="browser">
             <div class="browser-bar" aria-hidden="true">
               <span class="dot"></span><span class="dot"></span><span class="dot"></span>
-              <span class="browser-url">/console/ · 平台监控</span>
+              <span class="browser-url" data-en="/console/ · Platform monitoring">/console/ · 平台监控</span>
             </div>
-            <img src="assets/console-monitoring.webp" width="1440" height="940" alt="平台监控页：服务抓取状态与运行指标" loading="lazy" />
+            <img src="assets/console-monitoring.webp" width="1440" height="940" data-en-alt="Service scrape status and operational metrics" alt="平台监控页：服务抓取状态与运行指标" loading="lazy" />
           </div>
         </div>
         <div class="shot-panel" id="panel-ota" role="tabpanel" aria-labelledby="tab-ota">
           <div class="browser">
             <div class="browser-bar" aria-hidden="true">
               <span class="dot"></span><span class="dot"></span><span class="dot"></span>
-              <span class="browser-url">/console/ · OTA 固件升级</span>
+              <span class="browser-url" data-en="/console/ · OTA firmware updates">/console/ · OTA 固件升级</span>
             </div>
-            <img src="assets/ota-rollout.webp" width="1440" height="1384" alt="OTA 固件升级页：分批推进、失败阈值与逐设备安装结果" loading="lazy" />
+            <img src="assets/ota-rollout.webp" width="1440" height="1384" data-en-alt="Staged firmware rollout with a failure threshold and per-device results" alt="OTA 固件升级页：分批推进、失败阈值与逐设备安装结果" loading="lazy" />
           </div>
         </div>
         <div class="shot-panel" id="panel-alert" role="tabpanel" aria-labelledby="tab-alert">
           <div class="browser">
             <div class="browser-bar" aria-hidden="true">
               <span class="dot"></span><span class="dot"></span><span class="dot"></span>
-              <span class="browser-url">/console/ · AI 告警助手</span>
+              <span class="browser-url" data-en="/console/ · AI alert assistant">/console/ · AI 告警助手</span>
             </div>
-            <img src="assets/alert-assistant.webp" width="1440" height="940" alt="AI 告警助手：死信来源、分区偏移与单条重放预览" loading="lazy" />
+            <img src="assets/alert-assistant.webp" width="1440" height="940" data-en-alt="Dead letter source, partition offset and replay preview" alt="AI 告警助手：死信来源、分区偏移与单条重放预览" loading="lazy" />
           </div>
         </div>
       </div>
@@ -1129,8 +1233,8 @@
     <section id="solutions" style="padding-top:24px">
       <div class="sec-head reveal">
         <div class="sec-no">05 / SOLUTIONS</div>
-        <h2>同一套平台，适配多种现场</h2>
-        <p>内置车联网、储能与虚拟电厂模型，也可发布自有产品物模型，把不同协议的设备收进同一套曲线、告警与固件策略。</p>
+        <h2 data-en="One platform for different fleets">同一套平台，适配多种现场</h2>
+        <p data-en="Use built-in vehicle, battery storage and virtual power plant models, or publish your own. Apply common charts, alarms and firmware policies across protocols.">内置车联网、储能与虚拟电厂模型，也可发布自有产品物模型，把不同协议的设备收进同一套曲线、告警与固件策略。</p>
       </div>
       <div class="solutions">
         <article class="solution reveal">
@@ -1138,9 +1242,9 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16h14"/><path d="M6.5 16l1.2-4.5A2 2 0 0 1 9.6 10h4.8a2 2 0 0 1 1.9 1.5L17.5 16"/><circle cx="8" cy="18" r="1.6"/><circle cx="16" cy="18" r="1.6"/></svg>
           </div>
           <div>
-            <h3>车联网</h3>
-            <p>车载终端按日汇总里程、车速、电量与油量，串起低电量区间与关联告警；车辆助手基于实测数据回答行程与补能问题。</p>
-            <div class="tags"><span>车辆日报</span><span>行程电量</span><span>车辆助手</span></div>
+            <h3 data-en="Connected vehicles">车联网</h3>
+            <p data-en="Track mileage, speed, battery and fuel by day. Link low battery periods to alarms and ask the assistant about trips and charging based on actual readings.">车载终端按日汇总里程、车速、电量与油量，串起低电量区间与关联告警；车辆助手基于实测数据回答行程与补能问题。</p>
+            <div class="tags"><span data-en="Daily reports">车辆日报</span><span data-en="Trip energy">行程电量</span><span data-en="Vehicle assistant">车辆助手</span></div>
           </div>
         </article>
         <article class="solution reveal">
@@ -1148,9 +1252,9 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="15" height="10" rx="2.5"/><path d="M21 10.5v3M7 12h5"/></svg>
           </div>
           <div>
-            <h3>储能电站</h3>
-            <p>按测点汇总功率、可用能量与调节容量，站点视图直观看清每台设备的贡献与新鲜度。</p>
-            <div class="tags"><span>储能模型</span><span>站点汇总</span><span>调节容量</span></div>
+            <h3 data-en="Battery storage sites">储能电站</h3>
+            <p data-en="Aggregate power, available energy and flexibility across measurements. See each device’s contribution and how recent its readings are.">按测点汇总功率、可用能量与调节容量，站点视图直观看清每台设备的贡献与新鲜度。</p>
+            <div class="tags"><span data-en="Storage model">储能模型</span><span data-en="Site totals">站点汇总</span><span data-en="Flexibility">调节容量</span></div>
           </div>
         </article>
         <article class="solution reveal">
@@ -1158,9 +1262,9 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4.5 13.5H11l-1 8.5L19 10h-6.5z"/></svg>
           </div>
           <div>
-            <h3>虚拟电厂</h3>
-            <p>内置虚拟电厂模板，把分散设备聚合成可观测的调节资源，统一跟踪当前出力与可调空间。</p>
-            <div class="tags"><span>VPP 模板</span><span>聚合视图</span><span>多站点</span></div>
+            <h3 data-en="Virtual power plants">虚拟电厂</h3>
+            <p data-en="Group distributed devices with the virtual power plant template. Monitor current output and available capacity across sites.">内置虚拟电厂模板，把分散设备聚合成可观测的调节资源，统一跟踪当前出力与可调空间。</p>
+            <div class="tags"><span data-en="VPP template">VPP 模板</span><span data-en="Aggregated view">聚合视图</span><span data-en="Multiple sites">多站点</span></div>
           </div>
         </article>
         <article class="solution reveal">
@@ -1168,9 +1272,9 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>
           </div>
           <div>
-            <h3>工业设备</h3>
-            <p>现场 Modbus TCP 只读采集，寄存器映射到统一测点；网络中断时本地缓存继续采样，恢复后补传不丢点。</p>
-            <div class="tags"><span>Modbus TCP</span><span>断网续采</span><span>按时间补传</span></div>
+            <h3 data-en="Industrial equipment">工业设备</h3>
+            <p data-en="Map read-only Modbus TCP registers to measurements. Collectors buffer readings during outages and forward them with original timestamps after recovery.">现场 Modbus TCP 只读采集，寄存器映射到统一测点。断网期间在本地缓存读数，恢复后按采样时间补传。</p>
+            <div class="tags"><span>Modbus TCP</span><span data-en="Offline collection">断网续采</span><span data-en="Timestamped backfills">按时间补传</span></div>
           </div>
         </article>
       </div>
@@ -1182,58 +1286,58 @@
     <section id="quickstart">
       <div class="sec-head reveal">
         <div class="sec-no">06 / QUICK START</div>
-        <h2>在 Kubernetes 上跑起来</h2>
-        <p>先用 Docker 启动依赖、在集群中部署 EMQX 与应用服务，再打开控制台接入第一台设备。</p>
+        <h2 data-en="Run on Kubernetes">在 Kubernetes 上跑起来</h2>
+        <p data-en="Start the dependencies with Docker, deploy EMQX and the application services to your cluster, then open the console to connect your first device.">先用 Docker 启动依赖、在集群中部署 EMQX 与应用服务，再打开控制台接入第一台设备。</p>
       </div>
       <div class="start-grid">
         <div class="reveal">
           <div class="checks">
             <div class="check">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
-              <div><b>依赖独立托管。</b>PostgreSQL 分区收件，TDengine 提供测点历史，可选 S3 分桶保存遥测归档与固件。</div>
+              <div><b data-en="Independent storage.">依赖独立托管。</b><span data-en=" PostgreSQL partitions incoming telemetry, TDengine serves measurement history, and separate S3 buckets can store archives and firmware.">PostgreSQL 分区收件，TDengine 提供测点历史，可选 S3 分桶保存遥测归档与固件。</span></div>
             </div>
             <div class="check">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
-              <div><b>Helm Chart 部署。</b>应用服务由一个 Chart 发布，支持生产环境的 TLS、资源与副本配置。</div>
+              <div><b data-en="Helm deployment.">Helm Chart 部署。</b><span data-en=" Deploy the services with one chart. Configure TLS, resources and replica counts for production.">应用服务由一个 Chart 发布，支持生产环境的 TLS、资源与副本配置。</span></div>
             </div>
             <div class="check">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
-              <div><b>模拟器生成流量。</b>启动 <code>demo</code> 即可创建多租户多设备拓扑，验证遥测、命令与回执全链路。</div>
+              <div><b data-en="Simulated traffic.">模拟器生成流量。</b><span data-en=" Run">启动</span> <code>demo</code> <span data-en="to generate traffic for multiple tenants and devices. Check telemetry, commands and receipts end to end.">即可创建多租户多设备拓扑，验证遥测、命令与回执全链路。</span></div>
             </div>
             <div class="check">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
-              <div><b>可选固件仓库。</b><code>make ota-local</code> 启动本地 SeaweedFS 与只读下载代理，用于验证签名清单、断点续传与安装回报。</div>
+              <div><b data-en="Optional firmware storage.">可选固件仓库。</b> <code>make ota-local</code> <span data-en="starts a local SeaweedFS instance and a read-only proxy for testing signatures, resumable downloads and installation reports.">启动本地 SeaweedFS 与只读下载代理，用于验证签名清单、断点续传与安装回报。</span></div>
             </div>
             <div class="check">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5L20 6"/></svg>
-              <div><b>Apache 2.0。</b>可私有化部署，可二次开发；开发检查为 <code>make fmt-check</code>、<code>make test</code>、<code>make build</code>，完整门禁用 <code>make test-all</code>。</div>
+              <div><b data-en="Apache 2.0.">Apache 2.0。</b><span data-en=" Self-host and extend the platform. During development, run">可私有化部署，可二次开发；开发检查为</span> <code>make fmt-check</code><span data-en=", ">、</span><code>make test</code><span data-en=", ">、</span><code>make build</code><span data-en=". For full verification, run">，完整门禁用</span> <code>make test-all</code><span data-en=".">。</span></div>
             </div>
           </div>
           <p style="margin:26px 0 0;font-size:13.5px;color:var(--dim)">
-            完整步骤见
-            <a href="https://github.com/eason2865/iot/blob/main/docs/local-development.zh-CN.md" target="_blank" rel="noopener" style="color:var(--accent);border-bottom:1px solid rgba(87,221,203,.35)">本地开发与部署指南</a>
-            与
-            <a href="https://github.com/eason2865/iot/blob/main/docs/production-deployment.zh-CN.md" target="_blank" rel="noopener" style="color:var(--accent);border-bottom:1px solid rgba(87,221,203,.35)">生产部署指南</a>。
+            <span data-en="See the">完整步骤见</span>
+            <a href="https://github.com/eason2865/iot/blob/main/docs/local-development.zh-CN.md" data-en-href="https://github.com/eason2865/iot/blob/main/docs/local-development.md" target="_blank" rel="noopener" style="color:var(--accent);border-bottom:1px solid rgba(87,221,203,.35)" data-en="local setup guide">本地开发与部署指南</a>
+            <span data-en="and the">与</span>
+            <a href="https://github.com/eason2865/iot/blob/main/docs/production-deployment.zh-CN.md" data-en-href="https://github.com/eason2865/iot/blob/main/docs/production-deployment.md" target="_blank" rel="noopener" style="color:var(--accent);border-bottom:1px solid rgba(87,221,203,.35)" data-en="production deployment guide">生产部署指南</a><span data-en=".">。</span>
           </p>
         </div>
         <div class="code-card reveal">
           <div class="code-head">
-            <span>terminal · 本地验证</span>
+            <span data-en="terminal · Local checks">terminal · 本地验证</span>
             <button type="button" id="copyBtn">
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>
-              复制
+              <span data-en="Copy">复制</span>
             </button>
           </div>
-          <pre id="codeBlock"><span class="c"># 1. 检查网关就绪状态</span>
+          <pre id="codeBlock"><span class="c" data-en="# 1. Check gateway readiness"># 1. 检查网关就绪状态</span>
 <span class="k">curl</span> -fsS <span class="s">http://127.0.0.1:18080/readyz</span>
 
-<span class="c"># 2. 配置人员账号后打开控制台</span>
+<span class="c" data-en="# 2. Set up a user account and open the console"># 2. 配置人员账号后打开控制台</span>
 <span class="k">open</span> <span class="s">http://127.0.0.1:18080/console/</span>
 
-<span class="c"># 3. 启动模拟器，生成遥测与命令记录</span>
+<span class="c" data-en="# 3. Send telemetry and commands with the simulator"># 3. 启动模拟器，生成遥测与命令记录</span>
 <span class="k">docker compose</span> -f monitoring/docker-compose.yml up -d demo
 
-<span class="c"># 4. 运行开发检查</span>
+<span class="c" data-en="# 4. Run development checks"># 4. 运行开发检查</span>
 <span class="k">make</span> fmt-check
 <span class="k">make</span> test
 <span class="k">make</span> build</pre>
@@ -1247,32 +1351,32 @@
     <section id="faq" style="padding-top:24px">
       <div class="sec-head reveal">
         <div class="sec-no">07 / FAQ</div>
-        <h2>常见问题</h2>
+        <h2 data-en="Frequently asked questions">常见问题</h2>
       </div>
       <div class="faq reveal">
         <details open>
-          <summary>支持哪些设备接入方式？</summary>
-          <p>原生 MQTT 设备通过 EMQX 直连，使用独立凭据与租户级 topic 权限；现场工业设备可通过只读 Modbus TCP 边缘采集器映射寄存器；本地调试可用内置 demo 模拟器生成多租户设备流量。</p>
+          <summary data-en="How can I connect devices?">支持哪些设备接入方式？</summary>
+          <p data-en="Connect MQTT devices to EMQX with unique credentials and tenant-scoped topics. For industrial equipment, map registers with the read-only Modbus TCP collector. The demo simulator generates multi-tenant traffic for local testing.">原生 MQTT 设备通过 EMQX 直连，使用独立凭据与租户级 topic 权限；现场工业设备可通过只读 Modbus TCP 边缘采集器映射寄存器；本地调试可用内置 demo 模拟器生成多租户设备流量。</p>
         </details>
         <details>
-          <summary>需要准备哪些基础设施？</summary>
-          <p>消息与存储依赖为 EMQX、Kafka、PostgreSQL 和 TDengine，应用服务通过 Helm Chart 部署在 Kubernetes 上。Prometheus、Grafana、Tempo 等可观测组件可选接入；Modbus 采集器运行在设备现场。</p>
+          <summary data-en="What infrastructure do I need?">需要准备哪些基础设施？</summary>
+          <p data-en="Use EMQX, Kafka, PostgreSQL and TDengine, then deploy the services on Kubernetes with Helm. Prometheus, Grafana and Tempo are optional. The Modbus collector runs on site.">消息与存储依赖为 EMQX、Kafka、PostgreSQL 和 TDengine，应用服务通过 Helm Chart 部署在 Kubernetes 上。Prometheus、Grafana、Tempo 等可观测组件可选接入；Modbus 采集器运行在设备现场。</p>
         </details>
         <details>
-          <summary>AI 运维会直接修改设备吗？</summary>
-          <p>不会。Ops Agent 默认只读，诊断结果包含命令状态、Worker 抓取健康度与采样链路证据。任何写操作都需要值班人员在会话中确认，管理网关会校验当前租户的写权限后，才下发物模型指令、修改 MQTT 采样周期或重放所选死信。</p>
+          <summary data-en="Can the AI assistant change a device on its own?">AI 运维会直接修改设备吗？</summary>
+          <p data-en="No. Ops Agent provides read-only diagnostics by default. An operator must confirm any action. The gateway checks tenant write access before sending a device command, changing an MQTT sampling interval or replaying a selected dead letter.">不会。Ops Agent 默认只读，诊断结果包含命令状态、Worker 抓取健康度与采样链路证据。任何写操作都需要值班人员在会话中确认，管理网关会校验当前租户的写权限后，才下发物模型指令、修改 MQTT 采样周期或重放所选死信。</p>
         </details>
         <details>
-          <summary>历史补传的数据会影响实时告警吗？</summary>
-          <p>不会。补传样本保留原始事件时间并进入历史查询，同时跳过当前状态更新与实时告警评估，因此不会用旧数据触发新的告警。</p>
+          <summary data-en="Do backfilled samples trigger live alarms?">历史补传的数据会影响实时告警吗？</summary>
+          <p data-en="No. Backfilled readings retain their original timestamps for historical queries. They skip current state updates and real-time alarm evaluation.">不会。补传样本保留原始事件时间并进入历史查询，同时跳过当前状态更新与实时告警评估，因此不会用旧数据触发新的告警。</p>
         </details>
         <details>
-          <summary>OTA 固件升级如何保证可控？</summary>
-          <p>物模型显式声明 supportsOta 后才会启用升级，平台按硬件与源固件版本匹配设备。发布使用签名清单，按批次推进，失败达到阈值自动暂停；设备通过认证 HTTPS 领取、验签与断点续传，重启后回报实际运行版本。本地可用 <code>make ota-local</code> 启动 SeaweedFS 仓库验证完整链路。</p>
+          <summary data-en="How are OTA rollouts controlled?">OTA 固件升级如何保证可控？</summary>
+          <p><span data-en="Models must enable supportsOta. The platform matches hardware and source versions, requires a signed manifest and pauses staged rollouts at the failure threshold. Devices authenticate over HTTPS, verify signatures, resume downloads and report the running version after reboot. Run">物模型显式声明 supportsOta 后才会启用升级，平台按硬件与源固件版本匹配设备。发布使用签名清单，按批次推进，失败达到阈值自动暂停；设备通过认证 HTTPS 领取、验签与断点续传，重启后回报实际运行版本。本地可用</span> <code>make ota-local</code> <span data-en="to test the flow with local SeaweedFS storage.">启动 SeaweedFS 仓库验证完整链路。</span></p>
         </details>
         <details>
-          <summary>可以用于商业项目吗？</summary>
-          <p>可以。项目采用 Apache 2.0 许可证，支持私有化部署与二次开发，仓库中包含 Helm Chart、部署资源与监控配置。</p>
+          <summary data-en="Can I use it commercially?">可以用于商业项目吗？</summary>
+          <p data-en="Yes. The Apache 2.0 license permits self-hosting and customization. The repository includes Helm charts, deployment resources and monitoring configuration.">可以。项目采用 Apache 2.0 许可证，支持私有化部署与二次开发，仓库中包含 Helm Chart、部署资源与监控配置。</p>
         </details>
       </div>
     </section>
@@ -1282,14 +1386,14 @@
   <div class="wrap">
     <section style="padding-top:24px">
       <div class="cta reveal">
-        <h2>把第一台设备，接进统一的可运营体系</h2>
-        <p>克隆仓库、启动依赖、打开控制台，然后看着遥测开始流动。</p>
+        <h2 data-en="Connect your first device">把第一台设备，接进统一的可运营体系</h2>
+        <p data-en="Clone the repository, start the dependencies and open the console to see incoming telemetry.">克隆仓库、启动依赖、打开控制台，然后看着遥测开始流动。</p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="https://github.com/eason2865/iot" target="_blank" rel="noopener">
-            前往 GitHub
+            <span data-en="Open GitHub">前往 GitHub</span>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
           </a>
-          <a class="btn btn-ghost" href="https://github.com/eason2865/iot/blob/main/README.zh-CN.md" target="_blank" rel="noopener">阅读项目文档</a>
+          <a class="btn btn-ghost" href="https://github.com/eason2865/iot/blob/main/README.zh-CN.md" data-en-href="https://github.com/eason2865/iot/blob/main/README.md" target="_blank" rel="noopener" data-en="Read the docs">阅读项目文档</a>
         </div>
       </div>
     </section>
@@ -1307,31 +1411,31 @@
           </span>
           <span>IoT Platform</span>
         </a>
-        <p>开源、多租户的通用物联网平台。设备接入、遥测、命令与诊断，集中在一套系统里。</p>
+        <p data-en="Open-source, multi-tenant IoT software for connecting devices, collecting telemetry, sending commands and diagnosing failures.">开源、多租户的通用物联网平台。设备接入、遥测、命令与诊断，集中在一套系统里。</p>
       </div>
       <div class="foot-col">
-        <h4>文档</h4>
-        <a href="https://github.com/eason2865/iot/blob/main/docs/local-development.zh-CN.md" target="_blank" rel="noopener">本地开发与部署</a>
-        <a href="https://github.com/eason2865/iot/blob/main/docs/production-deployment.zh-CN.md" target="_blank" rel="noopener">生产部署</a>
-        <a href="https://github.com/eason2865/iot/blob/main/docs/console.md" target="_blank" rel="noopener">控制台指南</a>
-        <a href="https://github.com/eason2865/iot/blob/main/docs/api-contract.md" target="_blank" rel="noopener">管理 API 契约</a>
+        <h4 data-en="Documentation">文档</h4>
+        <a href="https://github.com/eason2865/iot/blob/main/docs/local-development.zh-CN.md" data-en-href="https://github.com/eason2865/iot/blob/main/docs/local-development.md" target="_blank" rel="noopener" data-en="Local setup">本地开发与部署</a>
+        <a href="https://github.com/eason2865/iot/blob/main/docs/production-deployment.zh-CN.md" data-en-href="https://github.com/eason2865/iot/blob/main/docs/production-deployment.md" target="_blank" rel="noopener" data-en="Production deployment">生产部署</a>
+        <a href="https://github.com/eason2865/iot/blob/main/docs/console.md" target="_blank" rel="noopener" data-en="Console guide (Chinese)">控制台指南</a>
+        <a href="https://github.com/eason2865/iot/blob/main/docs/api-contract.md" target="_blank" rel="noopener" data-en="Management API">管理 API 契约</a>
       </div>
       <div class="foot-col">
-        <h4>接入</h4>
-        <a href="https://github.com/eason2865/iot/blob/main/docs/mqtt-envelope.schema.json" target="_blank" rel="noopener">MQTT 消息 Schema</a>
-        <a href="https://github.com/eason2865/iot/blob/main/docs/modbus-edge.md" target="_blank" rel="noopener">Modbus 边缘采集</a>
-        <a href="https://github.com/eason2865/iot/blob/main/deploy/emqx/README.zh-CN.md" target="_blank" rel="noopener">EMQX 部署</a>
-        <a href="https://github.com/eason2865/iot/tree/main/proto" target="_blank" rel="noopener">gRPC 契约</a>
+        <h4 data-en="Connectivity">接入</h4>
+        <a href="https://github.com/eason2865/iot/blob/main/docs/mqtt-envelope.schema.json" target="_blank" rel="noopener" data-en="MQTT message schema">MQTT 消息 Schema</a>
+        <a href="https://github.com/eason2865/iot/blob/main/docs/modbus-edge.md" target="_blank" rel="noopener" data-en="Modbus edge collector">Modbus 边缘采集</a>
+        <a href="https://github.com/eason2865/iot/blob/main/deploy/emqx/README.zh-CN.md" data-en-href="https://github.com/eason2865/iot/blob/main/deploy/emqx/README.md" target="_blank" rel="noopener" data-en="EMQX deployment">EMQX 部署</a>
+        <a href="https://github.com/eason2865/iot/tree/main/proto" target="_blank" rel="noopener" data-en="gRPC contracts">gRPC 契约</a>
       </div>
       <div class="foot-col">
-        <h4>项目</h4>
-        <a href="https://github.com/eason2865/iot" target="_blank" rel="noopener">GitHub 仓库</a>
-        <a href="https://github.com/eason2865/iot/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">贡献指南</a>
-        <a href="https://github.com/eason2865/iot/blob/main/SECURITY.md" target="_blank" rel="noopener">安全策略</a>
+        <h4 data-en="Project">项目</h4>
+        <a href="https://github.com/eason2865/iot" target="_blank" rel="noopener" data-en="GitHub repository">GitHub 仓库</a>
+        <a href="https://github.com/eason2865/iot/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener" data-en="Contributing">贡献指南</a>
+        <a href="https://github.com/eason2865/iot/blob/main/SECURITY.md" target="_blank" rel="noopener" data-en="Security policy">安全策略</a>
       </div>
     </div>
     <div class="foot-bottom">
-      <span>© 2026 IoT Platform · 项目介绍站点</span>
+      <span data-en="© IoT Platform">© IoT Platform · 项目介绍站点</span>
       <span class="lic">Apache License 2.0</span>
     </div>
   </div>
@@ -1339,6 +1443,73 @@
 
 <script>
   (function () {
+    const root = document.documentElement;
+    const themeBtn = document.getElementById('themeBtn');
+    const languageBtn = document.getElementById('languageBtn');
+    const systemDark = matchMedia('(prefers-color-scheme: dark)');
+    const preview = document.getElementById('overviewPreview');
+    function read(key) {
+      try { return localStorage.getItem('iot.site.' + key); }
+      catch { return null; }
+    }
+    function save(key, value) {
+      try { localStorage.setItem('iot.site.' + key, value); }
+      catch { /* Keep this page usable when storage is blocked. */ }
+    }
+    let theme = read('theme');
+    let language = read('language');
+    if (language !== 'en' && language !== 'zh-CN') {
+      language = navigator.language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+    }
+
+    // Keep the original Chinese text, attributes and DOM nodes for switching back.
+    const translations = [];
+    for (const attr of ['', 'alt', 'aria-label', 'href', 'src', 'content']) {
+      const key = attr ? 'data-en-' + attr : 'data-en';
+      for (const el of document.querySelectorAll('[' + key + ']')) {
+        const zh = attr ? el.getAttribute(attr) : el.textContent;
+        const en = el.getAttribute(key);
+        translations.push(english => {
+          const value = english ? en : zh;
+          if (attr) el.setAttribute(attr, value);
+          else el.textContent = value;
+        });
+      }
+    }
+
+    function displayTheme() {
+      const dark = theme === 'dark' || (theme !== 'light' && systemDark.matches);
+      root.dataset.theme = dark ? 'dark' : 'light';
+      const action = language === 'en'
+        ? (dark ? 'Switch to light theme' : 'Switch to dark theme')
+        : (dark ? '切换到浅色主题' : '切换到深色主题');
+      themeBtn.title = action;
+      themeBtn.setAttribute('aria-label', action);
+      document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue('--canvas').trim();
+      const suffix = (language === 'en' ? '.en' : '') + (dark ? '' : '.light');
+      preview.setAttribute('src', 'assets/console-overview' + suffix + '.webp');
+    }
+
+    function displayLanguage() {
+      root.lang = language;
+      for (const apply of translations) apply(language === 'en');
+      languageBtn.title = language === 'en' ? '简体中文' : 'English';
+      languageBtn.setAttribute('aria-label', languageBtn.title);
+      displayTheme();
+    }
+    languageBtn.addEventListener('click', () => {
+      language = language === 'en' ? 'zh-CN' : 'en';
+      save('language', language);
+      displayLanguage();
+    });
+    themeBtn.addEventListener('click', () => {
+      theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      save('theme', theme);
+      displayTheme();
+    });
+    systemDark.addEventListener('change', displayTheme);
+    displayLanguage();
+
     var header = document.getElementById('siteHeader');
     var onScroll = function () {
       header.classList.toggle('scrolled', window.scrollY > 8);
@@ -1393,7 +1564,7 @@
     // 复制命令
     var copyBtn = document.getElementById('copyBtn');
     if (copyBtn) {
-      var originalLabel = copyBtn.innerHTML;
+      const copyLabel = copyBtn.querySelector('span');
       var resetLabel;
       copyBtn.addEventListener('click', async function () {
         var text = document.getElementById('codeBlock').textContent.trim();
@@ -1411,8 +1582,10 @@
           finally { ta.remove(); copyBtn.focus(); }
         } finally {
           clearTimeout(resetLabel);
-          copyBtn.textContent = copied ? '已复制' : '请手动复制';
-          resetLabel = setTimeout(function () { copyBtn.innerHTML = originalLabel; }, 1600);
+          copyLabel.textContent = language === 'en'
+            ? (copied ? 'Copied' : 'Copy manually')
+            : (copied ? '已复制' : '请手动复制');
+          resetLabel = setTimeout(() => { copyLabel.textContent = language === 'en' ? 'Copy' : '复制'; }, 1600);
         }
       });
     }

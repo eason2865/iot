@@ -24,8 +24,48 @@
   --rose: #ff9da7;
   --success: #69deb0;
   --veil: #030810be;
+  --on-accent: #041b1a;
+  --accent-hover: #87eddb;
+  --error-wash: #432833;
+  --warning-wash: #49361f;
+  --nav-glow: #152332;
+  --shell-glow: #162434;
+  --banner: linear-gradient(108deg, #17363e, #142538 56%, #192b42);
+  --login-glow: #183c46;
+  --login-halo: #272341;
+  --shadow: #03080f88;
   color: var(--ink);
   background: var(--canvas);
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --canvas: #f5f8fb;
+  --nav: #fff;
+  --panel: #fff;
+  --raised: #eef3f8;
+  --border: #dce5ee;
+  --line: #b9cad9;
+  --ink: #142c42;
+  --soft: #405f79;
+  --muted: #536b82;
+  --accent: #007768;
+  --accent-wash: #dff5ef;
+  --blue: #2367b2;
+  --violet: #6946b4;
+  --amber: #925600;
+  --rose: #b42b4b;
+  --success: #087452;
+  --veil: #12263b66;
+  --on-accent: white;
+  --accent-hover: #006055;
+  --error-wash: #ffebef;
+  --warning-wash: #fff1d9;
+  --nav-glow: #f3f9fc;
+  --shell-glow: #eaf3fc;
+  --banner: linear-gradient(108deg, #dcf6ef, #eff8fd 56%, #e2edff);
+  --login-glow: #d5f4ef;
+  --login-halo: #e4eafe;
+  --shadow: #1e40501c;
 }
 * {
   box-sizing: border-box;
@@ -116,18 +156,18 @@ small {
 .tabs [aria-pressed="true"] {
   background: var(--accent);
   border-color: var(--accent);
-  color: #041b1a;
+  color: var(--on-accent);
 }
 .primary:hover,
 .tabs [aria-pressed="true"]:hover {
-  background: #87eddb;
+  background: var(--accent-hover);
 }
 .error,
 [role="alert"] {
   color: var(--rose);
 }
 .error {
-  background: #432833;
+  background: var(--error-wash);
   padding: 10px 14px;
   border-radius: 7px;
 }

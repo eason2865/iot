@@ -1,4 +1,6 @@
 export default {
+  "已注册设备": "Registered devices",
+  "已创建命令": "Commands created",
   "工作台总览": "Overview",
   "更新于": "Updated",
   "遥测上报": "Telemetry",

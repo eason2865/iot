@@ -151,24 +151,23 @@ function nextHop() {
   width: min(1080px, calc(100% - 24px));
   max-height: 90dvh;
   padding: 0;
-  border: 1px solid #3a5369;
+  border: 1px solid var(--line);
   border-radius: 16px;
   background: var(--panel);
   color: var(--ink);
-  box-shadow: 0 28px 100px #010509b3;
+  box-shadow: 0 28px 100px var(--shadow);
 }
 .scenario-dialog::backdrop { background: var(--veil); backdrop-filter: blur(3px); }
 .scenario-heading {
   display: flex; align-items: center; gap: 14px; padding: 19px 24px;
   border-bottom: 1px solid var(--line);
-  background: radial-gradient(ellipse at 87% 125%, #24405299, transparent 45%),
-    linear-gradient(110deg, #193b42, #17293a 49%, #162230);
+  background: var(--banner);
 }
 .scenario-heading h2 { font-size: clamp(19px, 2.2vw, 26px); letter-spacing: -.035em; }
 .diagram-symbol, .node-symbol { display: inline-grid; place-items: center; }
 .diagram-symbol {
   width: 40px; height: 40px; border: 1px solid #55c9bd77;
-  border-radius: 11px; background: #183b40; color: var(--accent);
+  border-radius: 11px; background: var(--accent-wash); color: var(--accent);
 }
 .diagram-symbol svg { width: 22px; }
 .scenario-heading .icon-button { margin-left: auto; width: 32px; height: 32px; color: var(--soft); }
@@ -181,7 +180,7 @@ function nextHop() {
 .scenario-switch button svg:first-child { margin: 0; flex: none; }
 .scenario-switch button:hover { color: var(--ink); background: var(--raised); }
 .scenario-switch button[aria-pressed="true"] {
-  border-color: #31575d; background: var(--accent-wash); color: var(--accent);
+  border-color: var(--line); background: var(--accent-wash); color: var(--accent);
 }
 .scenario-dialog figure {
   margin: 0; padding: 4px clamp(14px, 2.2vw, 28px) 16px;
@@ -207,7 +206,7 @@ function nextHop() {
 .flow-node[data-kind="service"] { --tone: var(--blue); }
 .flow-node[data-kind="transport"] { --tone: var(--violet); }
 .flow-node[data-kind="storage"] { --tone: var(--amber); }
-.flow-node[data-kind="observe"] { --tone: #ffadbd; }
+.flow-node[data-kind="observe"] { --tone: var(--rose); }
 .flow-node[data-kind="channel"] { --tone: var(--success); }
 .node-symbol { width: 30px; height: 30px; margin-bottom: 9px; border-radius: 7px; background: color-mix(in srgb, var(--tone) 13%, var(--panel)); color: var(--tone); }
 .node-symbol svg { width: 18px; height: 18px; }

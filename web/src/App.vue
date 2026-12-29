@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { tr,locale,switchLanguage } from "./i18n.ts";
+import { tr } from "./i18n";
+import DisplayControls from "./DisplayControls.vue";
 import { provideRequestSession } from "./composables/requestJournal";
 import { ref, watch } from "vue";
 import {
@@ -61,9 +62,11 @@ function refreshPage() {
 <template>
   <div v-if="!session" class="login">
     <form class="loginCard" @submit.prevent="authenticate">
-      <div class="mark"><Network /></div>
+      <div class="login-toolbar">
+        <div class="mark"><Network /></div>
+        <DisplayControls />
+      </div>
       <h1>{{ tr('设备运维控制台') }}</h1>
-      <button type="button" @click="switchLanguage">{{ locale === 'en' ? '简体中文' : 'English' }}</button>
       <label
         >{{ tr('人员账号') }}<input
           v-model.trim="loginName"
@@ -133,7 +136,6 @@ function refreshPage() {
               >{{ tr('Grafana 监控 ↗') }}</a
             >
           </nav>
-          <button type="button" class="language" @click="switchLanguage">{{ locale === 'en' ? '简体中文' : 'English' }}</button>
           <div class="account">
             <span class="avatar">{{
               session.user.slice(0, 1).toUpperCase()
@@ -159,12 +161,15 @@ function refreshPage() {
           }}</span
           ><ChevronRight /><b>{{ title }}</b>
         </div>
+        <DisplayControls />
         <button
           class="refresh"
+          :aria-label="tr('刷新')"
+          :title="tr('刷新')"
           @click="refreshPage"
           :disabled="busy || refreshingAccess || activePage?.refreshDisabled"
         >
-          <RefreshCw />{{ tr('刷新') }}
+          <RefreshCw aria-hidden="true" /><span>{{ tr('刷新') }}</span>
         </button>
       </header>
       <p v-if="permissionError" class="error" role="alert">

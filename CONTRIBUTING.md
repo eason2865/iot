@@ -37,7 +37,7 @@ With the same test DSN, run `go test ./internal/pipeline -run '^$' -bench '^Benc
 
 ## Testing operations diagnostics
 
-Run `go test -race ./internal/opsagent` and `go test ./internal/httpkit -run TestCommandReadCredential` when changing a diagnostic tool or credential boundary. Exercise the opt-in deployment with `helm template iot charts/iot --set alertAssistant.enabled=true`. When a service boundary or message flow changes, update the affected diagrams in both languages under `docs/images/`. The standalone site bundles the Chinese architecture and command lifecycle SVGs in `docs/site/assets/`. Keep those copies and their image dimensions in sync.
+Run `go test -race ./internal/opsagent` and `go test ./internal/httpkit -run TestCommandReadCredential` when changing a diagnostic tool or credential boundary. Exercise the opt-in deployment with `helm template iot charts/iot --set alertAssistant.enabled=true`. When a service boundary or message flow changes, update the affected diagrams in both languages under `docs/images/`. The standalone site bundles both languages of the architecture and command lifecycle diagrams in `docs/site/assets/`. Keep the Chinese (`.svg`) and English (`.en.svg`) copies and their image dimensions in sync.
 
 ## Commit Messages
 

@@ -31,7 +31,7 @@ const total = computed(() =>
 );
 const cards = computed(() => [
   {
-    label: tr('注册设备'),
+    label: tr('已注册设备'),
     value: props.summary.deviceCount,
     icon: Cpu,
     detail: tr('当前租户'),
@@ -46,7 +46,7 @@ const cards = computed(() => [
     tone: "blue",
   },
   {
-    label: tr('创建命令'),
+    label: tr('已创建命令'),
     value: props.summary.commandCount,
     icon: Send,
     detail: tr('近 24 小时 · 条'),

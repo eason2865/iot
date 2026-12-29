@@ -257,7 +257,7 @@ function onEnter(event: KeyboardEvent) {
 .context-heading, .speaker, .initial-report h3, .suggestions { display: flex; align-items: center; gap: 8px; }
 .context-heading h2 { font-size: 18px; min-width: 0; }
 .context-heading button { flex: none; margin-left: auto; }
-.event-state { flex: none; font-size: 12px; padding: 2px 8px; border-radius: 5px; color: var(--amber); background: #483622; }
+.event-state { flex: none; font-size: 12px; padding: 2px 8px; border-radius: 5px; color: var(--amber); background: var(--warning-wash); }
 .event-state.resolved { color: var(--success); background: var(--accent-wash); }
 .scope { margin-top: 7px; font-family: ui-monospace, monospace; color: var(--soft); overflow-wrap: anywhere; }
 .context-time, .speaker { font-size: 12px; color: var(--muted); }

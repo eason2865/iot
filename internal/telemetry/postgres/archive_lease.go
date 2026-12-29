@@ -21,7 +21,7 @@ func ArchiveBatch(ctx context.Context, db *sql.DB, sink archive.Sink, days int) 
 		return 0, err
 	}
 	defer run.Release(ctx)
-	batch, err := application.ArchiveBatch(ctx, sink, days, run)
+	batch, err := run.Batches(sink, days, application.Limits{Batches: 1})(ctx)
 	return batch.Samples, err
 }
 
@@ -59,24 +59,9 @@ func (l *ArchiveRun) DeferTenant(ctx context.Context, tenant string, err error) 
 	return deferTenant(ctx, l.db, tenant, l.generation, err)
 }
 
-func (l *ArchiveRun) Read(ctx context.Context, days int) (application.Page, error) {
-	started := time.Now()
-	batch, err := readArchiveBatch(ctx, l.db, days)
-	if err != nil && tenantDataError(err) {
-		return application.Page{Tenant: batch.tenant}, errors.Join(archive.ErrTenantData, err)
-	}
-	if err != nil || len(batch.ids) == 0 {
-		return application.Page{}, err
-	}
-	lines := batch.lines
-	batch.lines = nil
-	return application.Page{Tenant: batch.tenant, First: batch.times[0], Lines: lines, RawBytes: batch.rawBytes, Commit: func(ctx context.Context, obj archive.Object) error {
-		return batch.finalize(ctx, l.db, l.generation, started, obj)
-	}}, nil
-}
-
 type archiveBatch struct {
 	tenant   string
+	next     *archiveCursor
 	ids      []int64
 	times    []time.Time
 	versions []string
@@ -91,22 +76,26 @@ func tenantDataError(err error) bool {
 	return errors.As(err, &pg) && len(pg.Code) == 5 && pg.Code[:2] == "22"
 }
 
-// Resolve the tenant before constructing JSON so even first-row errors can
-// be attributed. The page itself remains one snapshot with fenced eviction.
-func readArchiveBatch(ctx context.Context, db *sql.DB, days int) (archiveBatch, error) {
-	var b archiveBatch
-	var first time.Time
-	err := db.QueryRowContext(ctx, `SELECT tenant_id,received_at FROM telemetry_records r
+type archiveCursor struct {
+	tenant string
+	stamp  time.Time
+	id     int64
+}
+
+// Recheck the oldest eligible key even when a page was read ahead. A late
+// receipt, a newly eligible tenant or a concurrent update can change the head.
+func archiveHead(ctx context.Context, db *sql.DB, days int) (archiveCursor, error) {
+	var c archiveCursor
+	err := db.QueryRowContext(ctx, `SELECT tenant_id,received_at,id FROM telemetry_records r
  WHERE NOT EXISTS (SELECT 1 FROM telemetry_archive_failures f WHERE f.tenant_id=r.tenant_id AND f.retry_at>statement_timestamp())
  AND tdengine_written AND tdengine_rejection IS NULL AND compensation_until IS NULL
  AND received_at<statement_timestamp()-make_interval(hours=>24*$1)
- ORDER BY received_at,id LIMIT 1`, days).Scan(&b.tenant, &first)
-	if errors.Is(err, sql.ErrNoRows) {
-		return archiveBatch{}, nil
-	}
-	if err != nil {
-		return archiveBatch{}, err
-	}
+ ORDER BY received_at,id LIMIT 1`, days).Scan(&c.tenant, &c.stamp, &c.id)
+	return c, err
+}
+
+func readArchiveBatch(ctx context.Context, db *sql.DB, days int, first archiveCursor) (archiveBatch, error) {
+	b := archiveBatch{tenant: first.tenant}
 	// Stream the ordered page once. Keeping xmin and the running byte
 	// count on the candidate avoids probing the primary key again for
 	// every row, including those outside the payload budget.
@@ -115,13 +104,13 @@ func readArchiveBatch(ctx context.Context, db *sql.DB, days int) (archiveBatch, 
  sum(payload_bytes) OVER (ORDER BY received_at,id ROWS UNBOUNDED PRECEDING) AS total
  FROM telemetry_records r
  WHERE tenant_id=$2 AND tdengine_written AND tdengine_rejection IS NULL AND compensation_until IS NULL
- AND received_at>=$3 AND received_at<date_trunc('day',$3::timestamptz,'UTC')+interval '24 hours'
+ AND received_at>=$3 AND (received_at,id)>=($3,$4) AND received_at<date_trunc('day',$3::timestamptz,'UTC')+interval '24 hours'
  AND received_at<statement_timestamp()-make_interval(hours=>24*$1)
  ORDER BY received_at,id LIMIT 10000
  )
  SELECT id,tenant_id,received_at,row_version,`+archiveJSON+`
  FROM batch WHERE total<=33554432 OR total=payload_bytes
- ORDER BY received_at,id`, days, b.tenant, first)
+ ORDER BY received_at,id`, days, first.tenant, first.stamp, first.id)
 	if err != nil {
 		return b, err
 	}
@@ -137,6 +126,7 @@ func readArchiveBatch(ctx context.Context, db *sql.DB, days int) (archiveBatch, 
 		}
 		total += len(line) + 1
 		if total > 32<<20 && len(b.ids) > 0 {
+			b.next = &archiveCursor{b.tenant, stamp, id}
 			break
 		}
 		b.ids = append(b.ids, id)
@@ -258,17 +248,8 @@ func (l *ArchiveRun) update(ctx context.Context, query string, args ...any) erro
 	return err
 }
 
-func (l *ArchiveRun) Next(ctx context.Context, sink archive.Sink, days int) (application.Batch, error) {
-	if err := l.renew(ctx); err != nil {
-		return application.Batch{}, err
-	}
-	return application.ArchiveBatch(ctx, sink, days, l)
-}
-
 func (l *ArchiveRun) Ship(ctx context.Context, sink archive.Sink, rawDays, receiptDays int, limits application.Limits, logf func(string, ...any)) error {
-	return application.Ship(ctx, limits, func(op context.Context) (application.Batch, error) {
-		return l.Next(op, sink, rawDays)
-	}, application.Maintenance{
+	return application.Ship(ctx, limits, l.Batches(sink, rawDays, limits), application.Maintenance{
 		Pending: l.pending,
 		Refresh: func(op context.Context) error { return l.RefreshArchiveFlow(op, rawDays) },
 		Expire: func(op context.Context) error {

@@ -45,3 +45,46 @@ func TestUploadFlushesBeforeHashAndSize(t *testing.T) {
 		}
 	}
 }
+
+// Distinct, incompressible sensor blobs still have Base64 redundancy. Avoid
+// uploading and reading back almost the full text on every archive page.
+func TestUploadCompressesIndependentBase64Records(t *testing.T) {
+	random := rand.New(rand.NewSource(1))
+	data := make([]byte, 6144)
+	var lines [][]byte
+	var raw int64
+	for i := range 128 {
+		_, _ = random.Read(data)
+		line := []byte(fmt.Sprintf(`{"msgId":"%d","payload":{"data":"%s"}}`, i, base64.StdEncoding.EncodeToString(data)))
+		lines = append(lines, line)
+		raw += int64(len(line) + 1)
+	}
+	sink := new(captureSink)
+	obj, err := Upload(t.Context(), sink, "t", time.Unix(0, 0), lines)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if obj.Size > raw*85/100 {
+		t.Fatalf("compressed=%d raw=%d", obj.Size, raw)
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(sink.compressed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	got, err := io.ReadAll(reader)
+	if err != nil || !bytes.Equal(got, append(bytes.Join(lines, []byte{'\n'}), '\n')) {
+		t.Fatal("archive did not preserve the original JSON lines", err)
+	}
+}
+
+func TestRepeatedReadingsKeepDictionaryCompression(t *testing.T) {
+	line := bytes.Repeat([]byte("0123456789"), 819)
+	lines := make([][]byte, 32)
+	for i := range lines {
+		lines[i] = line
+	}
+	if compressionLevel(lines) != gzip.BestSpeed {
+		t.Fatal("repeated values should retain dictionary compression")
+	}
+}

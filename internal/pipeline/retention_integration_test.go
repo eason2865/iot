@@ -627,21 +627,30 @@ func TestArchiveRetentionAcrossDST(t *testing.T) {
 	}
 }
 
+const archivePageRows = 4100
+
+func seedArchivePages(t *testing.T, s *testStore) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO telemetry_records
+ (tenant_id,device_id,msg_id,ts,type,version,received_at,tdengine_written,payload)
+ SELECT 't','d','page-'||i,1,'telemetry','1',statement_timestamp()-interval '40 days',true,
+ jsonb_build_object('data',repeat('x',8192)) FROM generate_series(1,$1::int) i ORDER BY i`, archivePageRows); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A single timestamp can span two byte-limited pages. Account for the
 // serialized envelope too and resume at the first row that did not fit.
 func TestArchiveByteBudgetAcrossEqualTimestamps(t *testing.T) {
 	ctx := t.Context()
 	s := isolatedPostgresStore(t)
-	const rows = 4100
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO telemetry_records
- (tenant_id,device_id,msg_id,ts,type,version,received_at,tdengine_written,payload)
- SELECT 't','d','page-'||i,1,'telemetry','1',statement_timestamp()-interval '40 days',true,
- jsonb_build_object('data',repeat('x',8192)) FROM generate_series(1,$1::int) i ORDER BY i`, rows); err != nil {
-		t.Fatal(err)
-	}
+	const rows = archivePageRows
+	seedArchivePages(t, s)
 	job := archiveRun(t, s.db)
 	defer job.Release(ctx)
-	first, err := job.Next(ctx, verifiedSink{}, 30)
+	ship := job.Batches(verifiedSink{}, 30, application.Limits{Batches: 2})
+	first, err := ship(ctx)
 	n := first.Samples
 	if err != nil || n <= 0 || n >= rows {
 		t.Fatalf("first page=%d err=%v", n, err)
@@ -660,8 +669,73 @@ func TestArchiveByteBudgetAcrossEqualTimestamps(t *testing.T) {
 	if size > 32<<20 || size < (32<<20)-9000 || left != rows-n || next != fmt.Sprintf("page-%d", n+1) {
 		t.Fatalf("bytes=%d removed=%d left=%d next=%s", size, n, left, next)
 	}
-	if second, err := job.Next(ctx, verifiedSink{}, 30); err != nil || second.Samples != left || second.RawBytes <= 0 || second.RawBytes >= size {
+	if second, err := ship(ctx); err != nil || !second.Prefetched || second.Samples != left || second.RawBytes <= 0 || second.RawBytes >= size {
 		t.Fatalf("second page=%+v want=%d err=%v", second, left, err)
+	}
+}
+
+// A matching page head cannot replace the transaction's row-version checks.
+func TestArchivePrefetchGuards(t *testing.T) {
+	for _, scenario := range []string{"older receipt", "changed row", "upload failed", "paced"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			s := isolatedPostgresStore(t)
+			seedArchivePages(t, s)
+			job := archiveRun(t, s.db)
+			defer job.Release(ctx)
+			limits := application.Limits{Batches: 3}
+			if scenario == "paced" {
+				limits.MiBPerSecond = 1
+			}
+			calls := 0
+			sink := archiveHook(func(context.Context, *os.File) error {
+				calls++
+				if calls == 1 && scenario == "upload failed" {
+					return errors.New("failed upload")
+				}
+				return nil
+			})
+			ship := job.Batches(sink, 30, limits)
+			first, err := ship(ctx)
+			if scenario == "upload failed" {
+				if err == nil || first.Samples != 0 {
+					t.Fatal(first, err)
+				}
+				first, err = ship(ctx)
+			}
+			if err != nil || first.Samples == 0 || first.Prefetched {
+				t.Fatal(first, err)
+			}
+			left := archivePageRows - first.Samples
+			switch scenario {
+			case "older receipt":
+				if _, err = s.db.ExecContext(ctx, `INSERT INTO telemetry_records
+ (tenant_id,device_id,msg_id,ts,type,version,received_at,tdengine_written)
+ VALUES ('t','d','older',1,'telemetry','1',statement_timestamp()-interval '45 days',true)`); err != nil {
+					t.Fatal(err)
+				}
+				older, err := ship(ctx)
+				if err != nil || older.Prefetched || older.Samples != 1 {
+					t.Fatal(older, err)
+				}
+			case "changed row":
+				if _, err = s.db.ExecContext(ctx, `UPDATE telemetry_records SET payload='{"fresh":true}' WHERE msg_id=$1`, fmt.Sprintf("page-%d", archivePageRows)); err != nil {
+					t.Fatal(err)
+				}
+				stale, err := ship(ctx)
+				if err == nil || !strings.Contains(err.Error(), "snapshot") || stale.Samples != 0 {
+					t.Fatal(stale, err)
+				}
+				var remaining, marked int
+				if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM telemetry_records), (SELECT count(*) FROM telemetry_receipts WHERE archived_at IS NOT NULL)`).Scan(&remaining, &marked); err != nil || remaining != left || marked != first.Samples {
+					t.Fatal(remaining, marked, err)
+				}
+			}
+			last, err := ship(ctx)
+			if err != nil || last.Samples != left || last.Prefetched != (scenario == "upload failed") {
+				t.Fatal(last, left, err)
+			}
+		})
 	}
 }
 

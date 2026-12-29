@@ -2,6 +2,7 @@ package archive
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -31,10 +32,8 @@ func Upload(ctx context.Context, sink Sink, tenant string, first time.Time, line
 	defer os.Remove(f.Name())
 	defer f.Close()
 	digest := sha256.New()
-	// Bound compression time on large, poorly compressible records. The
-	// immutable key still covers the exact bytes verified by the sink.
 	buffer := bufio.NewWriterSize(io.MultiWriter(f, digest), 128<<10)
-	out, err := gzip.NewWriterLevel(buffer, gzip.BestSpeed)
+	out, err := gzip.NewWriterLevel(buffer, compressionLevel(lines))
 	if err != nil {
 		return Object{}, err
 	}
@@ -65,4 +64,35 @@ func Upload(ctx context.Context, sink Sink, tenant string, first time.Time, line
 		return Object{}, err
 	}
 	return object, nil
+}
+
+// BestSpeed can store nearly verbatim blocks for independent Base64 readings.
+// Sample across the page before choosing Huffman coding. Repetitive telemetry
+// still benefits from the normal dictionary, including long repeated values.
+func compressionLevel(lines [][]byte) int {
+	const sampleSize = 64 << 10
+	// Skip the probe on small pages. Spread the sample over up to eight
+	// records so a single atypical device does not decide the whole page.
+	n := min(len(lines), 8)
+	if n == 0 || len(lines[0]) < sampleSize/n {
+		return gzip.BestSpeed
+	}
+	sample := make([]byte, 0, sampleSize)
+	for i := range n {
+		line := lines[i*len(lines)/n]
+		if len(line) < sampleSize/n {
+			return gzip.BestSpeed
+		}
+		sample = append(sample, line[:sampleSize/n]...)
+	}
+	var compressed bytes.Buffer
+	probe, _ := gzip.NewWriterLevel(&compressed, gzip.BestSpeed)
+	_, _ = probe.Write(sample)
+	_ = probe.Close()
+	// Even when the sample achieves the usual Base64 ratio (~75%),
+	// subsequent blocks may be stored verbatim by BestSpeed.
+	if compressed.Len() >= len(sample)*7/10 {
+		return gzip.HuffmanOnly
+	}
+	return gzip.BestSpeed
 }

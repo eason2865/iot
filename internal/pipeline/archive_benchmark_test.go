@@ -82,14 +82,14 @@ func benchmarkArchive(b *testing.B, large bool) {
 			b.Fatal(err)
 		}
 	}
-	var run *telemetrypg.ArchiveRun
+	var next func(context.Context) (application.Batch, error)
 	if mode != "write" {
-		var err error
-		run, err = telemetrypg.BeginArchive(ctx, s.db)
+		run, err := telemetrypg.BeginArchive(ctx, s.db)
 		if err != nil {
 			b.Fatal(err)
 		}
 		defer run.Release(ctx)
+		next = run.Batches(sink, 30, limits)
 	}
 	var walStart string
 	if err := s.db.QueryRowContext(ctx, "SELECT pg_current_wal_insert_lsn()::text").Scan(&walStart); err != nil {
@@ -98,7 +98,7 @@ func benchmarkArchive(b *testing.B, large bool) {
 	var read, encode, object, commit, paced time.Duration
 	b.ResetTimer()
 	finishWrites := seed.start(ctx, writers)
-	removed := 0
+	removed, prefetched := 0, 0
 	var archiveErr error
 	// Use an equal preloaded backlog and a nominal 2,500 rows/s time
 	// budget for write-only runs. Keep counting actual completions.
@@ -107,9 +107,12 @@ func benchmarkArchive(b *testing.B, large bool) {
 	}
 	for i := 0; mode != "write" && i < b.N; i++ {
 		started := time.Now()
-		batch, err := run.Next(ctx, sink, 30)
+		batch, err := next(ctx)
 		n := batch.Samples
 		if n > 0 && err == nil {
+			if batch.Prefetched {
+				prefetched++
+			}
 			read += batch.ReadTime
 			encode += batch.EncodeTime
 			object += batch.ObjectTime
@@ -144,7 +147,7 @@ func benchmarkArchive(b *testing.B, large bool) {
 	}
 	b.ReportMetric(wal/(1<<20)/b.Elapsed().Seconds(), "WAL-MiB/s")
 	b.ReportMetric(float64(writers), "writers")
-	writes.report(b)
+	p95 := writes.report(b)
 	b.ReportMetric(paced.Seconds(), "paced-s")
 	b.ReportMetric(float64(limits.MiBPerSecond), "limit-MiB/s")
 	if mode == "mixed" {
@@ -156,6 +159,7 @@ func benchmarkArchive(b *testing.B, large bool) {
 	b.ReportMetric(commit.Seconds()*1000/float64(b.N), "finalize-ms/batch")
 	b.ReportMetric(float64(live), "live")
 	b.ReportMetric(float64(removed), "removed")
+	b.ReportMetric(float64(prefetched), "prefetched")
 	var kept, marked, remaining int
 	if err := s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM telemetry_records WHERE msg_id LIKE 'live-%'),
  (SELECT count(*) FROM telemetry_receipts WHERE archived_at IS NOT NULL),
@@ -176,8 +180,8 @@ func benchmarkArchive(b *testing.B, large bool) {
 	// reconciliation and before any rounding in the benchmark report.
 	if os.Getenv("ARCHIVE_REQUIRE_RATE") == "1" && strconv.Itoa(b.N) == os.Getenv("ARCHIVE_BATCHES") {
 		if err := checkArchiveRate(mode, live, removed, b.Elapsed()); err != nil {
-			b.Fatalf("verified %d live rows and %d archived rows in %s, max lag %s, read=%v encode=%v object=%v finalize=%v WAL=%.2f MiB/s: %v",
-				live, removed, b.Elapsed(), writes.lag, read, encode, object, commit, wal/(1<<20)/b.Elapsed().Seconds(), err)
+			b.Fatalf("verified %d live rows and %d archived rows in %s, max lag %s, p95 insert %s, read=%v prefetched=%d encode=%v object=%v finalize=%v stored=%d B WAL=%.2f MiB/s: %v",
+				live, removed, b.Elapsed(), writes.lag, p95, read, prefetched, encode, object, commit, stored, wal/(1<<20)/b.Elapsed().Seconds(), err)
 		}
 	}
 }
@@ -234,12 +238,13 @@ func (seed archiveWriter) start(ctx context.Context, writers int) func() archive
 	}
 }
 
-func (w archiveWrites) report(b *testing.B) {
+func (w archiveWrites) report(b *testing.B) time.Duration {
 	b.ReportMetric(w.lag.Seconds()*1000, "max-lag-ms")
 	if n := len(w.durations); n > 0 {
 		slices.Sort(w.durations)
+		p95 := w.durations[(95*n-1)/100]
 		b.ReportMetric(w.durations[n-1].Seconds()*1000, "max-insert-ms")
-		b.ReportMetric(w.durations[(95*n-1)/100].Seconds()*1000, "p95-insert-ms")
+		b.ReportMetric(p95.Seconds()*1000, "p95-insert-ms")
 		slow := 0
 		for _, d := range w.durations {
 			if d > archiveInsertInterval {
@@ -247,7 +252,9 @@ func (w archiveWrites) report(b *testing.B) {
 			}
 		}
 		b.ReportMetric(float64(slow), "over-interval")
+		return p95
 	}
+	return 0
 }
 
 // Offer one batch per tick, regardless of writer count. Backpressure

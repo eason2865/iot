@@ -18,6 +18,7 @@ type Limits struct {
 }
 
 type Batch struct {
+	Prefetched bool
 	Samples    int
 	RawBytes   int
 	ReadTime   time.Duration
@@ -89,9 +90,9 @@ func Ship(ctx context.Context, limits Limits, ship func(context.Context) (Batch,
 			break
 		}
 		elapsed := time.Since(started)
-		logf("verified and archived %d samples elapsed=%v samples_per_second=%.2f raw_bytes=%d read=%v encode=%v object=%v finalize=%v",
+		logf("verified and archived %d samples elapsed=%v samples_per_second=%.2f raw_bytes=%d read=%v prefetched=%t encode=%v object=%v finalize=%v",
 			batch.Samples, elapsed, float64(batch.Samples)/elapsed.Seconds(), batch.RawBytes,
-			batch.ReadTime, batch.EncodeTime, batch.ObjectTime, batch.CommitTime)
+			batch.ReadTime, batch.Prefetched, batch.EncodeTime, batch.ObjectTime, batch.CommitTime)
 		if i+1 < limits.Batches {
 			if err := limits.Wait(ctx, started, batch.RawBytes); err != nil {
 				return errors.Join(first, err)

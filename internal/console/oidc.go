@@ -216,7 +216,7 @@ func (g *gateway) finishOIDC(w http.ResponseWriter, r *http.Request) {
 		fail("denied")
 		return
 	}
-	if len(a.Tenants) == 0 {
+	if !a.hasGrant() {
 		fail("pending")
 		return
 	}

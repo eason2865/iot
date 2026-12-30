@@ -32,7 +32,7 @@ type Message = { role: "user" | "assistant"; content: string; observed?: boolean
 const props = defineProps<{
   alerts: AlertRecord[];
   tenant: string;
-  grant: Grant;
+  grant?: Grant;
   api: Request;
 }>();
 const previewPermission = { command: "command:send", interval: "shadow:update", replay: "dlq:replay" } as const;
@@ -96,7 +96,7 @@ async function scrollToLatest() {
 async function ask(text = question.value, endpoint = "messages", record?: Letter) {
   const item = selected.value;
   const content = text.trim();
-  if (!item || (!item.report && endpoint === "messages") || pending.value || !content) return;
+  if (!props.grant || !item || (!item.report && endpoint === "messages") || pending.value || !content) return;
   const version = generation;
   const message: Message = { role: "user", content };
   const messages = [...turns.value.slice(-8), message].map(({role, content, outcome}) => ({role, content: Array.from(outcome ? content + "\n" + outcome : content).slice(0, 4096).join("")}));
@@ -185,7 +185,7 @@ function onEnter(event: KeyboardEvent) {
           <h2 id="alert-title">{{ selected.title }}</h2>
           <button type="button" class="icon-button" autofocus :aria-label="tr('关闭会话')" @click="dialog?.close()"><X /></button>
         </div>
-        <div class="scope">{{ tr('操作租户') }} {{ tenant }} · {{ selected.service }}<span v-if="selected.stage"> / {{ selected.stage }}</span></div>
+        <div class="scope"><template v-if="grant">{{ tr('操作租户') }} {{ tenant }} · </template>{{ selected.service }}<span v-if="selected.stage"> / {{ selected.stage }}</span></div>
         <div class="context-time">
           {{ report.window ? tr('取证窗口') : tr('事件时间') }} · {{ report.window || stamp(selected.at) }}
         </div>
@@ -196,7 +196,7 @@ function onEnter(event: KeyboardEvent) {
           <h3><FileText aria-hidden="true" />{{ tr('告警摘要') }}</h3>
           <p v-if="selected.pendingChannels?.length">{{ tr('未确认渠道 ·') }} {{ selected.pendingChannels.join("、") }}（{{ deliveryLabel[selected.delivery] }}）</p>
           <p>{{ report.summary || tr('正在取证，稍后刷新告警列表可查看报告。') }}</p>
-          <div class="suggestions tools">
+          <div v-if="grant" class="suggestions tools">
             <button type="button" :disabled="!!pending" @click="ask(tr('查看相关日志'), 'logs')">{{ tr('查看相关日志') }}</button>
             <button v-if="['iot-pipeline','device-worker','telemetry-ingestor'].includes(selected.service)" type="button" :disabled="!!pending" @click="ask(tr('检查死信'), 'dead-letters')">{{ tr('检查死信') }}</button>
           </div>
@@ -228,7 +228,7 @@ function onEnter(event: KeyboardEvent) {
         </div>
       </div>
 
-      <form class="chat-compose" @submit.prevent="ask()">
+      <form v-if="grant" class="chat-compose" @submit.prevent="ask()">
         <div v-if="report.evidence && !turns.length && !pending && !question" class="suggestions">
           <button v-for="prompt in prompts" :key="prompt" type="button" @click="ask(prompt)">
             {{ prompt }}<ChevronRight aria-hidden="true" />

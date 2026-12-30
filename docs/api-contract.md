@@ -35,11 +35,15 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
   capped at 128 levels for REST and command/result objects. Payload object keys
   remain case-sensitive. HTTP bodies are limited to 1 MiB.
 - Unknown query keys, repeated query keys, empty explicit values, malformed
-  percent encoding and repeated `Idempotency-Key` headers return 400.
+  percent encoding and repeated or empty `Idempotency-Key` headers return 400.
+  Omit the header to create a command without an idempotency key.
 - Tenant/device identifiers keep the MQTT identity constraints: 1–64 UTF-8
   bytes, excluding the path segments `.` and `..`. They cannot contain control
   characters, leading/trailing whitespace or `/#+`. Tenant
-  identifiers additionally forbid `:`. Invalid or missing gRPC identities are
+  identifiers additionally forbid `:`. Commas are valid. Set the Worker scope
+  with a JSON array such as `DEVICE_WORKER_TENANT_IDS='["west,plant",","]'`
+  for those two exact tenants. Omit the variable to serve all tenants.
+  Invalid or missing gRPC identities are
   `InvalidArgument` as well.
 - Tenant `name` is 1–256 UTF-8 bytes, cannot be blank or contain control
   characters. `productId` matches `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`.
@@ -58,7 +62,8 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
   gRPC response omits `record`. MQTT also acknowledges this duplicate
   without publishing another event. Deduplication ends when the receipt expires.
 - Command creation returns 201. A command
-  accepts optional integer `ttlSeconds` (1–86400, default 300). The server fixes
+  accepts an integer `ttlSeconds` from 1 to 86400. Omission defaults to 300
+  seconds. Explicit `null` returns 400. The server fixes
   `expiresAt` at creation. Retrying the same tenant-scoped idempotency key
   returns the original deadline. A different device, JSONB payload or effective
   TTL returns 409. The management API allows six seconds for the HTTP handler.
@@ -95,7 +100,9 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
   and dispatch window end, the command becomes `timeout` with
   `timeoutReason: "delivery_unknown"`. For revoked or exhausted attempts,
   the same timeout applies once both the lease and the configured ACK grace
-  period have elapsed, even before dispatch expiry. PostgreSQL checks these
+  period have elapsed, even before dispatch expiry. Grace starts at the most
+  recent MQTT delivery admission. Requeueing, publishing a Kafka reminder or
+  revoking delivery does not restart it. PostgreSQL checks these
   limits under the command lock when recording the broker confirmation or
   device ACK. A late broker confirmation cannot reopen the command, even
   before the next sweep. A timely confirmation starts a separate ACK deadline.
@@ -207,7 +214,7 @@ After publishing, POST to `/device-api/v1/tenants/{tenant}/devices/{device}/tele
 
 Both device endpoints return HTTP 401 for invalid or revoked credentials. HTTP 503 indicates a temporary service failure. Retry the request with the same credentials.
 
-MQTT telemetry may carry `backfill: true` for buffered samples. Omission or `false` means ordinary reporting. The flag must be a boolean. Null, duplicate keys and ambiguous casing are rejected. Management telemetry lists include `backfill: true` on historical records. A missing flag means live processing was allowed. For `mqtt.kafka` dead letters, `receivedAt` is the original server receipt time and `occurredAt` is the publication failure time. Replay requires the former and defaults to historical processing without an existing receipt. The inbox preserves the event timestamp, applies normal message-ID deduplication and records receipt time. Historical delivery bypasses live status, latest-value and alarm transitions. The same rule applies to samples from a previous device activation. The platform captures the activation version and receipt time from PostgreSQL. Devices do not supply the version. If the database is unavailable during the initial check, Kafka recovery treats the sample as historical. An explicit denial for an unknown, disabled, retired or revoked device prevents forwarding the new sample to Kafka. Kafka recovery checks millisecond timestamps against the original server receive time, from 2000-01-01 UTC through five minutes after receipt. [Edge operation](modbus-edge.md)
+MQTT telemetry may carry `backfill: true` for buffered samples. Omission or `false` means ordinary reporting. The flag must be a boolean. Null, duplicate keys and ambiguous casing are rejected. Management telemetry lists include `backfill: true` on historical records. A missing flag means live processing was allowed. For `mqtt.kafka` dead letters, `receivedAt` is the original server receipt time and `occurredAt` is the publication failure time. Replay requires the former and defaults to historical processing without an existing receipt. The inbox preserves the event timestamp, applies normal message-ID deduplication and records receipt time. Historical delivery bypasses live status, latest-value and alarm transitions. The same rule applies to samples from a previous device activation. The platform captures the activation version and receipt time from PostgreSQL. Devices do not supply the version. If the first activation check fails, retries and Kafka recovery treat the sample as historical. In a batch, this applies to each sample without a confirmed snapshot. Samples with a snapshot retain their original activation version and receipt time on fallback. An explicit denial for an unknown, disabled, retired or revoked device prevents forwarding the new sample to Kafka. Kafka recovery checks millisecond timestamps against the original server receive time, from 2000-01-01 UTC through five minutes after receipt. [Edge operation](modbus-edge.md)
 
 ## Product models and fleet operations
 
@@ -242,6 +249,8 @@ A threshold rule uses receipt time. A gap longer than the configured duration re
 Under `/console/api/tenants/{tenant}/fleet`, the `/devices/{device}/history`
 resource accepts `metric`, `from`, and `to` with optional `format=csv` or
 `clock=received`. By default the history and CSV export use device time and include backfill. The receipt-time view used for alert evidence includes only samples admitted to live processing.
+
+Both PostgreSQL and TDengine convert each numeric measurement to double precision before averaging. History charts and CSV exports can round integers outside the exact range of this representation (±2^53). Use the original telemetry payload for exact integer values.
 
 GET `/rules` returns up to 50 active rules in `items`, ordered by ID. Pass the returned `next` value as `after` for the next page. To look up the current rule for one condition, supply `productId`, `modelVersion` and `metric` together. POST `/rules` accepts `productId`, `modelVersion`,
 `metric`, `threshold`, `direction`, and `durationSeconds`. An omitted model

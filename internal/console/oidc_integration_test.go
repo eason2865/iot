@@ -36,6 +36,48 @@ func separateAdmin(c *config) {
 	c.Users["reader"] = reader
 }
 
+func TestOIDCPlatformOnlyAccess(t *testing.T) {
+	db, _ := isolatedConsoleDB(t)
+	g := oidcGateway(t, testIssuer(t, ""), testOrigin, db, separateAdmin, func(c *config) {
+		admin := c.Users["reader"]
+		admin.Tenants = nil
+		c.Users["reader"] = admin
+	})
+	const session = "/console/api/session"
+	const accounts = "/console/api/accounts"
+	admin := loginCookie(serveLogin(g, "POST", session, `{"user":"reader","key":"`+strings.Repeat("r", 40)+`"}`, nil), "iot_console")
+	if w := serveLogin(g, "GET", accounts, "", admin); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := serveLogin(g, "GET", "/console/api/tenants/factory/overview", "", admin); w.Code != 403 {
+		t.Fatal("platform admin gained tenant access", w.Code)
+	}
+	create := func(access string, status int) {
+		t.Helper()
+		body := fmt.Sprintf(`{"username":"auditor","email":"user@example.org","key":%q,"access":%s}`, strings.Repeat("a", 40), access)
+		if w := serveLogin(g, "POST", accounts, body, admin); w.Code != status {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	create(`{}`, 400)
+	create(`{"audit":true}`, 201)
+	callback, flow := authorize(t, g)
+	cookie := loginCookie(serveLogin(g, "GET", callback, "", flow), "iot_console")
+	w := serveLogin(g, "GET", session, "", cookie)
+	var access Access
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &access) != nil || !access.Audit || access.Tenants == nil || len(access.Tenants) != 0 {
+		t.Fatal(w.Code, w.Body)
+	}
+	for path, code := range map[string]int{"/console/api/audit-events": 200, accounts: 403, "/console/api/tenants/factory/overview": 403} {
+		if w := serveLogin(g, "GET", path, "", cookie); w.Code != code {
+			t.Fatalf("%s: HTTP %d", path, w.Code)
+		}
+	}
+	if w := serveLogin(g, "PUT", accounts+"/auditor", `{"revision":1,"access":{"tenants":{}}}`, admin); w.Code != 400 {
+		t.Fatalf("removed last grant from active user: HTTP %d", w.Code)
+	}
+}
+
 func TestOIDCAutoProvisionAndResync(t *testing.T) {
 	db, _ := isolatedConsoleDB(t)
 	issuer := testIssuer(t, "")
@@ -121,7 +163,8 @@ func TestOIDCConcurrentFirstLoginByEmail(t *testing.T) {
 		}
 	}
 	var n int
-	if err := db.QueryRow("SELECT count(*) FROM console_audit WHERE action='account.oidc.create'").Scan(&n); err != nil || n != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM console_audit WHERE action='account.oidc.create'
+ AND changes->'before'='null'::jsonb AND changes ? 'after'`).Scan(&n); err != nil || n != 1 {
 		t.Fatal("expected one creation audit", n, err)
 	}
 	callback, flow := authorize(t, a)
@@ -209,7 +252,9 @@ func TestOIDCAdminAssignedMailbox(t *testing.T) {
 		}
 	}
 	var n int
-	if err := db.QueryRow("SELECT count(*) FROM console_audit WHERE action='account.oidc.link' AND target='staff'").Scan(&n); err != nil || n != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM console_audit a JOIN console_accounts u ON u.username=a.target
+ WHERE a.action='account.oidc.link' AND a.target='staff'
+ AND changes->'before'=u.access AND changes->'after'=u.access AND changes @> '{"keyChanged":false}'`).Scan(&n); err != nil || n != 1 {
 		t.Fatal("expected one link audit", n, err)
 	}
 	save := func(email string, code int) {

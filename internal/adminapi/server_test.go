@@ -253,3 +253,44 @@ func TestGatewayWriteMetrics(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandOptionalParametersRejectExplicitEmptyValues(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		keys  []string
+		body  string
+		valid bool
+	}{
+		{"omitted", nil, `{}`, true},
+		{"valid", []string{"retry-1"}, `{"ttlSeconds":30}`, true},
+		{"empty", []string{""}, `{}`, false},
+		{"spaces", []string{"  "}, `{}`, false},
+		{"repeated", []string{"a", "a"}, `{}`, false},
+		{"null", nil, `{"ttlSeconds":null}`, false},
+		{"null alias", nil, `{"TTLSECONDS":null}`, false},
+		{"string", nil, `{"ttlSeconds":"30"}`, false},
+		{"unknown", nil, `{"ttlSeconds":30,"extra":null}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &captureCommandClient{}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/tenants/t/devices/d/commands", strings.NewReader(tc.body))
+			for _, key := range tc.keys {
+				req.Header.Add("Idempotency-Key", key)
+			}
+			rec := httptest.NewRecorder()
+			(&Server{rpc: client}).createCommandHandler(rec, req)
+			if !tc.valid {
+				if rec.Code != http.StatusBadRequest || client.request != nil {
+					t.Fatalf("status=%d rpc=%v", rec.Code, client.request)
+				}
+				return
+			}
+			if rec.Code != http.StatusCreated || client.request == nil {
+				t.Fatalf("status=%d rpc=%v", rec.Code, client.request)
+			}
+			if tc.keys == nil && client.request.TtlSeconds != nil || tc.keys != nil && client.request.GetTtlSeconds() != 30 {
+				t.Fatalf("unexpected TTL: %v", client.request)
+			}
+		})
+	}
+}

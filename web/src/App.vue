@@ -62,10 +62,10 @@ watch(fleetVisit, () => {
 async function authenticate() {
   if (!(await signIn()) || !session.value) return;
   if (
-    !session.value.tenants[tenant.value] ||
+    !grant.value ||
     !visibleNav.value.some((n) => n.key === section.value)
   )
-    enterTenant(Object.keys(session.value.tenants)[0]);
+    enterTenant();
 }
 
 function refreshPage() {
@@ -109,6 +109,7 @@ function refreshPage() {
         </div>
         <div class="aside-body">
           <TenantSwitcher
+            v-if="tenant"
             :current="tenant"
             :tenants="Object.keys(session.tenants)"
             @select="enterTenant($event)"
@@ -165,7 +166,7 @@ function refreshPage() {
           </button>
           <div class="mobile-tenant" :title="tenant">
             <span class="mark"><Network /></span>
-            <b>{{ tenant }}</b>
+            <b>{{ tenant || title }}</b>
           </div>
         </template>
         <div v-else class="crumb">
@@ -193,7 +194,7 @@ function refreshPage() {
       <p v-if="permissionError" class="error" role="alert">
         {{ permissionError }}
       </p>
-      <template v-else-if="grant">
+      <template v-else>
         <div
           v-if="section !== 'overview' && section !== 'devices'"
           class="heading"
@@ -205,7 +206,7 @@ function refreshPage() {
           {{ tr("操作已成功，但未能清除本地请求标识。请核对操作记录，无需重新提交。") }}
         </p>
         <DevicePage
-          v-if="section === 'devices'"
+          v-if="grant && section === 'devices'"
           :tenant="tenant"
           :access-enabled="!!session.deviceAccess"
           :fleet-enabled="!!session.fleet"
@@ -220,7 +221,7 @@ function refreshPage() {
           @navigate="navigate"
         />
         <CommandPage
-          v-else-if="section === 'commands'"
+          v-else-if="grant && section === 'commands'"
           ref="activePage"
           :key="pageKey"
           :base="sub"
@@ -231,7 +232,7 @@ function refreshPage() {
           @navigate="navigate"
         />
         <OverviewPage
-          v-else-if="section === 'overview'"
+          v-else-if="grant && section === 'overview'"
           ref="activePage"
           :key="pageKey"
           :base="sub"
@@ -255,7 +256,7 @@ function refreshPage() {
           :refresh-key="refreshKey"
         />
         <OTAWorkspace
-          v-else-if="rolloutId"
+          v-else-if="grant && rolloutId"
           ref="activePage"
           :key="pageKey"
           :job-id="rolloutId"
@@ -266,7 +267,7 @@ function refreshPage() {
         />
         <FleetWorkspace
           ref="activePage"
-          v-else-if="section === 'fleet'"
+          v-else-if="grant && section === 'fleet'"
           :key="JSON.stringify([session.user, tenant, fleetVisit])"
           :initial-tab="fleetTab"
           @navigate="fleetNavigate"

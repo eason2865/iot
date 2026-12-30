@@ -8,7 +8,7 @@ import { Plus, Pencil } from "@lucide/vue";
 import RoleManager from "./RoleManager.vue";
 import TenantGrantEditor from "./TenantGrantEditor.vue";
 import type { TenantRole } from "../../permissions";
-import { roles, type Access, type Person } from "../../access";
+import { hasAccess, roles, type Access, type Person } from "../../access";
 import type { Request } from "../../request";
 const props = defineProps<{ api: Request; user: string; ownRoles: string[] }>();
 type Directory = {
@@ -52,7 +52,7 @@ function load(more = false, committed = false) {
 }
 onMounted(() => load());
 function pending(p: Person) {
-  return p.oidcOnly && !p.disabled && !Object.keys(p.tenants).length;
+  return p.oidcOnly && !p.disabled && !hasAccess(p);
 }
 async function open(p?: Person) {
   editingRoles.value = catalog.value?.roles ?? [];
@@ -101,8 +101,8 @@ function close() {
 }
 async function save() {
   if (saving.value) return;
-  if (!access.value.disabled && !Object.keys(access.value.tenants).length) {
-    formError.value = tr('请选择至少一个租户');
+  if (!access.value.disabled && !hasAccess(access.value)) {
+    formError.value = tr('请选择至少一个租户或授予平台权限');
     return;
   }
   const roleRevisions: Record<string, number> = Object.create(null);

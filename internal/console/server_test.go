@@ -41,6 +41,39 @@ func (consoleResources) ListCommands(_ context.Context, req *pb.ListCommandsRequ
 	return &pb.ListCommandsResponse{}, nil
 }
 
+func TestStaticPlatformAlertsWithoutTenant(t *testing.T) {
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/alerts" {
+			t.Error(r.URL.Path)
+		}
+		io.WriteString(w, `{"items":[]}`)
+	}))
+	defer agent.Close()
+	key := strings.Repeat("x", 40)
+	build := func(access Access) (http.Handler, error) {
+		user := account{Email: "ops@example.org", Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Access: access}
+		raw, _ := json.Marshal(config{SessionKey: strings.Repeat("s", 40), AlertToken: strings.Repeat("a", 32), Users: map[string]account{"ops": user}})
+		return Wrap(http.NewServeMux(), string(raw), agent.URL, nil, nil, nil, instrument.NewMetrics())
+	}
+	if _, err := build(Access{}); err == nil {
+		t.Fatal("enabled static user without grants was accepted")
+	}
+	h, err := build(Access{PlatformAlerts: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := h.(*gateway)
+	cookie := loginCookie(serveLogin(g, "POST", "/console/api/session", fmt.Sprintf(`{"user":"ops","key":%q}`, key), nil), "iot_console")
+	w := serveLogin(g, "GET", "/console/api/session", "", cookie)
+	var session Access
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &session) != nil || session.Tenants == nil || len(session.Tenants) != 0 || !session.PlatformAlerts {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := serveLogin(g, "GET", "/console/api/alerts", "", cookie); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
 func TestConsoleTenantSession(t *testing.T) {
 	key := strings.Repeat("x", 48)
 	cfg := config{SessionKey: strings.Repeat("s", 40), Users: map[string]account{"reader": {Email: "reader@example.org", Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Access: Access{Tenants: map[string]Grant{"factory": {}}}}}, Tenants: map[string]credential{"factory": {Management: "api-only"}}}

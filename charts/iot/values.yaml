@@ -86,10 +86,8 @@ tracing:
 deviceWorker:
   # Concurrent live telemetry handlers per worker (1..64), also capped by the store pool.
   telemetryConcurrency: 6
-  # Optional tenant isolation. Empty (the default) means the worker processes
-  # every tenant, which matches the behaviour before the allowlist existed.
-  # Set a comma-separated tenant list to make this worker ignore the rest.
-  tenantIDs: ""
+  # Omit for all tenants. A configured list must contain at least one ID.
+  # tenantIDs: ["factory", "west,plant"]
 
 tdengine:
   writeTimeout: 5s

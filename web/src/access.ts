@@ -21,6 +21,9 @@ export type AccessChanges = {
   keyChanged: boolean;
   emailChanged?: boolean;
 };
+export function hasAccess(a: Access) {
+  return a.manageUsers || a.audit || a.platformAlerts || Object.keys(a.tenants).length > 0;
+}
 export const actions: Record<string, string> = {
   "role.create": tr("新增角色"),
   "role.update": tr("编辑角色"),
@@ -37,6 +40,7 @@ export const actions: Record<string, string> = {
   "device.access.update": tr('更新设备接入配置'),
   "fleet.device.update": tr('更新设备台账'),
   "fleet.shadow.update": tr('更新期望配置'),
+  "fleet.rule.update": tr('替换业务告警规则'),
   "fleet.rule.create": tr('创建业务告警规则'),
   "fleet.webhook.retry": tr('补发告警通知'),
   "fleet.alarm.confirm": tr('确认设备告警'),

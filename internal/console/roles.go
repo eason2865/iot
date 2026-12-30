@@ -84,6 +84,10 @@ func sameGrant(a, b Grant) bool {
 		slices.Equal(a.Permissions, b.Permissions) && slices.Equal(a.Roles, b.Roles)
 }
 
+func samePermissions(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+}
+
 func (g *gateway) validateGrants(w http.ResponseWriter, r *http.Request, tx *sql.Tx, grants map[string]Grant, revisions map[string]int64) bool {
 	roles, err := readRoles(r.Context(), tx)
 	if err != nil {
@@ -187,6 +191,9 @@ func (g *gateway) changeRole(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, err = tx.ExecContext(ctx, "DELETE FROM console_roles WHERE name=$1", in.Name)
+	case samePermissions(old.Permissions, in.Permissions):
+		// Audit the successful request without changing the role or invalidating sessions.
+		in.Permissions = old.Permissions
 	default:
 		grant := Grant{Permissions: in.Permissions}
 		if grant.Can("command:diagnose") || grant.Can("alarm:analyze") {

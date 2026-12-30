@@ -27,12 +27,7 @@ func tenantAllowlist(tenantIDs []string) map[string]struct{} {
 	}
 	allowlist := make(map[string]struct{}, len(tenantIDs))
 	for _, tenantID := range tenantIDs {
-		if tenantID != "" {
-			allowlist[tenantID] = struct{}{}
-		}
-	}
-	if len(allowlist) == 0 {
-		return nil
+		allowlist[tenantID] = struct{}{}
 	}
 	return allowlist
 }

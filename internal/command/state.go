@@ -122,7 +122,7 @@ func (o Observation) FirstResult(result contracts.CommandStatus) (Decision, erro
 			rule := Timeout.Rule()
 			return Decision{Status: rule.To, Before: rule.Event, Reason: Timeout.Reason(), Event: "late_ack"}, nil
 		}
-	case o.Status == contracts.CommandStatusTimeout, o.Status == contracts.CommandStatusExpired, o.Status == contracts.CommandStatusFailed:
+	case o.Status == contracts.CommandStatusTimeout:
 		return Decision{Status: o.Status, Event: "late_ack"}, nil
 	default:
 		return Decision{}, fmt.Errorf("%w: unexpected command state", ErrAcknowledgementConflict)

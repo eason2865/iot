@@ -44,6 +44,11 @@ func TestFirstResult(t *testing.T) {
 			t.Fatalf("accepted %s without delivery: %v", status, err)
 		}
 	}
+	for _, status := range []contracts.CommandStatus{"expired", "failed", "acked"} {
+		if _, err := (command.Observation{Status: status, Attempts: 1, ObservedAt: now}).FirstResult("acked"); !errors.Is(err, command.ErrAcknowledgementConflict) {
+			t.Fatalf("accepted first ACK in terminal state %s: %v", status, err)
+		}
+	}
 	for _, tc := range []struct {
 		status                   contracts.CommandStatus
 		expires, lease, deadline time.Time
@@ -56,7 +61,6 @@ func TestFirstResult(t *testing.T) {
 		{"sent", now, now, future, "acked", command.Decision{Status: "acked", Event: "acked"}},
 		{"sent", future, now, now, "failed", command.Decision{Status: "timeout", Before: "timeout", Reason: "ack_deadline_elapsed", Event: "late_ack"}},
 		{"timeout", now, now, now, "acked", command.Decision{Status: "timeout", Event: "late_ack"}},
-		{"expired", now, now, now, "failed", command.Decision{Status: "expired", Event: "late_ack"}},
 	} {
 		obs := command.Observation{Status: tc.status, Attempts: 1, ObservedAt: now, ExpiresAt: tc.expires, LeaseUntil: tc.lease, DeadlineAt: tc.deadline}
 		if got, err := obs.FirstResult(tc.result); err != nil || got != tc.want {

@@ -41,9 +41,20 @@ data:
   EMQX_TOPIC_FILTER: "$share/iot-telemetry/tenant/+/device/+/telemetry"
   EMQX_TELEMETRY_INGESTOR_CLIENT_ID: iot-telemetry-ingestor
   EMQX_DEVICE_WORKER_CLIENT_ID: iot-device-worker
-  # The worker derives tenant-specific MQTT subscriptions from this list.
   DEVICE_WORKER_TELEMETRY_CONCURRENCY: {{ .Values.deviceWorker.telemetryConcurrency | quote }}
-  DEVICE_WORKER_TENANT_IDS: {{ .Values.deviceWorker.tenantIDs | quote }}
+  {{- /* Omission is the only way to subscribe to all tenants. */}}
+  {{- if hasKey .Values.deviceWorker "tenantIDs" }}
+  {{- $ids := .Values.deviceWorker.tenantIDs }}
+  {{- if or (not (kindIs "slice" $ids)) (empty $ids) }}
+  {{- fail "deviceWorker.tenantIDs must be a non-empty list" }}
+  {{- end }}
+  {{- range $id := $ids }}
+  {{- if or (not (kindIs "string" $id)) (empty (trim $id)) }}
+  {{- fail "deviceWorker.tenantIDs requires non-empty strings" }}
+  {{- end }}
+  {{- end }}
+  DEVICE_WORKER_TENANT_IDS: {{ $ids | mustToJson | quote }}
+  {{- end }}
   TDENGINE_WRITE_TIMEOUT: {{ .Values.tdengine.writeTimeout | quote }}
   LISTEN_ADDR: :8080
   MANAGEMENT_API_METRICS_HOST: 0.0.0.0

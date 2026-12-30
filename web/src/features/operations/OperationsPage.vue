@@ -9,7 +9,7 @@ import type { Request } from "../../request";
 import type { Grant, Monitoring, Page } from "../../workspace";
 const props = defineProps<{
   tenant: string;
-  grant: Grant;
+  grant?: Grant;
   monitoring: boolean;
   grafanaURL?: string;
   api: Request;

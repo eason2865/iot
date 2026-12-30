@@ -15,7 +15,6 @@ import (
 	"iot/internal/command"
 	"iot/internal/contracts"
 	"iot/internal/device"
-	"iot/internal/runtimeconfig"
 	"iot/internal/telemetry"
 	"iot/internal/telemetry/tdengine"
 )
@@ -57,7 +56,7 @@ func TestWorkerTenantAllowedDefaultsToAllTenants(t *testing.T) {
 }
 
 func TestWorkerTenantAllowedRestrictsConfiguredTenants(t *testing.T) {
-	worker := NewWorker(WorkerConfig{TenantIDs: []string{"tenant-a", "", "tenant-b"}}, nil, nil, nil)
+	worker := NewWorker(WorkerConfig{TenantIDs: []string{"tenant-a", "tenant-b"}}, nil, nil, nil)
 	if !worker.tenantAllowed("tenant-a") {
 		t.Fatal("tenantAllowed() rejected configured tenant-a")
 	}
@@ -66,23 +65,14 @@ func TestWorkerTenantAllowedRestrictsConfiguredTenants(t *testing.T) {
 	}
 }
 
-// TestWorkerTenantAllowlistFromEnv pins the DEVICE_WORKER_TENANT_IDS wiring: an
-// unset or blank value must not restrict anything, so deployments that predate
-// the allowlist keep processing every tenant.
-func TestWorkerTenantAllowlistFromEnv(t *testing.T) {
-	for _, raw := range []string{"", " ", ",", " , "} {
-		worker := NewWorker(WorkerConfig{TenantIDs: runtimeconfig.SplitCSV(raw)}, nil, nil, nil)
-		if !worker.tenantAllowed("any-tenant") {
-			t.Fatalf("SplitCSV(%q) restricted tenants; an empty allowlist must mean all tenants", raw)
-		}
+func TestWorkerTenantIDsAreOpaque(t *testing.T) {
+	worker := NewWorker(WorkerConfig{TenantIDs: []string{"west,plant", ","}}, nil, nil, nil)
+	if !worker.tenantAllowed("west,plant") || !worker.tenantAllowed(",") ||
+		worker.tenantAllowed("west") || worker.tenantAllowed("plant") {
+		t.Fatal("comma changed worker tenant scope")
 	}
-
-	worker := NewWorker(WorkerConfig{TenantIDs: runtimeconfig.SplitCSV("tenant-a, tenant-b")}, nil, nil, nil)
-	if !worker.tenantAllowed("tenant-b") {
-		t.Fatal("tenantAllowed() rejected tenant-b from the parsed CSV allowlist")
-	}
-	if worker.tenantAllowed("tenant-c") {
-		t.Fatal("tenantAllowed() accepted tenant-c outside the parsed CSV allowlist")
+	if tenantSetHash([]string{"west,plant"}) == tenantSetHash([]string{"west", "plant"}) {
+		t.Fatal("distinct tenant scopes shared a Kafka group")
 	}
 }
 
@@ -126,7 +116,7 @@ func TestCommandDeliveryUsesStoredStatus(t *testing.T) {
 }
 
 func TestTenantSetHashIsOrderIndependentAndStable(t *testing.T) {
-	a := tenantSetHash([]string{"tenant-b", "tenant-a", "tenant-a", ""})
+	a := tenantSetHash([]string{"tenant-b", "tenant-a", "tenant-a"})
 	b := tenantSetHash([]string{"tenant-a", "tenant-b"})
 	if a != b {
 		t.Fatalf("tenantSetHash differs for the same set: %q vs %q", a, b)

@@ -23,6 +23,7 @@ import (
 	"iot/internal/contracts"
 	"iot/internal/iam"
 	"iot/internal/instrument"
+	"iot/internal/managementwire"
 	"iot/internal/objectstore"
 	corev1 "iot/proto/core/v1"
 )
@@ -39,6 +40,16 @@ type Access struct {
 	PlatformAlerts bool `json:"platformAlerts,omitempty"`
 
 	Tenants map[string]Grant `json:"tenants"`
+}
+
+func (a Access) hasGrant() bool {
+	return len(a.Tenants) > 0 || a.ManageUsers || a.Audit || a.PlatformAlerts
+}
+
+func (a *Access) ensureTenants() {
+	if a.Tenants == nil {
+		a.Tenants = map[string]Grant{}
+	}
 }
 
 type account struct {
@@ -86,7 +97,7 @@ type gateway struct {
 }
 
 const agentRequestTimeout = 55 * time.Second
-const agentWriteTimeout = agentRequestTimeout + 5*time.Second
+const agentWriteTimeout = agentRequestTimeout + auditFinishTimeout + responseFlushTimeout
 
 func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *sql.DB, conn grpc.ClientConnInterface, metrics *instrument.Metrics) (http.Handler, error) {
 	g := &gateway{Handler: router, db: db, mux: http.NewServeMux(), agent: strings.TrimRight(agent, "/"), client: &http.Client{Timeout: agentRequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
@@ -134,9 +145,11 @@ func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *
 				return nil, errors.New("managed console accounts require CONSOLE_DB_DSN")
 			}
 			digest, err := hex.DecodeString(a.Digest)
-			if name == "" || err != nil || len(digest) != sha256.Size || len(a.Tenants) == 0 {
+			if name == "" || err != nil || len(digest) != sha256.Size || (!a.Disabled && !a.hasGrant()) {
 				return nil, errors.New("invalid console account")
 			}
+			a.ensureTenants()
+			g.Users[name] = a
 			if a.PlatformAlerts && !g.alertsAvailable() {
 				return nil, errors.New("platform alert access requires an agent credential")
 			}
@@ -152,13 +165,17 @@ func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *
 		if err := g.bootstrapAccounts(); err != nil {
 			return nil, err
 		}
-		g.mux.HandleFunc("GET /console/api/accounts", g.listAccounts)
-		g.mux.HandleFunc("POST /console/api/roles", g.audited(auditRule{action: "role.create", field: "name", limit: tenantRequestLimit, transactional: true}, g.changeRole))
-		g.mux.HandleFunc("PUT /console/api/roles/{role}", g.audited(auditRule{action: "role.update", path: "role", transactional: true}, g.changeRole))
-		g.mux.HandleFunc("DELETE /console/api/roles/{role}", g.audited(auditRule{action: "role.delete", path: "role", transactional: true}, g.changeRole))
-		g.mux.HandleFunc("POST /console/api/accounts", g.audited(auditRule{action: "account.create", field: "username", limit: tenantRequestLimit, transactional: true}, g.changeAccount))
-		g.mux.HandleFunc("PUT /console/api/accounts/{user}", g.audited(auditRule{action: "account.update", path: "user", transactional: true}, g.changeAccount))
-		g.mux.HandleFunc("GET /console/api/audit-events", g.listAudit)
+		g.mux.HandleFunc("GET /console/api/accounts", g.boundedRoute(auditRule{}, g.listAccounts))
+		registerChange := func(pattern string, rule auditRule, handler http.HandlerFunc) {
+			rule.transactional = true
+			g.mux.HandleFunc(pattern, g.boundedRoute(rule, handler))
+		}
+		registerChange("POST /console/api/roles", auditRule{action: "role.create", field: "name", limit: tenantRequestLimit}, g.changeRole)
+		registerChange("PUT /console/api/roles/{role}", auditRule{action: "role.update", path: "role"}, g.changeRole)
+		registerChange("DELETE /console/api/roles/{role}", auditRule{action: "role.delete", path: "role"}, g.changeRole)
+		registerChange("POST /console/api/accounts", auditRule{action: "account.create", field: "username", limit: tenantRequestLimit}, g.changeAccount)
+		registerChange("PUT /console/api/accounts/{user}", auditRule{action: "account.update", path: "user"}, g.changeAccount)
+		g.mux.HandleFunc("GET /console/api/audit-events", g.boundedRoute(auditRule{}, g.listAudit))
 	}
 	g.mux.HandleFunc("GET /console/{$}", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, assets, "static/dist/index.html") })
 	g.mux.HandleFunc("GET /console/assets/{file}", func(w http.ResponseWriter, r *http.Request) {
@@ -169,7 +186,7 @@ func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *
 		}
 		http.ServeFileFS(w, r, assets, "static/dist/assets/"+f)
 	})
-	g.mux.HandleFunc("POST /console/api/session", g.login)
+	g.mux.HandleFunc("POST /console/api/session", g.boundedRoute(auditRule{}, g.login))
 	g.mux.HandleFunc("DELETE /console/api/session", func(w http.ResponseWriter, r *http.Request) {
 		g.cookie(w, r, "", -1)
 		if g.sso != nil {
@@ -179,14 +196,15 @@ func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *
 	})
 	g.mux.HandleFunc("GET /console/api/session", func(w http.ResponseWriter, r *http.Request) {
 		a := current(r)
+		a.ensureTenants()
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"user": a.name, "displayName": a.displayName, "tenants": a.Tenants, "grafanaURL": g.GrafanaURL, "platformAlerts": a.PlatformAlerts, "manageUsers": a.ManageUsers, "audit": a.Audit, "fleet": g.fleet != nil, "deviceAccess": g.access != nil, "otaUploadOrigin": g.uploadOrigin})
 	})
 	g.mux.HandleFunc("GET /console/api/monitoring", g.platformOps)
 	g.mux.HandleFunc("GET /console/api/alerts", g.platformOps)
-	alertHandler := g.audited(auditRule{action: "alert.question", path: "id"}, g.alertConversation)
+	alertHandler := g.boundedRoute(auditRule{action: "alert.question", path: "id"}, g.alertConversation, agentWriteTimeout)
 	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/alerts/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
-		if !alertAccess(w, r) || !extendAgentDeadline(w) {
+		if !alertAccess(w, r) {
 			return
 		}
 		alertHandler(w, r)
@@ -224,7 +242,7 @@ func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if g.deviceMux != nil && strings.HasPrefix(r.URL.Path, "/device-api/") {
-		boundedCoreRequest(g.deviceMux)(w, r)
+		g.boundedRoute(auditRule{}, g.deviceMux.ServeHTTP)(w, r)
 		return
 	}
 	if r.URL.Path != "/console" && !strings.HasPrefix(r.URL.Path, "/console/") {
@@ -260,7 +278,15 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if strings.HasPrefix(r.URL.Path, "/console/api/") && !(r.URL.Path == "/console/api/session" && (r.Method == "POST" || r.Method == "DELETE")) {
-		person, err := g.authenticate(r)
+		// Resolve the session before starting a route's own budget. A blocked
+		// account lookup must neither exhaust the connection write deadline
+		// nor shorten a slow history query or firmware registration.
+		if g.db != nil && !extendWriteDeadline(w, managementwire.RPCTimeout+responseFlushTimeout) {
+			return
+		}
+		auth, cancel := context.WithTimeout(r.Context(), managementwire.RPCTimeout)
+		person, err := g.authenticate(r.WithContext(auth))
+		cancel()
 		if err != nil {
 			http.Error(w, "人员服务暂不可用", 503)
 			return
@@ -374,12 +400,8 @@ func (g *gateway) issueSession(w http.ResponseWriter, r *http.Request, name stri
 }
 
 func (g *gateway) registerCommandDiagnosis() {
-	handle := g.audited(auditRule{action: "command.diagnose"}, g.diagnoseCommand)
-	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/commands/{command}/diagnoses", func(w http.ResponseWriter, r *http.Request) {
-		if extendAgentDeadline(w) {
-			handle(w, r)
-		}
-	})
+	handle := g.boundedRoute(auditRule{action: "command.diagnose"}, g.diagnoseCommand, agentWriteTimeout)
+	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/commands/{command}/diagnoses", handle)
 }
 
 func (g *gateway) diagnoseCommand(w http.ResponseWriter, r *http.Request) {

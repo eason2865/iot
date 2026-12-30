@@ -8,6 +8,29 @@ import (
 	"time"
 )
 
+func TestBatchSnapshotFailurePreservesPartialRead(t *testing.T) {
+	now := time.Now().UTC()
+	results := BatchSnapshotFailure([]Admission{
+		{Record: Record{ReceivedAt: now, ActivationVersion: 3}},
+		{Outcome: Denied, Err: ErrDeviceUnavailable},
+		{Record: Record{Ts: now.UnixMilli(), DeviceID: "missing"}},
+		{Record: Record{Ts: now.Add(time.Hour).UnixMilli()}},
+	}, context.DeadlineExceeded)
+	if got := results[0]; got.Outcome != 0 || got.Record.ReceivedAt != now || !got.Record.AppliesToLiveState(3) {
+		t.Fatalf("lost original activation: %+v", got)
+	}
+	if got := results[1]; got.Outcome != Denied || got.Err != ErrDeviceUnavailable {
+		t.Fatalf("lost denial: %+v", got)
+	}
+	if got := results[2]; got.Outcome != Retry || got.Err != context.DeadlineExceeded || got.Record.DeviceID != "missing" ||
+		!got.Record.Backfill || got.Record.ReceivedAt.IsZero() || got.Record.ActivationVersion != 0 {
+		t.Fatalf("missing snapshot permitted live retry: %+v", got)
+	}
+	if got := results[3]; got.Outcome != Invalid {
+		t.Fatalf("invalid timestamp reached recovery: %+v", got)
+	}
+}
+
 func TestGroupIngress(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()

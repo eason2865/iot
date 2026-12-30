@@ -38,7 +38,10 @@ func (w *auditResponse) Write(p []byte) (int, error) {
 	return w.ResponseWriter.Write(p)
 }
 
-const auditFinishTimeout = 3 * time.Second
+const (
+	auditStartTimeout  = 5 * time.Second
+	auditFinishTimeout = 3 * time.Second
+)
 
 type auditKey struct{}
 type auditScope struct {
@@ -64,41 +67,45 @@ type auditRule struct {
 	action        string
 	path          string
 	field         string
+	classify      func([]byte) (action, target string)
 	limit         int64
 	transactional bool
 }
 
-func (rule auditRule) target(w http.ResponseWriter, r *http.Request) (string, bool) {
-	if rule.field == "" {
-		return r.PathValue(rule.path), true
+func (rule auditRule) intent(w http.ResponseWriter, r *http.Request) (action, target string, ok bool) {
+	if rule.field == "" && rule.classify == nil {
+		return rule.action, r.PathValue(rule.path), true
 	}
 	// Read only enough for the audit intent. Replay the exact bytes, including
 	// excess input, so the endpoint always owns size checks and HTTP errors.
 	raw, err := io.ReadAll(io.LimitReader(r.Body, rule.limit+1))
 	if err != nil {
 		http.Error(w, "请求正文过大或不完整", http.StatusBadRequest)
-		return "", false
+		return "", "", false
 	}
 	r.Body = struct {
 		io.Reader
 		io.Closer
 	}{io.MultiReader(bytes.NewReader(raw), r.Body), r.Body}
 	if int64(len(raw)) > rule.limit {
-		return "", true
+		return rule.action, "", true
+	}
+	if rule.classify != nil {
+		action, target = rule.classify(raw)
+		return action, target, true
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) == nil {
 		for key, field := range fields {
 			if strings.EqualFold(key, rule.field) {
-				var target string
 				if json.Unmarshal(field, &target) == nil {
-					return target, true
+					return rule.action, target, true
 				}
 			}
 		}
 	}
 	// A malformed request still reaches its decoder and is audited as failed.
-	return "", true
+	return rule.action, "", true
 }
 
 func (g *gateway) audited(rule auditRule, next http.HandlerFunc) http.HandlerFunc {
@@ -106,7 +113,7 @@ func (g *gateway) audited(rule auditRule, next http.HandlerFunc) http.HandlerFun
 		return next
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		target, ok := rule.target(w, r)
+		action, target, ok := rule.intent(w, r)
 		if !ok {
 			return
 		}
@@ -118,7 +125,9 @@ func (g *gateway) audited(rule auditRule, next http.HandlerFunc) http.HandlerFun
 			command = ""
 		}
 		var id int64
-		err := g.db.QueryRowContext(r.Context(), `INSERT INTO console_audit(actor,action,tenant,target,command_id) VALUES($1,$2,$3,$4,$5) RETURNING id`, current(r).name, rule.action, r.PathValue("tenant"), target, command).Scan(&id)
+		start, cancel := context.WithTimeout(r.Context(), auditStartTimeout)
+		err := g.db.QueryRowContext(start, `INSERT INTO console_audit(actor,action,tenant,target,command_id) VALUES($1,$2,$3,$4,$5) RETURNING id`, current(r).name, action, r.PathValue("tenant"), target, command).Scan(&id)
+		cancel()
 		if err != nil {
 			http.Error(w, "无法记录操作，未执行请求", 503)
 			return

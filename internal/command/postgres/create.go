@@ -45,7 +45,7 @@ func (t Creation) Insert(request command.Creation) (command.Record, error) {
  VALUES ($1,$2,$3,$4,$5,statement_timestamp(),statement_timestamp(),statement_timestamp(),NULLIF($7,''),$8,statement_timestamp()+make_interval(secs=>$6::int))
  ON CONFLICT (tenant_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING RETURNING id,created_at,updated_at,expires_at
  ), logged AS (
- INSERT INTO command_events (command_id,event_type) SELECT id,'created' FROM inserted
+ INSERT INTO command_events (command_id,event_type,created_at) SELECT id,'created',created_at FROM inserted
  )
  SELECT created_at,updated_at,expires_at FROM inserted`, cmd.ID, cmd.TenantID, cmd.DeviceID, cmd.Status, []byte(cmd.Payload), request.TTLSeconds(), request.Key, commandtrace.Parent(t.Context)).Scan(&cmd.CreatedAt, &cmd.UpdatedAt, &cmd.ExpiresAt)
 	if errors.Is(err, sql.ErrNoRows) {

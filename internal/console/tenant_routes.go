@@ -45,19 +45,11 @@ func requirePermission(w http.ResponseWriter, r *http.Request, id string) bool {
 }
 
 func (g *gateway) tenantRoute(method, path string, audit auditRule, allowed func(Grant) bool, handle http.HandlerFunc, writeTimeout ...time.Duration) {
-	// Leave time to persist the audit outcome and write an upstream timeout.
-	deadline := managementwire.RPCTimeout + 2*time.Second
-	if len(writeTimeout) > 0 {
-		deadline = writeTimeout[0]
-	}
-	handle = g.audited(audit, handle)
+	handle = g.boundedRoute(audit, handle, writeTimeout...)
 	g.mux.HandleFunc(method+" "+path, func(w http.ResponseWriter, r *http.Request) {
 		grant, ok := current(r).Tenants[r.PathValue("tenant")]
 		if !ok || !allowed(grant) {
 			http.Error(w, "没有此操作权限", http.StatusForbidden)
-			return
-		}
-		if !extendWriteDeadline(w, deadline) {
 			return
 		}
 		handle(w, r)

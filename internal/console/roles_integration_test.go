@@ -42,7 +42,7 @@ func TestTenantRoleAuthorization(t *testing.T) {
 		}
 		return out.Roles[0]
 	}
-	const role = `{"name":"dispatch","permissions":["command:send"]}`
+	const role = `{"name":"dispatch","permissions":["command:send","command:view"]}`
 	call(a, admin, "POST", "roles", `{"name":"bad","permissions":["manageUsers"]}`, 400)
 	call(a, admin, "POST", "roles", role, 201)
 	call(b, admin, "POST", "roles", role, 409)
@@ -54,6 +54,13 @@ func TestTenantRoleAuthorization(t *testing.T) {
 	}
 	call(a, admin, "POST", "accounts", assign("operator", first.Revision), 201)
 	user := login("operator", key)
+	for _, permissions := range []string{`["command:send","command:view"]`, `["command:view","command:send"]`} {
+		call(a, admin, "PUT", "roles/dispatch", fmt.Sprintf(`{"name":"dispatch","revision":%d,"permissions":%s}`, first.Revision, permissions), 200)
+		if got := readRole(); got.Revision != first.Revision {
+			t.Fatalf("unchanged permissions advanced role revision from %d to %d", first.Revision, got.Revision)
+		}
+		call(b, user, "GET", "session", "", 200)
+	}
 	call(a, user, "POST", "roles", role, 403)
 	call(a, user, "GET", "accounts", "", 403)
 	const send = "tenants/factory/devices/d/commands"
@@ -87,7 +94,7 @@ func TestTenantRoleAuthorization(t *testing.T) {
 	ownUpdate := fmt.Sprintf(`{"name":"dispatch","revision":%d,"permissions":["device:retire"]}`, currentRole.Revision)
 	call(b, login("manager", key), "PUT", "roles/dispatch", ownUpdate, 403)
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM console_audit WHERE target='dispatch' AND action LIKE 'role.%' AND http_status<300 AND changes IS NOT NULL`).Scan(&count); err != nil || count != 4 {
+	if err := db.QueryRow(`SELECT count(*) FROM console_audit WHERE target='dispatch' AND action LIKE 'role.%' AND http_status<300 AND changes IS NOT NULL`).Scan(&count); err != nil || count != 6 {
 		t.Fatal(count, err)
 	}
 }
@@ -109,6 +116,14 @@ func TestRetireObsoleteGrants(t *testing.T) {
 		t.Fatal("missing original session")
 	}
 	delete(g.Tenants, "removed")
+	w := serveLogin(g, "GET", "/console/api/session", "", session)
+	var access Access
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &access) != nil || access.Tenants == nil || access.hasGrant() {
+		t.Fatalf("removed tenant session: %d %s", w.Code, w.Body)
+	}
+	if w := serveLogin(g, "GET", "/console/api/tenants/removed/overview", "", session); w.Code != 403 {
+		t.Fatalf("access to removed tenant: HTTP %d", w.Code)
+	}
 	update := func(user, body string, code int) {
 		t.Helper()
 		if w := serveLogin(g, "PUT", "/console/api/accounts/"+user, body, admin); w.Code != code {

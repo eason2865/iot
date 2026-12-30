@@ -44,6 +44,7 @@ func (g *gateway) syncIdentity(ctx context.Context, p *oidcProfile) (string, err
 		grants[tenant] = Grant{}
 	}
 	access, _ := json.Marshal(Access{Tenants: grants})
+	var before []byte
 	name := "oidc-" + rand.Text()
 	action := "account.oidc.create"
 	result, err := tx.ExecContext(ctx, `INSERT INTO console_accounts(username,key_hash,access,email,display_name,last_oidc_login_at)
@@ -70,9 +71,10 @@ func (g *gateway) syncIdentity(ctx context.Context, p *oidcProfile) (string, err
 			return name, tx.Commit()
 		}
 		action = "account.oidc.link"
+		before = access // Linking preserves the locked account's grants.
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO console_audit(actor,action,target,http_status,finished_at,changes)
- VALUES('OIDC',$1,$2,200,clock_timestamp(),jsonb_build_object('after',$3::jsonb,'keyChanged',false))`, action, name, access)
+ VALUES('OIDC',$1,$2,200,clock_timestamp(),jsonb_build_object('before',$3::jsonb,'after',$4::jsonb,'keyChanged',false))`, action, name, before, access)
 	if err != nil {
 		return "", err
 	}

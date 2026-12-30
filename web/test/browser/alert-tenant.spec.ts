@@ -96,3 +96,18 @@ test("manual status refresh supersedes a slow command poll", async ({page}) => {
   await expect.poll(() => reads, { timeout: 8000 }).toBe(3);
   await expect(page.getByRole("dialog")).toContainText("已回执");
 });
+
+test("platform-only viewers can read alert reports without tenant operations", async ({ page }) => {
+  await page.route("**/console/api/session", route => route.fulfill({
+    json: { user: "operations", platformAlerts: true, tenants: {} },
+  }));
+  await page.route("**/console/api/alerts", route => route.fulfill({
+    json: { items: [{ id: "unit", service: "device-worker", title: "设备消息异常",
+      status: "firing", at: new Date().toISOString(), rule: "iot-dlq-writes", report }] },
+  }));
+  await page.goto("./#/alerts");
+  await page.getByRole("button", { name: "设备消息异常" }).click();
+  await expect(page.getByText("告警摘要")).toBeVisible();
+  await expect(page.getByRole("button", { name: "查看相关日志" })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "就这条告警追问" })).toHaveCount(0);
+});

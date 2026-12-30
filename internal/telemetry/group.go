@@ -17,6 +17,18 @@ type ingressBatch struct {
 	done    chan struct{}
 }
 
+// BatchSnapshotFailure protects records whose first activation read failed.
+// A partial read can also contain confirmed denials or stamped records that
+// can safely fall back to individual admission with their original activation.
+func BatchSnapshotFailure(results []Admission, cause error) []Admission {
+	for i, result := range results {
+		if result.Outcome == 0 && result.Record.ReceivedAt.IsZero() {
+			results[i] = HistoryOnly(result.Record, cause)
+		}
+	}
+	return results
+}
+
 // GroupIngress shares one commit across small, fresh MQTT samples. Only one
 // batch collects at a time, even if a burst arrives before its first caller
 // starts waiting. Sealed batches can commit in parallel within the bridge limit.

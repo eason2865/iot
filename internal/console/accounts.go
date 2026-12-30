@@ -199,10 +199,11 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "请由其他管理员变更本账号", 403)
 		return
 	}
-	if len(in.Access.Tenants) == 0 && !in.Access.Disabled {
-		http.Error(w, "启用的账号至少需要一个租户", 400)
+	if !in.Access.Disabled && !in.Access.hasGrant() {
+		http.Error(w, "启用的账号至少需要一个租户或一项平台权限", 400)
 		return
 	}
+	in.Access.ensureTenants()
 	ctx := r.Context()
 	tx, err := g.db.BeginTx(ctx, nil)
 	if err != nil {

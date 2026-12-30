@@ -11,6 +11,7 @@ import (
 
 	"iot/internal/command"
 	"iot/internal/contracts"
+	"iot/internal/device"
 	"iot/internal/instrument"
 )
 
@@ -41,7 +42,7 @@ func TestLateBrokerConfirmationCannotReopenAckWindow(t *testing.T) {
 			for _, sweepFirst := range []bool{true, false} {
 				cmd := admittedCommand(t, s)
 				err := s.db.QueryRow(`UPDATE commands SET
-					delivery_lease_until=now()-interval '1 second',updated_at=now()-interval '6 minutes',
+					delivery_lease_until=now()-interval '1 second',delivery_admitted_at=now()-interval '6 minutes',
 					expires_at=CASE WHEN $2='expiry' THEN now() ELSE expires_at END,
 					delivery_revoked=($2='revoked'),delivery_attempt=CASE WHEN $2='exhausted' THEN $3 ELSE delivery_attempt END
 					WHERE id=$1 RETURNING delivery_attempt`, cmd.ID, cause, command.MaxDispatchAttempts).Scan(&cmd.DeliveryAttempt)
@@ -81,6 +82,65 @@ func TestLateBrokerConfirmationCannotReopenAckWindow(t *testing.T) {
 			}
 			if !strings.Contains(scrapeMetrics(t, meter), `iot_command_timeouts_total{reason="delivery_unknown"} 2`) {
 				t.Fatal("expected one timeout per command")
+			}
+		})
+	}
+}
+
+func TestOnlyNewDeliveryRenewsAckGrace(t *testing.T) {
+	for _, step := range []string{"requeued", "republished", "swept", "readmitted"} {
+		t.Run(step, func(t *testing.T) {
+			s, ctx := storeWithAckTimeout(t, 20*time.Second), t.Context()
+			cmd := admittedCommand(t, s)
+			// At 21s the MQTT admission is outside grace, with ample TTL for Kafka retries.
+			var first time.Time
+			if err := s.db.QueryRow(`UPDATE commands SET delivery_admitted_at=now()-interval '21 seconds',
+				delivery_lease_until=now()-interval '1 second' WHERE id=$1 RETURNING delivery_admitted_at`, cmd.ID).Scan(&first); err != nil {
+				t.Fatal(err)
+			}
+			if n, ended, err := s.RecoverStaleCommandsContext(ctx, s.CommandAckTimeout(), command.MaxDispatchAttempts); err != nil || n != 1 || ended != 0 {
+				t.Fatal(n, ended, err)
+			}
+			wantAdmission := first
+			if step != "requeued" {
+				notice := publishNotice(t, s)
+				if step == "readmitted" {
+					retry, err := s.AdmitCommandDelivery(ctx, notice, command.DeliveryLease)
+					if err != nil || retry.DeliveryAttempt != 2 || !retry.UpdatedAt.After(first) {
+						t.Fatal(retry, err)
+					}
+					wantAdmission = retry.UpdatedAt
+					// Rule out protection by a live MQTT lease.
+					if _, err := s.db.Exec(`UPDATE commands SET delivery_lease_until=now() WHERE id=$1`, cmd.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := updateCurrentDevice(ctx, s, "t", "d", device.Update{Lifecycle: "disabled"}); err != nil {
+				t.Fatal(err)
+			}
+			var admitted time.Time
+			if err := s.db.QueryRow("SELECT delivery_admitted_at FROM commands WHERE id=$1", cmd.ID).Scan(&admitted); err != nil {
+				t.Fatal(err)
+			}
+			if !admitted.Equal(wantAdmission) {
+				t.Fatalf("admitted=%s want=%s", admitted, wantAdmission)
+			}
+			if step == "swept" {
+				if n, ended, err := s.RecoverStaleCommandsContext(ctx, s.CommandAckTimeout(), command.MaxDispatchAttempts); err != nil || n != 0 || ended != 1 {
+					t.Fatal(n, ended, err)
+				}
+			}
+			got, err := s.AckCommandResultContext(ctx, cmd.ID, "t", "d", contracts.CommandResult{Status: contracts.CommandStatusAcked})
+			if err != nil || got.Result == nil || got.Result.Status != contracts.CommandStatusAcked {
+				t.Fatal(got, err)
+			}
+			if step == "readmitted" {
+				if got.Status != contracts.CommandStatusAcked {
+					t.Fatal(got)
+				}
+			} else if got.TimeoutReason() != "delivery_unknown" {
+				t.Fatal(got)
 			}
 		})
 	}
@@ -137,6 +197,19 @@ func TestCommandClockObservedAfterLock(t *testing.T) {
 			}
 			if got, err := s.GetCommandContext(ctx, cmd.ID); err != nil || got.TimeoutReason() != "delivery_unknown" {
 				t.Fatalf("stale database time: %+v %v", got, err)
+			}
+			var events string
+			if err := s.db.QueryRowContext(ctx, `SELECT string_agg(e.event_type,',' ORDER BY e.id)
+				FROM command_events e JOIN commands c ON e.command_id=c.id
+				WHERE c.id=$1 AND e.created_at>=c.expires_at AND e.created_at=c.updated_at`, cmd.ID).Scan(&events); err != nil {
+				t.Fatal(err)
+			}
+			want := "timeout"
+			if source == "device" {
+				want += ",late_ack"
+			}
+			if events != want {
+				t.Fatalf("events at post-lock decision time: got %q, want %q", events, want)
 			}
 		})
 	}

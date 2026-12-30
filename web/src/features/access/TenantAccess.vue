@@ -17,7 +17,10 @@ const emit = defineEmits<{ select: [tenant: string] }>();
       </div>
       <span class="muted">{{ Object.keys(tenants).length }} {{ tr('个租户') }}</span>
     </div>
-    <RecordTable>
+    <p v-if="!Object.keys(tenants).length" class="padded muted" role="status">
+      {{ tr('暂无可用租户，请联系管理员分配访问权限') }}
+    </p>
+    <RecordTable v-else>
       <thead>
         <tr>
           <th>{{ tr('租户') }}</th>

@@ -22,7 +22,7 @@ func (g *gateway) registerManagement(metrics *instrument.Metrics) {
 		logged := httpkit.SafeHTTPLoggingMiddleware(metrics.HTTPMiddleware()(handle))
 		traced := httpkit.SafeHTTPTracingMiddleware("management-api")(observability.RequestIDHTTPMiddleware(logged))
 		handle = traced.ServeHTTP
-		g.mux.HandleFunc(pattern, boundedCoreRequest(g.audited(audit, handle)))
+		g.mux.HandleFunc(pattern, g.boundedRoute(audit, handle))
 	}
 
 	register("GET "+base+"/devices/{device}/command-request", auditRule{}, g.lookupCommandRequest)
@@ -66,16 +66,27 @@ func (g *gateway) resource(permission string, handle managementwire.Resource) ht
 	}
 }
 
-// These routes bypass the REST timeout middleware. Bound the RPC and any
-// audit preflight together. Allow audit finalization and the HTTP flush to
-// finish even when Core consumes the entire request budget.
-func boundedCoreRequest(next http.Handler) http.HandlerFunc {
+const responseFlushTimeout = 2 * time.Second
+
+// These routes bypass the REST timeout middleware. Bound the preflight and
+// upstream work together, reserving time for the detached audit and HTTP flush.
+func (g *gateway) boundedRoute(rule auditRule, handle http.HandlerFunc, writeTimeout ...time.Duration) http.HandlerFunc {
+	work, finish := managementwire.RPCTimeout, time.Duration(0)
+	if g.db != nil && rule.action != "" {
+		work += auditStartTimeout
+		finish = auditFinishTimeout
+	}
+	if len(writeTimeout) > 0 {
+		// Long-running endpoints specify the full HTTP write budget.
+		work = writeTimeout[0] - finish - responseFlushTimeout
+	}
+	next := g.audited(rule, handle)
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !extendWriteDeadline(w, managementwire.RPCTimeout+auditFinishTimeout+2*time.Second) {
+		if !extendWriteDeadline(w, work+finish+responseFlushTimeout) {
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), managementwire.RPCTimeout)
+		ctx, cancel := context.WithTimeout(r.Context(), work)
 		defer cancel()
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next(w, r.WithContext(ctx))
 	}
 }

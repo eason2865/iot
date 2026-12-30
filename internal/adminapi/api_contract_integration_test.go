@@ -185,7 +185,7 @@ func TestCanonicalAPIContract(t *testing.T) {
 	result := `{"status":"failed","errorCode":"MOTOR_BLOCKED","payload":{"reason":"jammed"}}`
 	contractRequest(t, h, "POST", ackPath, "tenant-t", result, 409)
 	// Simulate the Worker admitting a publish before the broker confirms it.
-	if _, err := db.Exec("UPDATE "+schema+".commands SET delivery_attempt=1,delivery_lease_until=now()+interval '1 minute' WHERE id=$1", id); err != nil {
+	if _, err := db.Exec("UPDATE "+schema+".commands SET delivery_attempt=1,delivery_admitted_at=now(),delivery_lease_until=now()+interval '1 minute' WHERE id=$1", id); err != nil {
 		t.Fatal(err)
 	}
 	ack := contractRequest(t, h, "POST", ackPath, "tenant-t", result, 200)

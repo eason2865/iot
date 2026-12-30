@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"iot/internal/device"
 	"iot/internal/productmodel"
@@ -110,6 +113,74 @@ func TestMQTTBatchAtomicReceipts(t *testing.T) {
 	}
 }
 
+func mqttBatchStoreWithRule(t *testing.T) *PostgresStore {
+	t.Helper()
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	if _, err := s.CreateDeviceContext(ctx, device.Device{TenantID: "t", DeviceID: "e", ProductID: "energy-storage", Secret: "example-device-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE devices SET product_id='energy-storage',model_version=1;
+ INSERT INTO fleet_rules(tenant_id,product_id,model_version,metric,threshold,direction,duration_seconds)
+ VALUES('t','energy-storage',1,'soc',40,'above',1)`); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestMQTTBatchSnapshotTimeoutStaysHistorical(t *testing.T) {
+	s, ctx := mqttBatchStoreWithRule(t), t.Context()
+
+	// Reserve one connection for the table lock and set lock_timeout on the
+	// only other connection. The caller's deadline must not cause the failure.
+	s.db.SetMaxOpenConns(2)
+	lock, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	if _, err = lock.ExecContext(ctx, "LOCK TABLE devices IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.ExecContext(ctx, "SET lock_timeout='100ms'"); err != nil {
+		t.Fatal(err)
+	}
+	a := telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "before", Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{"soc":50}`)}
+	b := a
+	b.DeviceID = "e"
+	bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	results := s.admitBatch(bounded, []telemetry.Record{a, b})
+	if err = lock.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range results {
+		var dbErr *pgconn.PgError
+		if r.Outcome != telemetry.Retry || !errors.As(r.Err, &dbErr) || dbErr.Code != "55P03" ||
+			r.Record.ReceivedAt.IsZero() || !r.Record.Backfill || r.Record.ActivationVersion != 0 {
+			t.Fatalf("expected historical retry after lock timeout: %+v", r)
+		}
+		for _, state := range []string{"disabled", "active"} {
+			if err := updateCurrentDevice(ctx, s, "t", r.Record.DeviceID, device.Update{Lifecycle: state}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if stored := s.AdmitTelemetryContext(ctx, r.Record); stored.Outcome != telemetry.Stored || !stored.Record.Backfill {
+			t.Fatalf("retry after reactivation: %+v", stored)
+		}
+	}
+	for query, want := range map[string]int{
+		"SELECT count(*) FROM telemetry_records WHERE backfill": 2,
+		"SELECT count(*) FROM device_state WHERE connected":     0,
+		"SELECT count(*) FROM device_metric_latest":             0,
+		"SELECT count(*) FROM fleet_alarm_state":                0,
+	} {
+		var n int
+		if err := s.db.QueryRow(query).Scan(&n); err != nil || n != want {
+			t.Fatalf("%s got %d want %d, err=%v", query, n, want, err)
+		}
+	}
+}
+
 func TestPendingBatchRequiresMatchingLiveReceipts(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
@@ -144,16 +215,7 @@ func TestPendingBatchRequiresMatchingLiveReceipts(t *testing.T) {
 }
 
 func TestMQTTBatchHonorsRulesAndRevocation(t *testing.T) {
-	s := isolatedPostgresStore(t)
-	ctx := t.Context()
-	if _, err := s.CreateDeviceContext(ctx, device.Device{TenantID: "t", DeviceID: "e", ProductID: "energy-storage", Secret: "example-device-secret"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`UPDATE devices SET product_id='energy-storage',model_version=1;
- INSERT INTO fleet_rules(tenant_id,product_id,model_version,metric,threshold,direction,duration_seconds)
- VALUES('t','energy-storage',1,'soc',40,'above',1)`); err != nil {
-		t.Fatal(err)
-	}
+	s, ctx := mqttBatchStoreWithRule(t), t.Context()
 	rec := telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "r", Ts: time.Now().UnixMilli(), Type: "telemetry", Version: "v1", Payload: json.RawMessage(`{"soc":50}`)}
 	other := rec
 	other.DeviceID = "e"

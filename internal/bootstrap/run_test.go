@@ -1,6 +1,9 @@
 package bootstrap
 
 import (
+	"os"
+	"slices"
+	"strings"
 	"testing"
 
 	"iot/internal/pipeline"
@@ -37,5 +40,26 @@ func TestTopicConfigHonorsPartitionCount(t *testing.T) {
 	t.Setenv("KAFKA_TOPIC_PARTITIONS", "6")
 	if got := topicConfigFromEnv().NumPartitions; got != 6 {
 		t.Fatalf("topic partitions = %d, want 6", got)
+	}
+}
+
+func TestWorkerTenantScopeConfiguration(t *testing.T) {
+	const key = "DEVICE_WORKER_TENANT_IDS"
+	t.Setenv(key, "")
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := workerTenantsFromEnv(); err != nil || ids != nil {
+		t.Fatalf("unset: %v, %v", ids, err)
+	}
+	for _, raw := range []string{"", " ", ",", "west,plant", "null", "[]", `"t"`, `[null]`, `["t",1]`, `[""]`, `[" t"]`, `["a/b"]`, `["\ud800"]`, `["a"] []`} {
+		t.Setenv(key, raw)
+		if _, err := buildRuntime("device-worker"); err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatalf("invalid %q did not fail before opening storage: %v", raw, err)
+		}
+	}
+	t.Setenv(key, `["west,plant",",","north"]`)
+	if ids, err := workerTenantsFromEnv(); err != nil || !slices.Equal(ids, []string{"west,plant", ",", "north"}) {
+		t.Fatalf("tenant IDs=%v err=%v", ids, err)
 	}
 }

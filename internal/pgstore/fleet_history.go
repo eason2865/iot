@@ -54,8 +54,10 @@ func (s *PostgresStore) FleetHistory(ctx context.Context, tenant, device, metric
 		}
 		return false, err
 	}, func() error {
+		// Round each sample to the model's float64 precision before averaging,
+		// matching TDengine DOUBLE even for large, cancelling integers.
 		rows, err := s.db.QueryContext(ctx, `SELECT date_bin($6::bigint * interval '1 millisecond', `+stamp+`, $7::timestamptz),
-		AVG((payload->>$3)::numeric), COUNT(*) FROM telemetry_records
+		AVG((payload->>$3)::double precision), COUNT(*) FROM telemetry_records
 		WHERE tenant_id=$1 AND device_id=$2 AND `+clock+` >= $4 AND `+clock+` < $5
 		AND (NOT $8::boolean OR NOT backfill) AND jsonb_typeof(payload->$3::text)='number' GROUP BY 1 ORDER BY 1`, tenant, device, metric, lower, upper, width.Milliseconds(), start, received)
 		if err != nil {

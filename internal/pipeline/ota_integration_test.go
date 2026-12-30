@@ -305,7 +305,7 @@ func checkPauseDuringAdmission(t *testing.T, pauseInProgress bool) {
 		t.Fatalf("paused rollout allowed notification: %v", err)
 	}
 	var untouched bool
-	if err := s.db.QueryRowContext(ctx, "SELECT delivery_attempt=0 AND delivery_lease_until IS NULL AND notification_pending FROM commands WHERE id=$1", event.ID).Scan(&untouched); err != nil || !untouched {
+	if err := s.db.QueryRowContext(ctx, "SELECT delivery_attempt=0 AND delivery_lease_until IS NULL AND notification_published_at IS NOT NULL FROM commands WHERE id=$1", event.ID).Scan(&untouched); err != nil || !untouched {
 		t.Fatalf("pause consumed the pending notice: %v", err)
 	}
 	if _, err = service.ControlRollout(ctx, &pb.RolloutControl{Key: key, Action: "resume", Revision: 2}); err != nil {
@@ -337,7 +337,7 @@ func TestOTAPausedNoticeResumesAfterOffsetCommit(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i := 0; i <= command.MaxDispatchAttempts; i++ {
-			_, err = s.db.Exec("UPDATE commands SET updated_at=now()-interval '1 minute'")
+			_, err = s.db.Exec("UPDATE commands SET notification_published_at=now()-interval '1 minute'")
 			must(err)
 			_, _, err = s.RecoverStaleCommandsContext(ctx, time.Minute, command.MaxDispatchAttempts)
 			must(err)

@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -146,10 +147,38 @@ func newRuntimeApp(serviceName string, resources *runtimeResources) *httpkit.App
 	})
 }
 
+// Only an absent setting selects all tenants. Never turn a malformed or
+// empty allowlist into an unrestricted subscription.
+func workerTenantsFromEnv() ([]string, error) {
+	raw, configured := os.LookupEnv("DEVICE_WORKER_TENANT_IDS")
+	if !configured {
+		return nil, nil
+	}
+	var ids []string
+	data := []byte(raw)
+	if contracts.ValidateJSONB(data) != nil || json.Unmarshal(data, &ids) != nil || len(ids) == 0 {
+		return nil, errors.New("DEVICE_WORKER_TENANT_IDS must be a non-empty JSON array of tenant IDs")
+	}
+	for i, id := range ids {
+		if !contracts.IsValidTenantID(id) {
+			return nil, fmt.Errorf("invalid DEVICE_WORKER_TENANT_IDS[%d]", i)
+		}
+	}
+	return ids, nil
+}
+
 func buildRuntime(serviceName string) (*runtimeResources, error) {
 	ttl := 5 * time.Minute
 	res := &runtimeResources{
 		metrics: instrument.NewMetrics(),
+	}
+
+	if serviceName == "device-worker" {
+		ids, err := workerTenantsFromEnv()
+		if err != nil {
+			return nil, err
+		}
+		res.workerTenants = ids
 	}
 
 	complete := false
@@ -204,12 +233,6 @@ func buildRuntime(serviceName string) (*runtimeResources, error) {
 		webhook, err := notification.NewWebhook(os.Getenv("FLEET_WEBHOOK_TENANT"), os.Getenv("FLEET_WEBHOOK_URL"), os.Getenv("FLEET_WEBHOOK_SECRET"), nil)
 		if err != nil {
 			return nil, err
-		}
-		res.workerTenants = runtimeconfig.SplitCSV(os.Getenv("DEVICE_WORKER_TENANT_IDS"))
-		for _, tenant := range res.workerTenants {
-			if !contracts.IsValidTenantID(tenant) {
-				return nil, fmt.Errorf("invalid DEVICE_WORKER_TENANT_IDS")
-			}
 		}
 		if webhook != nil {
 			if len(res.workerTenants) > 0 && !slices.Contains(res.workerTenants, os.Getenv("FLEET_WEBHOOK_TENANT")) {

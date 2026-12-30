@@ -1,5 +1,5 @@
 import { can, menuAllowed } from "./permissions";
-import { computed, onMounted, onUnmounted, ref, type Ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch, type Ref } from "vue";
 import { Activity, BellRing, Users, ClipboardList, Cpu, Layers3, LayoutDashboard, Terminal } from "@lucide/vue";
 import { locale, tr } from "./i18n.ts";
 import { navigation } from "./locales/navigation";
@@ -12,16 +12,18 @@ const nav = [
     label: labels.overview,
     icon: LayoutDashboard,
     group: labels.workspace,
+    tenantRequired: true,
   },
-  { key: "devices", label: labels.devices, icon: Cpu, group: labels.workspace },
+  { key: "devices", label: labels.devices, icon: Cpu, group: labels.workspace, tenantRequired: true },
   {
     key: "fleet",
     label: labels.fleet,
     icon: Activity,
     group: labels.workspace,
+    tenantRequired: true,
     fleet: true,
   },
-  { key: "commands", label: labels.commands, icon: Terminal, group: labels.workspace },
+  { key: "commands", label: labels.commands, icon: Terminal, group: labels.workspace, tenantRequired: true },
   {
     key: "monitoring",
     label: labels.monitoring,
@@ -69,14 +71,16 @@ export function useConsoleNavigation(session: Ref<Session | undefined>) {
       return [];
     }
   });
-  const tenant = computed(
-    () => path.value[0] || Object.keys(session.value?.tenants || {})[0] || "",
-  );
-  const grant = computed(() => session.value?.tenants[tenant.value]);
+  const firstTenant = computed(() => Object.keys(session.value?.tenants ?? {})[0]);
+  const tenant = computed(() => firstTenant.value ? path.value[0] || firstTenant.value : "");
+  const grant = computed(() => {
+    const grants = session.value?.tenants;
+    return grants && Object.hasOwn(grants, tenant.value) ? grants[tenant.value] : undefined;
+  });
   const visibleNav = computed(() =>
     nav.filter(
       (n) =>
-        menuAllowed(grant.value,n.key) &&
+        (!n.tenantRequired || menuAllowed(grant.value, n.key)) &&
         (!n.platform || session.value?.platformAlerts) &&
         (!n.fleet || session.value?.fleet) &&
         (!n.permission ||
@@ -85,10 +89,32 @@ export function useConsoleNavigation(session: Ref<Session | undefined>) {
             : session.value?.manageUsers)),
     ),
   );
-  const section = computed(
-    () => nav.find((n) => n.key === path.value[1])?.key || visibleNav.value[0]?.key || "tenants",
-  );
-  const id = computed(() => path.value[2] || "");
+  const section = computed(() => {
+    if (!firstTenant.value) {
+      const requested = path.value.length === 1 ? path.value[0] : path.value[1];
+      return visibleNav.value.find(n => n.key === requested)?.key
+        ?? visibleNav.value.find(n => n.key === "people")?.key
+        ?? visibleNav.value[0]?.key ?? "tenants";
+    }
+    return nav.find(n => n.key === path.value[1])?.key ?? visibleNav.value[0]?.key ?? "tenants";
+  });
+  // A platform account can outlive its last tenant. Drop stale tenant paths
+  // on session restore, permission refresh and browser history navigation.
+  watch([session, locationKey], () => {
+    if (!session.value) return;
+    let hash = "#/" + section.value;
+    if (firstTenant.value) {
+      // After gaining tenant access a bookmarked platform-only link still
+      // points to its section. An actual tenant with this name takes priority.
+      const [name] = path.value;
+      if (path.value.length !== 1 || grant.value ||
+          !visibleNav.value.some(n => !n.tenantRequired && n.key === name)) return;
+      hash = "#/" + encodeURIComponent(firstTenant.value) + "/" + name;
+    }
+    if (location.hash !== hash) history.replaceState(null, "", hash);
+    locationKey.value = hash;
+  });
+  const id = computed(() => tenant.value ? path.value[2] || "" : "");
   const rolloutId = computed(() => section.value === "fleet" && id.value === "ota" && path.value[3] === "jobs" ? path.value[4] || "" : "");
   const commandView = computed(() => section.value === "commands" && !!id.value);
   const title = computed(() =>
@@ -103,13 +129,14 @@ export function useConsoleNavigation(session: Ref<Session | undefined>) {
     ["alerts", "monitoring"].includes(section.value),
   );
   const sub = computed(() => "/tenants/" + encodeURIComponent(tenant.value));
-  function enterTenant(t: string) {
-    const target = nav.find(n => !n.platform && !n.permission && (!n.fleet || session.value?.fleet) && menuAllowed(session.value?.tenants[t], n.key));
+  function enterTenant(t = firstTenant.value) {
+    if (!t) return;
+    const target = nav.find(n => n.tenantRequired && (!n.fleet || session.value?.fleet) && menuAllowed(session.value?.tenants[t], n.key));
     go(t, target?.key || "tenants");
   }
   function go(t: string, s: string, item = "") {
     location.hash =
-      "/" + [t, s, ...(item ? [item] : [])].map(encodeURIComponent).join("/");
+      "/" + [...(t ? [t] : []), s, ...(item ? [item] : [])].map(encodeURIComponent).join("/");
   }
   // In-place selection preserves filters and alarm focus. History navigation
   // starts a new workspace and cancels its predecessor.
@@ -131,7 +158,8 @@ export function useConsoleNavigation(session: Ref<Session | undefined>) {
     JSON.stringify([session.value?.user, tenant.value, section.value, id.value, rolloutId.value]),
   );
   const permissionError = computed(() => {
-    if (!grant.value) return tr('当前账号无权访问此租户');
+    if (!grant.value && nav.find(n => n.key === section.value)?.tenantRequired)
+      return tr('当前账号无权访问此租户');
     if ((section.value === "fleet" && (rolloutId.value || fleetTab.value === "ota") && !can(grant.value, "ota:view")) ||
         !visibleNav.value.some((item) => item.key === section.value))
       return tr('当前账号缺少访问权限');

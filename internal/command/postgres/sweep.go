@@ -32,7 +32,7 @@ func (s Transitions) Expire(ctx context.Context) (int64, error) {
 
 // Clearing pending work does not discard the delivery attempts, original
 // deadline or revocation fence used to explain terminal states.
-const clearDispatchSQL = `notification_pending=false,dispatch_lease_until=NULL`
+const clearDispatchSQL = `notification_published_at=NULL,dispatch_lease_until=NULL`
 const clearWorkSQL = clearDispatchSQL + `,delivery_lease_until=NULL`
 const finishSQL = `updated_at=statement_timestamp(),` + clearWorkSQL
 
@@ -42,9 +42,9 @@ const finishSQL = `updated_at=statement_timestamp(),` + clearWorkSQL
 const leaseEndedSQL = `(delivery_lease_until IS NULL OR delivery_lease_until<=observed_at)`
 const elapsedSQL = `expires_at<=observed_at AND ` + leaseEndedSQL
 const abandonedSQL = `delivery_attempt>0 AND (delivery_revoked OR delivery_attempt >= $5
-        OR (status='created' AND NOT notification_pending AND dispatch_attempts-delivery_dispatch >= $5
+        OR (status='created' AND notification_published_at IS NULL AND dispatch_attempts-delivery_dispatch >= $5
             AND (dispatch_lease_until IS NULL OR dispatch_lease_until<=observed_at)))
-        AND ` + leaseEndedSQL + ` AND updated_at <= observed_at-$4::interval`
+        AND ` + leaseEndedSQL + ` AND delivery_admitted_at <= observed_at-$4::interval`
 
 // Recover expires abandoned worker leases and retries using
 // the same command ID. When a send was admitted, a missing response leaves its
@@ -54,16 +54,16 @@ func (s Transitions) Recover(ctx context.Context, staleFor time.Duration, maxAtt
 	// Waiting for a worker to pick up a publication must leave time to
 	// redispatch within the default five-minute dispatch window.
 	pickupWait := min(staleFor, 30*time.Second)
-	requeued, err := s.apply(ctx, command.Requeue, `next_dispatch_at=NOW(),updated_at=NOW(),delivery_lease_until=NULL`,
+	requeued, err := s.apply(ctx, command.Requeue, `next_dispatch_at=statement_timestamp(),updated_at=statement_timestamp(),delivery_lease_until=NULL`,
 		`expires_at>statement_timestamp() AND NOT delivery_revoked AND dispatch_attempts-delivery_dispatch < $5 AND delivery_attempt < $5
-		AND (delivery_lease_until <= NOW() OR (status='published' AND delivery_lease_until IS NULL AND updated_at <= statement_timestamp()-$4::interval))`, pickupWait.String(), maxAttempts)
+		AND (delivery_lease_until <= statement_timestamp() OR (status='published' AND delivery_lease_until IS NULL AND notification_published_at <= statement_timestamp()-$4::interval))`, pickupWait.String(), maxAttempts)
 	if err != nil {
 		return 0, 0, err
 	}
 	// A confirmed notification can still arrive after the last reminder.
 	// Only fail an exhausted producer when no such notice is outstanding.
 	failed, err := s.apply(ctx, command.FailDispatch, finishSQL,
-		`expires_at>statement_timestamp() AND delivery_attempt=0 AND status='created' AND NOT notification_pending
+		`expires_at>statement_timestamp() AND delivery_attempt=0 AND status='created' AND notification_published_at IS NULL
         AND dispatch_attempts >= $4 AND `+dispatchIdleSQL, maxAttempts)
 	if err != nil {
 		return requeued, 0, err
@@ -87,9 +87,9 @@ func (s Transitions) apply(ctx context.Context, transition command.Transition, a
  UPDATE commands SET status=$1,`+assignment+` WHERE id IN (SELECT id FROM picked)
  RETURNING id,trace_parent,updated_at,status,delivery_attempt
  ), audited AS (
- INSERT INTO command_events(command_id,event_type,detail)
+ INSERT INTO command_events(command_id,event_type,detail,created_at)
  SELECT id,$2,CASE WHEN status='expired' THEN jsonb_build_object('reason',$3::text,'deliveryAttempts',delivery_attempt)
- WHEN $3::text<>'' THEN jsonb_build_object('reason',$3::text) ELSE '{}'::jsonb END
+ WHEN $3::text<>'' THEN jsonb_build_object('reason',$3::text) ELSE '{}'::jsonb END,updated_at
  FROM changed RETURNING command_id
  ) SELECT changed.id,changed.trace_parent,picked.updated_at,changed.updated_at
  FROM changed JOIN picked USING(id) JOIN audited ON audited.command_id=changed.id`, args...)

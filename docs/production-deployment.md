@@ -188,7 +188,16 @@ gateway:
 
 The Chart injects runtime credentials per process. The ingestor receives PostgreSQL and MQTT credentials. Core receives a TDengine DSN for measurements. The worker additionally receives its TDengine DSN and optional fleet webhook settings. Each gRPC peer mounts the CA and its own certificate and private key.
 
-Set `deviceWorker.tenantIDs` to a comma-separated list to scope MQTT ACK and shadow subscriptions, Kafka processing, offline evaluation and notification cleanup. An empty list covers all tenants. A configured webhook tenant must belong to the worker’s scope.
+The Worker tenant scope applies to MQTT ACK and shadow subscriptions, Kafka processing, offline evaluation and notification cleanup. If configured, `FLEET_WEBHOOK_TENANT` must be in scope. To process all tenants, omit `deviceWorker.tenantIDs` and leave `DEVICE_WORKER_TENANT_IDS` unset.
+
+To restrict the Worker to specific tenants, use a list of strings in the Helm values file. A comma inside an ID belongs to that tenant.
+
+```yaml
+deviceWorker:
+  tenantIDs: ["factory", "west,plant"]
+```
+
+Helm serializes this list as a JSON array. For a direct launch, use `export DEVICE_WORKER_TENANT_IDS='["factory","west,plant"]'`. An empty value, `[]`, `null`, a comma-separated string or any invalid tenant ID causes configuration validation to fail at render time or Worker startup.
 
 Overlay `charts/iot/values-production.yaml` after replacing its internal DNS,
 image and Secrets. It enables mTLS, four HPAs, node/zone spreading and startup
@@ -274,7 +283,10 @@ Provision a private bucket and set `archive.bucket` (`S3_ARCHIVE_BUCKET`). Use a
 
 Scheduled and manual archive jobs share a four-minute database lease. Each run has its own generation and renews before each batch and before cleanup. A competing job exits with `archive already leased` without changing the result. Only the current lease owner can publish the final status. A failed pending-tenant query or flow refresh stops maintenance before cleanup. Known deferred tenants allow maintenance to proceed. Each batch has a three-minute deadline. Compression, upload and read-back run outside database transactions. The final transaction checks the lease generation, source row versions and receipt count. A crash after upload can leave an uncatalogued object. Retry after lease expiry. Manual exports preserve the source and use the same JSONL fields as automatic archives, including `measurements`. Cleanup handles minute aggregates, receipts and rejections in separate batches of at most 10,000 rows each.
 
-An exact replay after receipt expiry may produce an object key already in the catalog. The job verifies the stored object and matches its hash, byte length, sample count and time range against the catalog before evicting the replayed rows. It counts the object only once. On a mismatch it keeps the online rows and records a tenant failure.
+An exact replay after receipt expiry can reuse an object key. The job reads the object back from S3, then checks the PostgreSQL catalog. Only when both checks pass does it remove the replayed rows and count the object just once. Both failure paths retain the raw rows.
+
+- **S3 readback failure.** A read error or a size or SHA-256 mismatch (`stored object checksum or size mismatch`) stops the entire run without increasing the tenant’s failure count. Check the bucket, object key and stored bytes before retrying.
+- **Catalog conflict.** If the verified object and batch disagree with the catalog on SHA-256, byte length, sample count or time range (`archive manifest mismatch`), the job rolls back the batch. Once it records the tenant’s retry in `telemetry_archive_failures`, other tenants can use the remaining batch budget. Check the matching `tenant_id` and `object_key` in `telemetry_archives`.
 
 With pacing disabled, the job can read one page ahead for the same tenant and UTC day while compressing and uploading a page that reached the 32 MiB JSONL byte budget. Upload, read-back verification and commit remain serial. The next batch rechecks the lease and oldest eligible row. A failed speculative read or a changed queue head triggers a fresh read. In the batch log, `prefetched=true` indicates a cache hit and `read` counts foreground reads and time blocked on prefetch.
 

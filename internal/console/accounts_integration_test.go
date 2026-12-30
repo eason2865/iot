@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc"
 
@@ -189,5 +190,45 @@ func TestAccountRequiresUniqueEmail(t *testing.T) {
 		if _, err := db.Exec(`INSERT INTO console_accounts(username,email,key_hash,access) VALUES('raw',$1,'key','{}')`, email); err == nil {
 			t.Fatalf("database accepted %v", email)
 		}
+	}
+}
+
+func TestSessionLookupTimeoutReturnsServiceError(t *testing.T) {
+	db, _ := isolatedConsoleDB(t)
+	g := oidcGateway(t, "", testOrigin, db)
+	login := httptest.NewRequest(http.MethodPost, testOrigin+"/console/api/session",
+		strings.NewReader(fmt.Sprintf(`{"user":"reader","key":%q}`, strings.Repeat("r", 40))))
+	login.Header.Set("X-Console-Request", "1")
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, login)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("login: %d %s", w.Code, w.Body)
+	}
+	server := httptest.NewUnstartedServer(g)
+	server.Config.WriteTimeout = 3300 * time.Millisecond
+	server.Start()
+	defer server.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("LOCK TABLE console_accounts IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/console/api/session", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(loginCookie(w, "iot_console"))
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("blocked session lookup returned %d", resp.StatusCode)
 	}
 }

@@ -176,7 +176,16 @@ gateway:
 
 Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭据，Core 读取 TDengine 测点，Worker 另读 TDengine 及可选的租户告警 Webhook 配置。gRPC 两端各自只挂载 CA、本端证书和私钥。
 
-`deviceWorker.tenantIDs` 可填逗号分隔的租户 ID。Worker 按其范围订阅 MQTT 回执和影子、处理 Kafka 消息、扫描离线规则及清理通知。留空覆盖所有租户。配置告警通知时，`FLEET_WEBHOOK_TENANT` 必须在该 Worker 的处理范围内。
+Worker 按租户范围订阅 MQTT 回执和影子、处理 Kafka 消息、扫描离线规则及清理通知。配置告警通知时，`FLEET_WEBHOOK_TENANT` 必须在该范围内。只有省略 `deviceWorker.tenantIDs` 且不设置环境变量 `DEVICE_WORKER_TENANT_IDS` 时，Worker 才处理全部租户。
+
+要限定范围，在 Helm values 文件中填写字符串列表。下例包含两个租户，`west,plant` 中的逗号属于租户 ID。
+
+```yaml
+deviceWorker:
+  tenantIDs: ["factory", "west,plant"]
+```
+
+Helm 会把列表序列化为 JSON 数组。直接启动时可执行 `export DEVICE_WORKER_TENANT_IDS='["factory","west,plant"]'`。空值、`[]`、`null`、逗号分隔的字符串或非法租户 ID 都会导致 Helm 渲染或 Worker 启动时校验失败。
 
 使用 `charts/iot/values-production.yaml` 叠加默认配置，替换其中的内部 DNS、镜像与 Secret。该配置启用 mTLS、四个 HPA、节点/可用区分散和 startup probes；Kafka 新 topic 为 6 分区、RF=3、min ISR=2。集群需提供 metrics-server 和足够故障域，现有 topic 的分区与副本需运维单独调整。调度分散采用 ScheduleAnyway，是软约束。
 
@@ -260,7 +269,10 @@ Core 每 30 秒采集存储指标。先确认 `iot_telemetry_storage_sample_up=1
 
 手动和定时归档共用一份 4 分钟的数据库租约。每次任务有独立代次，每批开始和清理前续租。并发任务遇到 `archive already leased` 会退出，不改写运行中任务的结果。失去租约的任务不能发布最终状态。检查待重试租户或刷新流量统计失败时停止后续维护，已登记的租户退避不阻止清理。每批在事务外压缩、上传并回读，单批处理期限为 3 分钟。提交时检查租约代次、原文版本及回执数。进程在上传后中断可能留下未登记对象，等待租约过期后重试。手动导出与自动归档使用相同的 JSONL 字段，包含 `measurements`。手动导出保留原文。分钟汇总、回执和拒收记录分别按每批最多 10,000 条清理。
 
-去重回执到期后，重放相同数据可能生成已登记的对象键。任务会回读校验对象，并核对目录中的哈希、字节数、样本数和起止时间。全部一致时才清理本次重放的原文，已登记对象不会重复计数。若不一致，任务保留原文并记录该租户的失败原因。
+去重回执到期后，重放相同数据可能生成已登记的对象键。任务先从 S3 回读对象，再核对 PostgreSQL 归档目录。两项校验都通过后才清理本次重放的原文，已登记对象只计数一次。两类失败都会保留该批原文。
+
+- **S3 回读失败。** 读取出错，或字节数、SHA-256 不符（`stored object checksum or size mismatch`），会中止整轮任务，不增加租户失败次数。重试前先核对桶、对象键和实际对象内容。
+- **归档目录冲突。** 回读通过后，若对象和批次的 SHA-256、字节数、样本数或起止时间与目录不符（`archive manifest mismatch`），任务回滚该批事务。在 `telemetry_archive_failures` 登记该租户的重试后，其他租户可以继续使用剩余批次。按 `tenant_id` 和 `object_key` 核对 `telemetry_archives` 中的记录。
 
 未限速时，一批 JSONL 达到 32 MiB 字节预算后，任务可以在压缩和上传期间预读同一租户、同一 UTC 日的下一页。最多缓存一页，上传、回读校验和数据库提交依次进行。下一批重新检查租约和最早可归档记录，顺序变化时丢弃预读结果。预读失败会回到正常读取路径。日志中的 `prefetched=true` 表示本批命中预读，`read` 仅计算前台读取和等待预读的耗时。
 

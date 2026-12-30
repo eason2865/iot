@@ -19,13 +19,23 @@ import (
 
 type CommandRequest struct {
 	Payload    json.RawMessage `json:"payload"`
-	TTLSeconds *int32          `json:"ttlSeconds,omitempty"`
+	TTLSeconds optionalTTL     `json:"ttlSeconds"`
+}
+
+// A pointer field alone would silently turn an explicit null into the default TTL.
+type optionalTTL struct{ seconds *int32 }
+
+func (t *optionalTTL) UnmarshalJSON(raw []byte) error {
+	if err := json.Unmarshal(raw, &t.seconds); err != nil || t.seconds == nil {
+		return errors.New("ttlSeconds must be an integer")
+	}
+	return nil
 }
 
 func SubmitCommand(ctx context.Context, client corev1.CoreServiceClient, tenant, device, key string, req CommandRequest) (contracts.CommandResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, RPCTimeout)
 	defer cancel()
-	input := &corev1.CreateCommandRequest{TenantId: tenant, DeviceId: device, IdempotencyKey: key, Payload: req.Payload, TtlSeconds: req.TTLSeconds}
+	input := &corev1.CreateCommandRequest{TenantId: tenant, DeviceId: device, IdempotencyKey: key, Payload: req.Payload, TtlSeconds: req.TTLSeconds.seconds}
 	res, err := client.CreateCommand(ctx, input)
 	// A lost RPC response may follow a committed insert. Only the same key
 	// can safely retry, and both calls share the original request deadline.

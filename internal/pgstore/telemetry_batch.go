@@ -42,7 +42,7 @@ func (s *PostgresStore) admitBatch(ctx context.Context, records []telemetry.Reco
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return result
+		return telemetry.BatchSnapshotFailure(result, err)
 	}
 	defer tx.Rollback()
 	// Capture the activation before locking, exactly as in telemetrypg.Admit.
@@ -51,7 +51,7 @@ func (s *PostgresStore) admitBatch(ctx context.Context, records []telemetry.Reco
  LEFT JOIN devices d ON (d.tenant_id,d.device_id)=(b.tenant,b.device)
  AND d.lifecycle='active' AND d.secret_hash<>''`, tenants, devices)
 	if err != nil {
-		return result
+		return telemetry.BatchSnapshotFailure(result, err)
 	}
 	defer rows.Close()
 	count := 0
@@ -59,8 +59,8 @@ func (s *PostgresStore) admitBatch(ctx context.Context, records []telemetry.Reco
 		var i int
 		var at time.Time
 		var version sql.NullInt64
-		if rows.Scan(&i, &at, &version) != nil {
-			return result
+		if err := rows.Scan(&i, &at, &version); err != nil {
+			return telemetry.BatchSnapshotFailure(result, err)
 		}
 		if !version.Valid {
 			result[i-1] = telemetry.Admission{Outcome: telemetry.Denied, Err: telemetry.ErrDeviceUnavailable}
@@ -70,7 +70,10 @@ func (s *PostgresStore) admitBatch(ctx context.Context, records []telemetry.Reco
 		r.ReceivedAt, r.ActivationVersion = at, version.Int64
 		count++
 	}
-	if rows.Err() != nil || count != len(records) {
+	if err := rows.Err(); err != nil {
+		return telemetry.BatchSnapshotFailure(result, err)
+	}
+	if count != len(records) {
 		return result
 	}
 

@@ -143,7 +143,7 @@ func TestCommandTransitionAuditAtomicity(t *testing.T) {
 				}
 			}
 			if event == "requeued" {
-				if _, err = s.db.Exec(`UPDATE commands SET dispatch_attempts=9 WHERE id=$1`, cmd.ID); err != nil {
+				if _, err = s.db.Exec(`UPDATE commands SET dispatch_attempts=9, notification_published_at=now()-interval '1 hour' WHERE id=$1`, cmd.ID); err != nil {
 					t.Fatal(err)
 				}
 			}

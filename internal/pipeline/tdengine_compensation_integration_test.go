@@ -16,6 +16,7 @@ import (
 	"iot/internal/device"
 	"iot/internal/instrument"
 	"iot/internal/pgstore"
+	"iot/internal/productmodel"
 	"iot/internal/telemetry"
 	telemetrypg "iot/internal/telemetry/postgres"
 	"iot/internal/telemetry/tdengine"
@@ -49,6 +50,56 @@ func shortRetentionFixture(t *testing.T, metrics *instrument.Metrics) (*tdengine
 	}
 	t.Cleanup(func() { _ = w.Close() })
 	return w, admin, database
+}
+
+func TestHistoryPrecisionAcrossProjection(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	model := productmodel.Model{ID: "meter", Label: "Meter", Version: 1,
+		Metrics: []productmodel.Metric{{Key: "reading", Label: "Reading", Min: -1e16, Max: 1e16}}}
+	if err := s.PublishProductModel(ctx, "t", model); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateDeviceContext(ctx, device.Device{TenantID: "t", DeviceID: "meter", ProductID: model.ID, Secret: "example-device-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().UTC().Truncate(time.Minute).Add(-time.Minute)
+	end := start.Add(time.Minute)
+	var records []telemetry.Record
+	for i, raw := range []string{`{"reading":9007199254740993}`, `{"reading":-9007199254740992}`} {
+		rec, err := s.RecordTelemetryContext(ctx, contracts.Envelope{TenantID: "t", DeviceID: "meter", MsgID: fmt.Sprint(i),
+			Ts: start.UnixMilli() + int64(i), Type: "telemetry", Version: "v1", Payload: []byte(raw)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, rec)
+	}
+	// Exact JSONB inputs sum to one, but the two float64 measurements cancel.
+	var sum int
+	if err := s.db.QueryRowContext(ctx, "SELECT sum((payload->>'reading')::numeric) FROM telemetry_records").Scan(&sum); err != nil || sum != 1 {
+		t.Fatalf("raw payload sum=%d err=%v", sum, err)
+	}
+	check := func(source string, points []telemetry.Point, err error) {
+		t.Helper()
+		if err != nil || len(points) != 1 || points[0].Count != 2 || points[0].Value != 0 {
+			t.Fatalf("%s history=%+v err=%v", source, points, err)
+		}
+	}
+	points, _, err := s.FleetHistory(ctx, "t", "meter", "reading", start, end, false)
+	check("PostgreSQL", points, err)
+
+	w := shortRetentionWriter(t)
+	if err := w.WriteBatch(ctx, records); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkTelemetryTDengineWrittenContext(ctx, records...); err != nil {
+		t.Fatal(err)
+	}
+	// Read the projection directly too, so fallback cannot mask a sink failure.
+	points, err = w.Series(ctx, "t", "meter", "reading", start, end, time.Time{}, telemetry.HistoryWidth(start, end))
+	check("TDengine", points, err)
+	s.AttachHistory(w)
+	points, _, err = s.FleetHistory(ctx, "t", "meter", "reading", start, end, false)
+	check("after projection", points, err)
 }
 
 func TestTimestampRangeRejectionDoesNotBlockCompensation(t *testing.T) {

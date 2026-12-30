@@ -144,8 +144,8 @@ func parseManagementRequest(r *http.Request, prefix string) (ManagementParameter
 	if len(query.Get("cursor")) > 4096 {
 		return p, fmt.Errorf("cursor exceeds 4096 bytes")
 	}
-	if len(r.Header.Values("Idempotency-Key")) > 1 {
-		return p, fmt.Errorf("Idempotency-Key must have exactly one value")
+	if keys := r.Header.Values("Idempotency-Key"); len(keys) > 1 || (len(keys) == 1 && (keys[0] == "" || contracts.ValidateIdempotencyKey(keys[0]) != nil)) {
+		return p, fmt.Errorf("Idempotency-Key must have one value of 1 to 128 visible ASCII characters")
 	}
 	p.Query = query
 	return p, nil

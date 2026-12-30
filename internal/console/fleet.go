@@ -50,7 +50,7 @@ func (g *gateway) registerFleet() {
 	g.tenantRoute("GET", fleetPrefix+"/devices/{device}/history", auditRule{}, read, g.fleetHistory, historyTimeout+2*time.Second)
 	g.fleetRoute("GET", "/sites", auditRule{}, read, g.energySites)
 	g.fleetRoute("GET", "/rules", auditRule{}, read, g.fleetRules)
-	g.fleetRoute("POST", "/rules", auditRule{action: "fleet.rule.create"}, allow("alarm:rule:create", "alarm:rule:update"), g.addFleetRule)
+	g.fleetRoute("POST", "/rules", auditRule{action: "fleet.rule.create", classify: fleetRuleIntent, limit: tenantRequestLimit}, allow("alarm:rule:create", "alarm:rule:update"), g.addFleetRule)
 	g.fleetRoute("GET", "/webhook-failures", auditRule{}, read, g.failedWebhookDeliveries)
 	g.fleetRoute("POST", "/webhook-failures/{delivery}/retries", auditRule{action: "fleet.webhook.retry", path: "delivery"}, allow("webhook:retry"), g.retryWebhookDelivery)
 	g.fleetRoute("GET", "/alarms", auditRule{}, read, g.fleetAlarms)
@@ -291,11 +291,21 @@ func (g *gateway) fleetRules(w http.ResponseWriter, r *http.Request) {
 	tenantResult(w, map[string]any{"items": mapItems(response.GetRules(), fleetRule), "next": next}, err)
 }
 
-func (g *gateway) addFleetRule(w http.ResponseWriter, r *http.Request) {
-	var rule struct {
-		alarm.Rule
-		ReplacesID int64 `json:"replacesId,string"`
+type fleetRuleInput struct {
+	alarm.Rule
+	ReplacesID int64 `json:"replacesId,string"`
+}
+
+func fleetRuleIntent(raw []byte) (action, target string) {
+	var rule fleetRuleInput
+	if json.Unmarshal(raw, &rule) == nil && rule.ReplacesID != 0 {
+		return "fleet.rule.update", strconv.FormatInt(rule.ReplacesID, 10)
 	}
+	return "fleet.rule.create", ""
+}
+
+func (g *gateway) addFleetRule(w http.ResponseWriter, r *http.Request) {
+	var rule fleetRuleInput
 	if decodeTenantRequest(w, r, &rule) {
 		permission := "alarm:rule:create"
 		if rule.ReplacesID != 0 {

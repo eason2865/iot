@@ -18,7 +18,7 @@ import (
 func checkNoCommandWork(t *testing.T, s *testStore, id string) {
 	t.Helper()
 	var clear bool
-	if err := s.db.QueryRow(`SELECT NOT notification_pending AND dispatch_lease_until IS NULL
+	if err := s.db.QueryRow(`SELECT notification_published_at IS NULL AND dispatch_lease_until IS NULL
 	 AND delivery_lease_until IS NULL FROM commands WHERE id=$1`, id).Scan(&clear); err != nil || !clear {
 		t.Fatalf("command %s retained pending work: %v", id, err)
 	}
@@ -507,7 +507,7 @@ func TestAbandonedDeliveryResultIndependentOfSweep(t *testing.T) {
 		if err = updateCurrentDevice(ctx, s, "t", "d", device.Update{Lifecycle: "disabled"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = s.db.Exec(`UPDATE commands SET delivery_lease_until=now()-interval '5 minutes',updated_at=now()-interval '6 minutes' WHERE id=$1`, cmd.ID); err != nil {
+		if _, err = s.db.Exec(`UPDATE commands SET delivery_lease_until=now()-interval '5 minutes',delivery_admitted_at=now()-interval '6 minutes' WHERE id=$1`, cmd.ID); err != nil {
 			t.Fatal(err)
 		}
 		sweep := func() {
@@ -536,7 +536,7 @@ func TestUnclaimedPublicationRetriesWithinDefaultTTL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.db.Exec(`UPDATE commands SET status='published',dispatch_attempts=1,updated_at=now()-interval '31 seconds' WHERE id=$1`, cmd.ID); err != nil {
+	if _, err = s.db.Exec(`UPDATE commands SET status='published',dispatch_attempts=1,notification_published_at=now()-interval '31 seconds' WHERE id=$1`, cmd.ID); err != nil {
 		t.Fatal(err)
 	}
 	n, ended, err := s.RecoverStaleCommandsContext(ctx, s.CommandAckTimeout(), command.MaxDispatchAttempts)
@@ -575,14 +575,14 @@ func TestDelayedKafkaNotificationSurvivesRedispatch(t *testing.T) {
 	first := publishNotice(t, s)
 	// At 30s the dispatcher repeats the notification. Kafka delivers the
 	// original at 35s, before the second one can reach a worker.
-	if _, err := s.db.Exec(`UPDATE commands SET updated_at=now()-interval '30 seconds'`); err != nil {
+	if _, err := s.db.Exec(`UPDATE commands SET notification_published_at=now()-interval '30 seconds'`); err != nil {
 		t.Fatal(err)
 	}
 	if n, _, err := s.RecoverStaleCommandsContext(ctx, s.CommandAckTimeout(), command.MaxDispatchAttempts); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
 	next := publishNotice(t, s)
-	if _, err := s.db.Exec(`UPDATE commands SET created_at=now()-interval '35 seconds',expires_at=now()+interval '265 seconds',updated_at=now()-interval '5 seconds'`); err != nil {
+	if _, err := s.db.Exec(`UPDATE commands SET created_at=now()-interval '35 seconds',expires_at=now()+interval '265 seconds',notification_published_at=now()-interval '5 seconds'`); err != nil {
 		t.Fatal(err)
 	}
 	w := Worker{store: s}
@@ -613,7 +613,7 @@ func TestNotificationBudgetAndDeliveryFence(t *testing.T) {
 	var notices []command.Record
 	for i := 0; i < command.MaxDispatchAttempts; i++ {
 		notices = append(notices, publishNotice(t, s))
-		if _, err := s.db.Exec("UPDATE commands SET updated_at=now()-interval '31 seconds'"); err != nil {
+		if _, err := s.db.Exec("UPDATE commands SET notification_published_at=now()-interval '31 seconds'"); err != nil {
 			t.Fatal(err)
 		}
 		if _, ended, err := s.RecoverStaleCommandsContext(ctx, s.CommandAckTimeout(), command.MaxDispatchAttempts); err != nil || ended != 0 {
@@ -705,7 +705,7 @@ func TestFinalRedispatchSurvivesShortAckWindow(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := s.db.Exec(`UPDATE commands SET updated_at=now()-interval '2s' WHERE id=$1`, cmd.ID); err != nil {
+			if _, err := s.db.Exec(`UPDATE commands SET delivery_admitted_at=now()-interval '2s' WHERE id=$1`, cmd.ID); err != nil {
 				t.Fatal(err)
 			}
 			if outcome == "ack" {

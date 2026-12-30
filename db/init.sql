@@ -200,8 +200,13 @@ CREATE TABLE commands (
   trace_parent TEXT NOT NULL DEFAULT '',
   -- All Kafka notices up to this sequence belong to the last MQTT lease.
   delivery_dispatch INTEGER NOT NULL DEFAULT 0,
-  notification_pending BOOLEAN NOT NULL DEFAULT FALSE,
+  -- Non-null while an unconsumed Kafka notice is outstanding.
+  notification_published_at TIMESTAMPTZ,
   delivery_attempt INTEGER NOT NULL DEFAULT 0,
+  -- Only a new MQTT admission starts another unconfirmed-delivery window.
+  delivery_admitted_at TIMESTAMPTZ,
+  CHECK ((delivery_attempt = 0 AND delivery_admitted_at IS NULL)
+      OR (delivery_attempt > 0 AND delivery_admitted_at IS NOT NULL)),
   delivery_lease_until TIMESTAMPTZ,
   delivery_revoked BOOLEAN NOT NULL DEFAULT FALSE,
   expires_at TIMESTAMPTZ NOT NULL DEFAULT (now() + interval '5 minutes'),
@@ -226,7 +231,8 @@ CREATE TABLE command_events (
   command_id TEXT NOT NULL REFERENCES commands(id) ON DELETE CASCADE,
   event_type TEXT NOT NULL,
   detail JSONB NOT NULL DEFAULT '{}'::jsonb,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  -- The state transition supplies its observation time, including after a lock wait.
+  created_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE INDEX idx_devices_tenant ON devices(tenant_id);

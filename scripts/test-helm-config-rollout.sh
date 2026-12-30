@@ -194,3 +194,16 @@ if helm template iot charts/iot "${regional[@]}" "${gateway[@]}" >/dev/null 2>&1
   echo "Two console entrypoints enabled" >&2
   exit 1
 fi
+
+# Tenant IDs are opaque MQTT topic parts. Never reinterpret a comma as a delimiter.
+helm template iot charts/iot --show-only templates/configmap.yaml --set-json 'deviceWorker.tenantIDs=["west,plant",","]' |
+  ruby -ryaml -rjson -e '
+    value = YAML.load(STDIN.read).fetch("data").fetch("DEVICE_WORKER_TENANT_IDS")
+    abort "Worker scope changed" unless JSON.parse(value) == ["west,plant", ","]
+  '
+for ids in '[]' '[""]' '["west",null]' '"west,plant"'; do
+  if helm template iot charts/iot --set-json "deviceWorker.tenantIDs=$ids" >/dev/null 2>&1; then
+    echo "invalid worker scope accepted: $ids" >&2
+    exit 1
+  fi
+done

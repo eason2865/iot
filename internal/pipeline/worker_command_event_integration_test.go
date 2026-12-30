@@ -161,7 +161,7 @@ func TestInvalidEventRejectedAndMQTTFailureKeepsAdmission(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = s.db.Exec(`UPDATE commands SET status='published',dispatch_attempts=2 WHERE id=$1`, cmd.ID); err != nil {
+			if _, err = s.db.Exec(`UPDATE commands SET status='published',dispatch_attempts=2,notification_published_at=now() WHERE id=$1`, cmd.ID); err != nil {
 				t.Fatal(err)
 			}
 			cmd.DispatchAttempts = attempt

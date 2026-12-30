@@ -15,14 +15,14 @@ func ResumeNotices(ctx context.Context, tx *sql.Tx, tenant string, ids []string)
 		SELECT id,status,expires_at,dispatch_attempts FROM commands
 		WHERE tenant_id=$1 AND id=ANY($2::text[]) AND delivery_attempt=0 AND NOT delivery_revoked
 		ORDER BY id FOR UPDATE
-	), reusable AS (
-		UPDATE commands c SET status='created', next_dispatch_at=statement_timestamp(), updated_at=statement_timestamp()
-		FROM locked l WHERE c.id=l.id AND l.status IN ('created','published')
-		  AND l.expires_at>clock_timestamp() AND l.dispatch_attempts<$3
-		RETURNING c.id
+	), `+observeLockedSQL+`, reusable AS (
+		UPDATE commands c SET status='created', next_dispatch_at=l.observed_at, updated_at=l.observed_at
+		FROM observed l WHERE c.id=l.id AND l.status IN ('created','published')
+		  AND l.expires_at>l.observed_at AND l.dispatch_attempts<$3
+		RETURNING c.id,c.updated_at
 	), audit AS (
-		INSERT INTO command_events(command_id,event_type,detail)
-		SELECT id,'requeued','{"reason":"notification_resumed"}'::jsonb FROM reusable
+		INSERT INTO command_events(command_id,event_type,detail,created_at)
+		SELECT id,'requeued','{"reason":"notification_resumed"}'::jsonb,updated_at FROM reusable
 	)
 	SELECT id FROM locked EXCEPT SELECT id FROM reusable`, tenant, ids, command.MaxDispatchAttempts)
 	if err != nil {

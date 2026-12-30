@@ -9,10 +9,18 @@ import (
 )
 
 // Runtime counters describe the generator process, not an individual stream.
-// Snapshot in the verifier so continuous windows never reset shared counters.
+// Read cumulative counters without stopping the process or resetting them.
 func generatorCounters(end int) {
-	samples := []metrics.Sample{{Name: "/sched/latencies:seconds"}, {Name: "/sched/pauses/total/gc:seconds"}}
+	samples := []metrics.Sample{
+		{Name: "/sched/latencies:seconds"},
+		{Name: "/sched/pauses/total/gc:seconds"},
+		{Name: "/gc/heap/live:bytes"},
+		{Name: "/memory/classes/heap/stacks:bytes"},
+		{Name: "/gc/limiter/last-enabled:gc-cycle"},
+	}
 	metrics.Read(samples)
+	fmt.Printf("generator_sample active_s=%d epoch_ms=%d live_bytes=%d stack_bytes=%d gc_limiter_cycle=%d\n",
+		end, time.Now().UnixMilli(), samples[2].Value.Uint64(), samples[3].Value.Uint64(), samples[4].Value.Uint64())
 	for _, sample := range samples {
 		if sample.Value.Kind() != metrics.KindFloat64Histogram {
 			continue

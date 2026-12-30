@@ -5,6 +5,36 @@ from pathlib import Path
 
 
 class SamplingTest(unittest.TestCase):
+    def test_invalid_group_commit_delay_stops_before_docker(self):
+        for delay in ("-1", "100001", "3ms"):
+            with self.subTest(delay=delay):
+                result = subprocess.run(["bash", "-c", 'CAPACITY_COMMIT_DELAY_US=$1 bash scripts/test-capacity.sh',
+                                         "bash", delay], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Expected CAPACITY_COMMIT_DELAY_US", result.stderr)
+
+    def test_memory_pressure_does_not_change_safety_budget(self):
+        script = """
+            source scripts/loadtest/guard.sh
+            project=test
+            bounded() { cat; }
+            storage_memory postgres
+        """
+        counters = ("950\n1000\nactive_file 50\ninactive_file 30\nfile_dirty 10\n"
+                    "file_writeback 10\nanon 700\nshmem 120\n")
+        extra = ("memory_some_us 190\npgmajfault 31\nswap_bytes 0\n"
+                 "guest_available_kib 512\npswpin 12\npswpout 14\n")
+        for sample in (counters, counters + extra):
+            with self.subTest(sample=sample):
+                output = subprocess.run(["bash", "-c", script], input=sample, check=True,
+                                        capture_output=True, text=True).stdout
+                self.assertTrue(output.startswith("89.00 anon=700 shmem=120 clean_file=60"))
+                if sample == counters:
+                    self.assertNotIn("swap", output)
+                else:
+                    self.assertIn("memory_some_us=190 pgmajfault=31 swap_bytes=0", output)
+                    self.assertIn("guest_swap_in_pages=12 guest_swap_out_pages=14", output)
+
     def test_host_swap_uses_system_page_size(self):
         for counters, page_size, expected in (
             ("Swapins:  12000000.\nSwapouts:  3.\n", 16384, "196608000000 out_bytes=49152"),
@@ -106,8 +136,9 @@ class SamplingTest(unittest.TestCase):
                 }
                 now=100
                 date() { echo "$now"; }
-                compose=(stub)
-                stub() {
+                project=test
+                docker() {
+                    [[ $1 == exec && $2 == test-postgres-1 ]] || return 1
                     case "$*" in
                         *psql*) [[ $now != 110 ]] && echo "postgres_io {}" ;;
                         *) good management-api:9100
@@ -151,9 +182,12 @@ class SamplingTest(unittest.TestCase):
                 }
                 sample() {
                     record_sample stats 1
-                    record_sample postgres 1
+                    collect_postgres
                     collect_metrics
                 }
+                project=test
+                collect_host_swap() { :; }
+                bounded() { echo 'postgres_io {}'; }
                 ready=0
                 init_sampling
                 echo "connections target=10000" | track_load_phase
@@ -173,6 +207,29 @@ class SamplingTest(unittest.TestCase):
                              ["0", "0", "0", "1", "1", "1", "1"])
             self.assertIn("sample_gap_seconds=65", result.stderr)
             self.assertIn("no_complete_mixed_sample", result.stderr)
+
+    def test_reconnect_cannot_cover_missing_mixed_postgres_sample(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(["bash", "-euc", """
+                source scripts/loadtest/sampling.sh
+                dir=$1 project=test mixed_traffic=1
+                targets=(management-api:9100)
+                collect_host_swap() { :; }
+                bounded() { echo 'postgres_io {}'; }
+                init_sampling
+                record_sample stats 1
+                collect_postgres
+                echo mixed_start | track_load_phase
+                record_sample management-api:9100 1
+                record_mixed_sample management-api:9100 1
+                bounded() { echo mixed_end | track_load_phase >&2; echo 'postgres_io {}'; }
+                collect_postgres
+                bounded() { echo 'postgres_io {}'; }
+                collect_postgres
+                finish_sampling
+            """, "test", directory], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("no_complete_mixed_sample source=postgres", result.stderr)
 
     def test_wait_for_all_worker_probes(self):
         with tempfile.TemporaryDirectory() as directory:

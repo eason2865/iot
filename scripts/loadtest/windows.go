@@ -44,6 +44,8 @@ func (budget *mixedBudget) run(ctx context.Context, duration time.Duration, cont
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	defer cancel()
+	// Exclude connection setup from the first runtime counter delta.
+	generatorCounters(0)
 	started := time.Now()
 	var pending <-chan windowResult
 	check := func(r windowResult) error {

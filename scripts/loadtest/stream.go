@@ -8,11 +8,12 @@ import (
 )
 
 type offer struct {
-	id     string
-	device *meter
-	start  time.Time
-	lag    time.Duration
-	err    error
+	id                 string
+	device             *meter
+	start              time.Time
+	lag                time.Duration
+	slotWait, response time.Duration
+	err                error
 }
 
 func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
@@ -40,11 +41,19 @@ func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
 		return false, err
 	}
 	sent := make(map[string]offer, len(offers))
+	responses := make([]time.Duration, 0, len(offers))
+	var slotWaits int
+	var maxWait time.Duration
 	var unavailableCount, found int
 	var maxLag time.Duration
 	lateStarts := 0
 	for _, o := range offers {
 		maxLag = max(maxLag, o.lag)
+		responses = append(responses, o.response)
+		if o.slotWait > 0 {
+			slotWaits++
+			maxWait = max(maxWait, o.slotWait)
+		}
 		if o.start.Sub(start) >= duration {
 			lateStarts++
 		}
@@ -71,6 +80,8 @@ func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
 	}
 	fmt.Printf("%s rate=%d attempted=%d accepted=%d elapsed_s=%.2f max_schedule_lag_ms=%.2f\n", kind, rate, len(offers), len(sent)-found, time.Since(start).Seconds(), float64(maxLag)/float64(time.Millisecond))
 	fmt.Printf("schedule_histogram stage=%s kind=%s upper_ms=1,2,5,10,50,inf counts=%v\n", step.label, kind, scheduleHistogram(offers))
+	fmt.Printf("sender stage=%s kind=%s slot_waits=%d max_slot_wait_ms=%.2f response_p95_ms=%.2f\n",
+		step.label, kind, slotWaits, float64(maxWait)/float64(time.Millisecond), summarize(responses).quantile(95))
 	if unavailableCount > 0 {
 		fmt.Printf("command_response_failures=%d found_by_key=%d unresolved=%d\n", unavailableCount, found, unavailableCount-found)
 	}

@@ -2,6 +2,11 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+export CAPACITY_COMMIT_DELAY_US=${CAPACITY_COMMIT_DELAY_US:-0}
+if ! [[ $CAPACITY_COMMIT_DELAY_US =~ ^(0|[1-9][0-9]{0,4}|100000)$ ]]; then
+  echo 'Expected CAPACITY_COMMIT_DELAY_US between 0 and 100000 microseconds' >&2
+  exit 1
+fi
 export APP_IMAGE="${APP_IMAGE:-$(make -s image-name)}"
 arch=$(docker image inspect "$APP_IMAGE" --format '{{.Architecture}}')
 workers=${CAPACITY_WORKERS:-1}
@@ -164,7 +169,7 @@ done
 # /readyz intentionally allows degraded Kafka. Measure steady-state traffic
 # only after both groups have assigned partitions to every configured Worker.
 groups_ready() {
-  "${compose[@]}" exec -T kafka /opt/kafka/bin/kafka-consumer-groups.sh \
+  "${compose[@]}" exec -T -e 'KAFKA_HEAP_OPTS=-Xms16m -Xmx128m -XX:ActiveProcessorCount=2' kafka /opt/kafka/bin/kafka-consumer-groups.sh \
     --bootstrap-server kafka:9092 --describe --all-groups --state --timeout 5000 |
     awk -v expected="$workers" '
       NF >= 3 && $(NF-1) == "Stable" && $NF == expected {

@@ -11,7 +11,7 @@
 | 万设备混合负载与多租户归档并发 | 6.39 | 4 / 4 个窗口通过，归档对账通过 |
 | 归档与写入并发 | 6.50 | 三轮写入和归档均达标，仍有短时排队 |
 | 命令 WAL 写入量 | 6.58 | 两种回执各完成两轮数据库基准，未覆盖网络投递 |
-| 万设备混合负载 120 秒 | 6.58 | 3 / 4 个窗口通过，首个窗口的遥测和命令 P95 超过 2 秒 |
+| 万设备混合负载，两轮各 120 秒 | 应用 6.58，工具 6.60 | 8 / 8 个窗口通过，均完成首次重连 |
 | 万设备每秒 2,500 条遥测，两轮各 120 秒 | 6.29 | 8 / 8 个窗口通过 |
 | TDengine 补偿批量写入 | 6.26 | 单项基准，未覆盖全链路 |
 | 万设备混合负载 24 小时 | 6.50 | 记录 22 / 2,880 个窗口，4 个超标，提前中止，未通过 |
@@ -74,20 +74,20 @@ ARCHIVE_WORKLOAD=mixed ARCHIVE_BATCHES=50 ARCHIVE_WRITERS=2 ARCHIVE_REQUIRE_RATE
 
 2 个接入副本各允许 10 条 PostgreSQL 连接，搭配 2 个 Worker。每秒计划发送 167 条遥测和 20 条命令，1 个客户端每隔至少 10 毫秒查询一次设备状态。每个窗口完成对账后再进入下一窗口，累计发流 120 秒。
 
-压测库设置 `wal_init_zero=off`，同步提交、`fsync` 和整页写保护均开启。共核验 20,040 条遥测和 2,400 条命令，状态查询 9,316 次，覆盖 9,316 台设备。10,000 台设备均在首次重连时成功，耗时 107.65 秒。重复下发、ACK 错误和命令 HTTP 重试均为 0，EMQX 未记录邮箱溢出关闭或会话队列丢弃。
+两轮分别从空库开始，均计入首个窗口。隔离压测库设为 `wal_init_zero=off`、`commit_delay=3000` 微秒、`commit_siblings=1`。两轮采样均确认同步提交、`fsync` 和整页写保护开启。下表列出各轮首窗和各项最慢窗口的 P95。
 
-| 窗口 | 遥测 P95 | 命令 P95 | 状态查询 P95 | 严格验收 |
-| --- | ---: | ---: | ---: | --- |
-| 1 | 4,505.17 ms | 9,242.90 ms | 53.68 ms | 未通过 |
-| 2 | 49.31 ms | 24.85 ms | 3.01 ms | 通过 |
-| 3 | 50.52 ms | 28.63 ms | 3.75 ms | 通过 |
-| 4 | 346.60 ms | 507.42 ms | 6.14 ms | 通过 |
+| 轮次 | 首窗遥测 | 首窗命令 | 最慢遥测 | 最慢命令 | 最慢状态查询 | 严格验收 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 557.98 ms | 697.62 ms | 972.51 ms | 1,447.14 ms | 18.13 ms | 4 / 4 |
+| 2 | 1,289.48 ms | 1,540.80 ms | 1,289.48 ms | 1,540.80 ms | 5.38 ms | 4 / 4 |
 
-首个窗口有 2 条已收件遥测由后台补写完成。该窗口内相邻两次采样之间，WAL 同步 359 次，累计耗时增加 5,655 毫秒，平均每次约 15.75 毫秒，同期内存换出量增加约 1.6 GiB。发流器也出现迟发，现有采样无法区分各因素对延迟的贡献。
+每轮核验 20,040 条遥测和 2,400 条命令。两轮分别查询状态 10,052 次和 10,210 次，均覆盖 10,000 台设备。首次重连均为 10,000 / 10,000，分别耗时 116.24 秒和 131.69 秒。没有跨窗口迟发、重复下发、ACK 错误或命令 HTTP 重试。EMQX 未记录邮箱溢出关闭或会话队列丢弃。
+
+混合阶段首末 PostgreSQL 采样之间，两轮平均每秒同步 WAL 约 206 次和 227 次。两轮中，遥测发流器遇到发送位满额后，超过计划发送时刻的最长等待分别为 178 和 453 毫秒。宿主机存在换页，容器所在虚拟机的换出计数没有增加。并发负载和磁盘竞争随轮次变化，短测结果不能单独证明某个参数的收益或长期稳定性。
 
 ### 万设备混合负载 24 小时
 
-6.50 使用与混合短测相同的负载，隔离库设为 `wal_init_zero=off`，同步提交、`fsync` 和整页写保护均开启。计划运行 2,880 个窗口，实际记录 22 个窗口，累计发流 11 分钟。压测程序报设备断开或 ACK 失败，提前退出，未执行最终重连检查。
+6.50 使用与混合短测相同的发流速率，隔离库设为 `wal_init_zero=off`，同步提交、`fsync` 和整页写保护均开启。计划运行 2,880 个窗口，实际记录 22 个窗口，累计发流 11 分钟。压测程序报设备断开或 ACK 失败，提前退出，未执行最终重连检查。
 
 | 业务 | 已记录窗口累计数量 | 最慢窗口 P95 |
 | --- | ---: | ---: |
@@ -140,10 +140,11 @@ ARCHIVE_WORKLOAD=mixed ARCHIVE_BATCHES=50 ARCHIVE_WRITERS=2 ARCHIVE_REQUIRE_RATE
 
 ### 复跑本次测试
 
-按[全链路压测](#全链路压测)准备环境和镜像。两组负载分开运行。第一组复跑混合负载短测，改用 `CAPACITY_WAL_INIT_ZERO=on` 可复跑默认配置。长测前检查连接、对账、重连和磁盘余量，再把第一组的 `-mixed=120s` 改为 `-mixed=24h`。
+按[全链路压测](#全链路压测)准备环境和镜像。两组负载分开运行。第一组复跑混合负载短测。用 `CAPACITY_COMMIT_DELAY_US=0` 关闭额外的组提交等待，另设 `CAPACITY_WAL_INIT_ZERO=on` 可复跑压测库默认配置。长测前检查连接、对账、重连和磁盘余量，再把第一组的 `-mixed=120s` 改为 `-mixed=24h`。
 
 ```sh
-CAPACITY_WAL_INIT_ZERO=off CAPACITY_RESERVED_CPUS=2 CAPACITY_PARTITIONS=6 CAPACITY_WORKERS=2 \
+CAPACITY_COMMIT_DELAY_US=3000 CAPACITY_WAL_INIT_ZERO=off CAPACITY_RESERVED_CPUS=2 \
+  CAPACITY_PARTITIONS=6 CAPACITY_WORKERS=2 \
   CAPACITY_INGESTORS=2 CAPACITY_INGESTOR_POOL=10 CAPACITY_MQUEUE=8192 CAPACITY_MAILBOX=4096 \
   scripts/test-capacity.sh -devices=10000 -mixed=120s -telemetry=167 \
   -commands=20 -api=1 -api-interval=10ms -soak -reconnect
@@ -247,13 +248,13 @@ CAPACITY_PARTITIONS=6 CAPACITY_WORKERS=2 scripts/test-capacity.sh \
 
 ### 排查延迟尖峰
 
-从测试工具 6.40 开始，每条流的 `schedule_histogram` 给出互斥的调度延迟分桶，依次以上界 1、2、5、10、50 毫秒和正无穷为界，包含右端点。每个窗口最后一次发送及最后两毫秒内的发送采用提前唤醒，仍等到计划时刻才发。对比 `generator_runtime` 的累计值增量，查看 Go 调度延迟与 GC 暂停。超过 1 和 10 毫秒的计数按直方图桶下界统计，是保守估计。Linux cgroup v2 可用时，`generator_cpu` 及 PostgreSQL、Kafka 采样还显示累计 CPU 节流次数和微秒数。预留发流 CPU 不隔离磁盘和内存。
+每条流的 `schedule_histogram` 给出互斥的调度延迟分桶，依次以上界 1、2、5、10、50 毫秒和正无穷为界，包含右端点。每个窗口最后一次发送及最后两毫秒内的发送采用提前唤醒，仍等到计划时刻才发。对比 `generator_runtime` 的累计值增量，查看 Go 调度延迟与 GC 暂停。超过 1 和 10 毫秒的计数按直方图桶下界统计，是保守估计。Linux cgroup v2 可用时，`generator_cpu` 及 PostgreSQL、Kafka 采样还显示累计 CPU 节流次数和微秒数。预留发流 CPU 不隔离磁盘和内存。
 
 Kafka 消费组稳定后，发流前等待各 Worker 首次完整、健康的采样，避免短测在首轮积压采样前就结束。等待 45 秒仍未就绪时打印缺失项并退出。
 
 资源检查与诊断采样分别运行。数据库查询和批量服务抓取分别限时 6 秒和 35 秒。仅当 `docker stats` 首次执行超出 10 秒时，丢弃本次输出，记录 `resource_probe_retry` 并对同一组容器重试一次，限时 5 秒。重试失败、其他采集错误或缺少必要容器时停测。资源检查同时核对工作目录、Docker 容器根文件系统和 PostgreSQL 数据目录的剩余空间。任一低于 15 GiB 或受监控容器内存占用达到 90% 时直接停测。发流器独立检查成功采样次数，45 秒没有增加时自行退出。
 
-`metric_check` 分别输出 HTTP 抓取结果、指标完整性和观测到的健康信号。各服务要求 GC 指标，管理网关要求 HTTP 请求计数，其他服务要求数据库连接池占用、上限及等待次数和时长。Core 另查积压采样状态。每个 Worker 分别检查命令与遥测的 Kafka 积压、采样状态、Broker 可达性，以及两条消费循环、MQTT 和 TDengine 建表状态。建连期间持续检查基础指标。发流器输出 `mixed_start` 后，网关、接入和 Worker 还须返回处理耗时的总和与次数。每个目标在发流开始后必须至少有一次完整采样，阶段切换不重置采样缺口计时。健康信号为零时单列 `degraded`，缺指标时列出 `missing`。未观测到异常不能证明所有业务正常。
+`metric_check` 分别输出 HTTP 抓取结果、指标完整性和观测到的健康信号。各服务要求 GC 指标，管理网关要求 HTTP 请求计数，其他服务要求数据库连接池占用、上限及等待次数和时长。Core 另查积压采样状态。每个 Worker 分别检查命令与遥测的 Kafka 积压、采样状态、Broker 可达性，以及两条消费循环、MQTT 和 TDengine 建表状态。建连期间持续检查基础指标。发流器输出 `mixed_start` 后，网关、接入和 Worker 还须返回处理耗时的总和与次数。在 `mixed_start` 和 `mixed_end` 之间，PostgreSQL 和每个服务目标必须各有一次完整采样。建连和重连阶段采样不能补足此要求，阶段切换不重置采样缺口计时。健康信号为零时单列 `degraded`，缺指标时列出 `missing`。未观测到异常不能证明所有业务正常。
 
 脚本分别跟踪容器资源、PostgreSQL 和各业务副本的指标。只在成功采集后更新时间。收尾时逐项输出 `sample_health`，包含最后成功时间、成功次数与尝试次数之比、当前及最长连续失败次数。任何一项没有成功样本，或从启动到首次成功、相邻成功样本、末次成功到收尾的间隔超过 60 秒或出现时钟倒退，整轮失败。异常间隔打印 `sample_gap_seconds` 和来源。检查休眠、采样阻塞和资源竞争。不要用累计发流时长证明连续运行。
 
@@ -271,7 +272,11 @@ Kafka 消费组稳定后，发流前等待各 Worker 首次完整、健康的采
 | `command_create_unavailable` | 调用返回不可用，需检查连接和 Core 依赖 |
 | `command_create_error` | 其他错误，包括参数校验和业务冲突 |
 
-若容器提供 cgroup v2 压力统计，PostgreSQL 与 Kafka 的内存采样行还会输出 `cpu_some_us` 和 `io_some_us`。它们是至少一个任务因等待 CPU 或 I/O 而停顿的累计微秒数。用相邻增量除以实际采样间隔（微秒）得到该时段的停顿比例。容器重启后重新取基线，缺少字段表示采不到。结合 WAL 同步次数和耗时的增量、连接池等待及发流延迟判断多个服务是否同时变慢。
+从 `generator_sample active_s=0` 开始对照相邻的 `generator_runtime` 计数，剔除建连阶段。窗口末采样包含对账时间，连续发流时可能与下一窗口重叠。`epoch_ms` 可用于对齐发流器和数据库采样。`live_bytes` 是最近一次 GC 统计的存活堆，`stack_bytes` 是栈占用。
+
+`sender` 按流输出发送端等待。每条流最多有 128 个在途请求。`slot_waits` 统计遇到满额且在计划时刻后才恢复的次数。`max_slot_wait_ms` 计算超过计划时刻的最长等待，包含唤醒后的调度时间。`response_p95_ms` 从实际开始发送算起，遥测计到 MQTT 发布调用结束，命令计到创建请求结束（含重试）。两者都不能代替数据库完成时间。若调度延迟高而发送位空闲，检查发流器调度和宿主机负载。若发送位耗尽，先看对应接口的响应及下游等待。
+
+若容器提供 cgroup v2 压力统计，PostgreSQL 与 Kafka 的内存采样行还会输出 `cpu_some_us`、`io_some_us` 和 `memory_some_us`。它们是至少一个任务因等待 CPU、I/O 或内存而停顿的累计微秒数。用相邻增量除以实际采样间隔（微秒）得到该时段的停顿比例。容器重启后重新取基线，缺少字段表示采不到。结合 WAL 同步次数和耗时的增量、连接池等待及发流延迟判断多个服务是否同时变慢。
 
 结合 `snapshot` 时间、容器 CPU 和内存、`postgres_io` 的 WAL 增量、检查点写入与同步耗时增量、活跃连接等待事件和 Kafka Lag 对齐异常窗口。脚本采集 `iot_pipeline_duration_seconds` 的累计和及次数，按服务与阶段做差可得区间平均值。接入服务记录收件及发布耗时，Worker 记录 Kafka 消息年龄、收件查询、TDengine 写入、完成标记、命令准入、MQTT 发布与回执入库。消息年龄包含本机队列等待，跨主机分析需先核对时钟。
 
@@ -281,11 +286,13 @@ Kafka 消费组稳定后，发流前等待各 Worker 首次完整、健康的采
 
 压测库配置 `bgwriter_delay=50ms`、`bgwriter_lru_maxpages=512` 和 `default_toast_compression=lz4`。对比相邻 `postgres_io` 采样中的 `client_relation_write_bytes`（前台关系文件写入字节数）、`bgwriter_buffers`（后台写出的缓冲页数）和 `bgwriter_limit_hits`（后台写入达到单轮上限的次数）增量，判断写入压力是否转移到前台。计数覆盖整套压测数据库实例。
 
+压测库的 `CAPACITY_COMMIT_DELAY_US` 可设为 0 至 100000 微秒，默认 0。设置为正数时，至少有另一个活动事务时才会等待，给并发事务合并 WAL 同步的机会。等待也会增加部分请求的延迟。保持相同发流速率，比较每秒同步次数、等待及端到端 P95。用 `postgres_io` 复核实际生效的参数和持久化设置。该选项只影响隔离压测库。
+
 压测库开启 `track_wal_io_timing` 和 `track_io_timing`。对相邻两次 `postgres_io` 采样，用 `wal_sync_ms` 增量除以 `wal_sync` 增量，得到区间内每次 WAL 同步的平均毫秒数。写入耗时同理，使用 `wal_write_ms` 和 `wal_write`。这两组值只统计普通 WAL I/O。单独用 `wal_init_bytes`、`wal_init_write_ms`、`wal_init_sync_ms` 观察新日志段的初始化。计数没有增长或重置时跳过该区间。对照 Worker 的 `telemetry_complete` 和 Kafka 消息年龄，区分数据库等待与消费积压。`telemetry_receipt`、`tdengine_write`、`telemetry_complete` 都按操作计时。一次操作可能包含多条遥测。Grafana 的 `iot_tdengine_write_total{result="ok"}` 按成功写入的遥测条数计数，重试可能重复写入。用生成器逐条核验结果统计完成量。
 
 `wal_unflushed_bytes` 是采样时 WAL 插入位置和持久化位置的字节差。`wal_buffers_full` 和 `wal_fpi` 是累计值，分别记录 WAL 缓冲区写满次数和整页镜像数量。如果未刷盘字节持续上升，同时出现 `LWLock/WALWrite` 或 `IO/WALSync` 等待，对照宿主机存储延迟和检查点时间。瞬时值为零也可能漏掉两次采样之间的阻塞。
 
-`host_swap` 记录宿主机的累计换入和换出字节数，不支持时显示 `unavailable`。可将相邻采样的增量与数据库等待、容器内存和磁盘写入量一起核对。
+`host_swap` 记录宿主机的累计换入和换出字节数，不支持时显示 `unavailable`。Docker 使用虚拟机时，另看 PostgreSQL 采样行的 `guest_available_kib` 和 `guest_swap_in_pages`、`guest_swap_out_pages` 增量，区分宿主机和虚拟机的内存压力。容器的 `swap_bytes` 是当前交换空间用量，`pgmajfault` 是累计主缺页次数。
 
 检查 `checkpoints_requested`、`wal_fpi_bytes` 增量和数据库日志，确认检查点的触发原因和整页镜像写入量。用 `client_relation_extend_ms`、`client_relation_read_ms`、`client_relation_write_ms` 区分客户端后端进程在数据文件扩展、读取和写回上的等待。累计时间包含并行进程，不能直接当成单次请求耗时。
 

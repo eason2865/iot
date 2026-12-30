@@ -34,7 +34,9 @@ services:
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
     healthcheck:
-      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--list"]
+      # Short-lived probes must not inherit the broker's initial heap.
+      test: ["CMD", "env", "KAFKA_HEAP_OPTS=-Xms16m -Xmx128m -XX:ActiveProcessorCount=2",
+             "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--list"]
       interval: 5s
       timeout: 10s
       retries: 24

@@ -4,12 +4,18 @@ storage_memory() {
   bounded 4 docker exec "$project-$1-1" sh -ec '
     cd /sys/fs/cgroup
     cat memory.current memory.max memory.stat cpu.stat
-    for kind in cpu io; do
+    if [ -r memory.swap.current ]; then echo "swap_bytes $(cat memory.swap.current)"; fi
+    for kind in cpu io memory; do
       if [ -r "$kind.pressure" ]; then
         sed -n "s/^some .*total=/${kind}_some_us /p" "$kind.pressure"
       fi
     done
-  ' | awk '
+    # Guest-wide counters distinguish VM paging from host swap activity.
+    if [ "$1" = postgres ]; then
+      sed -n "/^pswpin /p; /^pswpout /p" /proc/vmstat
+      sed -n "s/^MemAvailable: *\([0-9]*\).*/guest_available_kib \1/p" /proc/meminfo
+    fi
+  ' sh "$1" | awk '
     NR == 1 { used=$1 }
     NR == 2 { limit=$1 }
     NR > 2 { m[$1]=$2 }
@@ -23,6 +29,11 @@ storage_memory() {
       if ("nr_throttled" in m) printf " nr_throttled=%s throttled_usec=%s",m["nr_throttled"],m["throttled_usec"]
       if ("cpu_some_us" in m) printf " cpu_some_us=%s",m["cpu_some_us"]
       if ("io_some_us" in m) printf " io_some_us=%s",m["io_some_us"]
+      if ("memory_some_us" in m) printf " memory_some_us=%s",m["memory_some_us"]
+      if ("pgmajfault" in m) printf " pgmajfault=%s",m["pgmajfault"]
+      if ("swap_bytes" in m) printf " swap_bytes=%s",m["swap_bytes"]
+      if ("guest_available_kib" in m) printf " guest_available_kib=%s",m["guest_available_kib"]
+      if ("pswpout" in m) printf " guest_swap_in_pages=%s guest_swap_out_pages=%s",m["pswpin"],m["pswpout"]
     }'
 }
 

@@ -43,6 +43,26 @@ func waitForOffer(ctx context.Context, timer *time.Timer, scheduled time.Time, t
 	}
 }
 
+// Count only waiting for capacity after the planned send time. Waiting in
+// advance of a deadline (or arriving late at an available slot) is not backlog.
+func reserveSlot(ctx context.Context, slots chan struct{}, scheduled time.Time) (time.Duration, error) {
+	select {
+	case slots <- struct{}{}:
+		return 0, nil
+	default:
+	}
+	start := time.Now()
+	if scheduled.After(start) {
+		start = scheduled
+	}
+	select {
+	case slots <- struct{}{}:
+		return max(0, time.Since(start)), nil
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+}
+
 // Pace by scheduled start, with bounded in-flight work. A saturated producer
 // cannot silently turn an open-loop target into a slower closed-loop test.
 func (f *fleet) sendOffers(ctx context.Context, step stage, start time.Time, duration time.Duration, prefix string) ([]offer, error) {
@@ -54,7 +74,12 @@ func (f *fleet) sendOffers(ctx context.Context, step stage, start time.Time, dur
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
 	for i := range offers {
-		slots <- struct{}{}
+		scheduled := start.Add(time.Second * time.Duration(i) / time.Duration(rate))
+		wait, err := reserveSlot(ctx, slots, scheduled)
+		if err != nil {
+			wg.Wait()
+			return nil, err
+		}
 		if ctx.Err() != nil {
 			<-slots
 			wg.Wait()
@@ -68,11 +93,11 @@ func (f *fleet) sendOffers(ctx context.Context, step stage, start time.Time, dur
 			break
 		}
 		o := &offers[i]
+		o.slotWait = wait
 		o.device = f.meters[(i+step.offset)%len(f.meters)]
 		o.id = fmt.Sprintf("%s%d", prefix, i)
 		// Reserve a bounded slot before the scheduled time. Timer jitter at
 		// the window boundary must not discard already scheduled operations.
-		scheduled := start.Add(time.Second * time.Duration(i) / time.Duration(rate))
 		if err := waitForOffer(ctx, timer, scheduled, tailOffer(i, step.count, end.Sub(scheduled))); err != nil {
 			<-slots
 			wg.Wait()
@@ -92,6 +117,7 @@ func (f *fleet) sendOffers(ctx context.Context, step stage, start time.Time, dur
 			} else {
 				o.err = o.device.sample(o.id)
 			}
+			o.response = time.Since(o.start)
 		})
 	}
 	wg.Wait()

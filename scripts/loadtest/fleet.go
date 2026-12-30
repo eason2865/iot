@@ -4,20 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-
 	"fmt"
-
 	"log"
-
 	"net/http"
-
 	"sync"
 	"sync/atomic"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
-
 	"golang.org/x/sync/errgroup"
+
 	"iot/internal/contracts"
 	"iot/internal/device"
 )
@@ -43,6 +39,14 @@ type fleet struct {
 	commandRetries             atomic.Int64
 	soak                       bool
 	httpRetries                atomic.Int64
+}
+
+// Coverage spans sessions. Holding a *meter here would also keep every
+// disconnected Paho client and its handlers alive during the reconnect ramp.
+func (f *fleet) recordRead(m *meter) {
+	if _, seen := f.readCoverage.LoadOrStore(m.path, struct{}{}); !seen {
+		f.uniqueReads.Add(1)
+	}
 }
 
 // Seed identities only. Connections still go through EMQX and Core authentication.

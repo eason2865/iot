@@ -35,7 +35,7 @@ record_sample() {
 finish_sampling() {
   local src now=${1:-$(date +%s)} last good attempts streak peak failed=0
   if [[ ${mixed_traffic:-0} == 1 ]]; then
-    for src in "${targets[@]}"; do
+    for src in postgres "${targets[@]}"; do
       if [[ ! -f "$dir/mixed.ok.$src" ]]; then
         echo "no_complete_mixed_sample source=$src" >&2
         failed=1
@@ -59,8 +59,10 @@ bounded() {
   python3 -B scripts/loadtest/bounded.py "$@"
 }
 
+# Like the resource guard, address the disposable container directly. Avoid
+# starting the Compose plugin and resolving all overlays on every probe.
 scrape_metrics() {
-  if ! bounded 35 "${compose[@]}" exec -T postgres sh -c '
+  if ! bounded 35 docker exec "$project-postgres-1" sh -c '
     for target do
       if body=$(wget -q -T 2 -O - "http://$target/metrics"); then
         echo "$target scrape_ok"
@@ -98,9 +100,19 @@ track_load_phase() {
   while IFS= read -r line || [[ -n "$line" ]]; do
     if [[ "$line" == mixed_start ]]; then
       : > "$dir/mixed.started"
+    elif [[ "$line" == mixed_end ]]; then
+      : > "$dir/mixed.ended"
     fi
     printf '%s\n' "$line"
   done
+}
+
+# The entire probe must fit between the ramp and reconnect. A successful
+# scrape in cleanup cannot compensate for a missing measurement under load.
+record_mixed_sample() {
+  if [[ "$2" == 1 && ! -f "$dir/mixed.ended" && ! -f "$dir/mixed.ok.$1" ]]; then
+    : > "$dir/mixed.ok.$1"
+  fi
 }
 
 collect_metrics() {
@@ -110,9 +122,7 @@ collect_metrics() {
   while read -r target scraped ok health missing down; do
     echo "metric_check source=$target scrape=$scraped complete=$ok health=$health missing=$missing down=$down"
     record_sample "$target" "$ok"
-    if [[ "$mixed" == 1 && "$ok" == 1 && ! -f "$dir/mixed.ok.$target" ]]; then
-      : > "$dir/mixed.ok.$target"
-    fi
+    if [[ "$ok" == 1 ]]; then record_mixed_sample "$target" "$mixed"; fi
   done < "$dir/checks"
   while IFS= read -r metric; do
     printf '%s\n' "$metric"
@@ -144,11 +154,17 @@ collect_host_swap() {
 }
 
 collect_postgres() {
-  local row
+  local row mixed=0
+  if [[ -f "$dir/mixed.started" ]]; then mixed=1; fi
   collect_host_swap || echo "host_swap unavailable"
-  if row=$(bounded 6 "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -XqAt -U iot -d iot -c "
+  if row=$(bounded 6 docker exec "$project-postgres-1" psql -v ON_ERROR_STOP=1 -XqAt -U iot -d iot -c "
       SET statement_timeout = '2s';
-      SELECT 'postgres_io ' || json_build_object('checkpoints',cp.num_done,'checkpoints_requested',cp.num_requested,
+      SELECT 'postgres_io ' || json_build_object('epoch_ms',floor(extract(epoch FROM statement_timestamp())*1000)::bigint,
+        'checkpoints',cp.num_done,'checkpoints_requested',cp.num_requested,
+        'commit_delay_us',(SELECT setting::int FROM pg_settings WHERE name='commit_delay'),
+        'commit_siblings',current_setting('commit_siblings')::int,
+        'fsync',current_setting('fsync'),'synchronous_commit',current_setting('synchronous_commit'),
+        'full_page_writes',current_setting('full_page_writes'),
         'checkpoint_write_ms',cp.write_time,'checkpoint_sync_ms',cp.sync_time,
         'client_relation_write_bytes',io.client_bytes,'client_relation_write_ms',io.client_write_ms,
         'client_relation_read_ms',io.client_read_ms,'client_relation_extend_ms',io.client_extend_ms,
@@ -190,6 +206,7 @@ collect_postgres() {
       WHERE relid='telemetry_receipts'::regclass") && [[ $row == "postgres_io {"*"}" ]]; then
     echo "$row"
     record_sample postgres 1
+    record_mixed_sample postgres "$mixed"
   else
     record_sample postgres 0
   fi

@@ -122,6 +122,7 @@ func run() error {
 		}
 		run := func() error {
 			fmt.Println("mixed_start")
+			defer fmt.Println("mixed_end")
 			return budget.run(ctx, *mixed, *continuous, runWindow)
 		}
 		if withBacklog {
@@ -207,9 +208,7 @@ func (f *fleet) reads(ctx context.Context, clients, seconds int) (bool, error) {
 					failures[i] = err
 					return
 				}
-				if _, seen := f.readCoverage.LoadOrStore(m, struct{}{}); !seen {
-					f.uniqueReads.Add(1)
-				}
+				f.recordRead(m)
 				results[i] = append(results[i], time.Since(t))
 				if f.readInterval > 0 {
 					// Do not turn a stall into a burst of catch-up reads.

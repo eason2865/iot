@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { tr } from "../../i18n.ts";
 import { autoUpdate, computePosition, flip, offset, shift, size } from "@floating-ui/dom";
-import { GitCompareArrows, KeyRound } from "@lucide/vue";
+import { GitCompareArrows, KeyRound, Mail } from "@lucide/vue";
 import { onBeforeUnmount, ref, useId } from "vue";
-import { permissions, roles, type Access } from "../../access";
+import { permissions, roles, type AccessChanges } from "../../access";
 
-defineProps<{ changes: { before: Access | null; after: Access; keyChanged: boolean } }>();
+defineProps<{ changes: AccessChanges }>();
 const id = useId();
 const trigger = ref<HTMLButtonElement>(), panel = ref<HTMLElement>();
 const open = ref(false);
@@ -92,6 +92,7 @@ onBeforeUnmount(() => {
       <p v-else>{{ tr('账号尚未开通') }}</p>
     </div>
     <footer v-if="changes.keyChanged"><KeyRound aria-hidden="true" />{{ tr('已设置新的个人访问密钥') }}</footer>
+    <footer v-if="changes.emailChanged"><Mail aria-hidden="true" />{{ tr('邮箱已变更') }}</footer>
   </section>
 </template>
 

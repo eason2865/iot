@@ -4,10 +4,7 @@ import { label, type Permission } from "../../permissions";
 import { stamp } from "../../workspace";
 import { tr } from "../../i18n.ts";
 import { ref, watch } from "vue";
-import {
-  actions,
-  type Access,
-} from "../../access";
+import { actions, type AccessChanges } from "../../access";
 import type { Request } from "../../request";
 import AccessChangePopover from "./AccessChangePopover.vue";
 const props = defineProps<{ api: Request; refreshKey: number }>();
@@ -20,7 +17,7 @@ type Event = {
   target: string;
   command: string;
   status: number | null;
-  changes?: { roleBefore?: Permission[]; roleAfter?: Permission[]; before: Access | null; after: Access; keyChanged: boolean };
+  changes?: AccessChanges & { roleBefore?: Permission[]; roleAfter?: Permission[] };
 };
 const empty = () => ({
   actor: "",

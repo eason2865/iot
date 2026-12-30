@@ -41,7 +41,7 @@ func TestFleetGatewayUsesCore(t *testing.T) {
 	defer agent.Close()
 	var deviceGateway http.Handler
 	h, db, schema := contractServerWithFleetGateway(t, func(conn grpc.ClientConnInterface, h http.Handler) http.Handler {
-		cfg := fmt.Sprintf(`{"alertToken":%q,"sessionKey":"local-test-signing-key-12345678901234","users":{"operator":{"keyHash":"%x","tenants":{"t":{"registerDevices":true,"write":true,"diagnose":true}}},"reader":{"keyHash":"%x","tenants":{"t":{}}}},"tenants":{"t":{"management":"tenant-t","operator":"diagnosis-only"}}}`,
+		cfg := fmt.Sprintf(`{"alertToken":%q,"sessionKey":"local-test-signing-key-12345678901234","users":{"operator":{"email":"operator@example.org","keyHash":"%x","tenants":{"t":{"registerDevices":true,"write":true,"diagnose":true}}},"reader":{"email":"reader@example.org","keyHash":"%x","tenants":{"t":{}}}},"tenants":{"t":{"management":"tenant-t","operator":"diagnosis-only"}}}`,
 			strings.Repeat("a", 32), sha256.Sum256([]byte(consoleTestKey)), sha256.Sum256([]byte(consoleTestKey)))
 		routes, err := console.Wrap(h, cfg, agent.URL, map[string]string{"tenant-t": "t"}, nil, conn, nil)
 		if err != nil {

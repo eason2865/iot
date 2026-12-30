@@ -14,6 +14,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"iot/internal/contracts"
 )
 
@@ -39,7 +41,7 @@ func (g *gateway) bootstrapAccounts() error {
 			if err != nil {
 				return err
 			}
-			if _, err = tx.ExecContext(ctx, "INSERT INTO console_accounts(username,key_hash,access) VALUES($1,$2,$3)", name, a.Digest, data); err != nil {
+			if _, err = tx.ExecContext(ctx, "INSERT INTO console_accounts(username,email,key_hash,access) VALUES($1,$2,$3,$4)", name, a.Email, a.Digest, data); err != nil {
 				return err
 			}
 			if _, err = tx.ExecContext(ctx, `INSERT INTO console_audit(actor,action,target,http_status,finished_at,changes)
@@ -57,26 +59,12 @@ func (g *gateway) bootstrapAccounts() error {
 
 func (g *gateway) lookup(ctx context.Context, name string) (account, error) {
 	if g.db == nil {
-		a := g.Users[name]
-		if g.sso != nil {
-			a.binding = g.sso.staticBindings[name]
-		}
-		return a, nil
+		return g.Users[name], nil
 	}
 	var a account
 	var data []byte
-	var err error
-	if g.sso == nil {
-		err = g.db.QueryRowContext(ctx, "SELECT key_hash,access,revision FROM console_accounts WHERE username=$1", name).Scan(&a.Digest, &data, &a.Revision)
-	} else {
-		var subject string
-		err = g.db.QueryRowContext(ctx, `SELECT a.key_hash,a.access,a.revision,COALESCE(i.subject,''),COALESCE(i.display_name,'')
- FROM console_accounts a LEFT JOIN console_oidc_identities i ON i.username=a.username AND i.issuer=$2
- WHERE a.username=$1`, name, g.OIDC.Issuer).Scan(&a.Digest, &data, &a.Revision, &subject, &a.displayName)
-		if subject != "" && g.OIDC.matches(subject, name, a.Digest != "") {
-			a.binding = g.sso.binding(subject)
-		}
-	}
+	err := g.db.QueryRowContext(ctx, `SELECT key_hash,access,revision,email,display_name
+ FROM console_accounts WHERE username=$1`, name).Scan(&a.Digest, &data, &a.Revision, &a.Email, &a.displayName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return account{}, nil
 	}
@@ -102,16 +90,12 @@ func validName(s string) bool {
 	return s != "" && s != "." && s != ".." && len(s) <= 128 && s == strings.TrimSpace(s) && utf8.ValidString(s) && !strings.ContainsAny(s, "/\\") && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
-type directoryIdentity struct {
-	oidcProfile
-	Issuer string `json:"issuer"`
-}
-
 type accountRow struct {
-	OIDC     *directoryIdentity `json:"oidc,omitempty"`
-	OIDCOnly bool               `json:"oidcOnly,omitempty"`
-	Username string             `json:"username"`
-	Revision int64              `json:"revision"`
+	Email       string `json:"email"`
+	DisplayName string `json:"displayName,omitempty"`
+	OIDCOnly    bool   `json:"oidcOnly,omitempty"`
+	Username    string `json:"username"`
+	Revision    int64  `json:"revision"`
 	Access
 }
 
@@ -125,10 +109,9 @@ func (g *gateway) listAccounts(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "需要人员管理权限", 403)
 		return
 	}
-	rows, err := g.db.QueryContext(r.Context(), `SELECT a.username,a.revision,a.access,a.key_hash='',
- COALESCE(i.issuer,''),COALESCE(i.subject,''),COALESCE(i.display_name,''),COALESCE(i.email,'')
- FROM console_accounts a LEFT JOIN console_oidc_identities i USING(username)
- WHERE a.username COLLATE "C" > $1 ORDER BY a.username COLLATE "C" LIMIT 51`, r.URL.Query().Get("cursor"))
+	rows, err := g.db.QueryContext(r.Context(), `SELECT username,revision,access,key_hash='',email,display_name
+ FROM console_accounts
+ WHERE username COLLATE "C" > $1 ORDER BY username COLLATE "C" LIMIT 51`, r.URL.Query().Get("cursor"))
 	if err != nil {
 		http.Error(w, "人员目录暂不可用", 503)
 		return
@@ -143,13 +126,9 @@ func (g *gateway) listAccounts(w http.ResponseWriter, r *http.Request) {
 		}
 		var row accountRow
 		var data []byte
-		var profile directoryIdentity
-		if rows.Scan(&row.Username, &row.Revision, &data, &row.OIDCOnly, &profile.Issuer, &profile.Subject, &profile.DisplayName, &profile.Email) != nil || json.Unmarshal(data, &row.Access) != nil {
+		if rows.Scan(&row.Username, &row.Revision, &data, &row.OIDCOnly, &row.Email, &row.DisplayName) != nil || json.Unmarshal(data, &row.Access) != nil {
 			http.Error(w, "读取人员失败", 503)
 			return
-		}
-		if profile.Subject != "" {
-			row.OIDC = &profile
 		}
 		items = append(items, row)
 	}
@@ -182,6 +161,7 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Username      string           `json:"username"`
+		Email         *string          `json:"email"`
 		Key           string           `json:"key"`
 		Revision      int64            `json:"revision"`
 		Access        *Access          `json:"access"`
@@ -202,6 +182,18 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 	if !validName(name) || (create && (in.Revision != 0 || len(in.Key) < 32)) || (in.Key != "" && (len(in.Key) < 32 || len(in.Key) > 256)) {
 		http.Error(w, "账号或密钥无效", 400)
 		return
+	}
+	if (create && in.Email == nil) || (in.Email != nil && strings.TrimSpace(*in.Email) == "") {
+		http.Error(w, "请填写邮箱", 400)
+		return
+	}
+	var email string
+	if in.Email != nil {
+		email = normalizeEmail(*in.Email)
+		if email == "" {
+			http.Error(w, "邮箱格式无效", 400)
+			return
+		}
 	}
 	if actor.name == name {
 		http.Error(w, "请由其他管理员变更本账号", 403)
@@ -228,7 +220,8 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 	var old json.RawMessage
 	var rev int64
 	var oidcOnly bool
-	err = tx.QueryRowContext(ctx, "SELECT revision,access,key_hash='' FROM console_accounts WHERE username=$1 FOR UPDATE", name).Scan(&rev, &old, &oidcOnly)
+	var oldEmail string
+	err = tx.QueryRowContext(ctx, "SELECT revision,access,key_hash='',email FROM console_accounts WHERE username=$1 FOR UPDATE", name).Scan(&rev, &old, &oidcOnly, &oldEmail)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		http.Error(w, "读取人员失败", 503)
 		return
@@ -249,6 +242,13 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "人员配置已变更，请刷新后重试", 409)
 		return
 	}
+	if in.Email == nil {
+		email = oldEmail
+	}
+	if oidcOnly && email != oldEmail {
+		http.Error(w, "统一登录账号不能更换邮箱", 400)
+		return
+	}
 	next, _ := json.Marshal(in.Access)
 	keyHash := ""
 	if in.Key != "" {
@@ -257,16 +257,23 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	code := http.StatusOK
 	if create {
-		_, err = tx.ExecContext(ctx, "INSERT INTO console_accounts(username,key_hash,access) VALUES($1,$2,$3)", name, keyHash, next)
+		_, err = tx.ExecContext(ctx, "INSERT INTO console_accounts(username,email,key_hash,access) VALUES($1,$2,$3,$4)", name, email, keyHash, next)
 		code = http.StatusCreated
 	} else {
-		_, err = tx.ExecContext(ctx, "UPDATE console_accounts SET key_hash=COALESCE(NULLIF($2,''),key_hash),access=$3,revision=revision+1 WHERE username=$1", name, keyHash, next)
+		_, err = tx.ExecContext(ctx, `UPDATE console_accounts SET key_hash=COALESCE(NULLIF($2,''),key_hash),access=$3,revision=revision+1,
+ display_name=CASE WHEN email=$4 THEN display_name ELSE '' END,
+ last_oidc_login_at=CASE WHEN email=$4 THEN last_oidc_login_at END, email=$4 WHERE username=$1`, name, keyHash, next, email)
 	}
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "console_accounts_email_key" {
+			http.Error(w, "邮箱已被其他账号使用", http.StatusConflict)
+			return
+		}
 		http.Error(w, "保存人员失败", 503)
 		return
 	}
-	changes, _ := json.Marshal(map[string]any{"before": old, "after": in.Access, "keyChanged": in.Key != ""})
+	changes, _ := json.Marshal(map[string]any{"before": old, "after": in.Access, "keyChanged": in.Key != "", "emailChanged": email != oldEmail})
 	id := ctx.Value(auditKey{}).(*auditScope).id
 	if _, err = tx.ExecContext(ctx, "UPDATE console_audit SET finished_at=clock_timestamp(),http_status=$2,changes=$3,target=$4 WHERE id=$1", id, code, changes, name); err != nil {
 		http.Error(w, "保存审计失败", 503)

@@ -157,11 +157,15 @@ helm template iot charts/iot -n iot \
 
 ### Console entrypoint
 
-With a [persistent directory](console.md#启用持久化人员目录和操作审计), administrators assign roles and individual actions per tenant under People and roles.
+Set a unique `email` for each account in `CONSOLE_CONFIG.users`, including the initial administrator. Local account creation checks email format and uniqueness only. It sends no verification email and makes no mailbox lookup.
 
-For optional [OIDC sign-in](console.md#oidc-统一登录), enable `console.managedAccess` and set `CONSOLE_DB_DSN` to the console runtime account. Register the exact HTTPS callback `/console/api/oidc/callback` with the provider. Add `oidc` with `issuer`, `clientId`, `clientSecret` and `redirectURL` to the shared `CONSOLE_CONFIG` Secret. Keep the callback query out of access logs. Allow discovery, token and signing key requests from every gateway replica.
+For a [persistent directory](console.md#启用持久化人员目录和操作审计), enable `console.managedAccess` and set `CONSOLE_DB_DSN` to the console runtime account. The gateway imports `users` only when the directory is empty. Under People and roles, administrators can then edit email addresses for other local accounts and assign roles and individual actions per tenant.
 
-The gateway links accounts by issuer and subject. New accounts await tenant grants unless `oidc.defaultTenants` explicitly grants initial read access. To link an existing local account, map the exact subject to its username in `oidc.subjects` before first sign-in. Later sign-ins refresh profile data while preserving permissions. Disable the console account to revoke existing sessions when offboarding a user.
+For [OIDC sign-in](console.md#oidc-统一登录), register the exact HTTPS callback `/console/api/oidc/callback` with the provider. Add `oidc` with `issuer`, `clientId`, `clientSecret` and `redirectURL` to the shared `CONSOLE_CONFIG` Secret. Keep the callback query out of access logs. Allow discovery, token and signing key requests from every gateway replica.
+
+The signed ID Token must include `email` and set `email_verified` to the boolean `true`. The gateway matches accounts solely by email, ignoring case and surrounding spaces. Only trust a provider that verifies ownership and prevents shared or reassigned addresses. Disable the console account before retiring an address.
+
+In a persistent directory, new addresses receive an account with no tenant access by default. Use `oidc.defaultTenants` to grant initial read access. Static mode accepts only addresses in `users` and does not support `defaultTenants`.
 
 The EKS example uses the [AWS Load Balancer Controller](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/annotations/) to create an internal ALB with a single HTTPS listener on port 443. Install the controller and provision a regional ACM certificate matching `ingress.host` for [certificate discovery](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/cert_discovery/). IP targets require connectivity from the ALB to pods on port 8080. Check target health at `/readyz` before pointing private DNS at the ALB.
 

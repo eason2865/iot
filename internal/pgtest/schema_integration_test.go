@@ -13,7 +13,7 @@ func TestInitCoversAllServices(t *testing.T) {
 	f := Isolated(t)
 	for _, table := range []string{
 		"devices", "commands", "telemetry_records", "fleet_rules", "insight_profiles", "ota_targets",
-		"console_accounts", "console_roles", "console_oidc_identities", "console_audit", "console_dlq_replays", "ops_alert_jobs",
+		"console_accounts", "console_roles", "console_audit", "console_dlq_replays", "ops_alert_jobs",
 	} {
 		if _, err := f.DB.Exec("SELECT 1 FROM " + table + " LIMIT 0"); err != nil {
 			t.Fatal(err)

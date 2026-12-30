@@ -415,6 +415,10 @@ CREATE INDEX ota_device_history ON ota_targets(tenant,device,job);
 -- Console identities, roles, audit and replay claims
 CREATE TABLE console_accounts (
     username text PRIMARY KEY,
+    -- All account types share one canonical mailbox, including disabled accounts.
+    email text COLLATE "C" NOT NULL UNIQUE CHECK (email = lower(email) AND email ~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'),
+    display_name text NOT NULL DEFAULT '',
+    last_oidc_login_at timestamptz,
     key_hash text NOT NULL,
     access jsonb NOT NULL,
     revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0)
@@ -426,18 +430,6 @@ CREATE TABLE console_roles (
     name text PRIMARY KEY,
     permissions jsonb NOT NULL CHECK (jsonb_typeof(permissions)='array' AND jsonb_array_length(permissions)>0),
     revision bigint NOT NULL DEFAULT nextval('console_role_revision_seq')
-);
-
--- A console account can be linked to one verified identity. Profile fields
--- are for display only. Grants and account revisions stay in console_accounts.
-CREATE TABLE console_oidc_identities (
-    issuer text NOT NULL,
-    subject text NOT NULL,
-    username text NOT NULL UNIQUE REFERENCES console_accounts(username),
-    display_name text NOT NULL,
-    email text NOT NULL,
-    last_login_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY (issuer, subject)
 );
 
 CREATE TABLE console_audit (
@@ -519,7 +511,7 @@ BEGIN
       command_events_id_seq, mqtt_dead_letter_outbox_id_seq TO %I', app);
   END IF;
   IF console IS NOT NULL THEN
-    EXECUTE format('GRANT SELECT, INSERT, UPDATE ON console_accounts, console_oidc_identities TO %I', console);
+    EXECUTE format('GRANT SELECT, INSERT, UPDATE ON console_accounts TO %I', console);
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON console_roles TO %I', console);
     EXECUTE format('GRANT USAGE ON SEQUENCE console_role_revision_seq, console_audit_id_seq TO %I', console);
     EXECUTE format('GRANT SELECT, INSERT, UPDATE(finished_at, http_status, command_id, target, changes)

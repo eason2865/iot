@@ -25,11 +25,11 @@ const people = ref<Person[]>([]),
 const editingRoles = ref<TenantRole[]>([]);
 const modal = ref<HTMLDialogElement>(),
   editing = ref(false),
-  oidcOnly = ref(false),
+  original = ref<Person>(),
   saving = ref(false),
   formError = ref(""),
   name = ref(""),
-  revision = ref(0),
+  email = ref(""),
   key = ref(""),
   showKey = ref(false),
   access = ref<Access>({ tenants: {} });
@@ -55,9 +55,9 @@ function pending(p: Person) {
 }
 async function open(p?: Person) {
   editingRoles.value = catalog.value?.roles ?? [];
+  original.value = p;
   name.value = p?.username || "";
-  revision.value = p?.revision || 0;
-  oidcOnly.value = !!p?.oidcOnly;
+  email.value = p?.email || "";
   key.value = "";
   showKey.value = false;
   formError.value = "";
@@ -113,15 +113,15 @@ async function save() {
   }
   formError.value = "";
   saving.value = true;
+  const person = original.value;
   try {
     await submitWrite(() => props.api(
-      revision.value
-        ? "/accounts/" + encodeURIComponent(name.value)
-        : "/accounts",
-      revision.value ? "PUT" : "POST",
+      person ? "/accounts/" + encodeURIComponent(person.username) : "/accounts",
+      person ? "PUT" : "POST",
       {
         username: name.value,
-        revision: revision.value,
+        revision: person?.revision ?? 0,
+        email: person?.oidcOnly ? undefined : email.value,
         access: access.value,
         roleRevisions,
         key: key.value,
@@ -159,12 +159,10 @@ async function save() {
       <tbody>
         <tr v-for="p in people" :key="p.username">
           <td>
-            {{ p.username }}
-            <div v-if="p.oidc" class="identity-detail">
-              <strong>OIDC</strong> {{ p.oidc.displayName }}
-              <div v-if="p.oidc.email">{{ p.oidc.email }}</div>
-              <div>iss · {{ p.oidc.issuer }}</div>
-              <div>sub · {{ p.oidc.subject }}</div>
+            <div class="identity-detail">
+              <strong>{{ p.email }}</strong>
+              <div v-if="p.displayName" class="muted">{{ p.displayName }}</div>
+              <div class="muted">{{ tr('人员账号') }} · {{ p.username }}<span v-if="p.oidcOnly"> · OIDC</span></div>
             </div>
           </td>
           <td>{{ pending(p) ? "—" : roles(p) }}</td>
@@ -197,27 +195,35 @@ async function save() {
   >
     <form @submit.prevent="save">
       <fieldset class="person-editor" :disabled="saving">
-        <h2 id="person-name">{{ revision ? tr('编辑授权') : tr('开通人员') }}</h2>
+        <h2 id="person-name">{{ original ? tr('编辑授权') : tr('开通人员') }}</h2>
         <label class="field"
           >{{ tr('人员账号') }}<input
             v-model.trim="name"
-            :readonly="!!revision"
+            :readonly="!!original"
             required
             maxlength="128"
             autofocus
         /></label>
-        <p v-if="oidcOnly" class="muted">{{ tr('统一登录账号不支持个人访问密钥') }}</p>
+        <label class="field">
+          {{ tr('邮箱') }}
+          <input v-model.trim="email" type="email" required maxlength="254" autocomplete="off"
+            :readonly="original?.oidcOnly" aria-describedby="person-email-hint" />
+        </label>
+        <small id="person-email-hint" class="muted">
+          {{ original?.oidcOnly ? tr('统一登录账号不能更换邮箱') : tr('无需邮件验证。启用统一登录后，组织确认的邮箱持有人可使用此账号。') }}
+        </small>
+        <p v-if="original?.oidcOnly" class="muted">{{ tr('统一登录账号不支持个人访问密钥') }}</p>
         <label v-else class="field"
-          >{{ revision ? tr('更换个人访问密钥（可选）') : tr('个人访问密钥')
+          >{{ original ? tr('更换个人访问密钥（可选）') : tr('个人访问密钥')
           }}<input
             v-model="key"
             :type="showKey ? 'text' : 'password'"
-            :required="!revision"
+            :required="!original"
             minlength="32"
             maxlength="256"
             autocomplete="new-password"
         /></label>
-        <div v-if="!oidcOnly" class="key-actions">
+        <div v-if="!original?.oidcOnly" class="key-actions">
           <button type="button" @click="newKey">{{ tr('生成随机密钥') }}</button
           ><button type="button" @click="showKey = !showKey">
             {{ showKey ? tr('隐藏密钥') : tr('显示密钥') }}
@@ -258,10 +264,10 @@ async function save() {
             >
           </div>
         </fieldset>
-        <label v-if="revision"
+        <label v-if="original"
           ><input type="checkbox" v-model="access.disabled" />{{ tr('停用账号') }}</label
         >
-        <p v-if="revision" class="muted">{{ tr('保存变更后，该人员需要重新登录。') }}</p>
+        <p v-if="original" class="muted">{{ tr('保存变更后，该人员需要重新登录。') }}</p>
       </fieldset>
       <p v-if="formError" role="alert">{{ formError }}</p>
       <div class="form-actions">
@@ -277,10 +283,9 @@ async function save() {
 
 <style scoped>
 .identity-detail {
-  color: var(--muted);
-  font-size: 12px;
   max-width: 32ch;
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.identity-detail .muted { font-size: 12px; }
 </style>

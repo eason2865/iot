@@ -38,3 +38,20 @@ test("refresh preserves the applied audit action until a new search", async ({ p
   await expect.poll(() => queries).toEqual(["", "ota.rollout.control", "ota.rollout.control"]);
   await expect(action).toHaveValue("insight.run.create");
 });
+
+test("account audit details flag SSO email changes alongside key changes", async ({ page }) => {
+  await page.route("**/console/api/session", route => route.fulfill({ json: {
+    user: "auditor", audit: true, tenants: { demo: {} },
+  } }));
+  const access = { tenants: { demo: {} } };
+  await page.route("**/console/api/audit-events?*", route => route.fulfill({ json: {
+    items: [{
+      id: "1", at: new Date().toISOString(), actor: "admin", target: "staff", action: "account.update", status: 200,
+      changes: { before: access, after: access, keyChanged: true, emailChanged: true },
+    }],
+  } }));
+  await page.goto("./#/demo/audit");
+  await page.getByRole("button", { name: "授权变化" }).click();
+  await expect(page.getByText("邮箱已变更")).toBeVisible();
+  await expect(page.getByText("已设置新的个人访问密钥")).toBeVisible();
+});

@@ -51,6 +51,15 @@ test("OIDC callback errors are removed from the URL and local sign-in remains us
 test.describe("mobile login", () => {
   test.use({ locale: "en-US", viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true });
 
+  test("explains a missing verified email and clears the callback error", async ({ page }) => {
+    await page.route("**/console/api/session", route => route.fulfill(enabled));
+    await page.goto("./?oidc=email");
+    await expect(page.getByRole("alert")).toHaveText("Your organization did not provide a verified email address. Contact your administrator.");
+    await expect(page).toHaveURL(/\/console\/$/);
+    await expect(page.getByRole("button", { name: "Continue with SSO" })).toBeEnabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  });
+
   test("shows the local fallback without contacting an unconfigured provider", async ({ page }) => {
     await page.route("**/console/api/session", route => route.fulfill({ status: 401 }));
     await page.goto("./");
@@ -72,15 +81,18 @@ test("new OIDC accounts await grants and cannot receive a local key", async ({ p
   } }));
   await page.route("**/console/api/accounts", route => route.fulfill({ json: {
     items: [{ username: "oidc-42", revision: 1, oidcOnly: true, tenants: {},
-      oidc: { issuer: "https://idp.example", subject: "org-42", displayName: "Alice", email: "alice@example.org" } }],
+      displayName: "Alice", email: "alice@example.org" }],
     tenants: ["factory"], diagnosable: {}, alertsAvailable: false,
   } }));
   await page.goto("./#/factory/people");
   await page.reload();
   const row = page.getByRole("row").filter({ hasText: "oidc-42" });
-  for (const value of ["待授权", "Alice", "alice@example.org", "https://idp.example", "org-42"]) await expect(row).toContainText(value);
+  for (const value of ["待授权", "OIDC", "Alice", "alice@example.org"]) await expect(row).toContainText(value);
   await row.getByRole("button", { name: "编辑授权" }).click();
   const dialog = page.getByRole("dialog");
+  const email = dialog.getByLabel("邮箱", { exact: true });
+  await expect(email).toHaveValue("alice@example.org");
+  await expect(email).not.toBeEditable();
   await expect(dialog.getByText("统一登录账号不支持个人访问密钥")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "生成随机密钥" })).toHaveCount(0);
   await dialog.getByLabel("factory").check();
@@ -89,5 +101,72 @@ test("new OIDC accounts await grants and cannot receive a local key", async ({ p
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
   const body = (await saved).postDataJSON();
   expect(body.access.tenants).toEqual({ factory: { write: false, diagnose: false } });
+  expect(body).not.toHaveProperty("email");
   expect(body.key).toBe("");
+});
+
+test("local accounts require a unique email on creation and cannot clear it when editing", async ({ page }) => {
+  await page.route("**/console/api/session", route => route.fulfill({ json: {
+    user: "admin", manageUsers: true, tenants: { factory: {} },
+  } }));
+  let revision = 0, email = "";
+  await page.route(/\/console\/api\/accounts(?:\/staff)?$/, route => {
+    const request = route.request();
+    if (request.method() === "GET") return route.fulfill({ json: {
+      items: revision ? [{ username: "staff", revision, email, tenants: { factory: {} } }] : [],
+      tenants: ["factory"], diagnosable: {},
+    } });
+    const body = request.postDataJSON();
+    if (body.email === "taken@example.org")
+      return route.fulfill({ status: 409, body: "邮箱已被其他账号使用" });
+    email = body.email ?? email;
+    revision++;
+    return route.fulfill({ json: { username: "staff", revision } });
+  });
+  await page.goto("./#/factory/people");
+  await page.getByRole("button", { name: "开通人员" }).click();
+  const dialog = page.getByRole("dialog");
+  const input = dialog.getByLabel("邮箱", { exact: true });
+  const save = dialog.getByRole("button", { name: "保存", exact: true });
+  await dialog.getByLabel("人员账号").fill("staff");
+  await dialog.getByRole("button", { name: "生成随机密钥" }).click();
+  await dialog.getByLabel("factory").check();
+  await expect(input).toHaveAccessibleDescription(/无需邮件验证.*组织确认/);
+  const expectRequiredEmail = async () => {
+    await save.click();
+    await expect(input).toBeFocused();
+    expect(await input.evaluate((el: HTMLInputElement) => el.validity.valueMissing)).toBe(true);
+  };
+  await expectRequiredEmail();
+  await input.fill("missing-domain");
+  await save.click();
+  await expect(input).toBeFocused();
+  expect(await input.evaluate((el: HTMLInputElement) => el.validity.typeMismatch)).toBe(true);
+  await input.fill("taken@example.org");
+  await save.click();
+  await expect(dialog.getByRole("alert")).toHaveText("邮箱已被其他账号使用");
+  await expect(input).toHaveValue("taken@example.org");
+  await input.fill("staff@example.org");
+  const created = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/accounts"));
+  await save.click();
+  const body = (await created).postDataJSON();
+  expect(body.email).toBe("staff@example.org");
+  expect(body.access).not.toHaveProperty("email");
+  expect(body.key).toHaveLength(64);
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect(page.getByText("staff@example.org", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "编辑授权" }).click();
+  await expect(input).toHaveValue("staff@example.org");
+  await expect(dialog.getByLabel("factory")).toBeChecked();
+  expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await input.clear();
+  await expectRequiredEmail();
+  await input.fill("staff+ops@example.org");
+  const changed = page.waitForRequest(r => r.method() === "PUT" && r.url().endsWith("/accounts/staff"));
+  await save.click();
+  expect((await changed).postDataJSON()).toMatchObject({
+    email: "staff+ops@example.org", key: "", access: { tenants: { factory: {} } },
+  });
+  await expect(page.getByText("staff+ops@example.org", { exact: true })).toBeVisible();
 });

@@ -11,8 +11,15 @@ export type Access = {
 export type Person = Access & {
   username: string;
   revision: number;
+  email: string;
+  displayName?: string;
   oidcOnly?: boolean;
-  oidc?: { issuer: string; subject: string; displayName: string; email: string };
+};
+export type AccessChanges = {
+  before: Access | null;
+  after: Access;
+  keyChanged: boolean;
+  emailChanged?: boolean;
 };
 export const actions: Record<string, string> = {
   "role.create": tr("新增角色"),

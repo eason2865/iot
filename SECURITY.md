@@ -6,7 +6,7 @@ Security updates are provided for the latest released version.
 
 | Version | Supported |
 | --- | --- |
-| 6.56 | Yes |
+| 6.57 | Yes |
 
 ## Operations agent credentials
 
@@ -16,7 +16,11 @@ Issue a separate operator token and single-command read credential for each tena
 
 Platform personnel administration and audit access are independent cross-tenant roles. Grant them explicitly. Initialize the database as its owner with [db/init.sql](db/init.sql). Use distinct runtime roles for the application, console and alert queue as described in [database setup](docs/production-deployment.md#production-overlay-and-database-releases). The gateway reads account authorization on every authenticated API request. Role and key changes invalidate preceding sessions across replicas. Console audit events include permission changes and HTTP outcomes. Treat audit records as restricted operations data.
 
-For [OIDC sign-in](docs/console.md#oidc-统一登录), protect the client secret and session key, restrict access to the identity directory and redact callback query strings. Verify the issuer and subject before linking a local account. Profile names and email addresses carry no authorization. Console logout does not end the provider session. Disable the console account to revoke active console sessions.
+Every account requires a unique email address. Local account creation checks format and uniqueness only. It sends no verification email and makes no mailbox lookup. Confirm ownership before assigning or changing an address. With [OIDC sign-in](docs/console.md#oidc-统一登录) enabled, the holder of that verified address can access the account and its grants.
+
+The gateway validates the signed ID Token, including `iss` and `sub`, and requires `email_verified` to be the boolean `true`. It matches accounts solely by the trimmed, lowercased `email`, even after a provider change. [OpenID Connect Core §5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability) prohibits relying on email as a unique identifier. This application depends on an additional organizational guarantee. Use only a trusted provider that verifies ownership, enforces unique addresses regardless of case and prevents reassignment. Disable the console account before retiring an address to revoke active sessions and prevent access to the previous holder’s grants.
+
+Protect the client secret and session key, restrict directory access and redact callback query strings. Console logout does not end the provider session.
 
 ## Reporting a Vulnerability
 

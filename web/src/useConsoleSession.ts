@@ -26,6 +26,7 @@ function takeLoginError() {
   url.searchParams.delete("oidc");
   history.replaceState(history.state, "", url);
   if (code === "pending") return tr("统一登录验证成功，账号待授权。请联系管理员分配租户后重新登录。");
+  if (code === "email") return tr("未获取到组织已验证的邮箱，请联系管理员");
   if (code === "denied") return tr("此身份尚未获得访问权限，请联系管理员");
   if (code === "unavailable") return tr("统一登录服务暂不可用，请稍后重试");
   return tr("统一登录未完成或已过期，请重试");

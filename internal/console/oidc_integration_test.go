@@ -3,6 +3,7 @@ package console
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"reflect"
 	"strings"
 	"testing"
@@ -29,10 +30,16 @@ func TestOIDCDisabledAccount(t *testing.T) {
 	}
 }
 
+func separateAdmin(c *config) {
+	reader := c.Users["reader"]
+	reader.Email = "admin@example.org"
+	c.Users["reader"] = reader
+}
+
 func TestOIDCAutoProvisionAndResync(t *testing.T) {
 	db, _ := isolatedConsoleDB(t)
 	issuer := testIssuer(t, "")
-	g := oidcGateway(t, issuer, testOrigin, db, func(c *oidcConfig) { c.Subjects = nil })
+	g := oidcGateway(t, issuer, testOrigin, db, separateAdmin)
 	callback, flow := authorize(t, g)
 	w := serveLogin(g, "GET", callback, "", flow)
 	if w.Header().Get("Location") != "/console/?oidc=pending" || loginCookie(w, "iot_console") != nil {
@@ -47,7 +54,7 @@ func TestOIDCAutoProvisionAndResync(t *testing.T) {
 		t.Fatal(w.Body.String())
 	}
 	p := directory.Items[0]
-	if !p.OIDCOnly || p.OIDC == nil || p.OIDC.Issuer != issuer || p.OIDC.Subject != "org-42" || p.OIDC.Email != "user@example.org" || p.OIDC.DisplayName != "reader" || p.ManageUsers || len(p.Tenants) != 0 {
+	if !p.OIDCOnly || p.Email != "user@example.org" || p.DisplayName != "reader" || p.ManageUsers || len(p.Tenants) != 0 {
 		t.Fatalf("unexpected provisioning: %+v", p)
 	}
 	edit := "/console/api/accounts/" + p.Username
@@ -56,13 +63,17 @@ func TestOIDCAutoProvisionAndResync(t *testing.T) {
 	if w.Code != 400 {
 		t.Fatal("local key enabled", w.Code)
 	}
+	w = serveLogin(g, "PUT", edit, `{"email":"transfer@example.org",`+body[1:], admin)
+	if w.Code != 400 {
+		t.Fatal("SSO-only identity transferred", w.Code)
+	}
 	w = serveLogin(g, "PUT", edit, body, admin)
 	if w.Code >= 300 {
 		t.Fatal(w.Body.String())
 	}
-	if _, err := db.Exec("UPDATE console_oidc_identities SET display_name='Outdated',email='outdated'"); err != nil {
-		t.Fatal(err)
-	}
+	// Reconfigure the trusted provider. Both issuer and subject change, while
+	// the same mailbox still refers to the account that received the grant.
+	g = oidcGateway(t, testIssuer(t, "other-subject"), testOrigin, db, separateAdmin)
 	callback, flow = authorize(t, g)
 	cookie := loginCookie(serveLogin(g, "GET", callback, "", flow), "iot_console")
 	if cookie == nil {
@@ -73,12 +84,12 @@ func TestOIDCAutoProvisionAndResync(t *testing.T) {
 		User, DisplayName string
 		Access
 	}
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &current) != nil || current.User != p.Username || current.DisplayName != "reader" || !current.Tenants["factory"].Write || current.ManageUsers {
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &current) != nil || current.User != p.Username || current.DisplayName != "New Name" || !current.Tenants["factory"].Write || current.ManageUsers {
 		t.Fatal(w.Body.String())
 	}
 	var email string
 	var revision int
-	if err := db.QueryRow(`SELECT email,revision FROM console_oidc_identities JOIN console_accounts USING(username) WHERE subject='org-42'`).Scan(&email, &revision); err != nil || email != "user@example.org" || revision != 2 {
+	if err := db.QueryRow(`SELECT email,revision FROM console_accounts WHERE username=$1 AND last_oidc_login_at IS NOT NULL`, p.Username).Scan(&email, &revision); err != nil || email != "user@example.org" || revision != 2 {
 		t.Fatalf("profile sync %s %d %v", email, revision, err)
 	}
 	if w = serveLogin(g, "POST", sessionPath, fmt.Sprintf(`{"user":%q,"key":%q}`, p.Username, strings.Repeat("x", 40)), nil); w.Code != 401 {
@@ -86,17 +97,17 @@ func TestOIDCAutoProvisionAndResync(t *testing.T) {
 	}
 }
 
-func TestOIDCConcurrentFirstLoginAndIssuerIsolation(t *testing.T) {
+func TestOIDCConcurrentFirstLoginByEmail(t *testing.T) {
 	db, _ := isolatedConsoleDB(t)
-	issuer := testIssuer(t, "unverified")
-	defaults := func(c *oidcConfig) { c.Subjects = nil; c.DefaultTenants = []string{"factory"} }
+	issuer := testIssuer(t, "")
+	defaults := func(c *config) { separateAdmin(c); c.OIDC.DefaultTenants = []string{"factory"} }
 	a, b := oidcGateway(t, issuer, testOrigin, db, defaults), oidcGateway(t, issuer, testOrigin, db, defaults)
 	const count = 8
 	results := make(chan string, count)
 	for i := 0; i < count; i++ {
 		g := []*gateway{a, b}[i%2]
 		go func() {
-			name, err := g.syncIdentity(t.Context(), &oidcProfile{Subject: "org-42", DisplayName: "reader"})
+			name, err := g.syncIdentity(t.Context(), &oidcProfile{Email: "user@example.org", DisplayName: "reader"})
 			if err != nil {
 				t.Error(err)
 			}
@@ -118,20 +129,109 @@ func TestOIDCConcurrentFirstLoginAndIssuerIsolation(t *testing.T) {
 	if cookie == nil {
 		t.Fatal("default tenant login failed")
 	}
-	var email string
-	if err := db.QueryRow("SELECT email FROM console_oidc_identities WHERE username=$1", name).Scan(&email); err != nil || email != "" {
-		t.Fatal("unverified email saved", err)
-	}
 	account, err := a.lookup(t.Context(), name)
 	if err != nil || len(account.Tenants) != 1 || !reflect.DeepEqual(account.Tenants["factory"], Grant{}) || account.ManageUsers {
 		t.Fatal("expected only read access", err)
 	}
-	other := oidcGateway(t, testIssuer(t, ""), testOrigin, db, defaults)
+	other := oidcGateway(t, testIssuer(t, "other-subject"), testOrigin, db, defaults)
 	if w := serveLogin(other, "GET", "/console/api/session", "", cookie); w.Code != 401 {
 		t.Fatal("old issuer session still valid")
 	}
-	second, err := other.syncIdentity(t.Context(), &oidcProfile{Subject: "org-42", DisplayName: "reader"})
-	if err != nil || second == "" || second == name {
-		t.Fatal("issuers merged", err)
+	callback, flow = authorize(t, other)
+	newCookie := loginCookie(serveLogin(other, "GET", callback, "", flow), "iot_console")
+	if newCookie == nil {
+		t.Fatal("new issuer login failed")
+	}
+	w := serveLogin(other, "GET", "/console/api/session", "", newCookie)
+	var session struct{ User string }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &session) != nil || session.User != name {
+		t.Fatal("new issuer created a second account", w.Body.String())
+	}
+}
+
+func TestOIDCMissingOrUnverifiedEmailCannotProvision(t *testing.T) {
+	db, _ := isolatedConsoleDB(t)
+	for _, fault := range []string{"missing-email", "missing-verification", "unverified", "bad-verification", "bad-email"} {
+		g := oidcGateway(t, testIssuer(t, fault), testOrigin, db, separateAdmin)
+		callback, flow := authorize(t, g)
+		w := serveLogin(g, "GET", callback, "", flow)
+		if w.Header().Get("Location") != "/console/?oidc=email" || loginCookie(w, "iot_console") != nil {
+			t.Fatalf("unexpected callback for %s: %v", fault, w.Header())
+		}
+	}
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM console_accounts").Scan(&n); err != nil || n != 1 {
+		t.Fatal("unexpected account after rejected sign-in", n, err)
+	}
+}
+
+func TestOIDCMailboxChangeDoesNotTransferGrants(t *testing.T) {
+	db, _ := isolatedConsoleDB(t)
+	g := oidcGateway(t, testIssuer(t, "new-email"), testOrigin, db)
+	callback, flow := authorize(t, g)
+	cookie := loginCookie(serveLogin(g, "GET", callback, "", flow), "iot_console")
+	if cookie == nil {
+		t.Fatal("configured local account not linked")
+	}
+	callback, flow = authorize(t, g)
+	w := serveLogin(g, "GET", callback, "", flow)
+	if w.Header().Get("Location") != "/console/?oidc=pending" || loginCookie(w, "iot_console") != nil {
+		t.Fatal("same subject changed mailbox and inherited admin", w.Header())
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM console_accounts WHERE email='another@example.org' AND key_hash='' AND access='{"tenants":{}}'`).Scan(&n); err != nil || n != 1 {
+		t.Fatal("missing pending identity", n, err)
+	}
+}
+
+func TestOIDCAdminAssignedMailbox(t *testing.T) {
+	db, _ := isolatedConsoleDB(t)
+	g := oidcGateway(t, testIssuer(t, ""), testOrigin, db, separateAdmin)
+	admin := loginCookie(serveLogin(g, "POST", "/console/api/session", `{"user":"reader","key":"`+strings.Repeat("r", 40)+`"}`, nil), "iot_console")
+	const accounts = "/console/api/accounts"
+	key := strings.Repeat("k", 40)
+	access := `"access":{"tenants":{"factory":{"write":true}}}`
+	create := fmt.Sprintf(`{"username":"staff","email":" User@Example.ORG ","key":%q,%s}`, key, access)
+	if w := serveLogin(g, "POST", accounts, create, admin); w.Code != 201 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var cookie *http.Cookie
+	for range 2 {
+		callback, flow := authorize(t, g)
+		cookie = loginCookie(serveLogin(g, "GET", callback, "", flow), "iot_console")
+		w := serveLogin(g, "GET", "/console/api/session", "", cookie)
+		var current struct {
+			User string
+			Access
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &current) != nil || current.User != "staff" || !current.Tenants["factory"].Write || current.ManageUsers {
+			t.Fatal("local access not preserved", w.Body.String())
+		}
+	}
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM console_audit WHERE action='account.oidc.link' AND target='staff'").Scan(&n); err != nil || n != 1 {
+		t.Fatal("expected one link audit", n, err)
+	}
+	save := func(email string, code int) {
+		t.Helper()
+		w := serveLogin(g, "PUT", accounts+"/staff", fmt.Sprintf(`{"revision":1,"email":%q,%s}`, email, access), admin)
+		if w.Code != code {
+			t.Fatal(email, w.Code, w.Body.String())
+		}
+	}
+	save("", 400)
+	save("ADMIN@example.org", 409)
+	save("new@example.org", 200)
+	if w := serveLogin(g, "GET", "/console/api/session", "", cookie); w.Code != 401 {
+		t.Fatal("old mailbox session retained", w.Code)
+	}
+	if w := serveLogin(g, "POST", "/console/api/session", fmt.Sprintf(`{"user":"staff","key":%q}`, key), nil); w.Code != 204 {
+		t.Fatal("local key lost", w.Code)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM console_accounts WHERE username='staff' AND email='new@example.org' AND display_name='' AND last_oidc_login_at IS NULL`).Scan(&n); err != nil || n != 1 {
+		t.Fatal("stale profile", n, err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM console_audit WHERE action='account.update' AND target='staff' AND changes @> '{"emailChanged":true}' AND changes::text NOT LIKE '%@%'`).Scan(&n); err != nil || n != 1 {
+		t.Fatal("missing email change audit", n, err)
 	}
 }

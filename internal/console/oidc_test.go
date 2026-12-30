@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,6 +62,7 @@ func testIssuer(t *testing.T, fault string) string {
 		reply(w, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: public, Algorithm: "ES256", Use: "sig"}}})
 	})
 	var codes sync.Map
+	var signIns atomic.Int32
 	mux.HandleFunc("GET /auth", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		if q.Get("client_id") != "iot" || q.Get("response_type") != "code" || q.Get("scope") != "openid profile email" ||
@@ -94,8 +96,26 @@ func testIssuer(t *testing.T, fault string) string {
 			claims[fault] = "unexpected"
 		case "unverified":
 			claims["email_verified"] = false
+		case "new-email":
+			if signIns.Add(1) > 1 {
+				claims["email"] = "another@example.org"
+			}
 		case "unbound":
-			claims["sub"] = "reader"
+			claims["email"] = "another@example.org"
+		case "other-subject":
+			claims["sub"] = "new-42"
+			claims["email"] = "  User@EXAMPLE.org "
+			claims["name"] = "New Name"
+		case "missing-sub":
+			delete(claims, "sub")
+		case "missing-email":
+			delete(claims, "email")
+		case "missing-verification":
+			delete(claims, "email_verified")
+		case "bad-email":
+			claims["email"] = "Name <user@example.org>"
+		case "bad-verification":
+			claims["email_verified"] = "true"
 		case "expired":
 			claims["exp"] = now.Add(-time.Minute).Unix()
 		}
@@ -110,16 +130,16 @@ func testIssuer(t *testing.T, fault string) string {
 	return s.URL
 }
 
-func oidcGateway(t *testing.T, issuer, origin string, db *sql.DB, options ...func(*oidcConfig)) *gateway {
+func oidcGateway(t *testing.T, issuer, origin string, db *sql.DB, options ...func(*config)) *gateway {
 	t.Helper()
 	c := config{SessionKey: strings.Repeat("s", 40), Tenants: map[string]credential{"factory": {Management: "api-only"}},
-		Users: map[string]account{"reader": {Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Repeat("r", 40)))),
+		Users: map[string]account{"reader": {Email: "USER@EXAMPLE.ORG", Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Repeat("r", 40)))),
 			Access: Access{ManageUsers: db != nil, Tenants: map[string]Grant{"factory": {}}}}}}
 	if issuer != "" {
-		c.OIDC = &oidcConfig{Issuer: issuer, ClientID: "iot", ClientSecret: "test-secret", RedirectURL: origin + oidcCallback, Subjects: map[string]string{"org-42": "reader"}}
+		c.OIDC = &oidcConfig{Issuer: issuer, ClientID: "iot", ClientSecret: "test-secret", RedirectURL: origin + oidcCallback}
 	}
 	for _, option := range options {
-		option(c.OIDC)
+		option(&c)
 	}
 	raw, err := json.Marshal(c)
 	if err != nil {
@@ -211,14 +231,17 @@ func TestOIDCLoginAcrossReplicas(t *testing.T) {
 }
 
 func TestOIDCRejectsInvalidIdentity(t *testing.T) {
-	for _, fault := range []string{"iss", "aud", "azp", "signature", "expired", "nonce", "unbound"} {
+	for _, fault := range []string{"iss", "aud", "azp", "signature", "expired", "nonce", "missing-sub", "unbound", "unverified", "missing-verification", "missing-email", "bad-email", "bad-verification"} {
 		t.Run(fault, func(t *testing.T) {
 			g := oidcGateway(t, testIssuer(t, fault), testOrigin, nil)
 			callback, cookie := authorize(t, g)
 			w := serveLogin(g, "GET", callback, "", cookie)
 			want := "invalid"
-			if fault == "unbound" {
+			switch fault {
+			case "unbound":
 				want = "denied"
+			case "unverified", "missing-verification", "missing-email", "bad-email", "bad-verification":
+				want = "email"
 			}
 			if w.Code != 303 || w.Header().Get("Location") != "/console/?oidc="+want || loginCookie(w, "iot_console") != nil {
 				t.Fatal("unexpected callback result", w.Code, w.Header().Get("Location"))
@@ -283,12 +306,11 @@ func TestOIDCLocalFallback(t *testing.T) {
 		func(c *oidcConfig) { c.Issuer = "http://login.example" },
 		func(c *oidcConfig) { c.RedirectURL = testOrigin + "/elsewhere" },
 		func(c *oidcConfig) { c.ClientSecret = "" },
-		func(c *oidcConfig) { c.Subjects = nil },
-		func(c *oidcConfig) { c.Subjects = map[string]string{"org-42": "unknown"} },
+		func(c *oidcConfig) { c.DefaultTenants = []string{"factory"} },
 	} {
 		c := *g.OIDC
 		mutate(&c)
-		if _, err := newOIDCLogin(&c, true, g.Users, g.Tenants); err == nil {
+		if _, err := newOIDCLogin(&c, true, g.sso.staticUsers, g.Tenants); err == nil {
 			t.Fatal("invalid OIDC configuration accepted")
 		}
 	}

@@ -145,9 +145,15 @@ helm template iot charts/iot -n iot \
 
 ### 控制台入口
 
-[启用持久化人员目录](console.md#启用持久化人员目录和操作审计)后，管理员在「人员与角色」按租户分配角色和单项权限。
+为 `CONSOLE_CONFIG.users` 中的每个账号填写唯一的 `email`，包括初始管理员。创建本地账号时只校验邮箱格式和唯一性，不查询邮箱是否存在，也不发送验证邮件。
 
-如需 [OIDC 统一登录和自动建档](console.md#oidc-统一登录)，启用 `console.managedAccess`，将网关的 `CONSOLE_DB_DSN` 配置为控制台账号。登记外部 HTTPS 回调路径 `/console/api/oidc/callback`，在各副本共享的 `CONSOLE_CONFIG` Secret 中配置 `oidc`。保证网关能够访问身份提供方的发现、令牌和公钥端点。入口日志须排除回调查询参数。新建人员默认待授权，离职时需同步停用其控制台账号。
+如需[持久化人员目录](console.md#启用持久化人员目录和操作审计)，启用 `console.managedAccess`，将网关的 `CONSOLE_DB_DSN` 配置为控制台运行账号。仅在目录为空时导入 `users`。之后，管理员在「人员与角色」维护其他本地账号的邮箱，按租户分配角色和单项权限。
+
+如需 [OIDC 统一登录](console.md#oidc-统一登录)，登记外部 HTTPS 回调路径 `/console/api/oidc/callback`，在各副本共享的 `CONSOLE_CONFIG` Secret 中配置 `oidc` 的 `issuer`、`clientId`、`clientSecret` 和 `redirectURL`。保证网关能够访问身份提供方的发现、令牌和公钥端点。入口日志须排除回调查询参数。
+
+签名的 ID Token 必须包含 `email`，且 `email_verified` 必须为布尔值 `true`。网关只按邮箱匹配账号，忽略大小写和首尾空格。只接入能验证邮箱归属、确保邮箱唯一且不重新分配邮箱的身份提供方。回收邮箱前先停用控制台账号。
+
+持久化目录为新邮箱自动建档，默认待授权，可通过 `oidc.defaultTenants` 授予初始只读权限。静态模式仅允许 `users` 中登记的邮箱登录，不支持 `defaultTenants`。
 
 EKS 示例使用 [AWS Load Balancer Controller](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/annotations/) 创建内网 ALB，仅监听 HTTPS 443。预先安装控制器，为 `ingress.host` 准备同区域 ACM 证书，由控制器[按域名发现证书](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/cert_discovery/)。使用 IP 目标模式时，负载均衡必须能访问 Pod 的 8080 端口。确认 `/readyz` 健康后，将内网 DNS 指向 ALB。
 

@@ -43,8 +43,8 @@ func (consoleResources) ListCommands(_ context.Context, req *pb.ListCommandsRequ
 
 func TestConsoleTenantSession(t *testing.T) {
 	key := strings.Repeat("x", 48)
-	cfg := config{SessionKey: strings.Repeat("s", 40), Users: map[string]account{"reader": {Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Access: Access{Tenants: map[string]Grant{"factory": {}}}}}, Tenants: map[string]credential{"factory": {Management: "api-only"}}}
-	cfg.Users["registrar"] = account{Digest: cfg.Users["reader"].Digest, Access: Access{Tenants: map[string]Grant{"factory": {RegisterDevices: true}}}}
+	cfg := config{SessionKey: strings.Repeat("s", 40), Users: map[string]account{"reader": {Email: "reader@example.org", Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Access: Access{Tenants: map[string]Grant{"factory": {}}}}}, Tenants: map[string]credential{"factory": {Management: "api-only"}}}
+	cfg.Users["registrar"] = account{Email: "registrar@example.org", Digest: cfg.Users["reader"].Digest, Access: Access{Tenants: map[string]Grant{"factory": {RegisterDevices: true}}}}
 	raw, _ := json.Marshal(cfg)
 	metrics := instrument.NewMetrics()
 	routes, err := Wrap(http.NewServeMux(), string(raw), "", map[string]string{"api-only": "factory"}, nil, nil, metrics)

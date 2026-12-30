@@ -43,7 +43,7 @@ type Access struct {
 
 type account struct {
 	Access
-	binding     string
+	Email       string `json:"email"`
 	displayName string
 	Digest      string `json:"keyHash"`
 	Revision    int64  `json:"-"`
@@ -108,9 +108,12 @@ func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *
 		if err := contracts.DecodeRequestJSON(strings.NewReader(raw), &g.config); err != nil || len(g.SessionKey) < 32 || (db == nil && len(g.Users) == 0) {
 			return nil, errors.New("invalid console configuration")
 		}
+		emails, err := configuredEmails(g.Users)
+		if err != nil {
+			return nil, err
+		}
 		if g.OIDC != nil {
-			var err error
-			g.sso, err = newOIDCLogin(g.OIDC, db == nil, g.Users, g.Tenants)
+			g.sso, err = newOIDCLogin(g.OIDC, db == nil, emails, g.Tenants)
 			if err != nil {
 				return nil, err
 			}
@@ -329,7 +332,14 @@ func (g *gateway) authenticate(r *http.Request) (person, error) {
 	if err != nil {
 		return person{}, err
 	}
-	if (claim.Binding == "" && a.Digest == "") || (claim.Binding != "" && claim.Binding != a.binding) || a.Disabled || !hmac.Equal([]byte(sig), []byte(g.mac(data, a))) {
+	if a.Disabled || !hmac.Equal([]byte(sig), []byte(g.mac(data, a))) {
+		return person{}, nil
+	}
+	if claim.Binding != "" {
+		if g.sso == nil || a.Email == "" || claim.Binding != g.sso.binding(a.Email) {
+			return person{}, nil
+		}
+	} else if a.Digest == "" {
 		return person{}, nil
 	}
 	return person{claim.User, a}, nil

@@ -33,7 +33,7 @@ func TestManagedConsole(t *testing.T) {
 	db, _ := isolatedConsoleDB(t)
 	key := strings.Repeat("k", 48)
 	otherKey := strings.Repeat("z", 48)
-	cfg := config{SessionKey: strings.Repeat("s", 40), Users: map[string]account{"owner": {Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Access: Access{ManageUsers: true, Audit: true, Tenants: map[string]Grant{"t": {}}}}}, Tenants: map[string]credential{"t": {Management: "tenant-credential"}}}
+	cfg := config{SessionKey: strings.Repeat("s", 40), Users: map[string]account{"owner": {Email: "owner@example.org", Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), Access: Access{ManageUsers: true, Audit: true, Tenants: map[string]Grant{"t": {}}}}}, Tenants: map[string]credential{"t": {Management: "tenant-credential"}}}
 	makeGateway := func() http.Handler {
 		raw, _ := json.Marshal(cfg)
 		g, err := Wrap(http.NewServeMux(), string(raw), "", map[string]string{"tenant-credential": "t"}, db, nil, nil)
@@ -66,7 +66,7 @@ func TestManagedConsole(t *testing.T) {
 	root := login(a, "owner", key)
 	access := Access{Tenants: map[string]Grant{"t": {Write: true, RegisterDevices: true}}}
 	body := func(name, k string, rev int, acl Access) string {
-		v, _ := json.Marshal(map[string]any{"username": name, "key": k, "revision": rev, "access": acl})
+		v, _ := json.Marshal(map[string]any{"username": name, "email": name + "@example.org", "key": k, "revision": rev, "access": acl})
 		return string(v)
 	}
 	call(a, root, "POST", "accounts", body("member", otherKey, 0, access), 201)
@@ -153,4 +153,41 @@ func TestManagedConsole(t *testing.T) {
 		t.Fatal("incorrect cursor boundary")
 	}
 
+}
+
+func TestAccountRequiresUniqueEmail(t *testing.T) {
+	db, _ := isolatedConsoleDB(t)
+	g := oidcGateway(t, "", testOrigin, db)
+	admin := loginCookie(serveLogin(g, "POST", "/console/api/session", `{"user":"reader","key":"`+strings.Repeat("r", 40)+`"}`, nil), "iot_console")
+	if admin == nil {
+		t.Fatal("administrator login failed")
+	}
+	create := func(name, field string) int {
+		body := fmt.Sprintf(`{"username":%q,"key":%q,"access":{"tenants":{"factory":{}}}%s}`, name, strings.Repeat("k", 40), field)
+		return serveLogin(g, "POST", "/console/api/accounts", body, admin).Code
+	}
+	for _, field := range []string{"", `,"email":null`, `,"email":""`, `,"email":"  "`, `,"email":"x@@example.org"`} {
+		if code := create("staff", field); code != http.StatusBadRequest {
+			t.Fatalf("invalid email %s returned %d", field, code)
+		}
+	}
+	if code := create("staff", `,"email":" User@example.ORG "`); code != http.StatusConflict {
+		t.Fatalf("duplicate bootstrap mailbox returned %d", code)
+	}
+	results := make(chan int, 2)
+	go func() { results <- create("one", `,"email":" New+Tag@Example.invalid "`) }()
+	go func() { results <- create("two", `,"email":"new+tag@example.invalid"`) }()
+	first, second := <-results, <-results
+	if !(first == 201 && second == 409 || first == 409 && second == 201) {
+		t.Fatalf("concurrent mailbox assignment: %d, %d", first, second)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM console_accounts WHERE email='new+tag@example.invalid'`).Scan(&n); err != nil || n != 1 {
+		t.Fatal("expected one canonical email", n, err)
+	}
+	for _, email := range []any{nil, "", "  ", "UPPER@example.org", "new+tag@example.invalid"} {
+		if _, err := db.Exec(`INSERT INTO console_accounts(username,email,key_hash,access) VALUES('raw',$1,'key','{}')`, email); err == nil {
+			t.Fatalf("database accepted %v", email)
+		}
+	}
 }

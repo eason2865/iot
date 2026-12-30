@@ -22,6 +22,7 @@ export default {
   "前往统一登录": "Continue with SSO",
   "正在跳转…": "Redirecting…",
   "统一登录服务暂不可用，请稍后重试": "Single sign-on is temporarily unavailable. Please try again later.",
+  "未获取到组织已验证的邮箱，请联系管理员": "Your organization did not provide a verified email address. Contact your administrator.",
   "此身份尚未获得访问权限，请联系管理员": "This identity does not have access. Contact your administrator.",
   "统一登录未完成或已过期，请重试": "Sign-in was not completed or has expired. Please try again.",
   "导航菜单": "Navigation menu",

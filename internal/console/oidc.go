@@ -29,20 +29,19 @@ const (
 )
 
 type oidcConfig struct {
-	Issuer         string            `json:"issuer"`
-	ClientID       string            `json:"clientId"`
-	ClientSecret   string            `json:"clientSecret"`
-	RedirectURL    string            `json:"redirectURL"`
-	Subjects       map[string]string `json:"subjects,omitempty"`
-	DefaultTenants []string          `json:"defaultTenants,omitempty"`
+	Issuer         string   `json:"issuer"`
+	ClientID       string   `json:"clientId"`
+	ClientSecret   string   `json:"clientSecret"`
+	RedirectURL    string   `json:"redirectURL"`
+	DefaultTenants []string `json:"defaultTenants,omitempty"`
 }
 
 type oidcLogin struct {
-	config         *oidcConfig
-	staticBindings map[string]string
-	client         *http.Client
-	mu             sync.Mutex
-	provider       *oidc.Provider
+	config      *oidcConfig
+	staticUsers map[string]string
+	client      *http.Client
+	mu          sync.Mutex
+	provider    *oidc.Provider
 }
 
 func oidcURL(raw string) (*url.URL, bool) {
@@ -53,7 +52,7 @@ func oidcURL(raw string) (*url.URL, bool) {
 	return u, u.Scheme == "https" || (u.Scheme == "http" && loopbackHost(u.Hostname()))
 }
 
-func newOIDCLogin(c *oidcConfig, static bool, users map[string]account, tenants map[string]credential) (*oidcLogin, error) {
+func newOIDCLogin(c *oidcConfig, static bool, emails map[string]string, tenants map[string]credential) (*oidcLogin, error) {
 	issuer, ok := oidcURL(c.Issuer)
 	if !ok || len(c.Issuer) > 1024 || issuer.RawQuery != "" || issuer.ForceQuery || strings.TrimSpace(c.ClientID) == "" || strings.TrimSpace(c.ClientSecret) == "" {
 		return nil, errors.New("invalid console OIDC issuer or client credentials")
@@ -62,29 +61,26 @@ func newOIDCLogin(c *oidcConfig, static bool, users map[string]account, tenants 
 	if !ok || redirect.EscapedPath() != oidcCallback || redirect.RawQuery != "" || redirect.ForceQuery {
 		return nil, errors.New("invalid console OIDC redirectURL")
 	}
-	if static && (len(c.Subjects) == 0 || len(c.DefaultTenants) > 0) {
-		return nil, errors.New("static console OIDC requires explicit bindings and does not support default tenants")
+	if static && (len(emails) == 0 || len(c.DefaultTenants) > 0) {
+		return nil, errors.New("static console OIDC requires account emails and does not support default tenants")
 	}
 	for _, tenant := range c.DefaultTenants {
 		if _, ok := tenants[tenant]; !ok {
 			return nil, errors.New("invalid console OIDC default tenant")
 		}
 	}
-	s := &oidcLogin{config: c, staticBindings: make(map[string]string), client: &http.Client{
-		Timeout: oidcTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
-	for sub, name := range c.Subjects {
-		if !validSubject(sub) || s.staticBindings[name] != "" || !validName(name) || (static && users[name].Digest == "") {
-			return nil, errors.New("invalid console OIDC subject binding")
-		}
-		s.staticBindings[name] = s.binding(sub)
+	if !static {
+		emails = nil // The database owns assignments after bootstrap.
 	}
-	return s, nil
+	return &oidcLogin{config: c, staticUsers: emails, client: &http.Client{
+		Timeout: oidcTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}, nil
 }
 
-// Bind the session to this provider, client and subject without exposing the subject in the cookie.
-func (s *oidcLogin) binding(sub string) string {
-	data, _ := json.Marshal([3]string{s.config.Issuer, s.config.ClientID, sub})
+// Account matching uses email alone. A session is also scoped to the
+// current provider and client so replacing either requires a fresh login.
+func (s *oidcLogin) binding(email string) string {
+	data, _ := json.Marshal([3]string{s.config.Issuer, s.config.ClientID, email})
 	sum := sha256.Sum256(data)
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
@@ -194,6 +190,10 @@ func (g *gateway) finishOIDC(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(oidc.ClientContext(r.Context(), g.sso.client), oidcTimeout)
 	defer cancel()
 	profile, err := g.sso.identity(ctx, q.Get("code"), flow)
+	if errors.Is(err, errOIDCEmail) {
+		fail("email")
+		return
+	}
 	if err != nil {
 		fail("invalid")
 		return
@@ -212,8 +212,7 @@ func (g *gateway) finishOIDC(w http.ResponseWriter, r *http.Request) {
 		fail("unavailable")
 		return
 	}
-	binding := g.sso.binding(profile.Subject)
-	if a.Disabled || a.binding != binding {
+	if a.Disabled || a.Email != profile.Email {
 		fail("denied")
 		return
 	}
@@ -221,10 +220,12 @@ func (g *gateway) finishOIDC(w http.ResponseWriter, r *http.Request) {
 		fail("pending")
 		return
 	}
-	g.issueSession(w, r, name, a, binding)
+	g.issueSession(w, r, name, a, g.sso.binding(profile.Email))
 	w.Header().Set("Location", "/console/"+flow.Fragment)
 	w.WriteHeader(http.StatusSeeOther)
 }
+
+var errOIDCEmail = errors.New("verified OIDC email required")
 
 func (s *oidcLogin) identity(ctx context.Context, code string, flow oidcFlow) (*oidcProfile, error) {
 	p, err := s.discover(ctx)
@@ -240,24 +241,23 @@ func (s *oidcLogin) identity(ctx context.Context, code string, flow oidcFlow) (*
 	if err != nil {
 		return nil, err
 	}
-	var claims struct {
-		AuthorizedParty   string `json:"azp"`
-		Name              string `json:"name"`
-		PreferredUsername string `json:"preferred_username"`
-		Email             string `json:"email"`
-		EmailVerified     bool   `json:"email_verified"`
-	}
+	var claims map[string]any
 	if id.Claims(&claims) != nil || !validSubject(id.Subject) || id.Issuer != s.config.Issuer || id.Nonce != flow.Nonce ||
-		id.IssuedAt.IsZero() || id.IssuedAt.After(time.Now().Add(time.Minute)) ||
-		(len(id.Audience) > 1 || claims.AuthorizedParty != "") && claims.AuthorizedParty != s.config.ClientID {
+		id.IssuedAt.IsZero() || id.IssuedAt.After(time.Now().Add(time.Minute)) {
 		return nil, errors.New("invalid OIDC identity")
 	}
-	profile := &oidcProfile{Subject: id.Subject, DisplayName: profileText(claims.Name)}
-	if profile.DisplayName == "" {
-		profile.DisplayName = profileText(claims.PreferredUsername)
+	if azp, present := claims["azp"]; (len(id.Audience) > 1 || present) && azp != s.config.ClientID {
+		return nil, errors.New("invalid OIDC authorized party")
 	}
-	if claims.EmailVerified {
-		profile.Email = profileText(claims.Email)
+	email, _ := claims["email"].(string)
+	email = normalizeEmail(email)
+	if claims["email_verified"] != true || email == "" {
+		return nil, errOIDCEmail
 	}
-	return profile, nil
+	name, _ := claims["name"].(string)
+	if name = profileText(name); name == "" {
+		preferred, _ := claims["preferred_username"].(string)
+		name = profileText(preferred)
+	}
+	return &oidcProfile{Email: email, DisplayName: name}, nil
 }

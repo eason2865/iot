@@ -13,7 +13,7 @@ test("role assignment keeps inherited reads separate from direct permissions", a
     }
     if (request.method() === "PUT") return route.fulfill({ json: {} });
     return route.fulfill({ json: {
-      items: [{ username: "staff", revision: 2, tenants: { factory: {} } }],
+      items: [{ username: "staff", revision: 2, email: "staff@example.org", tenants: { factory: {} } }],
       tenants: ["factory"], roles, diagnosable: {}, alertsAvailable: false,
     } });
   });
@@ -32,6 +32,7 @@ test("role assignment keeps inherited reads separate from direct permissions", a
   await expect(page.getByText("dispatch", { exact: true })).toBeVisible();
   expect(roles).toEqual([{ name: "dispatch", revision: 8, permissions: ["command:send"] }]);
   await page.getByRole("button", { name: "编辑授权" }).click();
+  await expect(dialog.getByLabel("邮箱", { exact: true })).toHaveValue("staff@example.org");
   await dialog.getByRole("button", { name: "精细授权" }).click();
   await dialog.getByLabel("dispatch").check();
   await expect(dialog.getByLabel("下发命令", { exact: true })).toBeDisabled();
@@ -45,6 +46,7 @@ test("role assignment keeps inherited reads separate from direct permissions", a
   const sent = page.waitForRequest(r => r.method() === "PUT" && r.url().endsWith("/accounts/staff"));
   await save.click();
   const body = (await sent).postDataJSON();
+  expect(body.email).toBe("staff@example.org");
   expect(body.roleRevisions).toEqual({ dispatch: 8 });
   expect(body.access.tenants.factory).toEqual({
     roles: ["dispatch"], permissions: ["alarm:confirm"], write: false, diagnose: false,

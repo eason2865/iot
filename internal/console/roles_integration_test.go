@@ -47,10 +47,10 @@ func TestTenantRoleAuthorization(t *testing.T) {
 	call(a, admin, "POST", "roles", role, 201)
 	call(b, admin, "POST", "roles", role, 409)
 	first := readRole()
-	call(b, admin, "POST", "accounts", fmt.Sprintf(`{"username":"disabled","key":%q,"access":{"disabled":true}}`, strings.Repeat("z", 40)), 201)
+	call(b, admin, "POST", "accounts", fmt.Sprintf(`{"username":"disabled","email":"disabled@example.org","key":%q,"access":{"disabled":true}}`, strings.Repeat("z", 40)), 201)
 	key := strings.Repeat("x", 40)
 	assign := func(name string, revision int64) string {
-		return fmt.Sprintf(`{"username":%q,"key":%q,"roleRevisions":{"dispatch":%d},"access":{"tenants":{"factory":{"roles":["dispatch"],"permissions":["alarm:confirm"]}}}}`, name, key, revision)
+		return fmt.Sprintf(`{"username":%q,"email":%q,"key":%q,"roleRevisions":{"dispatch":%d},"access":{"tenants":{"factory":{"roles":["dispatch"],"permissions":["alarm:confirm"]}}}}`, name, name+"@example.org", key, revision)
 	}
 	call(a, admin, "POST", "accounts", assign("operator", first.Revision), 201)
 	user := login("operator", key)

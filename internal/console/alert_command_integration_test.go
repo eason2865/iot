@@ -27,7 +27,7 @@ import (
 func TestConfirmedModelCommand(t *testing.T) {
 	db, dsn := isolatedConsoleDB(t)
 	ctx := t.Context()
-	store, err := pgstore.OpenPostgresStore(dsn, time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(dsn, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

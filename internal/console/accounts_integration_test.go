@@ -8,54 +8,19 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"os"
 	"strings"
 	"testing"
-	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"google.golang.org/grpc"
 
+	"iot/internal/pgtest"
 	pb "iot/proto/core/v1"
 )
 
 func isolatedConsoleDB(t testing.TB) (*sql.DB, string) {
 	t.Helper()
-	dsn := os.Getenv("IOT_POSTGRES_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set IOT_POSTGRES_TEST_DSN to test shared console storage")
-	}
-	owner, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { owner.Close() })
-	schema := fmt.Sprintf("console_test_%d", time.Now().UnixNano())
-	if _, err = owner.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { owner.Exec("DROP SCHEMA " + schema + " CASCADE") })
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-	db, err := sql.Open("pgx", u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	ddl, err := os.ReadFile("../../deploy/console/access.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(string(ddl)); err != nil {
-		t.Fatal(err)
-	}
-	return db, u.String()
+	fixture := pgtest.Isolated(t)
+	return fixture.DB, fixture.DSN
 }
 
 type testCommandClient struct{ consoleResources }

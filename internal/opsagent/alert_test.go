@@ -11,51 +11,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
-)
 
-func queueTestDSN(t *testing.T) string {
-	t.Helper()
-	dsn := os.Getenv("IOT_POSTGRES_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set IOT_POSTGRES_TEST_DSN for durable webhook tests")
-	}
-	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { admin.Close() })
-	schema := fmt.Sprintf("ops_alert_test_%d", time.Now().UnixNano())
-	if _, err = admin.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { admin.Exec("DROP SCHEMA " + schema + " CASCADE") })
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := u.Query()
-	args.Set("search_path", schema)
-	u.RawQuery = args.Encode()
-	db, err := sql.Open("pgx", u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ddl, err := os.ReadFile("../../deploy/ops-agent/alert-queue.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Exec(string(ddl)); err != nil {
-		t.Fatal(err)
-	}
-	return u.String()
-}
+	"iot/internal/pgtest"
+)
 
 func postGrafanaAlert(s *Server, token, body string) int {
 	w := httptest.NewRecorder()
@@ -66,7 +29,7 @@ func postGrafanaAlert(s *Server, token, body string) int {
 }
 
 func TestGrafanaSupplement(t *testing.T) {
-	dsn := queueTestDSN(t)
+	dsn := pgtest.Isolated(t).DSN
 	var prom, tempo, model, notify atomic.Int32
 	modelStarted := make(chan struct{}, 1)
 	releaseModel := make(chan struct{})
@@ -270,7 +233,7 @@ func TestShippedRulesMatchAlertTools(t *testing.T) {
 }
 
 func TestPlatformAlertConversation(t *testing.T) {
-	dsn := queueTestDSN(t)
+	dsn := pgtest.Isolated(t).DSN
 	token := strings.Repeat("c", 32)
 	t.Setenv("OPS_ALERT_CONSOLE_TOKEN", token)
 	t.Setenv("OPS_ALERT_DSN", dsn)
@@ -402,7 +365,7 @@ func TestQueueReadiness(t *testing.T) {
 		}
 	}
 	check("/readyz", http.StatusOK)
-	db, err := sql.Open("pgx", queueTestDSN(t))
+	db, err := sql.Open("pgx", pgtest.Isolated(t).DSN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +392,7 @@ func TestBacklogMetricAndDiagnosticServices(t *testing.T) {
 }
 
 func TestAlertReadyAgeExcludesFutureLeases(t *testing.T) {
-	db, err := sql.Open("pgx", queueTestDSN(t))
+	db, err := sql.Open("pgx", pgtest.Isolated(t).DSN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +417,7 @@ func TestAlertReadyAgeExcludesFutureLeases(t *testing.T) {
 }
 
 func TestAlertQueueProgressWhileOneReportIsBlocked(t *testing.T) {
-	dsn := queueTestDSN(t)
+	dsn := pgtest.Isolated(t).DSN
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatal(err)

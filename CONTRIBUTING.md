@@ -14,6 +14,10 @@ Run `make test` for a fast local check and `make test-all` before release. See [
 
 Put new tests requiring external services in `*_integration_test.go`. For a mixed file, list only the dependent test names in [selection.py](scripts/tests/selection.py). A test requiring a dedicated outage or listener must have a corresponding runnable stage and an explicit package and name check. Keep service tests in the ordinary integration run unless they require a separate environment. Any selected test or subtest that skips fails the stage.
 
+## Initialization
+
+Develop against a fresh installation. Edit the final definitions in [db/init.sql](db/init.sql) for all PostgreSQL objects and grants. Update callers, fixtures, deployment settings and docs together. Reuse each component’s initializer across environments and remove superseded setup paths. Verify against an empty database with `make test-e2e`.
+
 ## Console and database regression tests
 
 PostgreSQL regressions use `IOT_POSTGRES_TEST_DSN` and create their own schemas. The Kafka integration tests use `IOT_KAFKA_TEST_BROKERS`. Run `make test-race` when changing concurrent code. TDengine regressions use `IOT_TDENGINE_TEST_DSN` on a disposable instance. Integration tests skip when their connection settings are absent. The Worker replacement test requires `IOT_ACK_TEST_BROKER` on an isolated EMQX broker with anonymous access. CI supplies all four services, runs the Go suite, race detector and vet, builds the console and binaries, runs the Chromium regressions, renders the Helm profiles, and checks generated protobuf files. [CI workflow](.github/workflows/ci.yml)

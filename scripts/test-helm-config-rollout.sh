@@ -109,7 +109,7 @@ helm template iot charts/iot -f charts/iot/values-production.yaml --set archive.
     pod = jobs[0].dig("spec","jobTemplate","spec","template","spec")
     c = pod.fetch("containers").first
     abort "DDL job must use only its own database secret" unless !jobs[0].dig("spec","suspend") &&
-      c["args"] == ["-partitions-only"] && !c.key?("envFrom") && c["env"].size == 1 &&
+      c["command"] == ["/usr/local/bin/telemetry-partitions"] && !c.key?("envFrom") && c["env"].size == 1 &&
       c.dig("env",0,"valueFrom","secretKeyRef") == {"key"=>"POSTGRES_DSN","name"=>"iot-partitions"}
   '
 

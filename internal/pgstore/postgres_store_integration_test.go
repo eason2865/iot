@@ -337,21 +337,8 @@ func TestPostgresContextWritesAndLookups(t *testing.T) {
 	}
 }
 
-func TestCurrentSchemaInitializationIsRepeatable(t *testing.T) {
+func TestSentCommandRequiresDeadline(t *testing.T) {
 	s := isolatedPostgresStore(t)
-	s.db.SetMaxOpenConns(2)
-	errs := make(chan error, 2)
-	for i := 0; i < 2; i++ {
-		go func() { errs <- s.MigrateSchema(t.Context()) }()
-	}
-	for i := 0; i < 2; i++ {
-		if err := <-errs; err != nil {
-			t.Fatal(err)
-		}
-	}
-	if ok, err := s.AuthenticateDeviceContext(t.Context(), "t", "d", "example-device-secret"); !ok || err != nil {
-		t.Fatal("initialization changed the device credential")
-	}
 	cmd, err := s.CreateCommandWithKey(t.Context(), "t", "d", "request-key", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -363,7 +350,7 @@ func TestCurrentSchemaInitializationIsRepeatable(t *testing.T) {
 	}
 }
 
-func TestPostgresStartupCanSkipDDL(t *testing.T) {
+func TestPostgresStartupNeedsNoDDL(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	var schema string
 	if err := s.db.QueryRow(`SELECT current_schema()`).Scan(&schema); err != nil {
@@ -377,16 +364,13 @@ func TestPostgresStartupCanSkipDDL(t *testing.T) {
 	query.Set("search_path", schema)
 	query.Set("default_transaction_read_only", "on")
 	scoped.RawQuery = query.Encode()
-	readOnly, err := OpenPostgresStore(scoped.String(), time.Minute, false)
+	readOnly, err := OpenPostgresStore(scoped.String(), time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer readOnly.Close()
 	if _, err := readOnly.GetDeviceContext(t.Context(), "t", "d"); err != nil {
 		t.Fatal(err)
-	}
-	if err := readOnly.MigrateSchema(t.Context()); err == nil {
-		t.Fatal("read-only connection unexpectedly permitted DDL")
 	}
 }
 
@@ -420,5 +404,5 @@ func TestTenantOverviewWindow(t *testing.T) {
 }
 
 func isolatedPostgresStore(t testing.TB) *PostgresStore {
-	return pgtest.Seed(t, New(pgtest.Isolated(t), 5*time.Minute, 5*time.Minute))
+	return pgtest.Seed(t, New(pgtest.Isolated(t).DB, 5*time.Minute, 5*time.Minute))
 }

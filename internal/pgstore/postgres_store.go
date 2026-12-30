@@ -16,7 +16,6 @@ import (
 	insightpg "iot/internal/insights/postgres"
 	"iot/internal/instrument"
 	"iot/internal/runtimeconfig"
-	"iot/migrations"
 )
 
 const defaultPostgresOperationTimeout = 5 * time.Second
@@ -47,8 +46,8 @@ func (s *PostgresStore) PingContext(ctx context.Context) error {
 	return s.db.PingContext(ctx)
 }
 
-// OpenPostgresStore can skip DDL when deployments migrate with a separate role.
-func OpenPostgresStore(dsn string, ttl time.Duration, autoMigrate bool) (*PostgresStore, error) {
+// OpenPostgresStore opens an initialized database with runtime credentials.
+func OpenPostgresStore(dsn string, ttl time.Duration) (*PostgresStore, error) {
 	ackTimeout, err := runtimeconfig.Duration("COMMAND_ACK_TIMEOUT", 5*time.Minute)
 	if err != nil {
 		return nil, err
@@ -67,14 +66,7 @@ func OpenPostgresStore(dsn string, ttl time.Duration, autoMigrate bool) (*Postgr
 		_ = db.Close()
 		return nil, err
 	}
-	store := New(db, ttl, ackTimeout)
-	if autoMigrate {
-		if err := store.MigrateSchema(ctx); err != nil {
-			_ = db.Close()
-			return nil, err
-		}
-	}
-	return store, nil
+	return New(db, ttl, ackTimeout), nil
 }
 
 // Wakeups are hints local to this process. Other replicas and retries
@@ -101,30 +93,10 @@ func (s *PostgresStore) Close() error {
 	return s.db.Close()
 }
 
-// MigrateSchema applies the repository SQL under a database/schema-scoped lock.
-// Multiple replicas cannot race DDL; a failed initialization rolls back as one unit.
-func (s *PostgresStore) MigrateSchema(ctx context.Context) error {
-	return s.applyDDL(ctx, migrations.InitialSQL)
-}
-
-// PrepareTelemetryPartitions never exports data or runs schema initialization.
+// The same SQL function serializes both initial and scheduled partition creation.
 func (s *PostgresStore) PrepareTelemetryPartitions(ctx context.Context) error {
-	return s.applyDDL(ctx, "SET LOCAL lock_timeout = '5s'; SELECT prepare_telemetry_months()")
-}
-
-func (s *PostgresStore) applyDDL(ctx context.Context, query string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext(current_database()),hashtext(current_schema() || ':iot-schema'))`); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, query); err != nil {
-		return err
-	}
-	return tx.Commit()
+	_, err := s.db.ExecContext(ctx, "SELECT prepare_telemetry_months()")
+	return err
 }
 
 func translateSQLError(err error, kind string) error {

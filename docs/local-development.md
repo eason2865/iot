@@ -6,13 +6,11 @@ This setup uses Docker Desktop with kind-based Kubernetes. Docker Compose runs P
 
 ## Start the dependencies and application
 
-The application expects a database initialized from the current SQL. Set `IOT_POSTGRES_DSN` to an empty application database when deploying alongside an older local environment. The local preflight and PostgreSQL init containers use the host and port in the configured DSN. Run `scripts/helm-deploy-local.sh --template` to inspect the rendered manifests before deploying.
+On first startup, Compose runs [db/init.sql](../db/init.sql) on an empty volume to create the business, console and alert queue tables together. Restarts reuse the PostgreSQL 19 volume `iot-postgres-19-data`. Kafka uses `iot-kafka-kraft-data`.
 
-Local Compose starts PostgreSQL 19 with a separate `iot-postgres-19-data` volume mounted at `/var/lib/postgresql`. Existing PostgreSQL 16 volumes are left untouched. To keep existing records, back up the old database, initialize the current schema on a separate volume and import only compatible fields. Restart and verify tenants, devices, accounts and role grants before switching.
+For external PostgreSQL, follow the [database initialization steps](production-deployment.md#production-overlay-and-database-releases) before setting `IOT_POSTGRES_DSN`. Preflight and Pods wait for the host and port in the DSN. Run `scripts/helm-deploy-local.sh --template` to inspect the manifests.
 
 Install Docker Desktop with Kubernetes enabled, Docker Compose, kubectl, Helm, Python 3, and the project's [Go toolchain](../go.mod), Node.js 26 and pnpm 12.30.1. The image targets the host CPU by default. Use `make image GOARCH=amd64` or `make image GOARCH=arm64` to target a different CPU. The Compose file expects an external `kind` Docker network and advertises Kafka at `192.168.65.254:29092` for Kubernetes and `localhost:9092` for host clients. If your cluster uses a different Docker gateway, update both the Kafka advertised listener and the deploy script's `DOCKER_GATEWAY_HOST`. An explicit gateway IP maps `host.docker.internal` to that IP in the preflight Pod and the four application Deployments. For a DNS gateway, use its resolvable hostname in the DSN.
-
-Local Kafka stores data in the `iot-kafka-kraft-data` volume. This starts a fresh broker. The former `iot-kafka-data` volume stays untouched. For an existing environment, drain pending work and export any required topics and consumer offsets before switching.
 
 1. Start the data services and build the application image.
 
@@ -23,7 +21,7 @@ Local Kafka stores data in the `iot-kafka-kraft-data` volume. This starts a fres
 
    `make image` tags the build with the chart’s application version and with `iot-app:local` for the Compose simulator. Set `APP_IMAGE` to use a different image in Compose or the Helm deployment script.
 
-2. Install EMQX and deploy the application on a fresh cluster. The script checks the Operator manifest digest, waits for the CRD and controller, sets the callback credentials and starts a single broker. Omit `--with-emqx` if the broker is already available. See the [EMQX guide](../deploy/emqx/README.md) for existing clusters.
+2. Install EMQX and deploy the application on a fresh cluster. The script checks the Operator manifest digest, waits for the CRD and controller, sets the callback credentials and starts a single broker. Omit `--with-emqx` if the broker is already available.
 
    ```sh
    scripts/helm-deploy-local.sh --with-emqx
@@ -31,7 +29,7 @@ Local Kafka stores data in the `iot-kafka-kraft-data` volume. This starts a fres
    curl -fsS http://127.0.0.1:18080/readyz
    ```
 
-   The deploy script checks connectivity from a Pod, prepares the image and credentials, and waits for rollout. It accepts an overlay through `IOT_VALUES_FILE`. Local defaults enable gRPC mTLS and PostgreSQL schema initialization. For a deployment with separate database roles, follow the [production database instructions](production-deployment.md#production-overlay-and-database-releases).
+   The deploy script checks connectivity from a Pod, prepares the image and credentials, and waits for rollout. It accepts an overlay through `IOT_VALUES_FILE`. Local defaults enable gRPC mTLS.
 
 The deploy script pins the current kubectl context. Set `IOT_KUBE_CONTEXT` to select one explicitly. With Docker Desktop’s kind provisioner it imports the image into each node. For a named kind cluster, `IOT_KUBE_CONTEXT=kind-lab scripts/helm-deploy-local.sh` loads the image into cluster `lab`. Export `IOT_KUBE_CONTEXT` before running both scripts. The monitoring script uses that context and `NAMESPACE` for its forwards, ServiceAccount, and Prometheus discovery. It mounts the selected local kubeconfig only into the forwarding containers.
 
@@ -93,7 +91,7 @@ The frontend runner matches registered Node tests to passing results by file and
 
 Cleanup removes the run's containers, networks, volumes, temporary application image and certificates. Pulled dependency images and the latest summary for each target remain in the user cache. Quick checks preserve full runs. `make test-report` marks results as `STALE` after a change of commit, tag or working tree content. A revision or working tree change detected at the end of a successful run makes it `STALE` immediately. Interrupted runs report `INTERRUPTED`. Only `PASS` returns zero. Start sustained load tests separately. CI also verifies cross-platform builds and generated Protobuf files.
 
-To use an existing isolated deployment instead, run the following commands. They create tenants, devices, commands and telemetry that remain in the test databases. From the test host, point `POSTGRES_DSN` at the deployed business database and `KAFKA_BROKERS` and `EMQX_URL` at the same brokers the services use. Set `MANAGEMENT_API_TOKEN` and `EMQX_PASSWORD` if you changed the local credentials. The compensation test writes to `iot.telemetry_v2`. For the full suite, use a dedicated TDengine instance, keep the worker's default database and table, and point the host's `TDENGINE_DSN` at `/iot` on that instance.
+To use an existing isolated deployment instead, run the following commands. They create tenants, devices, commands and telemetry that remain in the test databases. From the test host, point `POSTGRES_DSN` at the deployed business database and `KAFKA_BROKERS` and `EMQX_URL` at the same brokers the services use. Set `MANAGEMENT_API_TOKEN` and `EMQX_PASSWORD` if you changed the local credentials. The compensation test writes to `iot.telemetry`. For the full suite, use a dedicated TDengine instance, keep the worker's default database and table, and point the host's `TDENGINE_DSN` at `/iot` on that instance.
 
 ```sh
 go build -o bin/dlq-replay ./cmd/dlq-replay

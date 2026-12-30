@@ -196,7 +196,7 @@ func TestHistoricalOversizedRowDoesNotBlockRealTDengine(t *testing.T) {
 		t.Fatalf("completion: healthy=%v poison=%v", healthyWritten, poisonWritten)
 	}
 	var count int64
-	if err = inspect.QueryRow("SELECT COUNT(*) FROM " + database + ".telemetry_v2").Scan(&count); err != nil || count != 1 {
+	if err = inspect.QueryRow("SELECT COUNT(*) FROM " + database + ".telemetry").Scan(&count); err != nil || count != 1 {
 		t.Fatalf("TDengine count=%d err=%v", count, err)
 	}
 }
@@ -239,12 +239,12 @@ func TestSameMillisecondTelemetryAndReplay(t *testing.T) {
 			t.Fatalf("completed=%d err=%v", completed, err)
 		}
 		var total int
-		if err := inspect.QueryRow("SELECT count(*) FROM " + database + ".telemetry_v2").Scan(&total); err != nil || total != 2 {
+		if err := inspect.QueryRow("SELECT count(*) FROM " + database + ".telemetry").Scan(&total); err != nil || total != 2 {
 			t.Fatalf("stored=%d err=%v", total, err)
 		}
 		for _, id := range []string{"msg-a", "msg-b"} {
 			var at time.Time
-			if err := inspect.QueryRow("SELECT ts FROM " + database + ".telemetry_v2 WHERE msg_id='" + id + "'").Scan(&at); err != nil || at.UnixMilli() != ts {
+			if err := inspect.QueryRow("SELECT ts FROM " + database + ".telemetry WHERE msg_id='" + id + "'").Scan(&at); err != nil || at.UnixMilli() != ts {
 				t.Fatalf("%s at=%s err=%v", id, at, err)
 			}
 		}
@@ -266,7 +266,7 @@ func TestTDengineRefusesTableMissingMessageKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Exec("DROP DATABASE " + database)
-	for _, table := range []string{"telemetry_v2", "telemetry_v2_points"} {
+	for _, table := range []string{"telemetry", "telemetry_points"} {
 		name := database + "." + table
 		if _, err = db.Exec("CREATE STABLE " + name + " (ts timestamp,msg_id varchar(64)) TAGS(device_id varchar(64))"); err != nil {
 			t.Fatal(err)
@@ -446,7 +446,7 @@ func TestLiveWriteMarkerFailureRecoversWithoutDeadLetter(t *testing.T) {
 	assertOneRow := func() {
 		t.Helper()
 		var total int
-		if err := inspect.QueryRowContext(ctx, "SELECT count(*) FROM "+database+".telemetry_v2").Scan(&total); err != nil || total != 1 {
+		if err := inspect.QueryRowContext(ctx, "SELECT count(*) FROM "+database+".telemetry").Scan(&total); err != nil || total != 1 {
 			t.Fatalf("TDengine rows=%d err=%v", total, err)
 		}
 	}
@@ -625,7 +625,7 @@ func TestQueuedReceiptsShareOneSinkRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	var count int
-	if err := inspect.QueryRowContext(ctx, "SELECT count(*) FROM "+database+".telemetry_v2_points WHERE reading=50").Scan(&count); err != nil || count != 3 {
+	if err := inspect.QueryRowContext(ctx, "SELECT count(*) FROM "+database+".telemetry_points WHERE reading=50").Scan(&count); err != nil || count != 3 {
 		t.Fatalf("stored measurements=%d err=%v", count, err)
 	}
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM telemetry_records WHERE tdengine_written").Scan(&count); err != nil || count != 3 {
@@ -685,7 +685,7 @@ func TestCompensateSameMillisecondBatch(t *testing.T) {
 	if err := s.db.QueryRow("SELECT count(*), count(distinct xmin::text) FROM telemetry_records WHERE tdengine_written").Scan(&total, &transactions); err != nil || total != 128 || transactions != 1 {
 		t.Fatalf("written=%d transactions=%d err=%v", total, transactions, err)
 	}
-	if err := inspect.QueryRow("SELECT count(*) FROM " + database + ".telemetry_v2").Scan(&total); err != nil || total != 128 {
+	if err := inspect.QueryRow("SELECT count(*) FROM " + database + ".telemetry").Scan(&total); err != nil || total != 128 {
 		t.Fatalf("stored=%d err=%v", total, err)
 	}
 }
@@ -734,7 +734,7 @@ func TestCompensationRestartAcrossPages(t *testing.T) {
 		}
 	}
 	var total int
-	if err := inspect.QueryRowContext(ctx, "SELECT count(*) FROM "+database+".telemetry_v2").Scan(&total); err != nil || total != count {
+	if err := inspect.QueryRowContext(ctx, "SELECT count(*) FROM "+database+".telemetry").Scan(&total); err != nil || total != count {
 		t.Fatalf("sink rows=%d want=%d err=%v", total, count, err)
 	}
 }

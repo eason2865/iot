@@ -16,7 +16,7 @@ import (
 
 func TestWebhookFailureConsole(t *testing.T) {
 	db, dsn := isolatedConsoleDB(t)
-	store, err := pgstore.OpenPostgresStore(dsn, time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(dsn, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

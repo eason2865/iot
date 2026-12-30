@@ -25,8 +25,7 @@ spec:
           containers:
             - name: partitions
               image: {{ include "iot.appImage" . | quote }}
-              command: ["/usr/local/bin/migrate"]
-              args: ["-partitions-only"]
+              command: ["/usr/local/bin/telemetry-partitions"]
               env:
                 - name: POSTGRES_DSN
                   valueFrom:

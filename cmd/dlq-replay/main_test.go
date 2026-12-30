@@ -132,7 +132,7 @@ func TestE2EAckReplayPostgres(t *testing.T) {
 	if dsn == "" {
 		dsn = "postgres://iot:iot123@localhost:5432/iot?sslmode=disable"
 	}
-	store, err := pgstore.OpenPostgresStore(dsn, 5*time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(dsn, 5*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

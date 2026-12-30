@@ -25,6 +25,7 @@ SECURE = {
 }
 STORAGE = {"internal/objectstore": "TestLocalS3", "internal/console": "TestLargeFirmwareRegistration"}
 REQUIRED = {
+    "internal/pgtest": "TestInitCoversAllServices TestInitConflictRollsBackAllServices TestInitSeparatesRuntimeRoles",
     "internal/console": "TestBatchedOTA",
     "internal/pipeline": """TestOTAPublishDeadlineBoundedByTarget TestOutageDefersEntireDurableBatch
         TestConsumerSurvivesRepeatedCoordinatorOutage TestColdSinkDefersOnlyVerifiedBatchesThenRecovers TestCompensationRestartAcrossPages

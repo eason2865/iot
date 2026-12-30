@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +21,7 @@ import (
 	"iot/internal/device"
 	"iot/internal/httpkit"
 	"iot/internal/pgstore"
+	"iot/internal/pgtest"
 	"iot/internal/telemetry"
 	corev1 "iot/proto/core/v1"
 )
@@ -33,27 +33,9 @@ func contractIntegrationServer(t *testing.T) (http.Handler, *sql.DB, string) {
 
 func contractServerWithFleetGateway(t *testing.T, newGateway func(grpc.ClientConnInterface, http.Handler) http.Handler) (http.Handler, *sql.DB, string) {
 	t.Helper()
-	dsn := os.Getenv("IOT_POSTGRES_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set IOT_POSTGRES_TEST_DSN")
-	}
-	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := fmt.Sprintf("api_contract_%d", time.Now().UnixNano())
-	if _, err = admin.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = admin.Exec("DROP SCHEMA " + schema + " CASCADE"); _ = admin.Close() })
-	parsed, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	query := parsed.Query()
-	query.Set("search_path", schema)
-	parsed.RawQuery = query.Encode()
-	store, err := pgstore.OpenPostgresStore(parsed.String(), time.Minute, true)
+	fixture := pgtest.Isolated(t)
+	admin, schema := fixture.DB, fixture.Schema
+	store, err := pgstore.OpenPostgresStore(fixture.DSN, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

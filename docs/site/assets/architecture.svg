@@ -35,12 +35,12 @@
   <text x="359" y="521" font-size="19" font-weight="660" fill="#eff6fc">device-worker</text>
   <text x="359" y="546" font-size="15" font-weight="450" fill="#bcd0df">事件消费、时序补写与设备回执</text>
   <rect x="792" y="142" width="309" height="210" rx="10" fill="#201f22" stroke="#81684e"/>
-  <text x="808" y="167" font-size="18" font-weight="650" fill="#eff6fc">PostgreSQL 实例</text>
+  <text x="808" y="167" font-size="18" font-weight="650" fill="#eff6fc">PostgreSQL 数据库</text>
   <rect x="808" y="178" width="278" height="65" rx="10" fill="#302b29" stroke="#aa8661" stroke-dasharray="5 4"/>
-  <text x="821" y="203" font-size="18" font-weight="650" fill="#eff6fc">控制台库（可选）</text>
+  <text x="821" y="203" font-size="18" font-weight="650" fill="#eff6fc">控制台表（可选）</text>
   <text x="821" y="226" font-size="15" font-weight="450" fill="#bcd0df">人员目录、审计与死信重放登记</text>
   <rect x="808" y="264" width="278" height="76" rx="10" fill="#302b29" stroke="#aa8661"/>
-  <text x="821" y="293" font-size="18" font-weight="650" fill="#eff6fc">业务库</text>
+  <text x="821" y="293" font-size="18" font-weight="650" fill="#eff6fc">业务表</text>
   <text x="821" y="318" font-size="15" font-weight="450" fill="#bcd0df">业务状态、遥测收件与告警发件记录</text>
   <rect x="808" y="381" width="282" height="70" rx="10" fill="#302b29" stroke="#81684e"/>
   <text x="821" y="409" font-size="19" font-weight="660" fill="#eff6fc">Kafka</text>
@@ -115,7 +115,7 @@
   <text x="413" y="865" font-size="15" font-weight="450" fill="#bcd0df">只读取证与告警分析</text>
   <rect x="808" y="746" width="282" height="70" rx="10" fill="#302b29" stroke="#81684e" stroke-dasharray="5 4"/>
   <text x="821" y="774" font-size="19" font-weight="660" fill="#eff6fc">PostgreSQL</text>
-  <text x="821" y="799" font-size="15" font-weight="450" fill="#bcd0df">告警队列与分析报告库</text>
+  <text x="821" y="799" font-size="15" font-weight="450" fill="#bcd0df">告警队列与分析报告表</text>
   <rect x="808" y="835" width="282" height="70" rx="10" fill="#28273d" stroke="#716585" stroke-dasharray="5 4"/>
   <text x="821" y="863" font-size="19" font-weight="660" fill="#eff6fc">模型服务</text>
   <text x="821" y="888" font-size="15" font-weight="450" fill="#bcd0df">基于筛选后的证据推理</text>

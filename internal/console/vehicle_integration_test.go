@@ -22,7 +22,7 @@ import (
 func TestVehicleAssistant(t *testing.T) {
 	db, dsn := isolatedConsoleDB(t)
 	ctx := t.Context()
-	store, err := pgstore.OpenPostgresStore(dsn, time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(dsn, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestVehicleAssistant(t *testing.T) {
 func TestVehicleReportUsesBoundModelForDayAndEstimate(t *testing.T) {
 	_, dsn := isolatedConsoleDB(t)
 	ctx := t.Context()
-	store, err := pgstore.OpenPostgresStore(dsn, time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(dsn, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

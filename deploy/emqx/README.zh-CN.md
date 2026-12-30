@@ -8,7 +8,7 @@ EMQX 5.9 及以后版本的默认社区许可仅支持单节点。此清单在�
 
 先安装固定版本的 Operator。在终端设置许可证变量 `EMQX_LICENSE_KEY` 和与 Core 一致的认证令牌 `IOT_CORE_MQTT_AUTH_TOKEN`，准备好两个 Secret 后再部署生产集群。
 
-安装脚本校验 Operator 3.0.0 的发布清单，等待 `apps.emqx.io/v3beta1` CRD 和控制器可用。已安装同版本时直接检查就绪状态。如果 CRD 仍存储 v2 资源或控制器版本不同，脚本会停止。请切换到独立的新集群，或先备份并完成原集群迁移。不要直接删除旧 CRD 或 PVC。
+安装脚本校验 Operator 3.0.0 的发布清单，等待 `apps.emqx.io/v3beta1` CRD 和控制器可用。已安装同版本时直接检查就绪状态。如果 CRD 或控制器版本不匹配，脚本会停止。请在干净的集群中安装。
 
 ```bash
 IOT_KUBE_CONTEXT="$(kubectl config current-context)" scripts/install-emqx-operator.sh

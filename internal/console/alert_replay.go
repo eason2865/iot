@@ -14,7 +14,7 @@ import (
 
 func (g *gateway) selectedLetter(w http.ResponseWriter, r *http.Request, ref letterRef) (recoveryRecord, bool) {
 	if g.db == nil || g.letters == nil {
-		http.Error(w, "单条重放需要控制台数据库和 Kafka", 503)
+		http.Error(w, "单条重放需要持久化控制台存储和 Kafka", 503)
 		return recoveryRecord{}, false
 	}
 	if ref.Partition < 0 || ref.Offset < 0 || len(ref.Digest) != 64 || len(ref.Cluster) > 128 {

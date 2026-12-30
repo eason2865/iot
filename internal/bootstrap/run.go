@@ -277,8 +277,8 @@ func buildTDengineWriter(metrics *instrument.Metrics) (*tdengine.Writer, func() 
 	}
 	writer, err := tdengine.Open(tdengine.Config{
 		DSN:          dsn,
-		Database:     runtimeconfig.EnvOrDefault("TDENGINE_DATABASE", "iot"),
-		Table:        runtimeconfig.EnvOrDefault("TDENGINE_TABLE", "telemetry_v2"),
+		Database:     os.Getenv("TDENGINE_DATABASE"),
+		Table:        os.Getenv("TDENGINE_TABLE"),
 		WriteTimeout: timeout,
 	}, metrics)
 	if err != nil {

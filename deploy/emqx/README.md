@@ -8,7 +8,7 @@ The default community license of EMQX 5.9 and later supports only a single node.
 
 Install the pinned Operator first. Set `EMQX_LICENSE_KEY` to the cluster license and `IOT_CORE_MQTT_AUTH_TOKEN` to the same callback token used by Core. Create both Secrets before deploying the production manifest.
 
-The installer verifies the Operator 3.0.0 manifest and waits for the `apps.emqx.io/v3beta1` CRD and controller. It reuses a matching installation and stops if the CRD still stores v2 resources or the controller version differs. Use a fresh cluster or back up and migrate the existing installation first. Keep the old CRD and PVCs intact.
+The installer verifies the Operator 3.0.0 manifest and waits for the `apps.emqx.io/v3beta1` CRD and controller. It reuses a matching installation and stops on a conflicting CRD or controller version. Install on a clean cluster if there is a conflict.
 
 ```bash
 IOT_KUBE_CONTEXT="$(kubectl config current-context)" scripts/install-emqx-operator.sh

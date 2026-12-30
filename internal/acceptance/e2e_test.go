@@ -254,7 +254,7 @@ func TestColdStartOfflineAlarmWithoutEMQX(t *testing.T) {
 	}
 	const tenant = "broker-outage"
 	dsn := os.Getenv("POSTGRES_DSN")
-	store, err := pgstore.OpenPostgresStore(dsn, time.Minute, false)
+	store, err := pgstore.OpenPostgresStore(dsn, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -611,7 +611,7 @@ func tdengineTelemetryCount(dsn, tenantID, deviceID string) (int, error) {
 	}
 	defer db.Close()
 	var count int
-	query := fmt.Sprintf("select count(*) from telemetry_v2 where tenant_id='%s' and device_id='%s';", tenantID, deviceID)
+	query := fmt.Sprintf("select count(*) from telemetry where tenant_id='%s' and device_id='%s';", tenantID, deviceID)
 	if err := db.QueryRow(query).Scan(&count); err != nil {
 		return 0, err
 	}
@@ -777,7 +777,7 @@ func TestE2ETelemetryCompensation(t *testing.T) {
 		t.Skip("set IOT_E2E=1")
 	}
 	dsn := envOr("POSTGRES_DSN", "postgres://iot:iot123@localhost:5432/iot?sslmode=disable")
-	store, err := pgstore.OpenPostgresStore(dsn, 5*time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(dsn, 5*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -801,7 +801,7 @@ func TestE2ETelemetryCompensation(t *testing.T) {
 		t.Fatal(err)
 	}
 	tdDSN := envOr("TDENGINE_DSN", "root:taosdata@http(127.0.0.1:6041)/iot")
-	writer, err := tdengine.New(tdengine.Config{DSN: tdDSN, Table: "telemetry_v2"}, nil)
+	writer, err := tdengine.New(tdengine.Config{DSN: tdDSN}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -815,7 +815,7 @@ func TestE2ETelemetryCompensation(t *testing.T) {
 		t.Helper()
 		var hash string
 		var size int
-		q := fmt.Sprintf("SELECT payload_hash,payload_bytes FROM telemetry_v2 WHERE tenant_id='%s' AND device_id='d' AND msg_id='%s'", tenant, first.MsgID)
+		q := fmt.Sprintf("SELECT payload_hash,payload_bytes FROM telemetry WHERE tenant_id='%s' AND device_id='d' AND msg_id='%s'", tenant, first.MsgID)
 		if err := td.QueryRow(q).Scan(&hash, &size); err != nil {
 			t.Fatal(err)
 		}

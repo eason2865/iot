@@ -39,7 +39,7 @@ services:
   # Docker Desktop cloud-provider-kind 已把 18083 直接发布到宿主机，无需转发容器。
 
   postgres:
-    image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+    extends: {file: ../db/compose.yml, service: postgres}
     container_name: postgres
     restart: unless-stopped
     ports:
@@ -50,11 +50,6 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-iot}
     volumes:
       - postgres-19-data:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
 
   kafka:
     image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f

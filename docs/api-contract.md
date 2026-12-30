@@ -233,8 +233,7 @@ version selects the latest. Rules evaluate only devices bound to that version. D
 
 ## Deployment
 
-Initialize an empty PostgreSQL database with the migrate binary before starting
-services with `POSTGRES_AUTO_MIGRATE=false`. The migrator applies [the core schema](../migrations/001_init.sql), [the fleet schema](../migrations/002_fleet.sql), [the insight schema](../migrations/003_insights.sql), and [the OTA schema](../migrations/004_ota.sql) in one transaction.
+Initialize an empty PostgreSQL database once with [db/init.sql](../db/init.sql). The [deployment guide](production-deployment.md#production-overlay-and-database-releases) covers the separate runtime roles for business data, the console and the alert queue. Services and replay tools run without schema creation privileges.
 
 ## Ops Agent
 
@@ -294,7 +293,6 @@ The console lists exhausted device alarm deliveries at `GET /console/api/tenants
 Forecast profiles require an IANA `timeZone`. Storage settings require an ISO currency code in `currency`. A day may span 23 or 25 hours. Use the returned start, interval and forecast length to reconstruct the time axis. Console requests use `Accept-Language: en` or `zh-CN` for interactive answers.
 
 Measurement forecasts, immutable storage plans, review and optional model APIs are documented in [Measurement insights](measurement-insights.md).
-
 
 ### Vehicle report and questions
 

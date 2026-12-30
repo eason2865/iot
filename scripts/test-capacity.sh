@@ -148,7 +148,6 @@ if [[ ${CAPACITY_ARCHIVE:-0} == 1 ]]; then
 fi
 GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -o "$dir/loadtest" ./scripts/loadtest
 "${compose[@]}" up -d --wait --wait-timeout 150 postgres kafka tdengine
-"${compose[@]}" run --rm migrate
 "${compose[@]}" up -d --wait --wait-timeout 150 iot-core emqx
 "${compose[@]}" up -d "${services[@]}"
 for service in "${services[@]}"; do

@@ -106,9 +106,15 @@ cp scripts/prepare-local-ota.sh "$dir/scripts/"
 set -a
 source "$root/local/s3.env"
 set +a
+# Let Docker reserve both loopback ports for this stack, including concurrent runs.
+export LOCAL_S3_PORT=0 LOCAL_OTA_PORT=0
 GOOS=linux CGO_ENABLED=0 go build -o "$root/local/ota-tool" ./cmd/ota-tool
 started=1
 "${stack[@]}" up -d --wait --wait-timeout 120
+
+s3=$("${stack[@]}" port objects 8333)
+https=$("${stack[@]}" port ota-download 8443)
+export S3_ENDPOINT="http://$s3" OTA_UPLOAD_ORIGIN="https://$https" OTA_DOWNLOAD_ORIGIN="https://$https"
 
 # TestLocalS3 reads the CA relative to the package directory.
 go test -c -o "$dir/internal/objectstore/storage.test" ./internal/objectstore

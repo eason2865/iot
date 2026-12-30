@@ -32,7 +32,7 @@ func TestTDengineTimestampRoundTripIgnoresSessionTimezone(t *testing.T) {
 				t.Fatal(err)
 			}
 			var got time.Time
-			if err = w.db.QueryRow("SELECT ts FROM " + database + ".telemetry_v2").Scan(&got); err != nil {
+			if err = w.db.QueryRow("SELECT ts FROM " + database + ".telemetry").Scan(&got); err != nil {
 				t.Fatal(err)
 			}
 			if got.UnixMilli() != rec.Ts {

@@ -13,7 +13,7 @@
 
 `charts/iot` 部署 `iot` 命名空间中的四个业务服务，并可按需启用 ops-agent。集群控制面的 etcd 由 Kubernetes 平台管理；本项目不再部署业务 etcd。`management-api` 通过无头服务 `iot-core-grpc` 发现已就绪的 Core Pod，按 RPC 轮询。
 
-管理网关同时提供浏览器控制台和业务 REST API。启用持久化人员目录时，为网关配置独立的人员与审计库。它可以和业务库共用一个 PostgreSQL 实例。业务服务的 `POSTGRES_DSN` 与网关的 `CONSOLE_DB_DSN` 可使用同一主机和端口，分别指定库名与运行账号。启用 Grafana 告警分析时，为 ops-agent 配置独立的告警队列库。[系统架构图](images/architecture.zh-CN.svg) · [控制台配置与截图](console.md)
+管理网关提供浏览器控制台和业务 REST API。业务、控制台和平台告警队列使用同一个 PostgreSQL 数据库，分别通过 `POSTGRES_DSN`、`CONSOLE_DB_DSN`、`OPS_ALERT_DSN` 使用独立运行账号。[系统架构图](images/architecture.zh-CN.svg) · [控制台配置与截图](console.md)
 
 固件发布方将版本化的二进制文件上传到只允许新增版本的制品仓库。S3 固件桶和遥测归档桶独立备份；IoT 业务库保存签名清单与批次。给现场终端提供可达且受信任的 HTTPS 地址并保留 Range。仓库管理、制品发布凭据和签名私钥分别授权。本地下载入口只绑定环回，适用于模拟终端。生产要求逐台授权时需接入设备身份鉴权，并在真实车载或储能终端上验证安装条件、自检和回滚。[固件发布与接入](ota.md) · [Amazon S3 中国区配置](ota.md#amazon-s3-中国区)
 
@@ -89,7 +89,7 @@
 - Worker 按分区顺序处理遥测，每批最多 16 条。未满批次每 20 毫秒进入调度，满批直接进入调度。已处理的 Kafka 位点每 50 毫秒合并提交。命令逐条同步提交位点。命令位点提交遇到暂时故障，或处理消息时 Kafka 协调器发生切换，Worker 会停止受影响消费组的分区处理并从已提交位点重新入组。另一组消费者、设备回执和后台补偿可继续工作。结合 `iot_device_worker_total{kind="command",result="commit_error"}` 和消费组积压判断恢复情况。重新消费的命令仍要通过数据库投递次数和租约检查。位点提交前若进程退出，已完成的遥测可能被再次消费。排查时按租户、设备和消息 ID 核对收件记录，重复的死信按来源主题、分区和位点识别。
 - 需要重放的解码、存储和投递错误记录会写入 `iot.dlq`，成功后才提交原消费位点。先按[死信重放](local-development.zh-CN.md#死信重放)核对记录，再执行 `dlq-replay -stage <stage> -limit N -confirm <token>`。工具会输出永久不可重放记录的死信分区、位点和原因，并推进重放消费组。`command.topic`、`command.encode` 和 `command.mqtt` 发生在投递准入后，原派发序号已用完，仅供诊断。重放工具会跳过这些记录，符合条件的重试由调度器重新派发。找不到命令、尚无投递尝试或与已存结果冲突的 ACK 会被跳过，已有结果保留。暂时性存储或发布故障会保留位点，`-dry-run` 保留所有位点。
 - 租户和命令列表使用 keyset cursor 分页，单页上限 100；禁止在 REST 层一次性拉取全表。
-- Worker 把消息摘要写入 `telemetry_v2`，把绑定物模型中通过校验的数值测点写入 `telemetry_v2_points`。每个租户、设备和测点使用单独子表，时间戳和消息 ID 构成复合键。摘要按 PostgreSQL 的 `payload::text` 字节计算。Core 使用只读的 `TDENGINE_READ_DSN` 查询曲线、CSV、预测和车辆日报。确认 TDengine 的 KEEP、备份和可恢复范围覆盖业务查询期。
+- Worker 把消息摘要写入 `telemetry`，把绑定物模型中通过校验的数值测点写入 `telemetry_points`。每个租户、设备和测点使用单独子表，时间戳和消息 ID 构成复合键。摘要按 PostgreSQL 的 `payload::text` 字节计算。Core 使用只读的 `TDENGINE_READ_DSN` 查询曲线、CSV、预测和车辆日报。确认 TDengine 的 KEEP、备份和可恢复范围覆盖业务查询期。
 - 当前源码和构建基线为 `go.mod` 指定的 Go `1.27.5`；生产镜像构建应在 CI 中安装同一工具链并锁定依赖校验和。
 
 ## 当前 Chart 与生产差异
@@ -102,7 +102,7 @@
 
 启用平台告警分析后，每个 Agent 最多并行处理两项任务，每项总预算 65 秒，取证和模型分析最多使用 45 秒。通过内网抓取 Agent 的 `/metrics`。`iot_ops_alert_ready_age_seconds` 表示最早可领取任务已等待的秒数，排除在途租约和退避中的任务。
 
-可选的 ops-agent 使用 `/healthz` 检查存活。启用告警分析后，若 `/readyz` 返回 503，请检查 Agent 运行账号能否连接告警库、读取队列表，以及表结构是否符合[初始化脚本](../deploy/ops-agent/alert-queue.sql)。仅启用命令诊断时可以独立运行。
+可选的 ops-agent 使用 `/healthz` 检查存活。启用告警分析后，若 `/readyz` 返回 503，请检查 Agent 运行账号能否连接 PostgreSQL、读取队列表，以及表结构是否符合[初始化脚本](../db/init.sql)。仅启用命令诊断时可以独立运行。
 
 四个业务 Deployment 均已有 PDB。management-api readiness 验证核心 gRPC 与 PostgreSQL，ingestor/worker readiness 验证 PostgreSQL 和 MQTT 订阅就绪状态；存活检查独立。本地 Prometheus 使用命名空间级 Role 经 apiserver proxy 抓取每个 Pod，并校验 CA、保留服务 job 标签；生产由可观测平台直接抓取 Pod。
 
@@ -124,7 +124,7 @@
 
 - 从 [Grafana 告警目录](../monitoring/grafana/alerts) 导入规则并配置通知策略。默认下发等待、离线扫描滞后超过 60 秒，时序写入、Webhook 等待超过 300 秒，有时序隔离记录或通知重试耗尽或 Kafka 单个消费组主题积压超过 10000 条，持续一分钟触发。按业务时效和现场吞吐调整。
 - 每个 Worker 每 5 秒最多扫描 10 批离线设备，每批 100 台。Webhook 最多并发 4 个请求，同一告警按事件顺序投递。时序补偿领取至少两分钟前的未写记录，每页最多 128 条且载荷合计不超过 8 MiB。成功后间隔 100 毫秒继续领取，空闲或暂时失败后等待 30 秒。连续补写时，每推进 8 页或满 30 秒，在下一页领取前回查一次队首，以接管已到期的租约。
-- 通过 `postgres.pools.<服务名>` 设置 `maxOpen`、`maxIdle` 和 `lifetime`，对应 `POSTGRES_MAX_OPEN_CONNS`、`POSTGRES_MAX_IDLE_CONNS` 和 `POSTGRES_CONN_MAX_LIFETIME`。默认空闲上限为 10 与最大连接数的较小值，空闲连接 5 分钟后回收，连接寿命 30 分钟。生产 HPA 上限下，三个业务库客户端最多合计 180 条连接。启用控制台库和单副本 Agent 队列时可另占 72 和 5 条。按实际 PostgreSQL 实例合计，并为滚动发布、迁移和管理连接预留空间。
+- 通过 `postgres.pools.<服务名>` 设置 `maxOpen`、`maxIdle` 和 `lifetime`，对应 `POSTGRES_MAX_OPEN_CONNS`、`POSTGRES_MAX_IDLE_CONNS` 和 `POSTGRES_CONN_MAX_LIFETIME`。默认空闲上限为 10 与最大连接数的较小值，空闲连接 5 分钟后回收，连接寿命 30 分钟。生产 HPA 上限下，三个业务库客户端最多合计 180 条连接。启用持久化人员目录和单副本 Agent 队列时可另占 72 和 5 条。按实际 PostgreSQL 实例合计，并为滚动发布、迁移和管理连接预留空间。
 
 ## 区域部署
 
@@ -145,9 +145,9 @@ helm template iot charts/iot -n iot \
 
 ### 控制台入口
 
-使用持久化人员目录时，部署新版网关前在控制台库执行 [access.sql](../deploy/console/access.sql)，已有库可重复执行。除[人员与审计权限](console.md#启用持久化人员目录和操作审计)外，运行账号需要 `console_roles` 的 SELECT、INSERT、UPDATE、DELETE 和 `console_role_revision_seq` 的 USAGE。管理员在「人员与角色」按租户分配角色和单项权限。
+[启用持久化人员目录](console.md#启用持久化人员目录和操作审计)后，管理员在「人员与角色」按租户分配角色和单项权限。
 
-如需 [OIDC 统一登录和自动建档](console.md#oidc-统一登录)，启用 `console.managedAccess`，在人员库执行[控制台建表脚本](../deploy/console/access.sql)，授予网关对 `console_oidc_identities` 的 SELECT、INSERT 和 UPDATE 权限。登记外部 HTTPS 回调路径 `/console/api/oidc/callback`，在各副本共享的 `CONSOLE_CONFIG` Secret 中配置 `oidc`。保证网关能够访问身份提供方的发现、令牌和公钥端点。入口日志须排除回调查询参数。新建人员默认待授权，离职时需同步停用其控制台账号。
+如需 [OIDC 统一登录和自动建档](console.md#oidc-统一登录)，启用 `console.managedAccess`，将网关的 `CONSOLE_DB_DSN` 配置为控制台账号。登记外部 HTTPS 回调路径 `/console/api/oidc/callback`，在各副本共享的 `CONSOLE_CONFIG` Secret 中配置 `oidc`。保证网关能够访问身份提供方的发现、令牌和公钥端点。入口日志须排除回调查询参数。新建人员默认待授权，离职时需同步停用其控制台账号。
 
 EKS 示例使用 [AWS Load Balancer Controller](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/annotations/) 创建内网 ALB，仅监听 HTTPS 443。预先安装控制器，为 `ingress.host` 准备同区域 ACM 证书，由控制器[按域名发现证书](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/guide/ingress/cert_discovery/)。使用 IP 目标模式时，负载均衡必须能访问 Pod 的 8080 端口。确认 `/readyz` 健康后，将内网 DNS 指向 ALB。
 
@@ -174,7 +174,14 @@ Chart 按进程注入运行凭据。遥测接入读取 PostgreSQL 和 MQTT 凭�
 
 使用 `charts/iot/values-production.yaml` 叠加默认配置，替换其中的内部 DNS、镜像与 Secret。该配置启用 mTLS、四个 HPA、节点/可用区分散和 startup probes；Kafka 新 topic 为 6 分区、RF=3、min ISR=2。集群需提供 metrics-server 和足够故障域，现有 topic 的分区与副本需运维单独调整。调度分散采用 ScheduleAnyway，是软约束。
 
-当前初始化脚本面向空业务库。已有测试库请改用新库，避免缺少命令有效期和遥测载荷大小字段。先以迁移角色注入 POSTGRES_DSN 执行镜像中的 `/usr/local/bin/migrate`，然后发布配置 `postgres.autoMigrate=false` 的业务服务；业务数据库角色不需 DDL 权限。迁移与启动使用同一份嵌入 SQL，并以事务锁串行执行。迁移前按数据平台要求完成备份。
+准备一个空 PostgreSQL 数据库。为业务服务、管理网关和启用告警分析的 Agent 分别预建无建表权限、互不继承的运行账号，授予数据库连接权限。用所有者的 `OWNER_DSN` 在仓库根目录执行一次[初始化 SQL](../db/init.sql)。示例中的账号名可替换，未启用的组件可省略对应参数。
+
+```sh
+PGOPTIONS='-c iot.app_role=iot_app -c iot.console_role=iot_console -c iot.agent_role=iot_agent' \
+  psql "$OWNER_DSN" -X -v ON_ERROR_STOP=1 -f db/init.sql
+```
+
+同一事务创建全部表、索引、函数、触发器和遥测分区，并按参数授权。未指定的账号不会获授权限。业务账号访问业务表，控制台账号访问 `console_*` 表，Agent 账号只访问 `ops_alert_jobs`。三组连接使用同一库名和 schema。不要向运行账号授予整个 schema 的所有表权限。服务启动和死信重放均不执行建表。
 
 命令重试使用 Idempotency-Key。排查遥测延迟或丢失时，用同一组 `tenant_id`、`device_id`、`msg_id` 核对三个位置。
 
@@ -231,7 +238,7 @@ Worker 将永久拒绝的记录单独计入 `iot_backlog_records{queue="tdengine
 
 每设备子表以原始毫秒时间戳和消息 ID 为复合主键。同毫秒不同消息分别保留，同一消息补写仍只有一行。启动时 Worker 检查超级表的复合主键。全新部署使用空时序库。数值列、数据生命周期与高可用容量按业务规划。
 
-`telemetry_records` 按 UTC 收件月份分区，`telemetry_receipts` 独立去重，`telemetry_minutes` 支持滚动总览。初始化会预建到未来第三个月，未覆盖的时间进入默认分区。生产配置默认启用独立的 `telemetry-partitions` CronJob，每日 UTC 01:20 执行 `migrate -partitions-only`。部署前创建 `partitions.existingSecret`（默认 `iot-partitions`），只提供有权创建业务库分区的 `POSTGRES_DSN`。该任务无需 S3 权限，也不会删除数据。若由外部系统管理，设置 `partitions.enabled=false` 并至少每月执行一次 `SELECT prepare_telemetry_months();`。错过维护的月份若已有数据进入默认分区，则保留原位。原文自动清理默认关闭。
+`telemetry_records` 按 UTC 收件月份分区，`telemetry_receipts` 独立去重，`telemetry_minutes` 支持滚动总览。初始化会预建到未来第三个月，未覆盖的时间进入默认分区。生产配置默认启用独立的 `telemetry-partitions` CronJob，每日 UTC 01:20 执行 `telemetry-partitions`。部署前创建 `partitions.existingSecret`（默认 `iot-partitions`），只提供有权创建业务库分区的 `POSTGRES_DSN`。该任务无需 S3 权限，也不会删除数据。若由外部系统管理，设置 `partitions.enabled=false` 并至少每月执行一次 `SELECT prepare_telemetry_months();`。错过维护的月份若已有数据进入默认分区，则保留原位。原文自动清理默认关闭。
 
 Core 每 30 秒采集存储指标。先确认 `iot_telemetry_storage_sample_up=1`。默认分区记录数上限显示为 10,001，达到上限表示至少有这么多条。Grafana 默认对分区溢出、归档运行失败、最早可归档样本超出保留期 1 小时、原文、回执和模型拒收表合计一小时净增超过 10 GiB 告警，持续 5 分钟触发。按现场磁盘预算调整增长阈值。归档暂停时不判断归档超期和失败。归档进程无法连接数据库或被强制终止时可能无法记录结果，仍需检查两个 CronJob 的最近运行状态。
 
@@ -295,8 +302,8 @@ shasum -a 256 demo-20261201.jsonl.gz
 
 租户总览读取 PostgreSQL 分钟计数和边界分钟的收件记录。测点查询优先读取 TDengine。时序写入积压或查询失败时，只有原文仍覆盖整个查询窗口，才可使用 PostgreSQL。分别测试正常和降级路径。以目标设备数、实际采样率和留存天数准备数据，在持续写入时并发查询总览、长时间窗曲线并导出 CSV。对照既有 216 万行基线，核实实际写入速率、各项 P95 及表和索引增长是否符合部署目标。[混合负载测试步骤](../CONTRIBUTING.md#console-and-database-regression-tests)
 
-使用仅具备业务读写权限的账号实际重放 `command.ack` 时，需同时注入
-`POSTGRES_AUTO_MIGRATE=false` 和 `POSTGRES_DSN`；CLI 为兼容本地环境默认开启迁移。
+重放 `command.ack` 时通过 `POSTGRES_DSN` 提供命令和回执表的读写凭据。
+
 worker 对合法 ACK 仅在 PostgreSQL 或 DLQ 保存成功后确认，双失败时保留未确认状态并报错退出。
 断连或副本替换后的重投依赖 EMQX 会话及共享订阅投递策略，应用手动确认本身不提供 broker 持久化。
 
@@ -347,11 +354,11 @@ tracing:
 
 平台值班人员可从控制台左侧「AI 告警助手」查看报告并追问。按[控制台配置](console.md)设置平台级账号权限和独立凭据。仅在控制台接收补充分析时可省略两个外部渠道的配置。
 
-告警会话使用模型的 JSON 对象输出模式选择固定工具。设备查询沿用当前登录租户授权；修改 MQTT 设备采样周期还需要租户的 `shadow:update` 权限和一次单独确认。写入由管理网关调用 Core，Agent 使用现有只读取证凭据。启用 `console.podLogs=true` 后，网关通过命名空间 Role 列出 Pod 并读取日志。单条重放需要执行 `deploy/console/access.sql`，向网关授权重放表的 SELECT、INSERT 和 UPDATE(completed_at)，并允许网关读取死信主题、写入已配置的业务主题。物模型指令和死信重放分别要求 `command:send` 和 `dlq:replay`，均需人工确认。[会话操作说明](console.md#ai-告警助手)
+告警会话使用模型的 JSON 对象输出模式选择固定工具。设备查询沿用当前登录租户授权；修改 MQTT 设备采样周期还需要租户的 `shadow:update` 权限和一次单独确认。写入由管理网关调用 Core，Agent 使用现有只读取证凭据。启用 `console.podLogs=true` 后，网关通过命名空间 Role 列出 Pod 并读取日志。单条重放使用 `console_dlq_replays` 表，还需允许网关读取死信主题、写入已配置的业务主题。物模型指令和死信重放分别要求 `command:send` 和 `dlq:replay`，均需人工确认。[会话操作说明](console.md#ai-告警助手)
 
 原始告警由 Grafana 联系人直接发送。一个联系人可组合钉钉、企业微信、邮件、Slack、Microsoft Teams 和通用 Webhook。自建 Grafana 使用邮件时先配置 SMTP。另加一个指向 Agent 的 Webhook，即可按服务和时间窗生成补充报告。报告可在控制台查看，也可由 Agent 同时投递到钉钉机器人和 HTTPS 通知网关。[Grafana 联系人配置](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/)
 
-1. 给告警队列准备独立的空 PostgreSQL 数据库。库所有者运行 `psql "$QUEUE_OWNER_DSN" -v ON_ERROR_STOP=1 -f deploy/ops-agent/alert-queue.sql`。确认 `ops_alert_jobs.event_at` 为 `timestamptz`、`ops_alert_jobs.report` 为 `jsonb` 且 `delivery_unknown` 为布尔列，并配套部署同版本的 Agent 和控制台。初始化脚本不会修改已有表的列类型。给运行账号授予连接数据库、使用对应 schema 以及对 `ops_alert_jobs` 的 SELECT、INSERT、UPDATE、DELETE 权限。运行账号仅访问队列，不需要业务表权限。
+1. 在[数据库初始化](#生产配置与数据库发布)时指定 `iot.agent_role`，授予 Agent 运行账号 `ops_alert_jobs` 的读写和删除权限。
 2. 在 Agent 专用 Secret（默认 `iot-ops-agent`）中增加 `OPS_ALERT_DSN`（运行账号 DSN）、`OPS_GRAFANA_TOKEN`（独立随机 Bearer 凭据）。启用钉钉补充通知时设置 `OPS_DINGTALK_URL`（包含机器人 access_token 的完整 URL）。加签机器人另外设置 `OPS_DINGTALK_SECRET`。若启用关键词校验，放行「IoT 告警补充分析」。接入通知网关时设置 `OPS_REPORT_WEBHOOK_URL` 为 HTTPS 端点，按需设置独立 Bearer 凭据 `OPS_REPORT_WEBHOOK_TOKEN`。两种渠道可以同时启用。通过 Secret 管理工具写入这些值；轮换后滚动更新 Agent。
 3. 设置 `alertAssistant.enabled=true`、`alertAssistant.alerts.enabled=true` 和 Pod 可访问的 `alertAssistant.prometheusURL`。按需配置 `alertAssistant.tempoURL` 和共享的 `languageModel`。仅启用告警时可省略 `OPS_TENANTS`。使用当前环境的 Helm values 发布。
 4. 在 Grafana 的「告警 → 联系人」中打开规则使用的联系人，保留已有通知渠道，再添加指向 Agent 的 Webhook 集成。使用默认 Grafana JSON、POST、Bearer，凭据填 `OPS_GRAFANA_TOKEN`，启用恢复通知。集群内地址为 `http://ops-agent.iot.svc:8084/api/v1/webhooks/grafana`。本地 Compose 可在部署使用的上下文运行 `COMPOSE_PROFILES=ops-alerts scripts/port-forward-local-monitoring.py` 启动转发，地址见[联系人样例](../monitoring/grafana/notifications/ops-agent-contact.json)。使用样例时，将 `name` 设为告警规则实际使用的联系人名称。通过 API 配置时，在内存中补入 `settings.authorization_credentials`。跨信任边界使用 HTTPS 或服务网格。保留 Max Alerts 为 0，按告警规则分组，每组最多 128 个实例。

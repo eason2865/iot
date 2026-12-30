@@ -14,7 +14,7 @@ crd=emqxes.apps.emqx.io
 stored=$(kubectl get crd "$crd" --ignore-not-found -o 'jsonpath={.status.storedVersions[*]}')
 case "$stored" in
   ''|v3beta1) ;;
-  *) echo "EMQX on $context still stores $stored. Use a clean cluster or migrate existing resources before installing v3beta1." >&2; exit 1 ;;
+  *) echo "EMQX on $context still stores $stored. Use a clean cluster for v3beta1." >&2; exit 1 ;;
 esac
 image=$(kubectl -n "$namespace" get deployment "$controller" --ignore-not-found \
   -o 'jsonpath={.spec.template.spec.containers[?(@.name=="manager")].image}')

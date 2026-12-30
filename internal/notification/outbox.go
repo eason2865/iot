@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// These predicates also drive the partial indexes in migrations/002_fleet.sql.
+// These predicates also drive the partial indexes in db/init.sql.
 // Keep the last in-flight attempt pending until its lease ends.
 const attemptLimitSQL = "8"
 const exhaustedSQL = `sent_at IS NULL AND attempts=` + attemptLimitSQL + ` AND available_at<=now()`

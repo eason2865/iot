@@ -181,7 +181,7 @@ export default {
   "保存人员失败": "Failed to save user",
   "保存审计失败": "Failed to record audit entry",
   "分页游标无效": "Invalid page cursor",
-  "单条重放需要控制台数据库和 Kafka": "Single-message replay requires the console database and Kafka",
+  "单条重放需要持久化控制台存储和 Kafka": "Single-message replay requires persistent console storage and Kafka",
   "参数与此设备物模型的指令定义不符": "Parameters do not match this device's command definition",
   "变更失败": "Update failed",
   "启用的账号至少需要一个租户": "Active accounts need at least one tenant",

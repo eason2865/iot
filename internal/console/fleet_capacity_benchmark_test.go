@@ -31,7 +31,7 @@ func seedCapacityBenchmark(b *testing.B, capacityDevices int) (*pgstore.Postgres
 		b.Fatal("fleet-devices must be in 1..2315")
 	}
 	db, dsn := isolatedConsoleDB(b)
-	store, err := pgstore.OpenPostgresStore(dsn, time.Minute, true)
+	store, err := pgstore.OpenPostgresStore(dsn, time.Minute)
 	if err != nil {
 		b.Fatal(err)
 	}

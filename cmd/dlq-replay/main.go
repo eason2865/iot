@@ -9,7 +9,6 @@ import (
 	"log"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -178,11 +177,7 @@ func consume(ctx context.Context, o options, source *replaySource) error {
 }
 
 func openAckReplayStore(dsn string) (*pgstore.PostgresStore, error) {
-	autoMigrate, err := strconv.ParseBool(runtimeconfig.EnvOrDefault("POSTGRES_AUTO_MIGRATE", "true"))
-	if err != nil {
-		return nil, fmt.Errorf("POSTGRES_AUTO_MIGRATE must be true or false")
-	}
-	return pgstore.OpenPostgresStore(dsn, 5*time.Minute, autoMigrate)
+	return pgstore.OpenPostgresStore(dsn, 5*time.Minute)
 }
 
 // Each stage can advance past unrelated records without changing another

@@ -19,7 +19,7 @@ type testStore struct {
 func isolatedPostgresStore(t testing.TB) *testStore { return storeWithAckTimeout(t, 5*time.Minute) }
 func storeWithAckTimeout(t testing.TB, timeout time.Duration) *testStore {
 	t.Helper()
-	db := pgtest.Isolated(t)
+	db := pgtest.Isolated(t).DB
 	return &testStore{pgtest.Seed(t, pgstore.New(db, 5*time.Minute, timeout)), db}
 }
 

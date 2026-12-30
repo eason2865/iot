@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -102,8 +103,9 @@ func TestLargeFirmwareRegistration(t *testing.T) {
 	if os.Getenv("IOT_TEST_LARGE_OTA") != "1" {
 		t.Skip("requires isolated local S3 with 4 GiB free")
 	}
-	const endpoint = "http://127.0.0.1:18333"
-	if os.Getenv("S3_ENDPOINT") != endpoint {
+	endpoint := os.Getenv("S3_ENDPOINT")
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Port() == "" || endpoint != "http://127.0.0.1:"+u.Port() {
 		t.Fatal("requires the local test bucket")
 	}
 	pub, priv, err := ed25519.GenerateKey(nil)

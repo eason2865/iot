@@ -222,7 +222,6 @@ func TestFailedRuntimeStartupClosesPostgres(t *testing.T) {
 	q.Set("application_name", name)
 	u.RawQuery = q.Encode()
 	t.Setenv("POSTGRES_DSN", u.String())
-	t.Setenv("POSTGRES_AUTO_MIGRATE", "false")
 	t.Setenv("OTEL_DISABLED", "true")
 	t.Setenv("KAFKA_BROKERS", "127.0.0.1:1")
 	t.Setenv("KAFKA_TOPIC_REPLICATION_FACTOR", "1")

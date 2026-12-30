@@ -10,7 +10,7 @@ import (
 	"iot/internal/ota/domain"
 )
 
-// Match the active-assignment and expiry indexes in 004_ota.sql.
+// Match the active-assignment and expiry indexes in db/init.sql.
 const (
 	assignedStatuses = "('queued','ready','downloading','installing')"
 	timedStatuses    = "('ready','downloading','installing')"

@@ -1,0 +1,20 @@
+# Shared by development, integration tests, release checks and load tests.
+services:
+  postgres:
+    image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+    volumes:
+      - type: bind
+        source: ./init.sql
+        target: /docker-entrypoint-initdb.d/init.sql
+        read_only: true
+        bind: {create_host_path: false}
+    # The entrypoint's temporary server listens only on a Unix socket.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$POSTGRES_PASSWORD" psql -X -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+          -c 'SELECT 1 FROM tenants, console_roles, ops_alert_jobs LIMIT 0' >/dev/null
+      interval: 3s
+      timeout: 3s
+      retries: 40

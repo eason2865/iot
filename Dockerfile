@@ -15,7 +15,7 @@ COPY bin/linux/${TARGETARCH}/ota-tool \
      bin/linux/${TARGETARCH}/device-worker \
      bin/linux/${TARGETARCH}/dlq-replay \
      bin/linux/${TARGETARCH}/telemetry-archive \
-     bin/linux/${TARGETARCH}/migrate \
+     bin/linux/${TARGETARCH}/telemetry-partitions \
      bin/linux/${TARGETARCH}/modbus-edge \
      /usr/local/bin/
 

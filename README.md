@@ -45,7 +45,7 @@ Sign in with a local account or [OIDC single sign-on](docs/console.md#oidc-统�
 
 The [Helm chart](charts/iot) deploys the application services. EMQX, Kafka, PostgreSQL, TDengine, and the observability stack are managed separately. The Modbus collector runs at the device site.
 
-The business database and the optional console database can share one PostgreSQL instance, each with its own database name and credentials.
+Business services, the console and the alert queue use one PostgreSQL database with separate runtime roles. Local Compose runs [the schema](db/init.sql) on first startup.
 
 See [code dependencies](CONTEXT.md#code-dependencies) for the boundaries inside the services.
 
@@ -93,7 +93,7 @@ For a local environment, follow the [local deployment guide](docs/local-developm
 | --- | --- |
 | [cmd/](cmd/) · [internal/](internal/) | Go service entry points, edge collector, simulator, maintenance tools, and their implementations |
 | [web/](web/) | Vue console source, built into the management gateway |
-| [migrations/](migrations/) · [proto/](proto/) | PostgreSQL schema and gRPC contracts |
+| [db/](db/) · [proto/](proto/) | PostgreSQL schema and gRPC contracts |
 | [charts/](charts/) · [deploy/](deploy/) · [monitoring/](monitoring/) | Helm chart, deployment assets, and monitoring configuration |
 
 See [Contributing](CONTRIBUTING.md) for development and commit conventions, [Security](SECURITY.md) for vulnerability reporting, and [release tags](https://github.com/eason2865/iot/tags) for published versions. Licensed under [Apache 2.0](LICENSE).

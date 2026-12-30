@@ -230,7 +230,7 @@ Worker 启动时在业务库的 `fleet_webhook_destinations` 登记接收端所�
 2. 在接收端可用时补发耗尽重试的事件。数据库管理员按租户检查 `fleet_webhook_outbox` 中 `sent_at IS NULL` 的记录，直到积压清零。若接收端已永久下线，由业务负责人确认未送达事件的保留、导出或处置方式，并记录范围。
 3. 移除该租户所有 Worker 的投递配置并完成滚动更新，再次核对切换期间新增的未送达记录。处理完后，数据库管理员删除 `fleet_webhook_destinations` 中该租户的登记。
 
-部署前运行 `migrate` 初始化业务库。网关经 Core gRPC 操作产品物模型、设备台账、影子、接入配置和告警，人员授权与审计使用独立的控制台数据库。
+[平台初始化](production-deployment.zh-CN.md#生产配置与数据库发布)一次创建业务表、控制台表和告警队列表。网关经 Core gRPC 操作物模型、设备台账、影子、接入配置和告警，使用独立的控制台账号访问人员、授权和审计表。
 
 ## 初始账号与服务凭据
 
@@ -273,10 +273,10 @@ openssl rand -hex 32  # sessionKey
 
 ## OIDC 统一登录
 
-自动创建和更新账号需要[持久化人员目录](#启用持久化人员目录和操作审计)。使用库所有者执行当前的 `deploy/console/access.sql`，再按下文授予网关运行权限。已有控制台库也可重复执行该脚本。
+自动创建和更新账号需要[持久化人员目录](#启用持久化人员目录和操作审计)。初始化时为控制台账号指定 `iot.console_role`，包含访问 `console_oidc_identities` 的权限。
 
 1. 在组织的身份提供方注册机密 Web 客户端，启用授权码流程和 PKCE S256，回调使用 GET。将回调地址精确登记为对外控制台所在域名下的 `/console/api/oidc/callback`。本地测试可使用 `http://localhost:18080/console/api/oidc/callback`。
-2. 将下方示例中的 `oidc` 字段合并到已有的 `CONSOLE_CONFIG` 顶层。保留原有的 `sessionKey`、租户凭据和本地管理员。所有网关副本使用同一份 Secret 和人员库，更新配置后滚动重启。
+2. 将下方示例中的 `oidc` 字段合并到已有的 `CONSOLE_CONFIG` 顶层。保留原有的 `sessionKey`、租户凭据和本地管理员。所有网关副本使用同一份 Secret 和人员目录，更新配置后滚动重启。
 3. 网关从 `issuer` 发现端点，申请 `openid profile email`，验证 ID Token 后按 `(iss, sub)` 识别用户。身份提供方应在 ID Token 中返回显示名 `name` 或 `preferred_username`。仅当 `email_verified` 为真时保存邮箱。
 
 ```json
@@ -339,15 +339,15 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 
 针对死信先修复故障，再展开选中的记录，点击「预览单条重放」核对来源、目标和可能影响。已隔离的时序写入失败仅供诊断，修复后按[生产手册](production-deployment.zh-CN.md)解除对应记录的隔离。可重放的遥测会重新投递到业务主题，解码阶段可恢复的命令通知可能触发设备下发。已领取的命令通知（`command.topic`、`command.encode`、`command.mqtt`）仅供诊断，由调度器按有效期和重试规则恢复。设备 ACK 用于恢复原命令结果。损坏的载荷及无法归属租户的记录仅供查看。网关持久登记 Kafka 集群、主题、分区和偏移；不同会话同时确认同一条记录也只发起一次。若网关中断或未收到投递确认，会话提示核实结果，此时应检查下游记录和重放登记。[按阶段批量重放](local-development.zh-CN.md#死信重放)使用独立的消费进度，同一条记录只选一种恢复方式。
 
-日志按钮需要 Helm 参数 `console.podLogs=true`。网关读取命名空间内告警服务当前 Pod 的日志，只展示时间、Pod、可识别的事件和错误类别。Pod 已替换或日志已轮转时，窗口可能为空。死信查询需要网关可连 `KAFKA_BROKERS`；每次最多检查 16 个分区、128 条消息，显示 25 条。重放还需要持久化控制台库，运行账号需要 `console_dlq_replays` 的 SELECT、INSERT 以及 UPDATE(completed_at) 权限。
+日志按钮需要 Helm 参数 `console.podLogs=true`。网关读取命名空间内告警服务当前 Pod 的日志，只展示时间、Pod、可识别的事件和错误类别。Pod 已替换或日志已轮转时，窗口可能为空。死信查询需要网关可连 `KAFKA_BROKERS`；每次最多检查 16 个分区、128 条消息，显示 25 条。重放还需要持久化人员目录，运行账号需要 `console_dlq_replays` 的 SELECT、INSERT 以及 UPDATE(completed_at) 权限。
 
-采样周期修改适用于已启用、凭据有效的 MQTT 设备，周期范围 1～3600 秒。确认在五分钟内有效，绑定当前用户、租户、告警和影子版本。配置有变时需要重新预览。成功后会话显示「平台已保存」，并在一分钟内轮询设备回报，之后可手动刷新。只有设备回报的版本和值与期望一致才显示「已同步」。启用人员库时，「操作审计」记录确认人、租户、设备和请求结果。
+采样周期修改适用于已启用、凭据有效的 MQTT 设备，周期范围 1～3600 秒。确认在五分钟内有效，绑定当前用户、租户、告警和影子版本。配置有变时需要重新预览。成功后会话显示「平台已保存」，并在一分钟内轮询设备回报，之后可手动刷新。只有设备回报的版本和值与期望一致才显示「已同步」。启用持久化人员目录时，「操作审计」记录确认人、租户、设备和请求结果。
 
 ![值班人员确认修改采样周期后，会话显示模拟设备已同步为 30 秒](images/console/alert-action.webp)
 
 ## 启用持久化人员目录和操作审计
 
-1. 在业务库所在的 PostgreSQL 实例中新建控制台库，或使用单独的实例。两个连接串可以共用主机和端口，分别指定库名和运行账号。使用库所有者执行 `psql "$OWNER_DSN" -v ON_ERROR_STOP=1 -f deploy/console/access.sql`。为网关创建运行账号，授予该库的 CONNECT、schema 的 USAGE、`console_accounts` 和 `console_oidc_identities` 的 SELECT/INSERT/UPDATE、`console_roles` 的 SELECT/INSERT/UPDATE/DELETE、`console_role_revision_seq` 的 USAGE、`console_audit` 的 SELECT/INSERT 和 UPDATE(finished_at,http_status,command_id,target,changes)，以及 `console_audit_id_seq` 的 USAGE 权限。
+1. 按[数据库初始化说明](production-deployment.zh-CN.md#生产配置与数据库发布)创建控制台运行账号并指定 `iot.console_role`。人员目录、OIDC、角色、审计和重放表的权限由[初始化 SQL](../db/init.sql)统一授予。
 2. 将运行账号 DSN 写入控制台 Secret 的 `CONSOLE_DB_DSN`。在 `CONSOLE_CONFIG.users` 中为指定的初始管理员显式设置 `"manageUsers":true`。查看审计需另授 `"audit":true`。启用 Helm 的 `console.managedAccess=true` 并沿用 `console.existingSecret`。单机部署设置同名环境变量。
 3. 首次启动时，网关在一个事务中导入配置账号并记录初始授权。多个副本共享该数据库。后续重启保留目录里的变更；已有目录允许从 Secret 移除初始 users。签名密钥和各租户服务凭据继续由 Secret 管理。
 4. 人员管理员在「人员与角色」开通账号、选择授权租户和操作权限。平台值班员、审计员和人员管理员是三个可组合的固定角色，授权范围跨租户。保存前通过组织的凭据管理渠道交付个人密钥，数据库只保存摘要。管理员修改本人授权需由另一名管理员操作。
@@ -355,6 +355,6 @@ kubectl -n iot create secret generic iot-console --from-file=CONSOLE_CONFIG=/pat
 
 在「操作审计」中，将鼠标移到「授权变化」或用 Tab 聚焦即可对照变更前后的账号状态、角色和租户权限。触屏点按可查看，点空白处关闭。
 
-审计覆盖通过控制台进行的注册设备、下发/诊断命令、告警追问，以及人员开通和权限、密钥、状态变更。直接调用业务 API、集群命令和旧版文本日志属于各自的记录范围。人员变更与成功审计在同一事务提交；跨服务操作先登记意图，完成后记录 HTTP 结果。网关意外中断时，「待确认」保留原始记录供核查。命令下发成功表示网关受理，设备执行结果见命令中心。审计保存操作标识、结果与授权差异，密钥、命令载荷与会话正文不入库。管理员应按组织留存策略管理审计库。
+审计覆盖通过控制台进行的注册设备、下发/诊断命令、告警追问，以及人员开通和权限、密钥、状态变更。直接调用业务 API、集群命令和服务日志属于各自的记录范围。人员变更与成功审计在同一事务提交；跨服务操作先登记意图，完成后记录 HTTP 结果。网关意外中断时，「待确认」保留原始记录供核查。命令下发成功表示网关受理，设备执行结果见命令中心。审计保存操作标识、结果与授权差异，密钥、命令载荷与会话正文不入库。管理员应按组织留存策略管理审计库。
 
 [测点预测、储能建议与模型 API 配置](measurement-insights.md)

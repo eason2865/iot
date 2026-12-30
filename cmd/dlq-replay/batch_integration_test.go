@@ -143,7 +143,7 @@ func TestE2EBatchReplaySkipsPermanentRecords(t *testing.T) {
 
 	// Missing, unattempted and conflicting ACKs precede one recoverable ACK
 	// on the same partition.
-	store, err := pgstore.OpenPostgresStore(os.Getenv("POSTGRES_DSN"), time.Minute, false)
+	store, err := pgstore.OpenPostgresStore(os.Getenv("POSTGRES_DSN"), time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

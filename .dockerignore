@@ -11,5 +11,5 @@
 !bin/linux/*/device-worker
 !bin/linux/*/dlq-replay
 !bin/linux/*/telemetry-archive
-!bin/linux/*/migrate
+!bin/linux/*/telemetry-partitions
 !bin/linux/*/modbus-edge

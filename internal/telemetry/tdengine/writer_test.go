@@ -61,7 +61,7 @@ func TestTDengineWriteAndInitializationHaveTimeouts(t *testing.T) {
 						return
 					}
 					defer db.Close()
-					w := &Writer{db: db, database: "test", table: "telemetry_v2", writeTimeout: 50 * time.Millisecond}
+					w := &Writer{db: db, database: "test", table: "telemetry", writeTimeout: 50 * time.Millisecond}
 					done <- w.WriteTelemetry(telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "m", Type: "temp", Version: "v1", Ts: time.Now().UnixMilli()})
 				}
 			}()
@@ -114,7 +114,7 @@ func TestWriteRecordRejectsControlCharactersBeforeExec(t *testing.T) {
 		t.Fatalf("open db handle: %v", err)
 	}
 	defer db.Close()
-	writer := &Writer{db: db, database: "iot", table: "telemetry_v2"}
+	writer := &Writer{db: db, database: "iot", table: "telemetry"}
 
 	rec := telemetry.Record{
 		TenantID: "t1", DeviceID: "d1", MsgID: "m\n1",

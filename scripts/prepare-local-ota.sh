@@ -10,8 +10,9 @@ if [ ! -e s3.env ]; then
     printf 'S3_ACCESS_KEY=iot-%s\n' "$(openssl rand -hex 10)"
     printf 'S3_SECRET_KEY=%s\n' "$(openssl rand -hex 32)"
     printf 'S3_FIRMWARE_BUCKET=iot-firmware\nS3_ARCHIVE_BUCKET=iot-telemetry-archive\n'
-    printf 'S3_ENDPOINT=http://127.0.0.1:18333\nS3_ALLOW_HTTP=true\n'
-    printf 'OTA_UPLOAD_ORIGIN=https://localhost:18443\nOTA_DOWNLOAD_ORIGIN=https://localhost:18443\n'
+    printf 'LOCAL_S3_PORT=18333\nLOCAL_OTA_PORT=18443\n'
+    printf 'S3_ENDPOINT=http://127.0.0.1:${LOCAL_S3_PORT}\nS3_ALLOW_HTTP=true\n'
+    printf 'OTA_UPLOAD_ORIGIN=https://localhost:${LOCAL_OTA_PORT}\nOTA_DOWNLOAD_ORIGIN=https://localhost:${LOCAL_OTA_PORT}\n'
   } > s3.env.tmp
   mv s3.env.tmp s3.env
 fi

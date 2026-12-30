@@ -30,7 +30,7 @@ func (g *gateway) bootstrapAccounts() error {
 	}
 	var populated bool
 	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM console_accounts)").Scan(&populated); err != nil {
-		return errors.New("install console access schema before starting management-api")
+		return errors.New("check db/init.sql and console account permissions before starting management-api")
 	}
 	if !populated {
 		admin := false

@@ -163,9 +163,7 @@ archive:
 topologySpread:
   enabled: false
 
-# Disable automatic DDL after running the migrate binary with a migration role.
 postgres:
-  autoMigrate: true
   # Per process. Omit maxIdle to use min(10, maxOpen); lifetime defaults to 30m.
   pools:
     iot-core: {maxOpen: 10}

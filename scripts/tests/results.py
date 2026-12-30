@@ -48,6 +48,8 @@ def start(target, env=None):
     if target not in ("unit", "frontend", "frontend-unit"):
         source = ".github/workflows/ci.yml" if target.startswith("ci") else "deploy/e2e/compose.yml"
         manifests = Path(source).read_text()
+        if not target.startswith("ci"):
+            manifests += Path("db/compose.yml").read_text()
         if target in ("all", "integration", "ci-special"):
             manifests += Path("monitoring/ota/compose.yml").read_text()
         if target in ("all", "ci-special"):

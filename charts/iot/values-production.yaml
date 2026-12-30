@@ -1,7 +1,5 @@
 # Overlay: replace internal DNS, image and Secrets for your environment.
-# Provision PostgreSQL first with the migrate binary before installing this profile.
-postgres:
-  autoMigrate: false
+# Initialize an empty PostgreSQL database with db/init.sql before installing.
 grpcTLS:
   enabled: true
 kafka:

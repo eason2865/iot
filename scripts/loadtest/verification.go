@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"iot/internal/telemetry/tdengine"
 )
 
 // The disposable postgres instance records commit times. A telemetry row's
@@ -89,7 +91,7 @@ func (f *fleet) verify(ctx context.Context, sent map[string]offer, command bool,
 
 func (f *fleet) verifyTD(ctx context.Context, prefix string, sent map[string]offer, since time.Time) error {
 	// Only internal stage labels are used in this TDengine query.
-	rows, err := f.td.QueryContext(ctx, fmt.Sprintf("SELECT msg_id,tenant_id,device_id FROM telemetry_v2_points WHERE ts >= %d AND metric='soc' AND reading=50 AND msg_id LIKE '%s%%'", since.UnixMilli(), prefix))
+	rows, err := f.td.QueryContext(ctx, fmt.Sprintf("SELECT msg_id,tenant_id,device_id FROM "+tdengine.DefaultTable+"_points WHERE ts >= %d AND metric='soc' AND reading=50 AND msg_id LIKE '%s%%'", since.UnixMilli(), prefix))
 	if err != nil {
 		return err
 	}

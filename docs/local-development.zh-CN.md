@@ -6,13 +6,11 @@
 
 ## 启动依赖与应用
 
-应用使用当前 SQL 初始化的数据库。已有旧版本联调环境时，将 `IOT_POSTGRES_DSN` 指向一个空的应用数据库。本地预检和 PostgreSQL 初始化容器使用该 DSN 的主机与端口。部署前可运行 `scripts/helm-deploy-local.sh --template` 查看最终清单。
+首次启动时，Compose 在空数据卷中执行 [db/init.sql](../db/init.sql)，一次创建业务、控制台和告警队列的表。PostgreSQL 19 数据保存在 `iot-postgres-19-data` 卷中，重启会复用数据。Kafka 使用 `iot-kafka-kraft-data` 卷。
 
-本地 Compose 使用 PostgreSQL 19，将独立数据卷 `iot-postgres-19-data` 挂载到 `/var/lib/postgresql`。原有 PostgreSQL 16 数据卷保留。需要保留数据时，先备份旧库，在独立卷初始化当前表结构，只导入兼容的业务字段。重启新库并核对租户、设备、账号和角色权限后再切换。
+若通过 `IOT_POSTGRES_DSN` 连接外部 PostgreSQL，先按[数据库初始化说明](production-deployment.zh-CN.md#生产配置与数据库发布)准备空库。预检和 Pod 按 DSN 的主机与端口等待数据库。部署前可运行 `scripts/helm-deploy-local.sh --template` 核对清单。
 
 准备启用了 Kubernetes 的 Docker Desktop、Docker Compose、kubectl、Helm、Python 3、项目规定的 [Go 工具链](../go.mod)、Node.js 26 和 pnpm 12.30.1。镜像默认使用宿主机 CPU 架构，用 `make image GOARCH=amd64` 或 `make image GOARCH=arm64` 可指定目标架构。Compose 使用外部 `kind` 网络。Kafka 向 Kubernetes 客户端公布 `192.168.65.254:29092`，向宿主机客户端公布 `localhost:9092`。实际网关地址不同时，同时调整 Kafka 公布地址和部署脚本的 `DOCKER_GATEWAY_HOST`。显式指定网关 IP 时，预检 Pod 和四个业务 Deployment 都将 `host.docker.internal` 映射到该 IP。使用域名作为网关时，在 DSN 中填写集群能解析的域名。
-
-本地 Kafka 使用新卷 `iot-kafka-kraft-data`，首次启动为空库，原有 `iot-kafka-data` 卷保持不变。已有环境切换前应处理完积压，按需导出主题数据和消费位点。
 
 1. 启动数据依赖并构建应用镜像。
 
@@ -23,7 +21,7 @@
 
    `make image` 为同一镜像打上 Chart 应用版本和 `iot-app:local` 两个标签，Compose 模拟器默认使用后者。可通过 `APP_IMAGE` 为 Compose 或 Helm 部署脚本指定镜像。
 
-2. 在空集群上安装 EMQX 并部署应用。脚本校验 Operator 安装清单的 SHA-256，等待 CRD 和控制器就绪，创建回调凭据并启动单节点 Broker。已有可用的 Broker 时，省略 `--with-emqx`。旧版集群的处理见 [EMQX 部署说明](../deploy/emqx/README.zh-CN.md)。
+2. 在空集群上安装 EMQX 并部署应用。脚本校验 Operator 安装清单的 SHA-256，等待 CRD 和控制器就绪，创建回调凭据并启动单节点 Broker。已有可用的 Broker 时，省略 `--with-emqx`。
 
    ```sh
    scripts/helm-deploy-local.sh --with-emqx
@@ -31,7 +29,7 @@
    curl -fsS http://127.0.0.1:18080/readyz
    ```
 
-   部署脚本从 Pod 检查依赖网络，准备镜像与凭据并等待服务就绪。使用 `IOT_VALUES_FILE` 加载额外的 Helm values。本地默认启用 gRPC mTLS 和 PostgreSQL 结构初始化。使用独立数据库角色部署时，参照[生产数据库发布步骤](production-deployment.zh-CN.md#生产配置与数据库发布)。
+   部署脚本从 Pod 检查依赖网络，准备镜像与凭据并等待服务就绪。使用 `IOT_VALUES_FILE` 加载额外的 Helm values。本地默认启用 gRPC mTLS。
 
 部署脚本启动时固定 kubectl 上下文，也可用 `IOT_KUBE_CONTEXT` 指定。Docker Desktop 的 kind 模式将镜像导入该集群的所有节点。独立的命名 kind 集群按 kubeconfig 的集群名导入，例如 `IOT_KUBE_CONTEXT=kind-lab scripts/helm-deploy-local.sh` 使用集群 `lab`。运行部署和监控脚本前可统一导出 `IOT_KUBE_CONTEXT`。端口转发、ServiceAccount 和 Prometheus 服务发现均使用所选集群及 `NAMESPACE`。仅转发容器挂载所选本地 kubeconfig。
 
@@ -93,7 +91,7 @@ curl --fail-with-body -u "admin:${GRAFANA_ADMIN_PASSWORD}" \
 
 测试环境退出时清理本次创建的容器、网络、卷、临时镜像及证书，保留下载的公共依赖镜像和用户缓存目录中各入口的最新摘要。快速测试不会覆盖完整验证记录。提交、标签或工作区内容变化后，`make test-report` 会将旧结果标为 `STALE`。测试结束时若检测到版本或工作区变化，原本通过的结果会直接标为 `STALE`。中断显示 `INTERRUPTED`。只有 `PASS` 返回零退出码。长时间压测需单独启动。CI 另行核对多架构镜像与 Protobuf 生成文件。
 
-要复用已经启动的独立联调环境，可运行以下命令。用例会创建租户、设备、命令和遥测，运行结束后数据仍保存在测试库中。宿主机上的 `POSTGRES_DSN` 应连接部署使用的业务库，`KAFKA_BROKERS` 和 `EMQX_URL` 应连接同一套消息服务；使用自定义凭据时，同时设置 `MANAGEMENT_API_TOKEN` 和 `EMQX_PASSWORD`。当前补写用例写入 `iot.telemetry_v2`，整套测试请使用独立 TDengine 实例，保持 Worker 的默认库表，并将宿主机 `TDENGINE_DSN` 指向该实例的 `/iot`。
+要复用已经启动的独立联调环境，可运行以下命令。用例会创建租户、设备、命令和遥测，运行结束后数据仍保存在测试库中。宿主机上的 `POSTGRES_DSN` 应连接部署使用的业务库，`KAFKA_BROKERS` 和 `EMQX_URL` 应连接同一套消息服务；使用自定义凭据时，同时设置 `MANAGEMENT_API_TOKEN` 和 `EMQX_PASSWORD`。当前补写用例写入 `iot.telemetry`，整套测试请使用独立 TDengine 实例，保持 Worker 的默认库表，并将宿主机 `TDENGINE_DSN` 指向该实例的 `/iot`。
 
 ```sh
 go build -o bin/dlq-replay ./cmd/dlq-replay

@@ -27,7 +27,6 @@ for package in internal/acceptance internal/pipeline internal/telemetry/tdengine
 done
 
 "${compose[@]}" up -d --wait --wait-timeout 150 postgres
-"${compose[@]}" run --rm migrate
 wait_ready() {
   local service=$1
   "${compose[@]}" exec -T postgres sh -ec '

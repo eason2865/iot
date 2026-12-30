@@ -104,7 +104,7 @@ func (g *gateway) inspectAlert(w http.ResponseWriter, r *http.Request, tool stri
 			counts[records[i].Stage]++
 			if records[i].Replayable && (g.db == nil || !current(r).Tenants[r.PathValue("tenant")].Can("dlq:replay")) {
 				records[i].Replayable = false
-				records[i].Impact += scope.text(" 重放需要控制台数据库和当前租户的重放死信权限。", " Replay requires the console database and permission to replay dead letters in this tenant.")
+				records[i].Impact += scope.text(" 重放需要持久化控制台存储和当前租户的重放死信权限。", " Replay requires persistent console storage and permission to replay dead letters in this tenant.")
 			}
 		}
 		var summary []string

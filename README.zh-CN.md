@@ -43,7 +43,7 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 - **固件分发。** 控制台向管理网关申请预签名地址，浏览器直接 PUT 到 S3。网关回读固件并校验大小和 SHA-256，Core 验签并保存元数据。设备通过 HTTPS 下载入口或 CDN 获取固件。
 - **运维诊断。** 可选的 `ops-agent` 经网关读取命令状态，从 Prometheus 和 Tempo 获取指标与链路证据。模型可自部署或使用云端服务，通过兼容 Chat Completions 的 API 接入。
 
-业务库和可选的控制台库可以共用一个 PostgreSQL 实例，各自使用独立数据库和账号。
+业务、控制台和告警队列使用同一个 PostgreSQL 数据库，运行账号分别授权。本地 Compose 首次启动时自动执行[初始化 SQL](db/init.sql)。
 
 [Helm Chart](charts/iot) 部署应用服务。EMQX、Kafka、PostgreSQL、TDengine 和监控组件单独管理，Modbus 采集器运行在设备现场。
 
@@ -93,7 +93,7 @@ IoT Platform 是一个开源、多租户的通用物联网平台。它把现场�
 | --- | --- |
 | [cmd/](cmd/) · [internal/](internal/) | Go 服务入口、边缘采集器、模拟器、维护工具及其实现 |
 | [web/](web/) | Vue 控制台源码，构建产物嵌入管理网关 |
-| [migrations/](migrations/) · [proto/](proto/) | PostgreSQL 结构与 gRPC 契约 |
+| [db/](db/) · [proto/](proto/) | PostgreSQL 结构与 gRPC 契约 |
 | [charts/](charts/) · [deploy/](deploy/) · [monitoring/](monitoring/) | Helm Chart、部署资源和监控配置 |
 
 开发与提交方式见[贡献指南](CONTRIBUTING.md)，漏洞披露见[安全策略](SECURITY.md)，已发布版本见[版本标签](https://github.com/eason2865/iot/tags)。项目采用 [Apache 2.0 许可证](LICENSE)。

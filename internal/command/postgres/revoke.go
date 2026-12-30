@@ -23,7 +23,8 @@ func RevokeIDs(ctx context.Context, tx *sql.Tx, tenant string, ids []string, rea
 func revoke(ctx context.Context, tx *sql.Tx, tenant, selector string, target any, reason string) error {
 	rule := command.FailDispatch.Rule()
 	_, err := tx.ExecContext(ctx, `WITH changed AS (
-        UPDATE commands SET delivery_revoked=true,
+        UPDATE commands SET delivery_revoked=true,`+clearDispatchSQL+`,
+          delivery_lease_until=CASE WHEN delivery_attempt>0 THEN delivery_lease_until END,
           status=CASE WHEN delivery_attempt=0 THEN $3 ELSE status END,
           updated_at=CASE WHEN delivery_attempt=0 THEN statement_timestamp() ELSE updated_at END
         WHERE tenant_id=$1 AND `+selector+` AND `+sourceSQL(rule)+`

@@ -34,33 +34,33 @@ func (g *gateway) registerFleet() {
 	read := allow("fleet:view")
 	deviceDetail := allow("device:view", "fleet:view")
 
-	g.fleetRoute("GET", "/archives", "", read, func(w http.ResponseWriter, r *http.Request) {
+	g.fleetRoute("GET", "/archives", auditRule{}, read, func(w http.ResponseWriter, r *http.Request) {
 		out, err := g.fleet.ListTelemetryArchives(r.Context(), &corev1.ArchiveRequest{Tenant: r.PathValue("tenant"), After: r.URL.Query().Get("after")})
 		protoResult(w, out, err)
 	})
-	g.fleetRoute("GET", "/models", "", read, g.fleetModels)
-	g.fleetRoute("GET", "/models/{product}/versions/{version}", "", deviceDetail, g.getFleetModel)
-	g.fleetRoute("POST", "/models", "fleet.model.publish", allow("model:publish"), g.publishFleetModel)
-	g.fleetRoute("GET", "/devices", "", read, g.fleetDevices)
-	g.fleetRoute("POST", "/devices/import", "fleet.import", allow("device:import"), g.importFleetDevices)
-	g.fleetRoute("GET", "/devices/{device}", "", deviceDetail, g.readFleetDevice)
-	g.fleetRoute("PATCH", "/devices/{device}", "fleet.device.update", allow("device:site", "device:enable", "device:disable", "device:retire", "device:rotate-secret", "device:revoke"), g.updateFleetDevice)
-	g.fleetRoute("GET", "/devices/{device}/shadow", "", read, g.readShadow)
-	g.fleetRoute("PUT", "/devices/{device}/shadow", "fleet.shadow.update", allow("shadow:update"), g.writeShadow)
-	g.tenantRoute("GET", fleetPrefix+"/devices/{device}/history", "", read, g.fleetHistory, historyTimeout+2*time.Second)
-	g.fleetRoute("GET", "/sites", "", read, g.energySites)
-	g.fleetRoute("GET", "/rules", "", read, g.fleetRules)
-	g.fleetRoute("POST", "/rules", "fleet.rule.create", allow("alarm:rule:create", "alarm:rule:update"), g.addFleetRule)
-	g.fleetRoute("GET", "/webhook-failures", "", read, g.failedWebhookDeliveries)
-	g.fleetRoute("POST", "/webhook-failures/{delivery}/retries", "fleet.webhook.retry", allow("webhook:retry"), g.retryWebhookDelivery)
-	g.fleetRoute("GET", "/alarms", "", read, g.fleetAlarms)
-	g.fleetRoute("GET", "/alarms/{alarm}", "", read, g.getFleetAlarm)
-	g.fleetRoute("POST", "/alarms/{alarm}/confirmation", "fleet.alarm.confirm", allow("alarm:confirm"), g.confirmFleetAlarm)
-	g.tenantRoute("POST", fleetPrefix+"/alarms/{alarm}/analysis", "fleet.alarm.analysis", allow("alarm:analyze"), g.analyzeFleetAlarm, agentWriteTimeout)
+	g.fleetRoute("GET", "/models", auditRule{}, read, g.fleetModels)
+	g.fleetRoute("GET", "/models/{product}/versions/{version}", auditRule{}, deviceDetail, g.getFleetModel)
+	g.fleetRoute("POST", "/models", auditRule{action: "fleet.model.publish", field: "id", limit: tenantRequestLimit}, allow("model:publish"), g.publishFleetModel)
+	g.fleetRoute("GET", "/devices", auditRule{}, read, g.fleetDevices)
+	g.fleetRoute("POST", "/devices/import", auditRule{action: "fleet.import"}, allow("device:import"), g.importFleetDevices)
+	g.fleetRoute("GET", "/devices/{device}", auditRule{}, deviceDetail, g.readFleetDevice)
+	g.fleetRoute("PATCH", "/devices/{device}", auditRule{action: "fleet.device.update", path: "device"}, allow("device:site", "device:enable", "device:disable", "device:retire", "device:rotate-secret", "device:revoke"), g.updateFleetDevice)
+	g.fleetRoute("GET", "/devices/{device}/shadow", auditRule{}, read, g.readShadow)
+	g.fleetRoute("PUT", "/devices/{device}/shadow", auditRule{action: "fleet.shadow.update", path: "device"}, allow("shadow:update"), g.writeShadow)
+	g.tenantRoute("GET", fleetPrefix+"/devices/{device}/history", auditRule{}, read, g.fleetHistory, historyTimeout+2*time.Second)
+	g.fleetRoute("GET", "/sites", auditRule{}, read, g.energySites)
+	g.fleetRoute("GET", "/rules", auditRule{}, read, g.fleetRules)
+	g.fleetRoute("POST", "/rules", auditRule{action: "fleet.rule.create"}, allow("alarm:rule:create", "alarm:rule:update"), g.addFleetRule)
+	g.fleetRoute("GET", "/webhook-failures", auditRule{}, read, g.failedWebhookDeliveries)
+	g.fleetRoute("POST", "/webhook-failures/{delivery}/retries", auditRule{action: "fleet.webhook.retry", path: "delivery"}, allow("webhook:retry"), g.retryWebhookDelivery)
+	g.fleetRoute("GET", "/alarms", auditRule{}, read, g.fleetAlarms)
+	g.fleetRoute("GET", "/alarms/{alarm}", auditRule{}, read, g.getFleetAlarm)
+	g.fleetRoute("POST", "/alarms/{alarm}/confirmation", auditRule{action: "fleet.alarm.confirm", path: "alarm"}, allow("alarm:confirm"), g.confirmFleetAlarm)
+	g.tenantRoute("POST", fleetPrefix+"/alarms/{alarm}/analysis", auditRule{action: "fleet.alarm.analysis", path: "alarm"}, allow("alarm:analyze"), g.analyzeFleetAlarm, agentWriteTimeout)
 }
 
-func (g *gateway) fleetRoute(method, path, action string, allowed func(Grant) bool, handle http.HandlerFunc) {
-	g.tenantRoute(method, fleetPrefix+path, action, allowed, handle)
+func (g *gateway) fleetRoute(method, path string, audit auditRule, allowed func(Grant) bool, handle http.HandlerFunc) {
+	g.tenantRoute(method, fleetPrefix+path, audit, allowed, handle)
 }
 
 func fleetDeviceRequest(r *http.Request) *corev1.FleetDeviceRequest {
@@ -356,7 +356,7 @@ func (g *gateway) analyzeFleetAlarm(w http.ResponseWriter, r *http.Request) {
 		invalidTenantRequest(w)
 		return
 	}
-	if len(g.AlertToken) < 32 || g.agent == "" {
+	if !g.alertsAvailable() {
 		http.Error(w, "尚未配置运维 Agent 的控制台凭据", http.StatusServiceUnavailable)
 		return
 	}

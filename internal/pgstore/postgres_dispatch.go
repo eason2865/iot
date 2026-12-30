@@ -47,7 +47,7 @@ const claimDispatchSQL = `WITH blockers AS NOT MATERIALIZED (
 )
 UPDATE commands c SET dispatch_attempts=c.dispatch_attempts+1,
   dispatch_lease_until=NOW()+$2::interval,updated_at=NOW()
-FROM claimed WHERE c.id=claimed.id RETURNING ` + commandpg.Columns
+FROM claimed WHERE c.id=claimed.id RETURNING ` + commandpg.DispatchColumns
 
 func (s *PostgresStore) ClaimCommandsForDispatchContext(ctx context.Context, limit int, lease time.Duration) ([]command.Record, error) {
 	if limit < 1 {

@@ -216,7 +216,8 @@ CREATE TABLE command_ack (
   tenant_id TEXT NOT NULL,
   device_id TEXT NOT NULL,
   ack_status TEXT NOT NULL,
-  ack_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  -- The immutable execution result, including its payload, lives in commands.result.
+  error_code TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -507,6 +508,8 @@ BEGIN
       telemetry_archives, telemetry_archive_status, telemetry_archive_failures, telemetry_archive_coverage,
       fleet_rules, fleet_alarm_state, fleet_alarms, fleet_webhook_destinations, fleet_webhook_outbox,
       insight_profiles, insight_runs, ota_firmware, ota_inventory, ota_rollouts, ota_targets TO %I', app);
+    -- The storage sampler reads the default partition directly.
+    EXECUTE format('GRANT SELECT ON telemetry_records_overflow TO %I', app);
     EXECUTE format('GRANT USAGE ON SEQUENCE telemetry_records_id_seq, command_ack_id_seq,
       command_events_id_seq, mqtt_dead_letter_outbox_id_seq TO %I', app);
   END IF;

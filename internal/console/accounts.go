@@ -140,7 +140,7 @@ func (g *gateway) listAccounts(w http.ResponseWriter, r *http.Request) {
 	diagnosable := map[string]bool{}
 	for t, c := range g.Tenants {
 		tenants = append(tenants, t)
-		diagnosable[t] = g.agent != "" && c.Operator != ""
+		diagnosable[t] = g.commandDiagnosisAvailable(c)
 	}
 	sort.Strings(tenants)
 	// Release the directory cursor before requesting another connection on full pages.
@@ -150,7 +150,7 @@ func (g *gateway) listAccounts(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "人员目录暂不可用", 503)
 		return
 	}
-	reply(w, map[string]any{"roles": roles, "items": items, "nextCursor": cursor, "tenants": tenants, "diagnosable": diagnosable, "alertsAvailable": g.agent != "" && g.AlertToken != ""})
+	reply(w, map[string]any{"roles": roles, "items": items, "nextCursor": cursor, "tenants": tenants, "diagnosable": diagnosable, "alertsAvailable": g.alertsAvailable()})
 }
 
 func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
@@ -167,7 +167,7 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 		Access        *Access          `json:"access"`
 		RoleRevisions map[string]int64 `json:"roleRevisions"`
 	}
-	if contracts.DecodeRequestJSON(http.MaxBytesReader(w, r.Body, 64<<10), &in) != nil || in.Access == nil {
+	if contracts.DecodeRequestJSON(http.MaxBytesReader(w, r.Body, tenantRequestLimit), &in) != nil || in.Access == nil {
 		http.Error(w, "人员配置无效", 400)
 		return
 	}
@@ -203,10 +203,6 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "启用的账号至少需要一个租户", 400)
 		return
 	}
-	if in.Access.PlatformAlerts && (g.AlertToken == "" || g.agent == "") {
-		http.Error(w, "平台运维尚未配置", 400)
-		return
-	}
 	ctx := r.Context()
 	tx, err := g.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -214,7 +210,7 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if !lockAdministrator(w, r, tx) || !g.validateGrants(w, r, tx, in.Access.Tenants, in.RoleRevisions) {
+	if !lockAdministrator(w, r, tx) {
 		return
 	}
 	var old json.RawMessage
@@ -247,6 +243,33 @@ func (g *gateway) changeAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	if oidcOnly && email != oldEmail {
 		http.Error(w, "统一登录账号不能更换邮箱", 400)
+		return
+	}
+	// Revoking access must not require a working tenant or Agent credential.
+	// Only omit unchanged grants from validation on disable. Newly assigned
+	// permissions and every reactivation always go through normal validation.
+	toValidate := in.Access.Tenants
+	var previous Access
+	if !create && in.Access.Disabled {
+		if err := json.Unmarshal(old, &previous); err != nil {
+			http.Error(w, "读取人员失败", http.StatusServiceUnavailable)
+			return
+		}
+		toValidate = map[string]Grant{}
+		for tenant, grant := range in.Access.Tenants {
+			prior, assigned := previous.Tenants[tenant]
+			if _, configured := g.Tenants[tenant]; !configured && assigned {
+				delete(in.Access.Tenants, tenant)
+			} else if !assigned || !grant.Valid() || !sameGrant(grant, prior) {
+				toValidate[tenant] = grant
+			}
+		}
+	}
+	if in.Access.PlatformAlerts && !previous.PlatformAlerts && !g.alertsAvailable() {
+		http.Error(w, "平台运维尚未配置", 400)
+		return
+	}
+	if len(toValidate) > 0 && !g.validateGrants(w, r, tx, toValidate, in.RoleRevisions) {
 		return
 	}
 	next, _ := json.Marshal(in.Access)

@@ -28,9 +28,11 @@ func (r *Results) LockResult(id, tenant string, result contracts.CommandResult) 
 	if err != nil {
 		return command.Command{}, false, err
 	}
-	row := r.Tx.QueryRowContext(r.Context, `SELECT `+Columns+`,
- statement_timestamp(),delivery_lease_until,delivery_attempt,COALESCE(result=$2::jsonb,false),`+abandonedSQL+`
- FROM commands c WHERE id=$1 AND tenant_id=$3 FOR UPDATE`, id, encoded, tenant, r.Grace.String(), command.MaxDispatchAttempts)
+	row := r.Tx.QueryRowContext(r.Context, `WITH locked AS MATERIALIZED (
+ SELECT * FROM commands WHERE id=$1 AND tenant_id=$3 FOR UPDATE
+ ), `+observeLockedSQL+`
+ SELECT `+columns+`,observed_at,delivery_lease_until,delivery_attempt,COALESCE(result=$2::jsonb,false),`+abandonedSQL+`
+ FROM observed c`, id, encoded, tenant, r.Grace.String(), command.MaxDispatchAttempts)
 	var lease sql.NullTime
 	var o command.Observation
 	var same bool
@@ -57,13 +59,17 @@ func (r *Results) SaveResult(record command.Record, d command.Decision) error {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `WITH changed AS (
- UPDATE commands SET status=$1,updated_at=$2,result=$4::jsonb,
- delivery_lease_until=NULL, dispatch_lease_until=NULL WHERE id=$3 RETURNING id,tenant_id,device_id
- ) INSERT INTO command_ack(command_id,tenant_id,device_id,ack_status,ack_payload,created_at)
- SELECT id,tenant_id,device_id,$5,$4::jsonb,$2 FROM changed`, d.Status, at, id, encoded, status); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO command_events(command_id,event_type,detail) VALUES($1,$2,$3::jsonb)`, id, d.Event, encoded)
+	// Store the full body once. Audit and receipt projections keep only the
+	// device status and optional error code, including for a late result.
+	_, err := tx.ExecContext(ctx, `WITH changed AS (
+ UPDATE commands SET status=$1,updated_at=$2,result=$4::jsonb,`+clearWorkSQL+`
+ WHERE id=$3 RETURNING id,tenant_id,device_id
+ ), receipt AS (
+ INSERT INTO command_ack(command_id,tenant_id,device_id,ack_status,error_code,created_at)
+ SELECT id,tenant_id,device_id,$5,$6,$2 FROM changed
+ RETURNING command_id,ack_status,error_code
+ ) INSERT INTO command_events(command_id,event_type,detail)
+ SELECT command_id,$7,jsonb_strip_nulls(jsonb_build_object('status',ack_status,'errorCode',NULLIF(error_code,'')))
+ FROM receipt`, d.Status, at, id, encoded, status, record.Result.ErrorCode, d.Event)
 	return err
 }

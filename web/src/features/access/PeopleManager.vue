@@ -23,6 +23,7 @@ const people = ref<Person[]>([]),
   catalog = ref<Directory>(),
   cursor = ref("");
 const editingRoles = ref<TenantRole[]>([]);
+const removedTenants = ref<string[]>([]);
 const modal = ref<HTMLDialogElement>(),
   editing = ref(false),
   original = ref<Person>(),
@@ -70,6 +71,9 @@ async function open(p?: Person) {
         tenants: JSON.parse(JSON.stringify(p.tenants || {})),
       }
     : { tenants: {} };
+  const available = new Set(catalog.value?.tenants);
+  removedTenants.value = Object.keys(access.value.tenants).filter(tenant => !available.has(tenant));
+  for (const tenant of removedTenants.value) delete access.value.tenants[tenant];
   for (const grant of Object.values(access.value.tenants)) {
     if (grant.permissions || grant.roles) {
       grant.roles ??= [];
@@ -232,6 +236,10 @@ async function save() {
         <small v-if="key">{{ tr('保存前请复制密钥，交给账号本人。') }}</small>
         <fieldset>
           <legend>{{ tr('租户授权') }}</legend>
+          <p v-if="removedTenants.length" role="status" class="muted">
+            {{ tr('以下租户已移除，保存时将清除对应授权。') }}
+            <strong>{{ removedTenants.join(' / ') }}</strong>
+          </p>
           <div v-for="t in catalog.tenants" :key="t" class="tenant-grant">
             <label
               ><input
@@ -243,7 +251,7 @@ async function save() {
               />{{ t }}</label
             >
             <TenantGrantEditor v-if="access.tenants[t]" v-model="access.tenants[t]"
-              :roles="editingRoles" :diagnosable="!!catalog.diagnosable[t]" />
+              :roles="editingRoles" :diagnosable="!!catalog.diagnosable[t]" :alerts-available="!!catalog.alertsAvailable" />
           </div>
         </fieldset>
         <fieldset>
@@ -258,7 +266,7 @@ async function save() {
             ><label
               ><input
                 type="checkbox"
-                :disabled="!catalog.alertsAvailable"
+                :disabled="!catalog.alertsAvailable && !access.platformAlerts"
                 v-model="access.platformAlerts"
               />{{ tr('平台值班员') }}</label
             >

@@ -9,6 +9,9 @@ import (
 )
 
 var ErrDuplicate = errors.New("duplicate telemetry message")
+
+// ErrArchived is a successful duplicate receipt with no raw record to publish.
+var ErrArchived = fmt.Errorf("%w: raw record archived", ErrDuplicate)
 var ErrRejected = fmt.Errorf("%w: permanently rejected telemetry", contracts.ErrInvalidEnvelope)
 
 var ErrDeviceUnavailable = errors.New("telemetry device unavailable")
@@ -16,13 +19,14 @@ var ErrDeviceUnavailable = errors.New("telemetry device unavailable")
 type Outcome uint8
 
 const (
-	Stored Outcome = iota + 1
-	Duplicate
-	Denied   // No active device at ingress. Never publish a recovery event.
-	Rejected // A permanent model rejection was committed.
-	Invalid  // Invalid envelope, suitable for quarantine.
-	Retry    // Retry this exact record while the recovery sink is offline.
-	Recover  // Forward to recovery without another local attempt.
+	Stored    Outcome = iota + 1
+	Duplicate         // An online receipt can repair a missed Kafka publication.
+	Archived          // Acknowledge only. The sink completed before raw eviction.
+	Denied            // No active device at ingress. Never publish a recovery event.
+	Rejected          // A permanent model rejection was committed.
+	Invalid           // Invalid envelope, suitable for quarantine.
+	Retry             // Retry this exact record while the recovery sink is offline.
+	Recover           // Forward to recovery without another local attempt.
 )
 
 type Admission struct {
@@ -55,6 +59,8 @@ func AfterWrite(rec, stored Record, err error) Admission {
 	switch {
 	case err == nil:
 		return Admission{Outcome: Stored, Record: stored}
+	case errors.Is(err, ErrArchived):
+		return Admission{Outcome: Archived, Err: err}
 	case errors.Is(err, ErrDuplicate):
 		return Admission{Outcome: Duplicate, Record: stored, Err: err}
 	case errors.Is(err, ErrRejected):

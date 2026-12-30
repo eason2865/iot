@@ -24,6 +24,7 @@ func TestAdmissionAfterSnapshot(t *testing.T) {
 	}{
 		{"stored", nil, Stored, 1},
 		{"duplicate", fmt.Errorf("existing: %w", ErrDuplicate), Duplicate, 1},
+		{"archived", fmt.Errorf("existing: %w", ErrArchived), Archived, 0},
 		{"permanent model failure", fmt.Errorf("invalid: %w", ErrRejected), Rejected, 0},
 		{"invalid envelope", contracts.ErrInvalidEnvelope, Invalid, 0},
 		{"changed device", ErrDeviceUnavailable, Recover, 2},

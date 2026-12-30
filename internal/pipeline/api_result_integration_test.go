@@ -44,7 +44,11 @@ func TestMQTTFailedResultIsDurableAndIdempotent(t *testing.T) {
 		t.Fatalf("result lost: %+v %v", stored, err)
 	}
 	var count int
-	if err = s.db.QueryRow(`SELECT count(*) FROM command_ack WHERE command_id=$1 AND ack_status='failed' AND ack_payload->>'errorCode'='DEVICE_ERROR'`, cmd.ID).Scan(&count); err != nil || count != 1 {
+	if err = s.db.QueryRow(`SELECT count(*) FROM command_ack a
+ JOIN command_events e USING(command_id) JOIN commands c ON c.id=a.command_id
+ WHERE a.command_id=$1 AND ack_status='failed' AND error_code='DEVICE_ERROR'
+ AND e.event_type='failed' AND e.detail='{"status":"failed","errorCode":"DEVICE_ERROR"}'::jsonb
+ AND c.result->'payload'='{"reason":"blocked"}'::jsonb`, cmd.ID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("ACK rows=%d err=%v", count, err)
 	}
 	_, err = s.AckCommandResultContext(t.Context(), cmd.ID, "t", "d", contracts.CommandResult{Status: contracts.CommandStatusAcked})

@@ -23,11 +23,18 @@ func TestAuditedAgentRequestsOutliveSocketDeadline(t *testing.T) {
 	db, _ := isolatedConsoleDB(t)
 	const answer = `{"answer":"checked meter"}`
 	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		want := "tenant-only"
+		if r.URL.Path == "/api/v1/fleet/analyses" {
+			want = strings.Repeat("a", 32)
+		}
+		if r.Header.Get("Authorization") != "Bearer "+want {
+			t.Errorf("wrong agent credential on %s", r.URL.Path)
+		}
 		time.Sleep(300 * time.Millisecond)
 		io.WriteString(w, answer)
 	}))
 	defer agent.Close()
-	g := gateway{mux: http.NewServeMux(), db: db, fleet: offlineAlarmClient{}, agent: agent.URL, client: agent.Client(), config: config{AlertToken: strings.Repeat("a", 32)}}
+	g := gateway{mux: http.NewServeMux(), db: db, fleet: offlineAlarmClient{}, agent: agent.URL, client: agent.Client(), config: config{AlertToken: strings.Repeat("a", 32), Tenants: map[string]credential{"t": {Operator: "tenant-only"}}}}
 	g.registerFleet()
 	g.registerCommandDiagnosis()
 	operator := person{name: "operator", account: account{Access: Access{Tenants: map[string]Grant{"t": {Diagnose: true}}}}}

@@ -20,7 +20,11 @@ const consoleTestKey = "console-integration-personal-key-123456789"
 
 func consoleTestServer(t *testing.T, agent string) (http.Handler, *sql.DB, string) {
 	t.Helper()
-	cfg := fmt.Sprintf(`{"sessionKey":"local-test-signing-key-12345678901234","users":{"operator":{"email":"operator@example.org","keyHash":"%x","tenants":{"t":{"write":true,"diagnose":%t}}}},"tenants":{"t":{"management":"tenant-t","operator":"diagnosis-only"}}}`, sha256.Sum256([]byte(consoleTestKey)), agent != "")
+	permissions := `["command:send"]`
+	if agent != "" {
+		permissions = `["command:send","command:diagnose"]`
+	}
+	cfg := fmt.Sprintf(`{"sessionKey":"local-test-signing-key-12345678901234","users":{"operator":{"email":"operator@example.org","keyHash":"%x","tenants":{"t":{"permissions":%s}}}},"tenants":{"t":{"management":"tenant-t","operator":"diagnosis-only"}}}`, sha256.Sum256([]byte(consoleTestKey)), permissions)
 	h, db, schema := contractServerWithFleetGateway(t, func(conn grpc.ClientConnInterface, h http.Handler) http.Handler {
 		routes, err := console.Wrap(h, cfg, agent, map[string]string{"tenant-t": "t"}, nil, conn, nil)
 		if err != nil {

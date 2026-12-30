@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -192,14 +193,26 @@ func (b *archiveBatch) finalize(ctx context.Context, db *sql.DB, generation int6
 	if removed != len(b.ids) || removed != marked {
 		return errors.New("archive snapshot or receipt count mismatch")
 	}
-	_, err = tx.ExecContext(ctx, `WITH recovered AS (DELETE FROM telemetry_archive_failures WHERE tenant_id=$1), added AS (
+	// After receipt expiry an exact replay can yield the same verified object.
+	// Count only a new catalog entry. A conflict permits eviction only when the
+	// entire immutable manifest agrees with the reverified object and source.
+	result, err := tx.ExecContext(ctx, `WITH recovered AS (DELETE FROM telemetry_archive_failures WHERE tenant_id=$1), added AS (
  INSERT INTO telemetry_archives(tenant_id,object_key,sha256,samples,bytes,first_at,last_at)
- VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING verified_at,samples,bytes)
- UPDATE telemetry_archive_status s SET objects=s.objects+1,
- samples=s.samples+a.samples,bytes=s.bytes+a.bytes,verified_at=a.verified_at,last_batch_seconds=$8,last_batch_samples=a.samples,last_batch_bytes=$9 FROM added a`,
+ VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (tenant_id,object_key) DO NOTHING RETURNING 1)
+ UPDATE telemetry_archive_status s SET objects=s.objects+a.n,
+ samples=s.samples+a.n*$4,bytes=s.bytes+a.n*$5,verified_at=statement_timestamp(),
+ last_batch_seconds=$8,last_batch_samples=$4,last_batch_bytes=$9
+ FROM (SELECT count(*) AS n FROM added) a
+ WHERE a.n=1 OR EXISTS (SELECT 1 FROM telemetry_archives
+ WHERE tenant_id=$1 AND object_key=$2 AND sha256=$3 AND samples=$4 AND bytes=$5 AND first_at=$6 AND last_at=$7 FOR SHARE)`,
 		b.tenant, object.Key, object.Sum, removed, object.Size, start, end, time.Since(started).Seconds(), b.rawBytes)
 	if err != nil {
 		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return fmt.Errorf("%w: archive manifest mismatch", archive.ErrTenantData)
 	}
 	return tx.Commit()
 }

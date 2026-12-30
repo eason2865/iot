@@ -176,7 +176,7 @@ func (s *PostgresStore) MarkCommandSentContext(ctx context.Context, cmd command.
 	defer s.commandTiming("sent", cmd.ID, time.Now())
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	return commandpg.Delivered(ctx, s.db, cmd.ID, cmd.DeliveryAttempt, ackTimeout)
+	return s.commandTransitions().Delivered(ctx, cmd.ID, cmd.DeliveryAttempt, ackTimeout, s.ackTimeout)
 }
 
 func (s *PostgresStore) RescheduleCommandContext(ctx context.Context, id string, attempt int, retryAfter time.Duration) error {
@@ -190,17 +190,21 @@ func (s *PostgresStore) ExpireCommandsContext(ctx context.Context) (int64, error
 	defer s.commandTiming("expire", "", time.Now())
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	return (commandpg.Sweeper{DB: s.db, Observe: s.observeCommandSweep}).Expire(ctx)
+	return s.commandTransitions().Expire(ctx)
 }
 
 func (s *PostgresStore) RecoverStaleCommandsContext(ctx context.Context, staleFor time.Duration, maxAttempts int) (int64, int64, error) {
 	defer s.commandTiming("recover", "", time.Now())
 	ctx, cancel := postgresOperationContext(ctx)
 	defer cancel()
-	return (commandpg.Sweeper{DB: s.db, Observe: s.observeCommandSweep}).Recover(ctx, staleFor, maxAttempts)
+	return s.commandTransitions().Recover(ctx, staleFor, maxAttempts)
 }
 
-func (s *PostgresStore) observeCommandSweep(ctx context.Context, event, reason, id, parent string, since, transitionedAt time.Time) {
+func (s *PostgresStore) commandTransitions() commandpg.Transitions {
+	return commandpg.Transitions{DB: s.db, Observe: s.observeCommandTransition}
+}
+
+func (s *PostgresStore) observeCommandTransition(ctx context.Context, event, reason, id, parent string, since, transitionedAt time.Time) {
 	_, span := commandtrace.Start(commandtrace.WithParent(ctx, parent), "command."+event, id, trace.SpanKindInternal)
 	switch event {
 	case "expired":

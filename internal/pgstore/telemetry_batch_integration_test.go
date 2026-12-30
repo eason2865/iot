@@ -1,15 +1,74 @@
 package pgstore
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
 
 	"iot/internal/device"
+	"iot/internal/productmodel"
 	"iot/internal/telemetry"
 	telemetrypg "iot/internal/telemetry/postgres"
 )
+
+type modelQueryCounter struct {
+	*sql.Tx
+	count int
+}
+
+func (q *modelQueryCounter) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	q.count++
+	return q.Tx.QueryRowContext(ctx, query, args...)
+}
+
+func TestTelemetryBatchLoadsEachBindingOnce(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	if _, err := s.CreateTenantContext(ctx, device.Tenant{ID: "other", Name: "Other"}); err != nil {
+		t.Fatal(err)
+	}
+	bindings := []struct {
+		tenant, product, metric string
+		version                 int
+	}{
+		{"t", "meter", "x", 1}, {"t", "meter", "y", 2},
+		{"t", "pump", "z", 1}, {"other", "meter", "w", 1},
+	}
+	for _, b := range bindings {
+		m := productmodel.Model{ID: b.product, Label: "Batch", Version: b.version,
+			Metrics: []productmodel.Metric{{Key: b.metric, Label: "Value", Max: 100}}}
+		if err := s.PublishProductModel(ctx, b.tenant, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	counter := &modelQueryCounter{Tx: tx}
+	rows := make([]telemetry.Record, 16)
+	products := make([]string, len(rows))
+	for i := range rows {
+		b := bindings[i%len(bindings)]
+		products[i] = b.product
+		rows[i] = telemetry.Record{TenantID: b.tenant, ModelVersion: b.version,
+			Payload: []byte(fmt.Sprintf(`{"%s":%d}`, b.metric, i+1))}
+	}
+	if err := measureBatch(ctx, counter, rows, products); err != nil {
+		t.Fatal(err)
+	}
+	if counter.count != len(bindings) {
+		t.Fatalf("read %d models for %d bindings", counter.count, len(bindings))
+	}
+	for i, r := range rows {
+		if r.Measurements[bindings[i%len(bindings)].metric] != float64(i+1) {
+			t.Fatalf("row %d has wrong measurements %v", i, r.Measurements)
+		}
+	}
+}
 
 func TestMQTTBatchAtomicReceipts(t *testing.T) {
 	s := isolatedPostgresStore(t)

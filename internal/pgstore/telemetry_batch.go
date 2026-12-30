@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"iot/internal/contracts"
+	"iot/internal/productmodel"
 	"iot/internal/telemetry"
 	telemetrypg "iot/internal/telemetry/postgres"
 )
@@ -104,17 +105,7 @@ func (s *PostgresStore) admitBatch(ctx context.Context, records []telemetry.Reco
 	if rows.Err() != nil || count != len(records) {
 		return result
 	}
-	for i, r := range records {
-		model, err := lookupProductModel(ctx, tx, r.TenantID, products[i], r.ModelVersion)
-		if err != nil {
-			return result
-		}
-		records[i].Measurements, err = model.Measurements(r.Payload)
-		if err != nil {
-			return result
-		}
-	}
-	if !telemetrypg.InsertLiveBatch(ctx, tx, records, products) {
+	if measureBatch(ctx, tx, records, products) != nil || !telemetrypg.InsertLiveBatch(ctx, tx, records, products) {
 		return result
 	}
 	// Separate commit acknowledgement (including WAL flush and network)
@@ -129,4 +120,36 @@ func (s *PostgresStore) admitBatch(ctx context.Context, records []telemetry.Reco
 		result[i] = telemetry.Admission{Outcome: telemetry.Stored, Record: r}
 	}
 	return result
+}
+
+// Bindings are locked for this transaction. Reuse only the immutable model,
+// never the measurements extracted from a particular device's payload.
+func measureBatch(ctx context.Context, tx rowQuerier, records []telemetry.Record, products []string) error {
+	type binding struct {
+		tenant, product string
+		version         int
+	}
+	models := make(map[binding]productmodel.Model)
+	for i, r := range records {
+		if r.ModelVersion == 0 {
+			records[i].Measurements = nil
+			continue
+		}
+		key := binding{r.TenantID, products[i], r.ModelVersion}
+		model, ok := models[key]
+		if !ok {
+			var err error
+			model, err = lookupProductModel(ctx, tx, key.tenant, key.product, key.version)
+			if err != nil {
+				return err
+			}
+			models[key] = model
+		}
+		values, err := model.Measurements(r.Payload)
+		if err != nil {
+			return err
+		}
+		records[i].Measurements = values
+	}
+	return nil
 }

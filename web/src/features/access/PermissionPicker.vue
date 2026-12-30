@@ -4,7 +4,7 @@ import { tr } from "../../i18n";
 import { groups, dependencies, label, type Permission } from "../../permissions";
 
 const selected = defineModel<Permission[]>({ required: true });
-const props = defineProps<{ inherited?: Permission[]; diagnosable?: boolean }>();
+const props = defineProps<{ inherited?: Permission[]; unavailable?: ReadonlySet<Permission> }>();
 const implied = computed(() => {
   const viaRole = props.inherited ?? [];
   return new Set([...viaRole, ...[...viaRole, ...selected.value].flatMap(dependencies)]);
@@ -24,7 +24,7 @@ const sections: Record<string,string> = {
         <label v-for="id in actions" :key="id" :title="id">
           <input v-if="implied.has(id) && !selected.includes(id)" type="checkbox" checked disabled />
           <input v-else type="checkbox" v-model="selected" :value="id"
-            :disabled="group === 'diagnose' && diagnosable === false && !selected.includes(id)" />
+            :disabled="unavailable?.has(id) && !selected.includes(id)" />
           {{ label(id) }}
         </label>
       </div>

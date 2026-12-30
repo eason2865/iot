@@ -9,40 +9,48 @@ import (
 	"iot/internal/command"
 )
 
-// Sweeper runs bounded maintenance independently of the dispatch broker.
-type Sweeper struct {
+// Transitions applies and observes delivery and maintenance decisions.
+type Transitions struct {
 	DB      *sql.DB
 	Observe func(ctx context.Context, event, reason, id, parent string, since, transitionedAt time.Time)
 }
 
 // An active delivery lease may still produce a broker confirmation. Let it
 // finish before expiring the dispatch window. Sent commands use only the ACK deadline.
-func (s Sweeper) Expire(ctx context.Context) (int64, error) {
-	const elapsed = `expires_at<=statement_timestamp() AND (delivery_lease_until IS NULL OR delivery_lease_until<=statement_timestamp())`
-	const finish = `updated_at=statement_timestamp(),delivery_lease_until=NULL`
-	expired, err := s.apply(ctx, command.Expire, finish, elapsed+` AND delivery_attempt=0`)
+func (s Transitions) Expire(ctx context.Context) (int64, error) {
+	expired, err := s.apply(ctx, command.Expire, finishSQL, elapsedSQL+` AND delivery_attempt=0`)
 	if err != nil {
 		return 0, err
 	}
-	unknown, err := s.apply(ctx, command.AbandonDelivery, finish, elapsed+` AND delivery_attempt>0`)
+	unknown, err := s.apply(ctx, command.AbandonDelivery, finishSQL, elapsedSQL+` AND delivery_attempt>0`)
 	if err != nil {
 		return 0, err
 	}
-	timedOut, err := s.apply(ctx, command.Timeout, `updated_at=statement_timestamp()`, `deadline_at <= statement_timestamp()`)
+	timedOut, err := s.apply(ctx, command.Timeout, finishSQL, `deadline_at <= statement_timestamp()`)
 	return expired + unknown + timedOut, err
 }
 
-// Both the locking ACK read and recovery use this predicate. Parameters
+// Clearing pending work does not discard the delivery attempts, original
+// deadline or revocation fence used to explain terminal states.
+const clearDispatchSQL = `notification_pending=false,dispatch_lease_until=NULL`
+const clearWorkSQL = clearDispatchSQL + `,delivery_lease_until=NULL`
+const finishSQL = `updated_at=statement_timestamp(),` + clearWorkSQL
+
+// A blocking read observes the database clock after the row lock. A sweep
+// can use one indexed statement cutoff because it skips locked commands.
 // $4 and $5 are the unconfirmed ACK grace period and the attempt limit.
+const leaseEndedSQL = `(delivery_lease_until IS NULL OR delivery_lease_until<=observed_at)`
+const elapsedSQL = `expires_at<=observed_at AND ` + leaseEndedSQL
 const abandonedSQL = `delivery_attempt>0 AND (delivery_revoked OR delivery_attempt >= $5
-        OR (status='created' AND NOT notification_pending AND dispatch_attempts-delivery_dispatch >= $5 AND ` + dispatchIdleSQL + `))
-		AND (delivery_lease_until IS NULL OR delivery_lease_until <= statement_timestamp()) AND updated_at <= statement_timestamp()-$4::interval`
+        OR (status='created' AND NOT notification_pending AND dispatch_attempts-delivery_dispatch >= $5
+            AND (dispatch_lease_until IS NULL OR dispatch_lease_until<=observed_at)))
+        AND ` + leaseEndedSQL + ` AND updated_at <= observed_at-$4::interval`
 
 // Recover expires abandoned worker leases and retries using
 // the same command ID. When a send was admitted, a missing response leaves its
 // outcome unknown. Revoked or exhausted sends wait for the ACK window, then
 // time out; a command that never got admission can safely fail immediately.
-func (s Sweeper) Recover(ctx context.Context, staleFor time.Duration, maxAttempts int) (int64, int64, error) {
+func (s Transitions) Recover(ctx context.Context, staleFor time.Duration, maxAttempts int) (int64, int64, error) {
 	// Waiting for a worker to pick up a publication must leave time to
 	// redispatch within the default five-minute dispatch window.
 	pickupWait := min(staleFor, 30*time.Second)
@@ -54,26 +62,27 @@ func (s Sweeper) Recover(ctx context.Context, staleFor time.Duration, maxAttempt
 	}
 	// A confirmed notification can still arrive after the last reminder.
 	// Only fail an exhausted producer when no such notice is outstanding.
-	failed, err := s.apply(ctx, command.FailDispatch, `updated_at=NOW()`,
+	failed, err := s.apply(ctx, command.FailDispatch, finishSQL,
 		`expires_at>statement_timestamp() AND delivery_attempt=0 AND status='created' AND NOT notification_pending
         AND dispatch_attempts >= $4 AND `+dispatchIdleSQL, maxAttempts)
 	if err != nil {
 		return requeued, 0, err
 	}
-	timedOut, err := s.apply(ctx, command.AbandonDelivery, `updated_at=NOW(),delivery_lease_until=NULL`,
+	timedOut, err := s.apply(ctx, command.AbandonDelivery, finishSQL,
 		`expires_at>statement_timestamp() AND `+abandonedSQL, staleFor.String(), maxAttempts)
 	return requeued, failed + timedOut, err
 }
 
 // Skip locked commands and bound each sweep. State and audit remain one atomic
 // statement, so a slow ACK cannot hold up dispatch of an unrelated command.
-func (s Sweeper) apply(ctx context.Context, transition command.Transition, assignment, predicate string, args ...any) (int64, error) {
+func (s Transitions) apply(ctx context.Context, transition command.Transition, assignment, predicate string, args ...any) (int64, error) {
 	rule := transition.Rule()
 	reason := transition.Reason()
 	args = append([]any{rule.To, rule.Event, reason}, args...)
 	rows, err := s.DB.QueryContext(ctx, `WITH picked AS (
- SELECT id, updated_at FROM commands WHERE `+sourceSQL(rule)+` AND `+predicate+`
- ORDER BY created_at,id LIMIT 500 FOR UPDATE SKIP LOCKED
+ SELECT id, updated_at FROM commands CROSS JOIN (SELECT statement_timestamp() AS observed_at) clock
+ WHERE `+sourceSQL(rule)+` AND `+predicate+`
+ ORDER BY created_at,id LIMIT 500 FOR UPDATE OF commands SKIP LOCKED
  ), changed AS (
  UPDATE commands SET status=$1,`+assignment+` WHERE id IN (SELECT id FROM picked)
  RETURNING id,trace_parent,updated_at,status,delivery_attempt

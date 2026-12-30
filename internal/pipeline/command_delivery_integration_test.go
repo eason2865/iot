@@ -15,6 +15,15 @@ import (
 	"iot/internal/instrument"
 )
 
+func checkNoCommandWork(t *testing.T, s *testStore, id string) {
+	t.Helper()
+	var clear bool
+	if err := s.db.QueryRow(`SELECT NOT notification_pending AND dispatch_lease_until IS NULL
+	 AND delivery_lease_until IS NULL FROM commands WHERE id=$1`, id).Scan(&clear); err != nil || !clear {
+		t.Fatalf("command %s retained pending work: %v", id, err)
+	}
+}
+
 func TestRevocationSeparatesAdmittedAndPendingDownlinks(t *testing.T) {
 	s := isolatedPostgresStore(t)
 	ctx := t.Context()
@@ -60,6 +69,7 @@ func TestRevocationSeparatesAdmittedAndPendingDownlinks(t *testing.T) {
 		command command.Record
 		want    contracts.CommandStatus
 	}{{pending, contracts.CommandStatusFailed}, {earlyAck, contracts.CommandStatusAcked}, {sent, contracts.CommandStatusSent}} {
+		checkNoCommandWork(t, s, item.command.ID)
 		got, err := s.GetCommandContext(ctx, item.command.ID)
 		if err != nil || got.Status != item.want {
 			t.Errorf("command %s status=%s want=%s err=%v", item.command.ID, got.Status, item.want, err)
@@ -331,6 +341,8 @@ func TestDispatchWindowSurvivesRetryAndKafkaDelay(t *testing.T) {
 	if n, err := s.ExpireCommandsContext(ctx); err != nil || n != 2 {
 		t.Fatal(n, err)
 	}
+	checkNoCommandWork(t, s, cmd.ID)
+	checkNoCommandWork(t, s, pending.ID)
 	var events int
 	if err = s.db.QueryRow("SELECT count(*) FROM command_events WHERE event_type='expired' AND detail->>'reason'='dispatch_window_elapsed'").Scan(&events); err != nil || events != 2 {
 		t.Fatal(events, err)
@@ -701,6 +713,7 @@ func TestFinalRedispatchSurvivesShortAckWindow(t *testing.T) {
 				if err != nil || got.Status != contracts.CommandStatusAcked {
 					t.Fatalf("ACK: %s %v", got.Status, err)
 				}
+				checkNoCommandWork(t, s, cmd.ID)
 				return
 			}
 			want := int64(0)

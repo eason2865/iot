@@ -91,3 +91,83 @@ func TestTenantRoleAuthorization(t *testing.T) {
 		t.Fatal(count, err)
 	}
 }
+
+func TestRetireObsoleteGrants(t *testing.T) {
+	db, _ := isolatedConsoleDB(t)
+	g := oidcGateway(t, "", testOrigin, db)
+	admin := loginCookie(serveLogin(g, "POST", "/console/api/session", `{"user":"reader","key":"`+strings.Repeat("r", 40)+`"}`, nil), "iot_console")
+	key := strings.Repeat("x", 40)
+	g.Tenants["removed"] = credential{Management: "old"}
+	for _, user := range []string{"blocked", "edited"} {
+		body := fmt.Sprintf(`{"username":%q,"email":%q,"key":%q,"access":{"tenants":{"removed":{"write":true}}}}`, user, user+"@example.org", key)
+		if w := serveLogin(g, "POST", "/console/api/accounts", body, admin); w.Code != 201 {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	session := loginCookie(serveLogin(g, "POST", "/console/api/session", `{"user":"blocked","key":"`+key+`"}`, nil), "iot_console")
+	if session == nil {
+		t.Fatal("missing original session")
+	}
+	delete(g.Tenants, "removed")
+	update := func(user, body string, code int) {
+		t.Helper()
+		if w := serveLogin(g, "PUT", "/console/api/accounts/"+user, body, admin); w.Code != code {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	update("blocked", `{"revision":1,"access":{"disabled":true,"tenants":{"removed":{"write":true}}}}`, 200)
+	if w := serveLogin(g, "GET", "/console/api/session", "", session); w.Code != 401 {
+		t.Fatal("disabled session", w.Code)
+	}
+	update("edited", `{"revision":1,"access":{"tenants":{"removed":{}}}}`, 400)
+	update("edited", `{"revision":1,"access":{"tenants":{"factory":{}}}}`, 200)
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM console_audit WHERE action='account.update' AND http_status=200 AND changes->'before'->'tenants' ? 'removed' AND NOT (changes->'after'->'tenants' ? 'removed')`).Scan(&n); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+}
+
+func TestManagedAgentCredentials(t *testing.T) {
+	db, _ := isolatedConsoleDB(t)
+	g := oidcGateway(t, "", testOrigin, db)
+	g.agent = "http://test-agent"
+	g.Tenants["factory"] = credential{Management: "api-only", Operator: "command-only"}
+	admin := loginCookie(serveLogin(g, "POST", "/console/api/session", `{"user":"reader","key":"`+strings.Repeat("r", 40)+`"}`, nil), "iot_console")
+	call := func(method, path, body string, code int) {
+		t.Helper()
+		if w := serveLogin(g, method, "/console/api/"+path, body, admin); w.Code != code {
+			t.Fatal(path, w.Code, w.Body)
+		}
+	}
+	grant := func(user, permission string, code int) {
+		t.Helper()
+		call("POST", "accounts", fmt.Sprintf(`{"username":%q,"email":%q,"key":%q,"access":{"tenants":{"factory":{"permissions":[%q]}}}}`, user, user+"@example.org", strings.Repeat("x", 40), permission), code)
+	}
+	grant("cmd", "command:diagnose", 201)
+	grant("alarms", "alarm:analyze", 400)
+	call("POST", "roles", `{"name":"tech","permissions":["fleet:view"]}`, 201)
+	var revision int64
+	if err := db.QueryRow(`SELECT revision FROM console_roles WHERE name='tech'`).Scan(&revision); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "accounts", fmt.Sprintf(`{"username":"ops","email":"ops@example.org","key":%q,"roleRevisions":{"tech":%d},"access":{"tenants":{"factory":{"roles":["tech"]}}}}`, strings.Repeat("x", 40), revision), 201)
+	update := func(permission string, code int) {
+		t.Helper()
+		call("PUT", "roles/tech", fmt.Sprintf(`{"name":"tech","revision":%d,"permissions":[%q]}`, revision, permission), code)
+	}
+	update("alarm:analyze", 400)
+	g.Tenants["factory"] = credential{Management: "api-only"}
+	g.AlertToken = strings.Repeat("a", 32)
+	grant("cmd2", "command:diagnose", 400)
+	grant("alarms", "alarm:analyze", 201)
+	update("command:diagnose", 400)
+	update("alarm:analyze", 200)
+	// Revocation remains available when credentials change. A disabled
+	// account cannot be reactivated until unavailable grants are removed.
+	call("PUT", "accounts/cmd", `{"revision":1,"access":{"disabled":true,"tenants":{"factory":{"permissions":["command:diagnose"]}}}}`, 200)
+	call("PUT", "accounts/cmd", `{"revision":2,"access":{"tenants":{"factory":{"permissions":["command:diagnose"]}}}}`, 400)
+	call("PUT", "accounts/cmd", `{"revision":2,"access":{"tenants":{"factory":{"permissions":["alarm:analyze"]}}}}`, 200)
+	g.AlertToken = ""
+	call("PUT", "accounts/ops", `{"revision":2,"access":{"disabled":true,"tenants":{"factory":{"roles":["tech"]}}}}`, 200)
+	call("PUT", "accounts/ops", `{"revision":3,"access":{"disabled":true,"tenants":{"factory":{"permissions":["alarm:analyze"]}}}}`, 400)
+}

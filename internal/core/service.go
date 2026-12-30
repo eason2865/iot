@@ -160,17 +160,15 @@ func (s *Service) IngestTelemetry(ctx context.Context, req *corev1.IngestTelemet
 		return nil, status.Errorf(codes.InvalidArgument, "invalid telemetry envelope: %v", err)
 	}
 	record, err := s.ports.Inbox.RecordTelemetryContext(ctx, envelope)
+	if errors.Is(err, telemetry.ErrArchived) {
+		// Only the receipt remains. Never substitute the caller's retry payload.
+		return &corev1.IngestTelemetryResponse{}, nil
+	}
 	if err != nil && !telemetry.IsDuplicate(err) {
 		return nil, mapRepoError(err)
 	}
-	// Always publish to Kafka so the telemetry reaches device-worker and
-	// TDengine through the same unified event path as MQTT-originated data.
-	// This must also run on the duplicate path: a previous attempt may have
-	// written PostgreSQL but failed to publish to Kafka (e.g. broker outage),
-	// in which case the row exists but the event never reached the worker.
-	// Republishing is safe — the worker's duplicate handling makes the
-	// PostgreSQL re-write idempotent and compensates the TDengine sink via
-	// tdengine_written.
+	// Republish online duplicates to cover a missed Kafka publication after
+	// the PostgreSQL commit. The worker uses the original durable receipt.
 	if s.publisher != nil {
 		if err := s.publisher.PublishTelemetry(ctx, record); err != nil {
 			// The row is stored, so the caller may retry: a resend is idempotent

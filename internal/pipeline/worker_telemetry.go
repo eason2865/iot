@@ -153,7 +153,7 @@ func (w *Worker) deliverTelemetry(ctx context.Context, msg kafka.Message, pendin
 		start := time.Now()
 		stored, err := w.store.RestoreTelemetryContext(ctx, rec)
 		w.metrics.ObserveStage("telemetry_receipt", start)
-		if errors.Is(err, telemetry.ErrRejected) {
+		if errors.Is(err, telemetry.ErrRejected) || errors.Is(err, telemetry.ErrArchived) {
 			return nil
 		}
 		if err != nil && !telemetry.IsDuplicate(err) {

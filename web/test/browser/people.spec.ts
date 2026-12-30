@@ -74,3 +74,69 @@ test("a slow directory page cannot append after saving a grant", async ({page})=
   await expect.poll(()=>old.failure()?.errorText).toContain("ABORTED");
   await expect(page.getByText("stale")).toHaveCount(0);
 });
+
+test("saving removes unavailable tenants, including the last grant when disabling an account", async ({ page }) => {
+  const updates: Record<string, unknown>[] = [];
+  await page.route("**/console/api/**", route => {
+    const req = route.request();
+    if (req.url().endsWith("/session"))
+      return route.fulfill({ json: { user: "admin", manageUsers: true, tenants: { field: {} } } });
+    if (req.method() === "PUT") {
+      updates.push(req.postDataJSON().access);
+      return route.fulfill({ status: 200, json: {} });
+    }
+    const user = { username: "staff", email: "staff@example.org", revision: 3 };
+    return route.fulfill({ json: {
+      items: [
+        { ...user, tenants: { removed: { write: true } } },
+        { ...user, username: "other", email: "other@example.org", tenants: { field: { write: true }, removed: {} } },
+      ],
+      tenants: ["field"], diagnosable: {}, alertsAvailable: false,
+    } });
+  });
+  await page.goto("./#/field/people");
+  const edit = page.getByRole("button", { name: "编辑授权" });
+  const dialog = page.getByRole("dialog");
+  const save = dialog.getByRole("button", { name: "保存", exact: true });
+  await edit.first().click();
+  await expect(dialog.getByRole("status")).toContainText("removed");
+  await save.click();
+  await expect(dialog.getByRole("alert")).toContainText("请选择至少一个租户");
+  expect(updates).toHaveLength(0);
+  await dialog.getByLabel("停用账号").check();
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(updates[0]).toMatchObject({ disabled: true });
+  expect(updates[0].tenants).toEqual({});
+  await edit.last().click();
+  await expect(dialog.getByRole("status")).toContainText("removed");
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(updates[1].tenants).toEqual({ field: { write: true } });
+});
+
+for (const alerts of [true, false]) {
+  test(`diagnostics grants respect the available ${alerts ? "alert" : "command"} credential`, async ({ page }) => {
+    await page.route("**/console/api/**", route => {
+      if (route.request().url().endsWith("/session"))
+        return route.fulfill({ json: { user: "admin", manageUsers: true, tenants: { field: {} } } });
+      return route.fulfill({ json: {
+        items: [{ username: "staff", email: "staff@example.org", revision: 3, tenants: { field: {} } }],
+        tenants: ["field"], diagnosable: { field: !alerts }, alertsAvailable: alerts,
+        roles: [
+          { name: "alert-role", revision: 1, permissions: ["alarm:analyze"] },
+          { name: "command-role", revision: 2, permissions: ["command:diagnose"] },
+        ],
+      } });
+    });
+    await page.goto("./#/field/people");
+    await page.getByRole("button", { name: "编辑授权" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByLabel("诊断分析", { exact: true })).toBeDisabled();
+    await dialog.getByRole("button", { name: "精细授权" }).click();
+    for (const label of ["分析告警", "alert-role"])
+      await expect(dialog.getByLabel(label, { exact: true })).toBeEnabled({ enabled: alerts });
+    for (const label of ["诊断命令", "command-role"])
+      await expect(dialog.getByLabel(label, { exact: true })).toBeEnabled({ enabled: !alerts });
+  });
+}

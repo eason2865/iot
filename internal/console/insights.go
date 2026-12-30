@@ -26,23 +26,23 @@ func (g *gateway) registerInsights() {
 		in.Device = r.PathValue("device")
 		return in
 	}
-	g.tenantRoute("POST", vehicle+"/report", "", read, func(w http.ResponseWriter, r *http.Request) {
+	g.tenantRoute("POST", vehicle+"/report", auditRule{}, read, func(w http.ResponseWriter, r *http.Request) {
 		if in := vehicleInput(w, r); in != nil {
 			out, err := g.insights.VehicleReport(r.Context(), in, managementwire.WithCallTimeout(20*time.Second))
 			protoResult(w, out, err)
 		}
 	}, 25*time.Second)
-	g.tenantRoute("POST", vehicle+"/questions", "insight.vehicle.question", allow("vehicle:ask"), func(w http.ResponseWriter, r *http.Request) {
+	g.tenantRoute("POST", vehicle+"/questions", auditRule{action: "insight.vehicle.question", path: "device"}, allow("vehicle:ask"), func(w http.ResponseWriter, r *http.Request) {
 		if in := vehicleInput(w, r); in != nil {
 			out, err := g.insights.VehicleQuestion(r.Context(), in, managementwire.WithCallTimeout(55*time.Second))
 			protoResult(w, out, err)
 		}
 	}, 60*time.Second)
-	g.fleetRoute("GET", base, "", read, func(w http.ResponseWriter, r *http.Request) {
+	g.fleetRoute("GET", base, auditRule{}, read, func(w http.ResponseWriter, r *http.Request) {
 		out, err := g.insights.GetProfile(r.Context(), insightKey(r))
 		protoResult(w, out, err)
 	})
-	g.fleetRoute("PUT", base, "insight.profile.save", allow("forecast:configure"), func(w http.ResponseWriter, r *http.Request) {
+	g.fleetRoute("PUT", base, auditRule{action: "insight.profile.save", path: "device"}, allow("forecast:configure"), func(w http.ResponseWriter, r *http.Request) {
 		profile := new(pb.InsightProfile)
 		if !protoBody(w, r, profile) {
 			return
@@ -50,7 +50,7 @@ func (g *gateway) registerInsights() {
 		out, err := g.insights.SaveProfile(r.Context(), &pb.SaveInsightProfile{Key: insightKey(r), Profile: profile})
 		protoResult(w, out, err)
 	})
-	g.tenantRoute("POST", fleetPrefix+base+"/runs", "insight.run.create", allow("forecast:run"), func(w http.ResponseWriter, r *http.Request) {
+	g.tenantRoute("POST", fleetPrefix+base+"/runs", auditRule{action: "insight.run.create", path: "device"}, allow("forecast:run"), func(w http.ResponseWriter, r *http.Request) {
 		in := new(pb.InsightRunRequest)
 		if !protoBody(w, r, in) {
 			return
@@ -62,18 +62,18 @@ func (g *gateway) registerInsights() {
 	readRun := func(r *http.Request) *pb.ReadInsightRun {
 		return &pb.ReadInsightRun{Key: insightKey(r), Id: r.PathValue("id")}
 	}
-	g.fleetRoute("GET", base+"/runs/{id}", "", read, func(w http.ResponseWriter, r *http.Request) {
+	g.fleetRoute("GET", base+"/runs/{id}", auditRule{}, read, func(w http.ResponseWriter, r *http.Request) {
 		out, err := g.insights.GetRun(r.Context(), readRun(r))
 		protoResult(w, out, err)
 	})
 	const reviewTimeout = 5 * time.Second
-	g.tenantRoute("GET", fleetPrefix+base+"/runs/{id}/review", "", read, func(w http.ResponseWriter, r *http.Request) {
+	g.tenantRoute("GET", fleetPrefix+base+"/runs/{id}/review", auditRule{}, read, func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), reviewTimeout)
 		defer cancel()
 		out, err := g.insights.ReviewRun(ctx, readRun(r))
 		protoResult(w, out, err)
 	}, reviewTimeout+2*time.Second)
-	g.tenantRoute("POST", fleetPrefix+base+"/runs/{id}/suggestions", "insight.scenario.suggest", allow("forecast:ask"), func(w http.ResponseWriter, r *http.Request) {
+	g.tenantRoute("POST", fleetPrefix+base+"/runs/{id}/suggestions", auditRule{action: "insight.scenario.suggest", path: "device"}, allow("forecast:ask"), func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Question string `json:"question"`
 		}

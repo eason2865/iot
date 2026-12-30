@@ -47,6 +47,9 @@ func testArchiveStore(t testing.TB) *objectstore.Store {
 func TestVerifiedArchiveRetainsOnlyReceipt(t *testing.T) {
 	ctx := t.Context()
 	sink := testArchiveStore(t)
+	t.Run("replay after receipt expiry", func(t *testing.T) {
+		testArchiveReplay(t, sink)
+	})
 	s := isolatedPostgresStore(t)
 	_, err := s.db.Exec(`INSERT INTO telemetry_records(tenant_id,device_id,msg_id,ts,type,version,payload,received_at,tdengine_written,tdengine_rejection)
  SELECT 't','d',id,1,'telemetry','1','{"soc":50}',now()-interval '40 days',done,reason
@@ -113,6 +116,58 @@ func TestVerifiedArchiveRetainsOnlyReceipt(t *testing.T) {
 	}
 	if err = s.db.QueryRow("SELECT count(*) FROM telemetry_receipts").Scan(&left); err != nil || left != 2 {
 		t.Fatal(left, err)
+	}
+}
+
+func TestArchiveReplayAfterReceiptExpiry(t *testing.T) {
+	testArchiveReplay(t, verifiedSink{})
+}
+
+func testArchiveReplay(t *testing.T, sink archive.Sink) {
+	t.Helper()
+	ctx, s := t.Context(), isolatedPostgresStore(t)
+	at := time.Now().UTC().Add(-40 * 24 * time.Hour).Truncate(time.Microsecond)
+	rec := telemetry.Record{TenantID: "t", DeviceID: "d", MsgID: "historical", Ts: at.UnixMilli(),
+		Type: "temp", Version: "v1", Payload: []byte(`{"temperature":20}`), Backfill: true, ReceivedAt: at}
+	for i := range 3 {
+		stored, err := s.RestoreTelemetryContext(ctx, rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.MarkTelemetryTDengineWrittenContext(ctx, stored); err != nil {
+			t.Fatal(err)
+		}
+		if i == 2 {
+			// Even a verified object cannot authorize eviction under a conflicting manifest.
+			if _, err := s.db.Exec(`UPDATE telemetry_archives SET samples=samples+1`); err != nil {
+				t.Fatal(err)
+			}
+			n, err := telemetrypg.ArchiveBatch(ctx, s.db, sink, 30)
+			if n != 0 || !errors.Is(err, archive.ErrTenantData) {
+				t.Fatalf("manifest mismatch: %d %v", n, err)
+			}
+			if _, err = telemetrypg.ReadReceipt(ctx, s.db, rec); err != nil {
+				t.Fatalf("lost original on metadata mismatch: %v", err)
+			}
+			if _, err = s.db.Exec(`UPDATE telemetry_archives SET samples=samples-1`); err != nil {
+				t.Fatal(err)
+			}
+			allowRetry(t, s)
+		}
+		n, err := telemetrypg.ArchiveBatch(ctx, s.db, sink, 30)
+		if n != 1 || err != nil {
+			t.Fatalf("archive %d: removed=%d err=%v", i, n, err)
+		}
+		var consistent bool
+		err = s.db.QueryRow(`SELECT objects=1 AND samples=1 AND bytes=(SELECT bytes FROM telemetry_archives)
+ AND NOT EXISTS (SELECT 1 FROM telemetry_archive_failures) AND NOT EXISTS (SELECT 1 FROM telemetry_records)
+ AND (SELECT archived_at IS NOT NULL FROM telemetry_receipts) FROM telemetry_archive_status`).Scan(&consistent)
+		if err != nil || !consistent {
+			t.Fatalf("archive %d: counters or receipts diverged: %v", i, err)
+		}
+		if err := telemetrypg.ExpireHistory(ctx, s.db, 30, 35, 1); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

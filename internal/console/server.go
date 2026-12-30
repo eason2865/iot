@@ -137,12 +137,12 @@ func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *
 			if name == "" || err != nil || len(digest) != sha256.Size || len(a.Tenants) == 0 {
 				return nil, errors.New("invalid console account")
 			}
-			if a.PlatformAlerts && (len(g.AlertToken) < 32 || g.agent == "") {
+			if a.PlatformAlerts && !g.alertsAvailable() {
 				return nil, errors.New("platform alert access requires an agent credential")
 			}
 			for t, grant := range a.Tenants {
 				c, ok := g.Tenants[t]
-				if !ok || !grant.Valid() || len(grant.Roles) > 0 || (needsAgent(grant) && (c.Operator == "" || g.agent == "")) {
+				if !ok || !grant.Valid() || len(grant.Roles) > 0 || !g.supportsGrant(c, grant) {
 					return nil, errors.New("invalid console tenant grant")
 				}
 			}
@@ -153,11 +153,11 @@ func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *
 			return nil, err
 		}
 		g.mux.HandleFunc("GET /console/api/accounts", g.listAccounts)
-		g.mux.HandleFunc("POST /console/api/roles", g.audited("role.create", g.changeRole))
-		g.mux.HandleFunc("PUT /console/api/roles/{role}", g.audited("role.update", g.changeRole))
-		g.mux.HandleFunc("DELETE /console/api/roles/{role}", g.audited("role.delete", g.changeRole))
-		g.mux.HandleFunc("POST /console/api/accounts", g.audited("account.create", g.changeAccount))
-		g.mux.HandleFunc("PUT /console/api/accounts/{user}", g.audited("account.update", g.changeAccount))
+		g.mux.HandleFunc("POST /console/api/roles", g.audited(auditRule{action: "role.create", field: "name", limit: tenantRequestLimit, transactional: true}, g.changeRole))
+		g.mux.HandleFunc("PUT /console/api/roles/{role}", g.audited(auditRule{action: "role.update", path: "role", transactional: true}, g.changeRole))
+		g.mux.HandleFunc("DELETE /console/api/roles/{role}", g.audited(auditRule{action: "role.delete", path: "role", transactional: true}, g.changeRole))
+		g.mux.HandleFunc("POST /console/api/accounts", g.audited(auditRule{action: "account.create", field: "username", limit: tenantRequestLimit, transactional: true}, g.changeAccount))
+		g.mux.HandleFunc("PUT /console/api/accounts/{user}", g.audited(auditRule{action: "account.update", path: "user", transactional: true}, g.changeAccount))
 		g.mux.HandleFunc("GET /console/api/audit-events", g.listAudit)
 	}
 	g.mux.HandleFunc("GET /console/{$}", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, assets, "static/dist/index.html") })
@@ -184,10 +184,7 @@ func Wrap(router http.Handler, raw, agent string, tokens map[string]string, db *
 	})
 	g.mux.HandleFunc("GET /console/api/monitoring", g.platformOps)
 	g.mux.HandleFunc("GET /console/api/alerts", g.platformOps)
-	alertHandler := http.HandlerFunc(g.alertConversation)
-	if db != nil {
-		alertHandler = g.audited("alert.question", alertHandler)
-	}
+	alertHandler := g.audited(auditRule{action: "alert.question", path: "id"}, g.alertConversation)
 	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/alerts/{id}/messages", func(w http.ResponseWriter, r *http.Request) {
 		if !alertAccess(w, r) || !extendAgentDeadline(w) {
 			return
@@ -377,10 +374,7 @@ func (g *gateway) issueSession(w http.ResponseWriter, r *http.Request, name stri
 }
 
 func (g *gateway) registerCommandDiagnosis() {
-	handle := g.diagnoseCommand
-	if g.db != nil {
-		handle = g.audited("command.diagnose", handle)
-	}
+	handle := g.audited(auditRule{action: "command.diagnose"}, g.diagnoseCommand)
 	g.mux.HandleFunc("POST /console/api/tenants/{tenant}/commands/{command}/diagnoses", func(w http.ResponseWriter, r *http.Request) {
 		if extendAgentDeadline(w) {
 			handle(w, r)
@@ -392,6 +386,10 @@ func (g *gateway) diagnoseCommand(w http.ResponseWriter, r *http.Request) {
 	tenant, command := r.PathValue("tenant"), r.PathValue("command")
 	if !current(r).Tenants[tenant].Can("command:diagnose") {
 		http.Error(w, "没有此操作权限", 403)
+		return
+	}
+	if !g.commandDiagnosisAvailable(g.Tenants[tenant]) {
+		http.Error(w, "尚未配置运维 Agent 的租户诊断凭据", http.StatusServiceUnavailable)
 		return
 	}
 	if !contracts.IsValidTopicPart(command) {

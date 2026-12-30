@@ -1,9 +1,6 @@
 package postgres
 
-import (
-	"context"
-	"database/sql"
-)
+import "context"
 
 // Finish releases the lease and publishes the result atomically. A contender,
 // expired owner or second completion cannot overwrite the current status.
@@ -37,7 +34,7 @@ type StorageSnapshot struct {
 
 // Storage reads the oldest eligible row via telemetry_ready_archive. Don't
 // count an unbounded backlog on each Core replica. Zero days means paused.
-func Storage(ctx context.Context, db *sql.DB, rawDays int) (StorageSnapshot, error) {
+func Storage(ctx context.Context, db rowQuerier, rawDays int) (StorageSnapshot, error) {
 	var s StorageSnapshot
 	err := db.QueryRowContext(ctx, `SELECT
  (SELECT coalesce(sum(pg_total_relation_size(relid)),0) FROM pg_partition_tree('telemetry_records') WHERE isleaf),

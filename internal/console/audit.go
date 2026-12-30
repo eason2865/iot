@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"iot/internal/contracts"
@@ -56,61 +57,60 @@ type auditEvent struct {
 	Changes json.RawMessage `json:"changes,omitempty"`
 }
 
-func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		target := r.PathValue("device")
-		command := r.PathValue("command")
-		if action == "alert.question" {
-			target = r.PathValue("id")
-		}
-		if action == "fleet.alarm.confirm" || action == "fleet.alarm.analysis" {
-			target = r.PathValue("alarm")
-		}
-		if action == "fleet.webhook.retry" {
-			target = r.PathValue("delivery")
-		}
-		if action == "ota.rollout.control" {
-			target = r.PathValue("job")
-		}
-		if action == "role.update" || action == "role.delete" {
-			target = r.PathValue("role")
-		}
-		if action == "account.update" {
-			target = r.PathValue("user")
-		}
-		if action == "device.register" || action == "role.create" || action == "account.create" || action == "fleet.model.publish" || action == "ota.rollout.create" || action == "ota.firmware.publish" || action == "ota.firmware.upload" {
-			limit := int64(1 << 20)
-			if action != "device.register" {
-				limit = 64 << 10
-			}
-			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
-			if err != nil {
-				http.Error(w, "请求正文过大或不完整", 400)
-				return
-			}
-			r.Body = io.NopCloser(bytes.NewReader(raw))
-			var ids struct {
-				DeviceID  string `json:"deviceId"`
-				ProductID string `json:"id"`
-				Username  string `json:"username"`
-				Role      string `json:"name"`
-				Product   string `json:"product"`
-			}
-			if json.Unmarshal(raw, &ids) == nil {
-				switch action {
-				case "device.register":
-					target = ids.DeviceID
-				case "ota.firmware.publish", "ota.firmware.upload":
-					target = ids.Product
-				case "fleet.model.publish", "ota.rollout.create":
-					target = ids.ProductID
-				case "role.create":
-					target = ids.Role
-				case "account.create":
-					target = ids.Username
+// A route declares the audit target and, when it comes from JSON, the
+// decoder's body budget. Never persist the body itself or infer a limit
+// from the action name. Account and role writes finalize inside their TX.
+type auditRule struct {
+	action        string
+	path          string
+	field         string
+	limit         int64
+	transactional bool
+}
+
+func (rule auditRule) target(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if rule.field == "" {
+		return r.PathValue(rule.path), true
+	}
+	// Read only enough for the audit intent. Replay the exact bytes, including
+	// excess input, so the endpoint always owns size checks and HTTP errors.
+	raw, err := io.ReadAll(io.LimitReader(r.Body, rule.limit+1))
+	if err != nil {
+		http.Error(w, "请求正文过大或不完整", http.StatusBadRequest)
+		return "", false
+	}
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(raw), r.Body), r.Body}
+	if int64(len(raw)) > rule.limit {
+		return "", true
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) == nil {
+		for key, field := range fields {
+			if strings.EqualFold(key, rule.field) {
+				var target string
+				if json.Unmarshal(field, &target) == nil {
+					return target, true
 				}
 			}
 		}
+	}
+	// A malformed request still reaches its decoder and is audited as failed.
+	return "", true
+}
+
+func (g *gateway) audited(rule auditRule, next http.HandlerFunc) http.HandlerFunc {
+	if g.db == nil || rule.action == "" {
+		return next
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		target, ok := rule.target(w, r)
+		if !ok {
+			return
+		}
+		command := r.PathValue("command")
 		if !validName(target) {
 			target = ""
 		}
@@ -118,7 +118,7 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 			command = ""
 		}
 		var id int64
-		err := g.db.QueryRowContext(r.Context(), `INSERT INTO console_audit(actor,action,tenant,target,command_id) VALUES($1,$2,$3,$4,$5) RETURNING id`, current(r).name, action, r.PathValue("tenant"), target, command).Scan(&id)
+		err := g.db.QueryRowContext(r.Context(), `INSERT INTO console_audit(actor,action,tenant,target,command_id) VALUES($1,$2,$3,$4,$5) RETURNING id`, current(r).name, rule.action, r.PathValue("tenant"), target, command).Scan(&id)
 		if err != nil {
 			http.Error(w, "无法记录操作，未执行请求", 503)
 			return
@@ -131,7 +131,7 @@ func (g *gateway) audited(action string, next http.HandlerFunc) http.HandlerFunc
 		}
 		// An interrupted cross-service write retains the intent as unconfirmed.
 		// Finalize even if the browser disconnected after the upstream committed.
-		if !(action == "account.create" || action == "account.update" || action == "role.create" || action == "role.update" || action == "role.delete") || result.code >= 300 {
+		if !rule.transactional || result.code >= 300 {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), auditFinishTimeout)
 			_, err = g.db.ExecContext(ctx, "UPDATE console_audit SET http_status=$2,finished_at=clock_timestamp(),command_id=$3 WHERE id=$1 AND finished_at IS NULL", id, result.code, scope.command)
 			cancel()

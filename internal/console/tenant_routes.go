@@ -2,14 +2,26 @@ package console
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"iot/internal/contracts"
 	"iot/internal/managementwire"
 )
 
-func needsAgent(grant Grant) bool {
-	return grant.Can("command:diagnose") || grant.Can("alarm:analyze")
+// Command diagnosis uses a tenant credential. Device alarm analysis uses
+// the Agent's console credential without granting platform-wide access.
+func (g *gateway) commandDiagnosisAvailable(c credential) bool {
+	return g.agent != "" && c.Operator != "" && !strings.ContainsAny(c.Operator, " \t\r\n")
+}
+
+func (g *gateway) alertsAvailable() bool {
+	return g.agent != "" && len(g.AlertToken) >= 32 && !strings.ContainsAny(g.AlertToken, " \t\r\n")
+}
+
+func (g *gateway) supportsGrant(c credential, grant Grant) bool {
+	return (!grant.Can("command:diagnose") || g.commandDiagnosisAvailable(c)) &&
+		(!grant.Can("alarm:analyze") || g.alertsAvailable())
 }
 
 func allow(ids ...string) func(Grant) bool {
@@ -32,15 +44,13 @@ func requirePermission(w http.ResponseWriter, r *http.Request, id string) bool {
 	return true
 }
 
-func (g *gateway) tenantRoute(method, path, action string, allowed func(Grant) bool, handle http.HandlerFunc, writeTimeout ...time.Duration) {
+func (g *gateway) tenantRoute(method, path string, audit auditRule, allowed func(Grant) bool, handle http.HandlerFunc, writeTimeout ...time.Duration) {
 	// Leave time to persist the audit outcome and write an upstream timeout.
 	deadline := managementwire.RPCTimeout + 2*time.Second
 	if len(writeTimeout) > 0 {
 		deadline = writeTimeout[0]
 	}
-	if action != "" && g.db != nil {
-		handle = g.audited(action, handle)
-	}
+	handle = g.audited(audit, handle)
 	g.mux.HandleFunc(method+" "+path, func(w http.ResponseWriter, r *http.Request) {
 		grant, ok := current(r).Tenants[r.PathValue("tenant")]
 		if !ok || !allowed(grant) {
@@ -92,8 +102,10 @@ func tenantResult(w http.ResponseWriter, value any, err error) {
 	reply(w, value)
 }
 
+const tenantRequestLimit = 64 << 10
+
 func decodeTenantRequest(w http.ResponseWriter, r *http.Request, out any) bool {
-	if err := contracts.DecodeRequestJSON(http.MaxBytesReader(w, r.Body, 64<<10), out); err != nil {
+	if err := contracts.DecodeRequestJSON(http.MaxBytesReader(w, r.Body, tenantRequestLimit), out); err != nil {
 		invalidTenantRequest(w)
 		return false
 	}

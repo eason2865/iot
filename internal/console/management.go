@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"iot/internal/contracts"
 	"iot/internal/httpkit"
 	"iot/internal/instrument"
 	"iot/internal/managementroute"
@@ -14,22 +15,19 @@ import (
 
 func (g *gateway) registerManagement(metrics *instrument.Metrics) {
 	const base = "/console/api/tenants/{tenant}"
-	register := func(pattern, audit string, handle http.HandlerFunc) {
-		if audit != "" {
+	register := func(pattern string, audit auditRule, handle http.HandlerFunc) {
+		if audit.action != "" {
 			handle = metrics.ManagementWriteHandler(handle)
 		}
 		logged := httpkit.SafeHTTPLoggingMiddleware(metrics.HTTPMiddleware()(handle))
 		traced := httpkit.SafeHTTPTracingMiddleware("management-api")(observability.RequestIDHTTPMiddleware(logged))
 		handle = traced.ServeHTTP
-		if audit != "" && g.db != nil {
-			handle = g.audited(audit, handle)
-		}
-		g.mux.HandleFunc(pattern, boundedCoreRequest(handle))
+		g.mux.HandleFunc(pattern, boundedCoreRequest(g.audited(audit, handle)))
 	}
 
-	register("GET "+base+"/devices/{device}/command-request", "", g.lookupCommandRequest)
-	register("POST "+base+"/devices/{device}/commands", "command.create", g.createDeviceCommand)
-	register("POST "+base+"/devices", "device.register", g.resource("device:create", managementwire.RegisterDevice))
+	register("GET "+base+"/devices/{device}/command-request", auditRule{}, g.lookupCommandRequest)
+	register("POST "+base+"/devices/{device}/commands", auditRule{action: "command.create", path: "device"}, g.createDeviceCommand)
+	register("POST "+base+"/devices", auditRule{action: "device.register", field: "deviceId", limit: contracts.MaxJSONBBytes}, g.resource("device:create", managementwire.RegisterDevice))
 	for path, route := range map[string]struct {
 		permission string
 		read       managementwire.Resource
@@ -43,7 +41,7 @@ func (g *gateway) registerManagement(metrics *instrument.Metrics) {
 		"/commands":                   {"command:view", managementwire.Read(managementwire.ListCommands)},
 		"/commands/{command}":         {"command:view", managementwire.Read(managementwire.GetCommand)},
 	} {
-		register("GET "+base+path, "", g.resource(route.permission, route.read))
+		register("GET "+base+path, auditRule{}, g.resource(route.permission, route.read))
 	}
 }
 

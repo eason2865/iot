@@ -13,8 +13,8 @@ import (
 
 func (g *gateway) registerDeviceAccess() {
 	const path = "/console/api/tenants/{tenant}/devices/{device}/access"
-	g.tenantRoute("GET", path, "", allow("device:view", "fleet:view"), g.getAccessProfile)
-	g.tenantRoute("PUT", path, "device.access.update", allow("device:access"), g.setAccessProfile)
+	g.tenantRoute("GET", path, auditRule{}, allow("device:view", "fleet:view"), g.getAccessProfile)
+	g.tenantRoute("PUT", path, auditRule{action: "device.access.update", path: "device"}, allow("device:access"), g.setAccessProfile)
 }
 func (g *gateway) getAccessProfile(w http.ResponseWriter, r *http.Request) {
 	profile, err := g.access.GetDeviceAccess(r.Context(), &corev1.GetDeviceRequest{TenantId: r.PathValue("tenant"), DeviceId: r.PathValue("device")})

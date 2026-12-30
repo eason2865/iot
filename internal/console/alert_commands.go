@@ -118,8 +118,6 @@ func (g *gateway) confirmDeviceCommand(w http.ResponseWriter, r *http.Request, a
 		}
 		reply(w, map[string]any{"id": cmd.ID, "status": cmd.Status})
 	})
-	if g.db != nil {
-		handler = g.audited("command.create", handler)
-	}
+	handler = g.audited(auditRule{action: "command.create", path: "device"}, handler)
 	handler(w, r)
 }

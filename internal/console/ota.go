@@ -72,15 +72,15 @@ func otaList[T proto.Message](fn func(context.Context, *pb.OTAListRequest, ...gr
 func (g *gateway) registerOTA() {
 	read := allow("ota:view")
 	release := allow("ota:firmware")
-	g.fleetRoute("GET", "/devices/{device}/firmware", "", read, func(w http.ResponseWriter, r *http.Request) {
+	g.fleetRoute("GET", "/devices/{device}/firmware", auditRule{}, read, func(w http.ResponseWriter, r *http.Request) {
 		out, err := g.ota.DeviceFirmware(r.Context(), &pb.OTADeviceKey{Tenant: r.PathValue("tenant"), Device: r.PathValue("device")})
 		protoResult(w, out, err)
 	})
-	g.fleetRoute("GET", "/ota/firmware", "", read, otaList(g.ota.ListFirmware))
-	g.fleetRoute("GET", "/ota/inventory", "", read, otaList(g.ota.ListInventory))
-	g.fleetRoute("GET", "/ota/jobs", "", read, otaList(g.ota.ListRollouts))
+	g.fleetRoute("GET", "/ota/firmware", auditRule{}, read, otaList(g.ota.ListFirmware))
+	g.fleetRoute("GET", "/ota/inventory", auditRule{}, read, otaList(g.ota.ListInventory))
+	g.fleetRoute("GET", "/ota/jobs", auditRule{}, read, otaList(g.ota.ListRollouts))
 	if g.uploadOrigin != "" {
-		g.fleetRoute("POST", "/ota/uploads", "ota.firmware.upload", release, func(w http.ResponseWriter, r *http.Request) {
+		g.fleetRoute("POST", "/ota/uploads", auditRule{action: "ota.firmware.upload", field: "product", limit: protoRequestLimit}, release, func(w http.ResponseWriter, r *http.Request) {
 			f := new(pb.Firmware)
 			if !protoBody(w, r, f) {
 				return
@@ -94,7 +94,7 @@ func (g *gateway) registerOTA() {
 			tenantResult(w, map[string]string{"url": target}, err)
 		})
 	}
-	g.tenantRoute("POST", fleetPrefix+"/ota/firmware", "ota.firmware.publish", release, func(w http.ResponseWriter, r *http.Request) {
+	g.tenantRoute("POST", fleetPrefix+"/ota/firmware", auditRule{action: "ota.firmware.publish", field: "product", limit: protoRequestLimit}, release, func(w http.ResponseWriter, r *http.Request) {
 		f := new(pb.Firmware)
 		if !protoBody(w, r, f) {
 			return
@@ -114,7 +114,7 @@ func (g *gateway) registerOTA() {
 		_, err := g.ota.PublishFirmware(r.Context(), &pb.PublishFirmwareRequest{Tenant: r.PathValue("tenant"), Firmware: f})
 		protoResult(w, nil, err)
 	}, 5*time.Minute)
-	g.fleetRoute("POST", "/ota/jobs", "ota.rollout.create", allow("ota:publish"), func(w http.ResponseWriter, r *http.Request) {
+	g.fleetRoute("POST", "/ota/jobs", auditRule{action: "ota.rollout.create", field: "id", limit: rolloutRequestLimit}, allow("ota:publish"), func(w http.ResponseWriter, r *http.Request) {
 		in := new(pb.CreateRolloutRequest)
 		// Up to 500 IDs of 64 bytes, each byte potentially escaped as \uXXXX.
 		if !decodeProtoBody(w, r, in, rolloutRequestLimit) {
@@ -127,11 +127,11 @@ func (g *gateway) registerOTA() {
 	key := func(r *http.Request) *pb.RolloutKey {
 		return &pb.RolloutKey{Tenant: r.PathValue("tenant"), Id: r.PathValue("job")}
 	}
-	g.fleetRoute("GET", "/ota/jobs/{job}", "", read, func(w http.ResponseWriter, r *http.Request) {
+	g.fleetRoute("GET", "/ota/jobs/{job}", auditRule{}, read, func(w http.ResponseWriter, r *http.Request) {
 		out, err := g.ota.ReadRollout(r.Context(), key(r))
 		protoResult(w, out, err)
 	})
-	g.fleetRoute("POST", "/ota/jobs/{job}/control", "ota.rollout.control", allow("ota:pause", "ota:resume", "ota:cancel"), func(w http.ResponseWriter, r *http.Request) {
+	g.fleetRoute("POST", "/ota/jobs/{job}/control", auditRule{action: "ota.rollout.control", path: "job"}, allow("ota:pause", "ota:resume", "ota:cancel"), func(w http.ResponseWriter, r *http.Request) {
 		in := new(pb.RolloutControl)
 		if !protoBody(w, r, in) {
 			return

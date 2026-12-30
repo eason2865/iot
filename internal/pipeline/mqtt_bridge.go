@@ -198,6 +198,12 @@ func (b *MQTTBridge) processMessage(msg mqtt.Message, publishImmediately bool) {
 	b.metrics.ObserveStage("telemetry_admission", start)
 	durable := false
 	switch result.Outcome {
+	case telemetry.Archived:
+		msg.Ack()
+		if b.metrics != nil {
+			b.metrics.IncMQTTBridge("archived")
+		}
+		return
 	case telemetry.Denied, telemetry.Rejected:
 		msg.Ack()
 		if b.metrics != nil {

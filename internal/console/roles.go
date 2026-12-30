@@ -79,6 +79,11 @@ func readRoles(ctx context.Context, q roleQuery) ([]tenantRole, error) {
 	return roles, rows.Err()
 }
 
+func sameGrant(a, b Grant) bool {
+	return a.RegisterDevices == b.RegisterDevices && a.Write == b.Write && a.Diagnose == b.Diagnose &&
+		slices.Equal(a.Permissions, b.Permissions) && slices.Equal(a.Roles, b.Roles)
+}
+
 func (g *gateway) validateGrants(w http.ResponseWriter, r *http.Request, tx *sql.Tx, grants map[string]Grant, revisions map[string]int64) bool {
 	roles, err := readRoles(r.Context(), tx)
 	if err != nil {
@@ -102,7 +107,7 @@ func (g *gateway) validateGrants(w http.ResponseWriter, r *http.Request, tx *sql
 			http.Error(w, "角色已变更，请刷新后重试", 409)
 			return false
 		}
-		if needsAgent(effective) && (c.Operator == "" || g.agent == "") {
+		if !g.supportsGrant(c, effective) {
 			http.Error(w, "租户或诊断权限无效", 400)
 			return false
 		}
@@ -183,10 +188,11 @@ func (g *gateway) changeRole(w http.ResponseWriter, r *http.Request) {
 		}
 		_, err = tx.ExecContext(ctx, "DELETE FROM console_roles WHERE name=$1", in.Name)
 	default:
-		if needsAgent(Grant{Permissions: in.Permissions}) {
+		grant := Grant{Permissions: in.Permissions}
+		if grant.Can("command:diagnose") || grant.Can("alarm:analyze") {
 			var available []string
 			for tenant, c := range g.Tenants {
-				if c.Operator != "" && g.agent != "" {
+				if g.supportsGrant(c, grant) {
 					available = append(available, tenant)
 				}
 			}

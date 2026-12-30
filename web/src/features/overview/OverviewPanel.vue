@@ -16,8 +16,8 @@ import {
 import ServiceMonitor from "../operations/ServiceMonitor.vue";
 import { commandLabel, type CommandRecord, type Overview, type Monitoring } from "../../workspace";
 const props = defineProps<{
-  summary: Overview;
-  commands: CommandRecord[];
+  summary?: Overview;
+  commands?: CommandRecord[];
   showCommands: boolean;
   showDevices: boolean;
   commandsError: string;
@@ -29,10 +29,7 @@ const emit = defineEmits<{
   navigate: [section: string, id?: string, status?: string];
 }>();
 const hours = ref(24);
-const total = computed(() =>
-  props.summary.hourlyTelemetry.reduce((a, b) => a + b, 0),
-);
-const cards = computed(() => [
+const cards = computed(() => props.summary ? [
   {
     label: tr('已注册设备'),
     value: props.summary.deviceCount,
@@ -43,7 +40,7 @@ const cards = computed(() => [
   },
   {
     label: tr('遥测上报'),
-    value: total.value,
+    value: props.summary.hourlyTelemetry.reduce((a, b) => a + b, 0),
     icon: Radio,
     detail: tr('近 24 小时 · 条'),
     tone: "blue",
@@ -63,16 +60,16 @@ const cards = computed(() => [
     detail: tr('失败、超时或过期 · 近 24 小时'),
     tone: "amber",
   },
-]);
+] : []);
 const values = computed(() =>
-  props.summary.hourlyTelemetry.slice(-hours.value),
+  props.summary?.hourlyTelemetry.slice(-hours.value) ?? [],
 );
 const top = computed(() =>
   Math.max(2, Math.ceil(Math.max(...values.value) / 2) * 2),
 );
-const fmt = (offset: number) =>
+const fmt = (start: string, offset: number) =>
   new Date(
-    Date.parse(props.summary.windowStart) + offset * 3600000,
+    Date.parse(start) + offset * 3600000,
   ).toLocaleTimeString(locale, {
     hour: "2-digit",
     minute: "2-digit",
@@ -80,7 +77,7 @@ const fmt = (offset: number) =>
   });
 </script>
 <template>
-  <div class="scores">
+  <div v-if="summary" class="scores">
     <article v-for="c in cards" :key="c.label" class="score" :class="c.tone">
       <div class="score-label">
         <span>{{ c.label }}</span
@@ -102,8 +99,8 @@ const fmt = (offset: number) =>
       </div>
     </article>
   </div>
-  <div class="overview-layout" :class="{ single: !platform }">
-    <section class="trend-panel">
+  <div v-if="summary || platform" class="overview-layout" :class="{ single: !platform || !summary }">
+    <section v-if="summary" class="trend-panel">
       <div class="panel-heading">
         <div class="panel-title">
           <Activity />
@@ -145,7 +142,7 @@ const fmt = (offset: number) =>
             v-for="(v, i) in values"
             :key="i"
             class="bar-slot"
-            :title="fmt(24 - hours + i) + tr(' 起：') + v + tr(' 条')"
+            :title="fmt(summary.windowStart, 24 - hours + i) + tr(' 起：') + v + tr(' 条')"
           >
             <div class="bar" :style="{ height: (100 * v) / top + '%' }"></div>
           </div>
@@ -155,9 +152,9 @@ const fmt = (offset: number) =>
         </div>
       </div>
       <div class="x-axis">
-        <span>{{ fmt(24 - hours) }}</span
-        ><span>{{ fmt(24 - hours / 2) }}</span
-        ><span>{{ fmt(24) }}</span>
+        <span>{{ fmt(summary.windowStart, 24 - hours) }}</span
+        ><span>{{ fmt(summary.windowStart, 24 - hours / 2) }}</span
+        ><span>{{ fmt(summary.windowStart, 24) }}</span>
       </div>
     </section>
     <ServiceMonitor
@@ -179,6 +176,7 @@ const fmt = (offset: number) =>
       </button>
     </div>
     <p v-if="commandsError" role="status">{{ commandsError }}</p>
+    <p v-else-if="!commands" role="status">{{ tr('正在读取…') }}</p>
     <RecordTable v-else-if="commands.length">
       <thead>
         <tr>

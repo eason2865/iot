@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"iot/internal/telemetry"
@@ -71,6 +72,9 @@ func MarkRejected(ctx context.Context, db *sql.DB, rec telemetry.Record, reason 
 	}
 	// The other writer may already have succeeded or confirmed the quarantine.
 	stored, err := ReadReceipt(ctx, db, rec)
+	if errors.Is(err, telemetry.ErrArchived) {
+		return telemetry.SinkState{TDengineWritten: true}, nil
+	}
 	return stored.SinkState, err
 }
 

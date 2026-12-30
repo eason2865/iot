@@ -187,10 +187,13 @@ func (pagedFakeRepo) ListCommandsPageContext(_ context.Context, page readmodel.P
 
 // dupRepo always reports the telemetry as a duplicate, simulating a retry after
 // a previous attempt wrote PostgreSQL but failed to publish to Kafka.
-type dupRepo struct{}
+type dupRepo struct{ archived bool }
 
-func (dupRepo) RecordTelemetryContext(_ context.Context, env contracts.Envelope) (telemetry.Record, error) {
-	return telemetry.Record{MsgID: env.MsgID, TenantID: env.TenantID, DeviceID: env.DeviceID}, telemetry.ErrDuplicate
+func (r dupRepo) RecordTelemetryContext(_ context.Context, env contracts.Envelope) (telemetry.Record, error) {
+	if r.archived {
+		return telemetry.Record{}, fmt.Errorf("receipt: %w", telemetry.ErrArchived)
+	}
+	return telemetry.FromEnvelope(env), telemetry.ErrDuplicate
 }
 
 // countingPublisher records how many times telemetry was published.
@@ -209,16 +212,19 @@ func (p *countingPublisher) PublishTelemetry(context.Context, telemetry.Record) 
 func TestIngestTelemetryRepublishesOnDuplicate(t *testing.T) {
 	pub := &countingPublisher{}
 	svc := NewService(Ports{Inbox: dupRepo{}}, pub)
-	_, err := svc.IngestTelemetry(context.Background(), &corev1.IngestTelemetryRequest{
+	req := &corev1.IngestTelemetryRequest{
 		MsgId: "m1", TenantId: "t1", DeviceId: "d1", Type: "telemetry", Version: "v1",
 		Ts:      time.Now().UnixMilli(),
 		Payload: []byte(`{}`),
-	})
-	if err != nil {
-		t.Fatalf("IngestTelemetry duplicate: %v", err)
 	}
-	if pub.telemetry != 1 {
-		t.Fatalf("expected Kafka publish on duplicate path, got %d publishes", pub.telemetry)
+	resp, err := svc.IngestTelemetry(t.Context(), req)
+	if err != nil || resp.GetRecord() == nil || pub.telemetry != 1 {
+		t.Fatalf("online duplicate: response=%v publishes=%d err=%v", resp, pub.telemetry, err)
+	}
+	svc = NewService(Ports{Inbox: dupRepo{archived: true}}, pub)
+	resp, err = svc.IngestTelemetry(t.Context(), req)
+	if err != nil || resp == nil || resp.GetRecord() != nil || pub.telemetry != 1 {
+		t.Fatalf("archived duplicate: response=%v publishes=%d err=%v", resp, pub.telemetry, err)
 	}
 }
 

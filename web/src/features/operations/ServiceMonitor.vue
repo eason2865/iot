@@ -61,6 +61,7 @@ defineEmits<{ open: [] }>();
         >
       </div>
     </div>
+    <p v-else role="status">{{ tr('正在读取…') }}</p>
     <div v-if="!compact" class="caption">
       <RadioTower /> {{ tr('数值为成功抓取目标数 / 已发现目标数。') }}
     </div>

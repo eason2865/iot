@@ -51,7 +51,13 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
 - Telemetry `payload` must be an object. Command `payload` must be an object
   when supplied; omission explicitly means `{}`. `null`, arrays and scalars
   are rejected. The raw command API accepts device-specific JSON. In alert chat, the gateway validates the command and its parameters against the device’s published model version.
-- Command creation returns 201 and telemetry acceptance returns 202. A command
+- Telemetry POST returns 202 with the stored record for a new message or a
+  duplicate whose raw data is still online. Both can publish the original
+  record to Kafka. If only the archived receipt remains for the tenant,
+  device and message ID, the request succeeds with 204 and no body. The
+  gRPC response omits `record`. MQTT also acknowledges this duplicate
+  without publishing another event. Deduplication ends when the receipt expires.
+- Command creation returns 201. A command
   accepts optional integer `ttlSeconds` (1–86400, default 300). The server fixes
   `expiresAt` at creation. Retrying the same tenant-scoped idempotency key
   returns the original deadline. A different device, JSONB payload or effective
@@ -75,7 +81,9 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
   PostgreSQL at delivery admission. It waits for an open MQTT
   connection and active ACK subscriptions before claiming a delivery lease.
   It checks expiry and revocation when it claims the lease. A disconnect
-  after admission leaves the lease in effect.
+  after admission leaves the lease in effect. If there is too little time
+  left to publish safely, the worker skips the send and commits the notice.
+  The dispatcher recovers the durable lease under the same retry limits.
   Any outstanding Kafka notification for the current delivery can claim the
   lease, even if a newer reminder has already been published. One claim
   consumes all those notifications. Only a new dispatch after lease recovery
@@ -87,8 +95,11 @@ in the path; creating a device takes its new `deviceId` in the body. Device regi
   and dispatch window end, the command becomes `timeout` with
   `timeoutReason: "delivery_unknown"`. For revoked or exhausted attempts,
   the same timeout applies once both the lease and the configured ACK grace
-  period have elapsed, even before dispatch expiry. A confirmed publish starts a separate
-  ACK deadline. Missing that deadline produces `timeoutReason: "ack_deadline_elapsed"`.
+  period have elapsed, even before dispatch expiry. PostgreSQL checks these
+  limits under the command lock when recording the broker confirmation or
+  device ACK. A late broker confirmation cannot reopen the command, even
+  before the next sweep. A timely confirmation starts a separate ACK deadline.
+  Missing that deadline produces `timeoutReason: "ack_deadline_elapsed"`.
   Check for a late result before sending another command.
 - The MQTT downlink carries the same UTC `expiresAt`. Devices should synchronize
   their clocks, deduplicate by command ID and reject stale new actions with
@@ -138,15 +149,21 @@ REST acknowledgement body:
   without controls or leading/trailing whitespace.
 - Result `payload` is an object, default `{}`, with both raw and expanded JSONB
   budget of 64 KiB. It is distinct from the command's input `payload`.
-- Command state, `commands.result`, `command_ack` and the audit event commit
-  atomically. Command responses and list items expose optional `result` with
+- The command state, full result in `commands.result`, ACK summary in
+  `command_ack` and audit event commit atomically. The ACK and event keep
+  the outcome and optional error code. Read the device payload from the
+  command. Command responses and list items expose optional `result` with
   `status`, `errorCode` and `payload`.
 - The first result requires a delivery attempt reserved by the worker. Before that,
   REST returns 409 and MQTT discards the result without issuing an execution receipt.
   A fast result can arrive while the broker confirmation is still in flight.
 - Repeating the same result is idempotent and returns 200 with no additional
   ACK or audit event. A different result after a recorded result returns 409.
-  PostgreSQL sets the ACK deadline when recording `sent` and timestamps the locking read for each result. A result received at or after a sent command’s deadline records a timeout even if the expiry scan has not run. A late result preserves the timeout or dispatch failure and records the device result and a single `late_ack` event.
+  A result received at or after a sent command’s deadline records a timeout
+  even if the expiry scan has not run. For either timeout reason, a late
+  result preserves the timeout and records a single `late_ack` event.
+  Dispatch failures and expirations without a delivery attempt cannot
+  accept an execution result.
 - MQTT ACKs retain `commandId`, `tenantId`, `deviceId` matching the source topic,
   and require the same `status`/`errorCode`/`payload` fields. The worker acknowledges malformed ACKs, unknown or unattempted commands and conflicting
   results to the broker and discards them. For accepted ACKs it acknowledges
@@ -269,7 +286,17 @@ HTTP 202 confirms durable acceptance of the supported instances, including alrea
 
 ## Alert conversation actions
 
-For a platform operator, `GET /console/api/alerts` returns the latest 50 alert events. Each item's `delivery` describes the supplement: `console` for console-only, `pending` while external delivery is outstanding, `delivered` after all destinations acknowledge, or `exhausted` after the retry limit. `pendingChannels` lists destinations that still lack an acknowledgement. The alert's own `status` tracks firing or resolution independently.
+For a platform operator, `GET /console/api/alerts` returns the latest 50 alert events. The alert's `status` tracks firing or resolution. The separate `delivery` field describes the supplement.
+
+| Delivery | Meaning |
+| --- | --- |
+| `console` | No external destinations were configured. |
+| `pending` | At least one destination still needs to acknowledge delivery. |
+| `delivered` | All configured destinations acknowledged delivery. |
+| `exhausted` | The retry budget ran out with outstanding destinations. |
+| `unknown` | The final lease expired without a recorded outcome. Check the destinations before sending again. |
+
+`pendingChannels` lists destinations without a recorded acknowledgement.
 
 Each item's `report` is `null` until analysis is available. The report object contains `evidence` (window timestamps `start` and `end`, measure name `measure`, Prometheus result `metric` and Tempo result `traces`), `modelStatus` and optional `advice`. Follow-up requests use the observed evidence separately from model suggestions.
 

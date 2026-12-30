@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"strconv"
 	"time"
 
 	"iot/internal/command"
@@ -22,7 +21,7 @@ func ReserveDelivery(ctx context.Context, tx *sql.Tx, event command.Notice, leas
  `+admissionSQL+`
  AND `+sourceSQL(command.Deliver.Rule())+`
  AND ($7::timestamptz IS NULL OR $7>clock_timestamp())
- RETURNING `+Columns+`,delivery_attempt,delivery_lease_until`,
+ RETURNING `+columns+`,delivery_attempt,delivery_lease_until`,
 		event.ID, event.TenantID, event.DeviceID, event.DispatchAttempts, lease.String(), command.MaxDispatchAttempts, cutoff)
 	var until time.Time
 	var attempt int
@@ -45,7 +44,12 @@ const publicationOwner = `id=$1 AND dispatch_attempts=$2 AND delivery_lease_unti
  AND NOT delivery_revoked AND dispatch_lease_until>clock_timestamp() AND expires_at>clock_timestamp()`
 
 func Published(ctx context.Context, db *sql.DB, id string, attempt int) error {
-	return transition(ctx, db, command.Publish, `notification_pending=true, dispatch_lease_until=NULL, updated_at=NOW()`, publicationOwner, id, attempt)
+	rule := command.Publish.Rule()
+	_, err := db.ExecContext(ctx, `WITH changed AS (
+ UPDATE commands SET status=$3,notification_pending=true,dispatch_lease_until=NULL,updated_at=NOW()
+ WHERE `+sourceSQL(rule)+` AND `+publicationOwner+` RETURNING id)
+ INSERT INTO command_events(command_id,event_type) SELECT id,$4 FROM changed`, id, attempt, rule.To, rule.Event)
+	return err
 }
 
 func Reschedule(ctx context.Context, db *sql.DB, id string, attempt int, retryAfter time.Duration) error {
@@ -54,18 +58,42 @@ func Reschedule(ctx context.Context, db *sql.DB, id string, attempt int, retryAf
 	return err
 }
 
-// Delivered starts the ACK window only after the broker confirms the downlink.
-func Delivered(ctx context.Context, db *sql.DB, id string, attempt int, ackTimeout time.Duration) error {
-	return transition(ctx, db, command.Deliver, `deadline_at=statement_timestamp()+$3::interval,updated_at=statement_timestamp(),delivery_lease_until=NULL`,
-		`id=$1 AND delivery_attempt=$2 AND delivery_attempt>0 AND delivery_lease_until IS NOT NULL`, id, attempt, ackTimeout.String())
-}
+// Materializing the lock first ensures time waiting on another transaction
+// counts towards expiry. All decisions for this row use the same instant.
+const observeLockedSQL = `observed AS MATERIALIZED (
+ SELECT locked.*,clock_timestamp() AS observed_at FROM locked
+ )`
 
-func transition(ctx context.Context, db *sql.DB, transition command.Transition, assignment, predicate string, args ...any) error {
-	rule := transition.Rule()
-	args = append(args, rule.To, rule.Event)
-	_, err := db.ExecContext(ctx, `WITH changed AS (
- UPDATE commands SET status=$`+strconv.Itoa(len(args)-1)+`,`+assignment+`
- WHERE `+sourceSQL(rule)+` AND `+predicate+` RETURNING id)
- INSERT INTO command_events (command_id,event_type) SELECT id, $`+strconv.Itoa(len(args))+` FROM changed`, args...)
+// Delivered starts the ACK window only if the matching attempt can still
+// finish. A late PUBACK and the sweeper must produce the same single timeout.
+func (s Transitions) Delivered(ctx context.Context, id string, attempt int, ackTimeout, grace time.Duration) error {
+	deliver, timeout := command.Deliver.Rule(), command.AbandonDelivery.Rule()
+	reason := command.AbandonDelivery.Reason()
+	var parent string
+	var since, at time.Time
+	err := s.DB.QueryRowContext(ctx, `WITH locked AS MATERIALIZED (
+ SELECT id,status,delivery_lease_until,expires_at,updated_at,delivery_attempt,
+        delivery_revoked,notification_pending,dispatch_attempts,delivery_dispatch,dispatch_lease_until
+ FROM commands WHERE id=$1 AND delivery_attempt=$2 AND delivery_attempt>0
+ AND delivery_lease_until IS NOT NULL AND `+sourceSQL(deliver)+` FOR UPDATE
+ ), `+observeLockedSQL+`, decision AS (
+ SELECT id,updated_at,observed_at,(`+elapsedSQL+` OR `+abandonedSQL+`) AS late FROM observed
+ ), changed AS (
+ UPDATE commands c SET status=CASE WHEN d.late THEN $6 ELSE $7 END,
+ deadline_at=CASE WHEN NOT d.late THEN d.observed_at+$3::interval END,
+ updated_at=d.observed_at,`+clearWorkSQL+`
+ FROM decision d WHERE c.id=d.id RETURNING c.id,c.trace_parent,d.updated_at,d.observed_at,d.late
+ ), audit AS (
+ INSERT INTO command_events(command_id,event_type,detail)
+ SELECT id,CASE WHEN late THEN $8 ELSE $9 END,
+ CASE WHEN late THEN jsonb_build_object('reason',$10::text) ELSE '{}'::jsonb END FROM changed
+ ) SELECT trace_parent,updated_at,observed_at FROM changed WHERE late`,
+		id, attempt, ackTimeout.String(), grace.String(), command.MaxDispatchAttempts, timeout.To, deliver.To, timeout.Event, deliver.Event, reason).Scan(&parent, &since, &at)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err == nil && s.Observe != nil {
+		s.Observe(ctx, timeout.Event, reason, id, parent, since, at)
+	}
 	return err
 }

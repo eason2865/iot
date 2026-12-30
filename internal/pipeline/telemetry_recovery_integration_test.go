@@ -155,6 +155,55 @@ func TestConcurrentTelemetryCannotRegressDeviceState(t *testing.T) {
 	}
 }
 
+type capturedTelemetry struct {
+	noopPublisher
+	records []telemetry.Record
+}
+
+func (p *capturedTelemetry) PublishTelemetry(_ context.Context, r telemetry.Record) error {
+	p.records = append(p.records, r)
+	return nil
+}
+
+func TestArchivedTelemetryDuplicateStopsAtReceipt(t *testing.T) {
+	s, ctx := isolatedPostgresStore(t), t.Context()
+	p := new(capturedTelemetry)
+	bridge := NewMQTTBridge(MQTTBridgeConfig{BrokerURL: "tcp://localhost:1", AdmitTelemetry: s.AdmitTelemetryContext}, p, nil)
+	defer bridge.stop()
+	msg := telemetryBridgeMessage(t)
+	for i := 1; i <= 2; i++ {
+		bridge.processMessage(msg, true)
+		if msg.acked.Load() != int32(i) || len(p.records) != i || p.records[i-1].ReceiptID != p.records[0].ReceiptID {
+			t.Fatal("online duplicate must republish the original receipt")
+		}
+	}
+	event, err := json.Marshal(p.records[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`UPDATE telemetry_records SET tdengine_written=true,received_at=received_at-interval '40 days';
+ UPDATE telemetry_receipts SET received_at=received_at-interval '40 days'`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := telemetrypg.ArchiveBatch(ctx, s.db, verifiedSink{}, 30); n != 1 || err != nil {
+		t.Fatal(n, err)
+	}
+	bridge.processMessage(msg, true)
+	if msg.acked.Load() != 3 || len(p.records) != 2 {
+		t.Fatalf("archived duplicate: acks=%d publications=%d", msg.acked.Load(), len(p.records))
+	}
+	state, err := s.MarkTelemetryTDengineRejected(ctx, p.records[0], "late_rejection")
+	if err != nil || !state.TDengineWritten || state.Rejection != "" {
+		t.Fatalf("stale rejection overrode completed archive: %+v err=%v", state, err)
+	}
+	// A Kafka event published before eviction may also arrive afterwards.
+	sink, reader := new(batchSink), new(commitCount)
+	worker := Worker{store: s, compensation: s, tdengine: sink, telemetryReader: reader}
+	if err = worker.handleTelemetry(ctx, []kafka.Message{{Value: event}}); err != nil || sink.writes != 0 || reader.n != 1 {
+		t.Fatalf("late delivery: sink writes=%d commits=%d err=%v", sink.writes, reader.n, err)
+	}
+}
+
 func TestReplayUsesReceiptAfterRetirement(t *testing.T) {
 	s, ctx := isolatedPostgresStore(t), t.Context()
 	env := contracts.Envelope{TenantID: "t", DeviceID: "d", MsgID: "accepted", Ts: time.Now().UnixMilli(), Type: "temp", Version: "v1", Payload: []byte(`{"v":1}`)}

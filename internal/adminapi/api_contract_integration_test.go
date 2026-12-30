@@ -71,12 +71,33 @@ func contractRequest(t *testing.T, h http.Handler, method, path, token, body str
 		t.Fatalf("%s %s: HTTP %d want %d: %s", method, path, rec.Code, want, rec.Body.String())
 	}
 	var response map[string]json.RawMessage
-	if want != 404 {
+	if want == http.StatusNoContent {
+		if rec.Body.Len() != 0 {
+			t.Fatalf("unexpected body for HTTP 204: %s", rec.Body.String())
+		}
+	} else if want != 404 {
 		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return response
+}
+
+func TestIngestAcknowledgesArchivedReceipt(t *testing.T) {
+	h, db, _ := contractIntegrationServer(t)
+	contractRequest(t, h, "POST", "/api/v1/tenants", "admin", `{"id":"t","name":"Tenant"}`, 201)
+	contractRequest(t, h, "POST", "/api/v1/tenants/t/devices", "admin", `{"deviceId":"d","productId":"p","secret":"example-device-secret"}`, 201)
+	if _, err := db.Exec(`INSERT INTO telemetry_receipts (tenant_id,device_id,msg_id,received_at,archived_at)
+ VALUES ('t','d','old',now()-interval '40 days',now())`); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/v1/tenants/t/devices/d/telemetry"
+	body := fmt.Sprintf(`{"msgId":"old","ts":%d,"type":"temp","version":"v1","payload":{"value":45}}`, time.Now().UnixMilli())
+	contractRequest(t, h, "POST", path, "tenant-t", body, http.StatusNoContent)
+	contractRequest(t, h, "POST", path, "tenant-t", strings.Replace(body, `{"value":45}`, "null", 1), http.StatusBadRequest)
+	if rows := contractRequest(t, h, "GET", path, "tenant-t", "", http.StatusOK); string(rows["items"]) != "[]" {
+		t.Fatalf("archived payload was inserted again: %s", rows["items"])
+	}
 }
 
 func TestCanonicalAPIContract(t *testing.T) {

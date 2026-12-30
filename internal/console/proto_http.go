@@ -11,8 +11,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+const protoRequestLimit = 32 << 10
+
 func protoBody(w http.ResponseWriter, r *http.Request, m proto.Message) bool {
-	return decodeProtoBody(w, r, m, 32<<10)
+	return decodeProtoBody(w, r, m, protoRequestLimit)
 }
 func decodeProtoBody(w http.ResponseWriter, r *http.Request, m proto.Message, limit int64) bool {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))

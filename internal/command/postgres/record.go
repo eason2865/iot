@@ -10,7 +10,7 @@ import (
 	"iot/internal/command"
 )
 
-const Columns = `c.id,c.tenant_id,c.device_id,c.status,c.payload,c.created_at,c.updated_at,c.dispatch_attempts,c.deadline_at,c.result,c.trace_parent,c.expires_at`
+const columns = `c.id,c.tenant_id,c.device_id,c.status,c.payload,c.created_at,c.updated_at,c.dispatch_attempts,c.deadline_at,c.result,c.trace_parent,c.expires_at`
 
 func scanCommandRow(rows interface{ Scan(...any) error }, extra ...any) (command.Record, error) {
 	var cmd command.Record
@@ -34,16 +34,16 @@ func scanCommandRow(rows interface{ Scan(...any) error }, extra ...any) (command
 }
 
 func Get(ctx context.Context, db *sql.DB, id string) (command.Record, error) {
-	return scanCommandRow(db.QueryRowContext(ctx, `SELECT `+Columns+` FROM commands c WHERE id=$1`, id))
+	return scanCommandRow(db.QueryRowContext(ctx, `SELECT `+columns+` FROM commands c WHERE id=$1`, id))
 }
 
 func GetByKey(ctx context.Context, db *sql.DB, tenant, device, key string) (command.Record, error) {
-	return scanCommandRow(db.QueryRowContext(ctx, `SELECT `+Columns+` FROM commands c WHERE tenant_id=$1 AND device_id=$2 AND idempotency_key=$3`, tenant, device, key))
+	return scanCommandRow(db.QueryRowContext(ctx, `SELECT `+columns+` FROM commands c WHERE tenant_id=$1 AND device_id=$2 AND idempotency_key=$3`, tenant, device, key))
 }
 
 func findRequest(ctx context.Context, tx *sql.Tx, tenant, device, key string, payload []byte, ttl int32) (command.Record, bool, error) {
 	var matched bool
-	row := tx.QueryRowContext(ctx, `SELECT `+Columns+`,
+	row := tx.QueryRowContext(ctx, `SELECT `+columns+`,
  (device_id=$3 AND payload=$4::jsonb AND expires_at-created_at=make_interval(secs=>$5::int)) FROM commands c WHERE tenant_id=$1 AND idempotency_key=$2`, tenant, key, device, payload, ttl)
 	cmd, err := scanCommandRow(row, &matched)
 	return cmd, matched, err
@@ -63,7 +63,7 @@ func List(ctx context.Context, db *sql.DB, page Filter) (Rows, error) {
 	if page.Ascending {
 		direction, operator = "ASC", ">"
 	}
-	rows, err := db.QueryContext(ctx, fmt.Sprintf(`SELECT `+Columns+`
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(`SELECT `+columns+`
  FROM commands c WHERE tenant_id=$1 AND ($2::timestamptz IS NULL OR (created_at,id) %s ($2,$3))
  AND ($4='' OR device_id=$4) AND ($5='' OR status=$5)
  AND ($6::timestamptz IS NULL OR created_at >= $6) AND ($7::timestamptz IS NULL OR created_at < $7)
@@ -72,11 +72,15 @@ func List(ctx context.Context, db *sql.DB, page Filter) (Rows, error) {
 	return Rows{rows}, err
 }
 
+// Dispatch returns only notice fields, trace context and publication timing.
+// The worker fetches the authoritative payload when it admits the notice.
+const DispatchColumns = `c.id,c.tenant_id,c.device_id,c.dispatch_attempts,c.trace_parent,c.created_at,c.updated_at,c.expires_at`
+
 func Dispatched(rows *sql.Rows, started time.Time) ([]command.Record, error) {
 	var out []command.Record
 	for rows.Next() {
-		cmd, err := scanCommandRow(rows)
-		if err != nil {
+		var cmd command.Record
+		if err := rows.Scan(&cmd.ID, &cmd.TenantID, &cmd.DeviceID, &cmd.DispatchAttempts, &cmd.TraceParent, &cmd.CreatedAt, &cmd.UpdatedAt, &cmd.ExpiresAt); err != nil {
 			return nil, err
 		}
 		cmd.PublishUntil = command.LocalDeadline(started, cmd.UpdatedAt, cmd.ExpiresAt)

@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"math/rand/v2"
 	"slices"
 	"strconv"
 	"testing"
@@ -72,13 +73,28 @@ SELECT i::text,'t',((i-1)/$1::int)::text,'created',
 // BenchmarkCommandLifecycle measures database work through ACK, including
 // leases and audit events. WAL positions are cluster-wide: use an idle instance.
 func BenchmarkCommandLifecycle(b *testing.B) {
+	b.Run("empty_ack", func(b *testing.B) { benchmarkCommandLifecycle(b, nil) })
+	b.Run("8KiB_ack", func(b *testing.B) {
+		// Reproducible data without long runs that compress down to a few bytes.
+		const prefix, suffix = `{"data":"`, `"}`
+		const alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+		rng := rand.New(rand.NewPCG(1, 2))
+		payload := []byte(prefix)
+		for len(payload) < 8192-len(suffix) {
+			payload = append(payload, alphabet[rng.IntN(len(alphabet))])
+		}
+		benchmarkCommandLifecycle(b, append(payload, suffix...))
+	})
+}
+
+func benchmarkCommandLifecycle(b *testing.B, payload []byte) {
 	s := isolatedPostgresStore(b)
 	ctx := b.Context()
 	var start string
 	if err := s.db.QueryRowContext(ctx, "SELECT pg_current_wal_insert_lsn()::text").Scan(&start); err != nil {
 		b.Fatal(err)
 	}
-	result := contracts.CommandResult{Status: contracts.CommandStatusAcked}
+	result := contracts.CommandResult{Status: contracts.CommandStatusAcked, Payload: payload}
 	i := 0
 	for b.Loop() {
 		i++

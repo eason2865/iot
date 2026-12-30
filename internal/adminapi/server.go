@@ -273,6 +273,11 @@ func (s *Server) ingestTelemetryHandler(w http.ResponseWriter, r *http.Request) 
 		writeRPCError(w, err)
 		return
 	}
+	if resp.GetRecord() == nil {
+		// Core acknowledged a retained receipt after the raw data was archived.
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	writeJSON(w, http.StatusAccepted, managementwire.Telemetry(resp.GetRecord()))
 }
 

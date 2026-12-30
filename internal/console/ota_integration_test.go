@@ -22,6 +22,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	"iot/internal/contracts"
 	inventory "iot/internal/device"
@@ -617,22 +618,53 @@ func checkOTAAfterLockWait(t *testing.T, db *sql.DB, handler http.Handler, job, 
 	}
 }
 
+type capturedRollout struct {
+	pb.OTAServiceClient
+	requests []*pb.CreateRolloutRequest
+}
+
+func (c *capturedRollout) CreateRollout(_ context.Context, req *pb.CreateRolloutRequest, _ ...grpc.CallOption) (*emptypb.Empty, error) {
+	c.requests = append(c.requests, req)
+	return &emptypb.Empty{}, nil
+}
+
 func TestRolloutRequestBudget(t *testing.T) {
+	db, _ := isolatedConsoleDB(t)
 	ids := make([]string, 500)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("%s%04d", strings.Repeat("x", 60), i)
 	}
-	raw, _ := json.Marshal(map[string]any{"devices": ids})
-	for _, body := range []string{string(raw), strings.ReplaceAll(string(raw), "x", `\u0078`)} {
-		req := httptest.NewRequest("POST", "/", strings.NewReader(body))
-		var in pb.CreateRolloutRequest
-		if !decodeProtoBody(httptest.NewRecorder(), req, &in, rolloutRequestLimit) || len(in.Devices) != 500 || in.Devices[499] != ids[499] {
-			t.Fatal(len(body))
+	raw, _ := json.Marshal(map[string]any{"id": "upgrade", "devices": ids})
+	escaped := strings.ReplaceAll(string(raw), "x", `\u0078`)
+	exact := escaped + strings.Repeat(" ", rolloutRequestLimit-len(escaped))
+	for _, store := range []*sql.DB{nil, db} {
+		client := new(capturedRollout)
+		g := gateway{mux: http.NewServeMux(), db: store, ota: client}
+		g.registerOTA()
+		actor := person{name: "release", account: account{Access: Access{Tenants: map[string]Grant{"t": {Permissions: []string{"ota:publish"}}}}}}
+		for _, body := range []string{string(raw), escaped, exact, exact + " "} {
+			r := httptest.NewRequestWithContext(context.WithValue(t.Context(), personKey{}, actor), "POST", "/console/api/tenants/t/fleet/ota/jobs", strings.NewReader(body))
+			w := httptest.NewRecorder()
+			g.mux.ServeHTTP(w, r)
+			want := http.StatusNoContent
+			if len(body) > rolloutRequestLimit {
+				want = http.StatusRequestEntityTooLarge
+			}
+			if w.Code != want {
+				t.Fatalf("audit=%v body size=%d got %d want %d: %s", store != nil, len(body), w.Code, want, w.Body)
+			}
+		}
+		if len(client.requests) != 3 {
+			t.Fatal(len(client.requests))
+		}
+		for _, in := range client.requests {
+			if in.Tenant != "t" || in.Id != "upgrade" || len(in.Devices) != 500 || in.Devices[499] != ids[499] {
+				t.Fatal("rollout request changed")
+			}
 		}
 	}
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/", strings.NewReader(strings.Repeat(" ", rolloutRequestLimit+1)))
-	if decodeProtoBody(w, req, new(pb.CreateRolloutRequest), rolloutRequestLimit) || w.Code != 413 {
-		t.Fatal(w.Code)
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM console_audit WHERE action='ota.rollout.create' AND target='upgrade' AND tenant='t' AND actor='release' AND http_status=204`).Scan(&n); err != nil || n != 3 {
+		t.Fatal(n, err)
 	}
 }

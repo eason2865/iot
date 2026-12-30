@@ -252,9 +252,7 @@ func (g *gateway) confirmAlertAction(w http.ResponseWriter, r *http.Request) {
 	if a.Kind == "replay" {
 		r.SetPathValue("device", a.Device)
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.confirmReplay(w, r, a) })
-		if g.db != nil {
-			handler = g.audited("alert.dlq.replay", handler)
-		}
+		handler = g.audited(auditRule{action: "alert.dlq.replay", path: "device"}, handler)
 		handler(w, r)
 		return
 	}
@@ -275,9 +273,7 @@ func (g *gateway) confirmAlertAction(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(w, map[string]any{"operationId": a.ID, "version": a.Version + 1})
 	})
-	if g.db != nil {
-		execute = g.audited("alert.shadow.confirm", execute)
-	}
+	execute = g.audited(auditRule{action: "alert.shadow.confirm", path: "device"}, execute)
 	log.Printf("console alert confirmation user=%q tenant=%q device=%q event=%q operation=%q", actor.name, tenant, a.Device, a.Alert, a.ID)
 	execute(w, r)
 }

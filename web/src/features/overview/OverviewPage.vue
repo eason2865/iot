@@ -1,17 +1,11 @@
 <script setup lang="ts">
 import { locale, tr } from "../../i18n.ts";
-import { ref, watch } from "vue";
+import { shallowRef, watch } from "vue";
 import { Clock3 } from "@lucide/vue";
 import OverviewPanel from "./OverviewPanel.vue";
 import type { Request } from "../../request";
 import { usePageRequest } from "../../composables/usePageRequest";
-import {
-  messageOf,
-  type Overview,
-  type Page,
-  type CommandRecord,
-  type Monitoring,
-} from "../../workspace";
+import type { Overview, Page, CommandRecord, Monitoring } from "../../workspace";
 
 const props = defineProps<{
   base: string;
@@ -23,40 +17,32 @@ const props = defineProps<{
   refreshKey: number;
 }>();
 const emit = defineEmits<{ navigate: [section: string, id?: string] }>();
-const summary = ref<Overview>(),
-  commands = ref<CommandRecord[]>([]),
-  monitor = ref<Monitoring>(),
-  refreshed = ref<Date>();
-const commandsError = ref(""),
-  monitorError = ref("");
-const { busy, error, run } = usePageRequest();
-defineExpose({ refreshDisabled: busy });
-watch(
-  () => props.refreshKey,
-  () =>
-    run(async (current, signal) => {
-      summary.value = undefined;
-      const [overview, recent, targets] = await Promise.allSettled([
-        props.api<Overview>(props.base + "/overview", { signal }),
-        props.showCommands ? props.api<Page<CommandRecord>>(props.base + "/commands?pageSize=5", { signal }) : Promise.resolve({items: []}),
-        props.platform
-          ? props.api<Monitoring>("/monitoring", { signal })
-          : Promise.resolve(undefined),
-      ]);
-      if (!current()) return;
-      if (overview.status === "rejected") throw overview.reason;
-      summary.value = overview.value;
-      commands.value = recent.status === "fulfilled" ? recent.value.items : [];
-      commandsError.value =
-        recent.status === "rejected" ? messageOf(recent.reason) : "";
-      monitor.value =
-        targets.status === "fulfilled" ? targets.value : undefined;
-      monitorError.value =
-        targets.status === "rejected" ? messageOf(targets.reason) : "";
-      refreshed.value = new Date();
-    }),
-  { immediate: true },
+// Each panel refreshes independently. App keys the page by account and
+// tenant, so only an unchanged resource can keep its data during a refresh.
+function usePanel<T>(path: () => string | undefined) {
+  const data = shallowRef<T>();
+  const { busy, error, run } = usePageRequest();
+  watch([path, () => props.refreshKey], ([url], [previous]) => {
+    if (url !== previous) data.value = undefined;
+    void run(async (current, signal) => {
+      if (!url) return;
+      const next = await props.api<T>(url, { signal });
+      if (current()) data.value = next;
+    });
+  }, { immediate: true });
+  return { data, busy, error };
+}
+
+const { data: summary, busy, error } = usePanel<Overview>(() => props.base + "/overview");
+const { data: recent, error: commandsError } = usePanel<Page<CommandRecord>>(
+  () => props.showCommands ? props.base + "/commands?pageSize=5" : undefined,
 );
+const { data: monitor, error: monitorError } = usePanel<Monitoring>(
+  () => props.platform ? "/monitoring" : undefined,
+);
+const refreshed = shallowRef<Date>();
+watch(summary, value => { refreshed.value = value ? new Date() : undefined; });
+defineExpose({ refreshDisabled: busy });
 </script>
 <template>
   <div class="heading overview-header">
@@ -81,10 +67,10 @@ watch(
     >
   </div>
   <p v-if="error" class="error" role="alert">{{ error }}</p>
+  <p v-if="busy && !summary" role="status">{{ tr('正在读取…') }}</p>
   <OverviewPanel
-    v-if="summary"
     :summary="summary"
-    :commands="commands"
+    :commands="recent?.items"
     :show-commands="showCommands"
     :show-devices="showDevices"
     :commands-error="commandsError"
@@ -93,5 +79,4 @@ watch(
     :monitor-error="monitorError"
     @navigate="(s, id) => emit('navigate', s, id)"
   />
-  <p v-if="busy" role="status">{{ tr('正在读取…') }}</p>
 </template>

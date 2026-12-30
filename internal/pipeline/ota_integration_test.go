@@ -69,6 +69,19 @@ func TestOTANotificationRechecksLeaseAndReleaseAtCommandCreation(t *testing.T) {
 	}
 }
 
+func copyNotificationBody(t *testing.T, s *testStore, event command.Record) command.Record {
+	t.Helper()
+	stored, err := s.GetCommandContext(t.Context(), event.ID)
+	if err != nil || len(stored.Payload) == 0 {
+		t.Fatalf("read notification body: %v", err)
+	}
+	ordinary, err := s.CreateCommandWithKey(t.Context(), event.TenantID, event.DeviceID, "", stored.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ordinary
+}
+
 func TestCancelledRolloutRevokesPublishedNotification(t *testing.T) {
 	s, n := notificationFixture(t)
 	ctx := t.Context()
@@ -77,10 +90,7 @@ func TestCancelledRolloutRevokesPublishedNotification(t *testing.T) {
 	}
 	event := publishNotice(t, s)
 	// Matching JSON is not a link to the rollout.
-	ordinary, err := s.CreateCommandWithKey(ctx, n.Tenant, n.Device, "", event.Payload)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ordinary := copyNotificationBody(t, s, event)
 	service, err := ota.New(s.OTA(), "", s.AuthenticateDeviceContext, s.NotifyOTA)
 	if err != nil {
 		t.Fatal(err)
@@ -280,9 +290,7 @@ func checkPauseDuringAdmission(t *testing.T, pauseInProgress bool) {
 	key := &pb.RolloutKey{Tenant: n.Tenant, Id: n.Job}
 	if pauseInProgress {
 		// An unrelated command for the same device must not wait for OTA.
-		if _, err := s.CreateCommandWithKey(ctx, n.Tenant, n.Device, "", event.Payload); err != nil {
-			t.Fatal(err)
-		}
+		copyNotificationBody(t, s, event)
 		ordinary := publishNotice(t, s)
 		if _, err := s.AdmitCommandDelivery(ctx, ordinary, command.DeliveryLease); err != nil {
 			t.Fatal(err)

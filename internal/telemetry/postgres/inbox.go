@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"iot/internal/contracts"
 	"iot/internal/telemetry"
@@ -27,10 +26,10 @@ func ReadReceipt(ctx context.Context, query rowQuerier, rec telemetry.Record) (t
 		rec.MsgID, rec.TenantID, rec.DeviceID).
 		Scan(&stored.MsgID, &stored.TenantID, &stored.DeviceID, &stored.Ts, &stored.Type, &stored.Version, &payload, &stored.ReceivedAt, &stored.Backfill, &stored.ActivationVersion, &stored.TDengineWritten, &stored.Rejection, &stored.DeadLetterSent, &stored.ModelVersion, &points, &stored.ReceiptID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			var at time.Time
-			err = query.QueryRowContext(ctx, `SELECT received_at FROM telemetry_receipts WHERE tenant_id=$1 AND device_id=$2 AND msg_id=$3 AND archived_at IS NOT NULL`, rec.TenantID, rec.DeviceID, rec.MsgID).Scan(&at)
+			var archived bool
+			err = query.QueryRowContext(ctx, `SELECT true FROM telemetry_receipts WHERE tenant_id=$1 AND device_id=$2 AND msg_id=$3 AND archived_at IS NOT NULL`, rec.TenantID, rec.DeviceID, rec.MsgID).Scan(&archived)
 			if err == nil {
-				return telemetry.Record{TenantID: rec.TenantID, DeviceID: rec.DeviceID, MsgID: rec.MsgID, ReceivedAt: at, SinkState: telemetry.SinkState{TDengineWritten: true}}, nil
+				return telemetry.Record{}, telemetry.ErrArchived
 			}
 		}
 		return telemetry.Record{}, err

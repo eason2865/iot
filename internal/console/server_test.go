@@ -156,3 +156,26 @@ func TestAlertReplyOutlivesDefaultWriteDeadline(t *testing.T) {
 		})
 	}
 }
+
+func TestStaticAgentCredentials(t *testing.T) {
+	alert := strings.Repeat("a", 32)
+	alarm := Grant{Permissions: []string{"alarm:analyze"}}
+	diagnose := Grant{Permissions: []string{"command:diagnose"}}
+	both := Grant{Diagnose: true}
+	for _, tc := range []struct {
+		grant           Grant
+		operator, token string
+		ok              bool
+	}{
+		{alarm, "", alert, true}, {alarm, "", "short", false}, {alarm, "tenant", "", false},
+		{diagnose, "tenant", "", true}, {diagnose, "", alert, false},
+		{both, "tenant", "", false}, {both, "", alert, false}, {both, "tenant", alert, true},
+	} {
+		cfg := config{AlertToken: tc.token, SessionKey: strings.Repeat("s", 40), Users: map[string]account{"a": {Email: "a@example.org", Digest: strings.Repeat("a", 64), Access: Access{Tenants: map[string]Grant{"t": tc.grant}}}}, Tenants: map[string]credential{"t": {Management: "api", Operator: tc.operator}}}
+		raw, _ := json.Marshal(cfg)
+		_, err := Wrap(http.NewServeMux(), string(raw), "http://agent", map[string]string{"api": "t"}, nil, nil, nil)
+		if (err == nil) != tc.ok {
+			t.Errorf("%+v operator=%t alert=%d: %v", tc.grant, tc.operator != "", len(tc.token), err)
+		}
+	}
+}

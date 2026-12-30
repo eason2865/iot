@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"iot/db"
+	telemetrypg "iot/internal/telemetry/postgres"
 )
 
 func TestInitCoversAllServices(t *testing.T) {
@@ -89,5 +90,25 @@ func TestInitSeparatesRuntimeRoles(t *testing.T) {
 		AND NOT has_column_privilege($1,'console_audit','actor','UPDATE')
 		AND has_sequence_privilege($1,'console_role_revision_seq','USAGE')`, f.Schema+"_console").Scan(&audit); err != nil || !audit {
 		t.Fatalf("invalid console grants: %v", err)
+	}
+	// A direct partition read uses the child's privileges. Exercise the
+	// production query as the non-owner, with archiving both off and on.
+	tx, err := conn.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(t.Context(), "SET LOCAL ROLE "+f.Schema+"_app"); err != nil {
+		t.Fatal(err)
+	}
+	for _, days := range []int{0, 30} {
+		s, err := telemetrypg.Storage(t.Context(), tx, days)
+		if err != nil || s.SampleTime <= 0 || s.OverflowRows != 0 {
+			t.Fatalf("storage metrics with rawDays=%d: %+v, %v", days, s, err)
+		}
+	}
+	var writable bool
+	if err := tx.QueryRowContext(t.Context(), `SELECT has_table_privilege('telemetry_records_overflow','INSERT,UPDATE,DELETE')`).Scan(&writable); err != nil || writable {
+		t.Fatalf("unexpected direct partition write access: %v, %v", writable, err)
 	}
 }

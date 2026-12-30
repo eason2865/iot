@@ -148,7 +148,11 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd comm
 		return w.rejectCommand(ctx, msg, contracts.StageCommandEncode, err)
 	}
 	if time.Until(cmd.DeliveryUntil) <= 2*mqttPublishTimeout {
-		return errors.New("insufficient MQTT command delivery lease remaining")
+		// Nothing has been sent. The committed admission fences this notice,
+		// and recovery owns the next attempt once the lease elapses.
+		span.SetStatus(codes.Error, "insufficient time to start MQTT delivery")
+		w.metrics.IncDeviceWorker("command", "deferred")
+		return w.commitCommand(ctx, msg)
 	}
 	if !cmd.PublishUntil.IsZero() && time.Until(cmd.PublishUntil) <= 0 {
 		// The expiry sweep finalizes the command once this lease is clear.

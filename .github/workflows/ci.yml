@@ -98,6 +98,10 @@ jobs:
         with:
           version: v4.3.3
 
+      - name: Verify Grafana and KEDA queries with promtool
+        if: matrix.arch == 'amd64'
+        run: ruby scripts/tests/kafka_alerts.rb
+
       - name: Test integration and race coverage
         run: python3 -B scripts/tests/run.py ci
 

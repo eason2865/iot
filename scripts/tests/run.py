@@ -113,9 +113,8 @@ def run(target, summary, tmp, env):
         storage_env = dict(env, TEST_ARCHIVE=storage.get("internal/pipeline", ""),
                            TEST_FIRMWARE=storage.get("internal/console", ""))
         step("storage", lambda stage: external(stage, "scripts/tests/storage.sh", storage, storage_env, tmp))
-    if target in ("all", "ci-special"):
-        command("Kafka monitoring", "ruby", "scripts/tests/kafka_alerts.rb")
     if target == "all":
+        command("Kafka monitoring", "ruby", "scripts/tests/kafka_alerts.rb")
         command("format", "make", "fmt-check")
         command("domain dependencies", "scripts/check-domain-deps.sh")
         command("vet", "go", "vet", "./...")

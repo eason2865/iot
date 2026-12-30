@@ -52,7 +52,7 @@ def start(target, env=None):
             manifests += Path("db/compose.yml").read_text()
         if target in ("all", "integration", "ci-special"):
             manifests += Path("monitoring/ota/compose.yml").read_text()
-        if target in ("all", "ci-special"):
+        if target == "all":
             manifests += "\n".join(line for line in Path("monitoring/docker-compose.yml").read_text().splitlines()
                                    if "image: prom/prometheus:" in line)
         tools["pinned images"] = ", ".join(sorted(set(re.findall(

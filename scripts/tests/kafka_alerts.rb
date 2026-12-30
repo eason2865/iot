@@ -82,7 +82,11 @@ capacity = (37..40).map { |id| panels.find { |p| p["id"] == id }.dig("targets", 
   checks = capacity.zip([16000,8000,0,eta]).map { |exp,v| check(exp,v).merge(eval_time: "70m") }
   tests << {input_series: inputs, promql_expr_test: checks}
 end
-image = YAML.load_file("monitoring/docker-compose.yml").fetch("services").fetch("prometheus").fetch("image")
+# Compose resolves anchors and service extensions independently of Ruby's YAML defaults.
+image, status = Open3.capture2("docker", "compose", "-f", "monitoring/docker-compose.yml",
+  "config", "--images", "prometheus")
+image = image.strip
+abort "expected one pinned Prometheus image from Compose" unless status.success? && image.match?(/\A\S+@sha256:[0-9a-f]{64}\z/)
 out, status = Open3.capture2e("docker", "run", "--rm", "--network", "none", "-i", "--entrypoint", "/bin/promtool",
   image, "test", "rules", "/dev/stdin", stdin_data: JSON.generate(evaluation_interval: "1m", tests: tests))
 puts out

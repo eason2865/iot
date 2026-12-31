@@ -124,8 +124,11 @@ func (f *fleet) stream(ctx context.Context, step stage) (bool, error) {
 			return false, err
 		}
 	}
-	if f.failures.Load() > 0 || f.live() != len(f.meters) {
-		return false, fmt.Errorf("device disconnected or ack failed")
+	if err := f.deliveryError(); err != nil {
+		return false, err
+	}
+	if online := f.live(); online != len(f.meters) {
+		return false, fmt.Errorf("device disconnected: online=%d/%d", online, len(f.meters))
 	}
 	if len(offers) < step.count {
 		return false, fmt.Errorf("%s offered %d/%d requests", kind, len(offers), step.count)

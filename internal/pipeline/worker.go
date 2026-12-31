@@ -71,6 +71,7 @@ type Worker struct {
 	compensation         telemetryCompensationStore
 	tdengine             telemetry.Sink
 	mqtt                 mqtt.Client
+	downlink             *commandDownlink
 	telemetryReader      consumerReader
 	commandReader        consumerReader
 	dlqWriter            *kafka.Writer
@@ -155,6 +156,9 @@ func (w *Worker) Run(ctx context.Context) error {
 
 func (w *Worker) startDeviceControl(group *errgroup.Group, ctx context.Context) {
 	group.Go(func() error { return w.connectMQTT(ctx) })
+	if w.downlink != nil {
+		group.Go(func() error { w.runDownlink(ctx); return nil })
+	}
 	group.Go(func() error {
 		select {
 		case <-ctx.Done():

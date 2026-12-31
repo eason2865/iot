@@ -5,6 +5,21 @@ from pathlib import Path
 
 
 class SamplingTest(unittest.TestCase):
+    def test_emqx_auth_timeout_is_distinct_from_login_rejection(self):
+        logs = (
+            'msg: http_connector_do_request_failed, reason: timeout, connector: <<"authn:http:1">>\n'
+            'msg: send_error, id: <<"authn:http:1">>, reason: {recoverable_error,timeout}\n'
+            'msg: authentication_failure, reason: not_authorized\n'
+            'msg: http_connector_do_request_failed, reason: timeout, connector: <<"authz:http:1">>\n'
+            'msg: authentication_failure, reason: not_authorized\n'
+        )
+        for extra in ("", "check_oom_shutdown mailbox_overflow", "dropped_msg_due_to_mqueue_is_full"):
+            with self.subTest(extra=extra):
+                result = subprocess.run(["bash", "-c", "source scripts/loadtest/sampling.sh; summarize_emqx"],
+                                        input=logs + extra, capture_output=True, text=True)
+                self.assertEqual(result.returncode, int(bool(extra)), result.stderr)
+                self.assertIn("auth_http_timeout_logs=1 authentication_failure_logs=2", result.stdout)
+
     def test_invalid_group_commit_delay_stops_before_docker(self):
         for delay in ("-1", "100001", "3ms"):
             with self.subTest(delay=delay):
@@ -41,14 +56,37 @@ class SamplingTest(unittest.TestCase):
             ("pswpin 0\npswpout 10\n", 4096, "0 out_bytes=40960"),
             ("pswpin 0\n", 4096, None),
         ):
-            with self.subTest(page_size=page_size, counters=counters):
-                result = subprocess.run(["bash", "-c", 'source scripts/loadtest/sampling.sh; parse_swap "$1"',
-                                         "test", str(page_size)], input=counters, capture_output=True, text=True)
+            with self.subTest(page_size=page_size, counters=counters), tempfile.TemporaryDirectory() as folder:
+                script = 'source scripts/loadtest/sampling.sh; dir=$1; parse_swap "$2" 1798681611.623581000'
+                result = subprocess.run(["bash", "-c", script, "test", folder, str(page_size)],
+                                        input=counters, capture_output=True, text=True)
                 if expected is None:
                     self.assertNotEqual(result.returncode, 0)
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(result.stdout.strip(), "host_swap in_bytes=" + expected)
+                    self.assertEqual(result.stdout.strip(), "host_swap in_bytes=" + expected + " epoch_ms=1798681611623")
+
+    def test_host_swap_intervals_span_valid_samples_only(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run(["bash", "-euc", """
+                source scripts/loadtest/sampling.sh
+                dir=$1
+                sample() {
+                    printf 'pswpin %s\\npswpout %s\\n' "$2" "$3" | parse_swap 4096 "$1"
+                }
+                (sample 100.250 10 20)
+                if sample 102.500 11 invalid; then exit 1; fi
+                sample 106.125 12 23
+                sample 110.125 1 24
+                sample 109.125 2 25
+                sample 114.125 2 25
+            """, "test", folder], check=True, capture_output=True, text=True)
+        lines = result.stdout.splitlines()
+        self.assertEqual(len(lines), 5)
+        for i in (0, 2, 3):
+            self.assertNotIn("interval_ms", lines[i])
+        self.assertIn("interval_ms=5875 delta_in_bytes=8192 delta_out_bytes=12288", lines[1])
+        self.assertIn("interval_ms=5000 delta_in_bytes=0 delta_out_bytes=0", lines[4])
 
     def test_resource_guard_retry_and_stop(self):
         script = """
@@ -61,7 +99,11 @@ class SamplingTest(unittest.TestCase):
             storage_memory() { echo 30; }
             bounded() {
                 case "$2 $3" in
-                    'docker ps') printf 'abc\\ndef\\n' ;;
+                    'docker ps')
+                        if [[ $mode == ps_timeout || $mode == ps_retry && ! -e "$dir/ps" ]]; then
+                            touch "$dir/ps"; echo 'partial'; return 124
+                        fi
+                        printf 'abc\\ndef\\n' ;;
                     'docker stats')
                         echo "$1 ${@:7}" >> "$dir/calls"
                         case "$mode:$1" in
@@ -80,6 +122,9 @@ class SamplingTest(unittest.TestCase):
                         esac ;;
                     'df -Pk') echo 'host 0 0 20000000' ;;
                     'docker exec')
+                        if [[ $mode == df_timeout || $mode == df_retry && ! -e "$dir/df" ]]; then
+                            touch "$dir/df"; printf 'filesystem size used free\\ndata 0 0 1\\n'; return 124
+                        fi
                         echo 'filesystem size used free'
                         if [[ $mode == disk ]]; then echo 'data 0 0 15728639'
                         else echo 'data 0 0 20000000'; fi ;;
@@ -90,22 +135,27 @@ class SamplingTest(unittest.TestCase):
             init_sampling
             guard_capacity
         """
-        for mode in ('recover', 'timeout', 'error', 'missing', 'hot', 'retry_hot', 'disk'):
+        for mode in ('recover', 'timeout', 'error', 'missing', 'hot', 'retry_hot', 'disk',
+                     'ps_retry', 'ps_timeout', 'df_retry', 'df_timeout'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as folder:
                 result = subprocess.run(["bash", "-euc", script, "test", folder, mode],
                                         capture_output=True, text=True, timeout=5)
                 directory = Path(folder)
-                failed = mode != 'recover'
+                failed = mode not in ('recover', 'ps_retry', 'df_retry')
                 self.assertEqual(result.returncode, int(failed), result.stderr)
                 self.assertEqual((directory / 'monitor_failed').exists(), failed)
                 self.assertEqual((directory / 'stopped').exists(), failed)
                 self.assertEqual((directory / 'sample.stats').read_text().split()[1:],
                                  ['0', '1', '1', '1'] if failed else ['1', '1', '0', '0'])
-                calls = ['10 abc def']
+                calls = [] if mode == 'ps_timeout' else ['10 abc def']
                 if mode in ('recover', 'timeout', 'retry_hot'):
                     calls.append('5 abc def')
-                self.assertEqual((directory / 'calls').read_text().splitlines(), calls)
-                self.assertEqual(result.stderr.count('resource_probe_retry'), len(calls) - 1)
+                if calls:
+                    self.assertEqual((directory / 'calls').read_text().splitlines(), calls)
+                else:
+                    self.assertFalse((directory / 'calls').exists())
+                retries = int(mode.startswith(('ps_', 'df_')) or len(calls) > 1)
+                self.assertEqual(result.stderr.count('resource_probe_retry'), retries)
                 self.assertNotIn('partial', result.stdout)
 
     def test_gaps_and_clock_reversal(self):

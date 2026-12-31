@@ -2,10 +2,33 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"testing/synctest"
 	"time"
 )
+
+func TestGeneratorPressure(t *testing.T) {
+	dir := t.TempDir()
+	if got := generatorPressure(dir); got != "" {
+		t.Fatalf("missing counters reported as %q", got)
+	}
+	for file, data := range map[string]string{
+		"memory.swap.current": "0\n",
+		"memory.stat":         "pgfault 92\npgmajfault 8\n",
+		"cpu.pressure":        "some avg10=0.00 total=104\nfull avg10=0.00 total=1\n",
+		"io.pressure":         "some avg10=0.00 total=bad\nfull avg10=0.00 total=9\n",
+		"memory.pressure":     "some avg10=0.00 total=4294967296\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := generatorPressure(dir); got != " swap_bytes=0 pgmajfault=8 cpu_some_us=104 memory_some_us=4294967296" {
+		t.Fatalf("unexpected pressure counters: %q", got)
+	}
+}
 
 func TestReserveSlotMeasuresOnlyBackpressure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

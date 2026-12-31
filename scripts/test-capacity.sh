@@ -2,6 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+source scripts/loadtest/sampling.sh
 export CAPACITY_COMMIT_DELAY_US=${CAPACITY_COMMIT_DELAY_US:-0}
 if ! [[ $CAPACITY_COMMIT_DELAY_US =~ ^(0|[1-9][0-9]{0,4}|100000)$ ]]; then
   echo 'Expected CAPACITY_COMMIT_DELAY_US between 0 and 100000 microseconds' >&2
@@ -54,14 +55,7 @@ cleanup() {
     collect_metrics || status=1
     finish_sampling || status=1
   fi
-  # EMQX can close a subscriber without incrementing queue-drop counters.
-  "${compose[@]}" logs --no-color emqx | awk '
-    /check_oom_shutdown.*mailbox_overflow/ {overflow++}
-    /dropped_msg_due_to_mqueue_is_full/ {drops++}
-    END {
-      printf "emqx mailbox_shutdown_logs=%d queue_full_logs=%d\n", overflow, drops
-      if (overflow || drops) exit 1
-    }' || status=1
+  "${compose[@]}" logs --no-color emqx | summarize_emqx || status=1
   for target in "${targets[@]}"; do
     name="${target%:*}"
     restarts=$(docker inspect -f '{{.RestartCount}}' "$project-$name-1" 2>/dev/null || true)
@@ -88,8 +82,17 @@ trap 'exit 143' TERM
 # Each MQTT subscriber needs a distinct client ID, including on a single host.
 services=(management-api telemetry-ingestor device-worker)
 targets=(management-api:9100 iot-core:9101 device-worker:8080 telemetry-ingestor:8080)
+export CAPACITY_KAFKA_PROBE="$dir/kafkaprobe"
+GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -o "$CAPACITY_KAFKA_PROBE" ./scripts/loadtest/kafkaprobe
 replicas="$dir/replicas.yml"
-echo "services:" > "$replicas"
+cat > "$replicas" <<'EOF'
+services:
+  kafka:
+    volumes: ["${CAPACITY_KAFKA_PROBE}:/iot-kafkaprobe:ro"]
+    healthcheck:
+      test: ["CMD", "/iot-kafkaprobe"]
+EOF
+compose+=(-f "$replicas")
 add_replicas() {
   local service=$1 prefix=$2 count=$3 i name restart=no
   for ((i=2; i<=count; i++)); do
@@ -118,7 +121,6 @@ EOF
 if ((workers > 1 || ingestors > 1)); then
   add_replicas device-worker worker "$workers"
   add_replicas telemetry-ingestor ingestor "$ingestors"
-  compose+=(-f "$replicas")
 fi
 
 # Optional scheduler isolation on a single Docker host. This does not
@@ -188,7 +190,6 @@ until groups_ready; do
 done
 
 runner="$project-generator"
-source scripts/loadtest/sampling.sh
 source scripts/loadtest/guard.sh
 mixed_traffic=0
 for arg in "$@"; do

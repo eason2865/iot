@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 
 	"iot/internal/contracts"
 	"iot/internal/device"
@@ -22,10 +24,15 @@ const secret = "capacity-device-only"
 
 type meter struct {
 	tenant, id, path, telemetry string
-	client                      mqtt.Client
+	session                     atomic.Value // mqtt.Client, published only after both subscriptions succeed
+	recovery                    singleflight.Group
+	stopping                    bool // guarded by fleet.results.mu
 }
 
+func (m *meter) client() mqtt.Client { return m.session.Load().(mqtt.Client) }
+
 type fleet struct {
+	dial                       mqtt.OpenConnectionFunc
 	readCursor                 atomic.Uint64
 	readCoverage               sync.Map
 	uniqueReads                atomic.Int64
@@ -35,6 +42,7 @@ type fleet struct {
 	meters                     []*meter
 	http                       *http.Client
 	deliveries                 deliveryLedger
+	results                    pendingResults
 	duplicates, failures, lost atomic.Int64
 	commandRetries             atomic.Int64
 	soak                       bool
@@ -81,58 +89,77 @@ func wait(token mqtt.Token) error {
 	return token.Error()
 }
 
+// Disable formatting of discarded Paho debug logs on every heartbeat.
+var meterLogger = slog.New(slog.DiscardHandler)
+
 func (f *fleet) connect(i int) error {
 	m := &meter{tenant: fmt.Sprintf("bench-%d", i%5), id: fmt.Sprintf("meter-%d", i)}
 	m.path = "http://management-api:8080/api/v1/tenants/" + m.tenant + "/devices/" + m.id
 	m.telemetry, _ = contracts.BuildTelemetryTopic(m.tenant, m.id)
-	command, _ := contracts.BuildCommandTopic(m.tenant, m.id)
-	ack, _ := contracts.BuildAckTopic(m.tenant, m.id)
+	if err := f.openSession(m); err != nil {
+		return err
+	}
+	f.meters[i] = m
+	return nil
+}
+
+func (f *fleet) openSession(m *meter) error {
 	username, _ := contracts.BuildDeviceUsername(m.tenant, m.id)
 	// Paho checks idle connections every 5s. Send a heartbeat before the
 	// local EMQX 30s check even if a poll just missed the idle threshold.
-	opts := mqtt.NewClientOptions().SetKeepAlive(23 * time.Second).AddBroker(f.broker).SetClientID("load-" + m.id).
-		SetUsername(username).SetPassword(secret).SetAutoReconnect(false).SetOrderMatters(false).
+	opts := mqtt.NewClientOptions().SetLogger(meterLogger).SetKeepAlive(23 * time.Second).AddBroker(f.broker).SetClientID("load-" + m.id).
+		SetUsername(username).SetPassword(secret).SetAutoReconnect(false).SetProtocolVersion(4).SetCustomOpenConnectionFn(f.dial).
 		SetConnectTimeout(8 * time.Second).SetWriteTimeout(5 * time.Second)
-	// Do not reconnect or retry here. Keep unexpected disconnects visible
-	// even when a later connection ramp has already replaced this client.
+	// Only a pending result may re-open a failed session. The original
+	// disconnect must still fail the run.
 	opts.SetConnectionLostHandler(func(_ mqtt.Client, err error) {
 		if f.lost.Add(1) <= 10 {
 			log.Printf("connection_lost tenant=%s device=%s error=%v", m.tenant, m.id, err)
 		}
 	})
-	m.client = mqtt.NewClient(opts)
-	f.meters[i] = m
-	if err := wait(m.client.Connect()); err != nil {
+	client := mqtt.NewClient(opts)
+	if err := wait(client.Connect()); err != nil {
 		return fmt.Errorf("%s connect: %w", m.id, err)
 	}
-	token := m.client.Subscribe(command, 1, func(c mqtt.Client, msg mqtt.Message) {
-		var cmd struct{ ID, TenantID, DeviceID string }
-		if json.Unmarshal(msg.Payload(), &cmd) != nil || cmd.ID == "" || cmd.TenantID != m.tenant || cmd.DeviceID != m.id {
-			f.failures.Add(1)
-			return
-		}
-		f.deliveries.record(cmd.ID)
-		b, _ := json.Marshal(map[string]string{"commandId": cmd.ID, "tenantId": m.tenant, "deviceId": m.id, "status": "acked"})
-		if wait(c.Publish(ack, 1, false, b)) != nil {
-			f.failures.Add(1)
+	command, _ := contracts.BuildCommandTopic(m.tenant, m.id)
+	receipt, _ := contracts.BuildDeviceTopic(m.tenant, m.id, contracts.TopicSuffixAckReceipt)
+	token := client.SubscribeMultiple(map[string]byte{command: 1, receipt: 1}, func(_ mqtt.Client, msg mqtt.Message) {
+		switch msg.Topic() {
+		case receipt:
+			f.handleReceipt(m, msg.Payload())
+		case command:
+			f.handleCommand(m, client, msg.Payload())
 		}
 	})
 	if err := wait(token); err != nil {
+		client.Disconnect(100)
 		return fmt.Errorf("%s subscribe: %w", m.id, err)
 	}
 	sub, ok := token.(*mqtt.SubscribeToken)
-	if !ok || sub.Result()[command] != 1 {
-		return fmt.Errorf("%s: MQTT broker did not grant QoS 1 for commands", m.id)
+	if !ok || sub.Result()[command] != 1 || sub.Result()[receipt] != 1 {
+		client.Disconnect(100)
+		return fmt.Errorf("%s: MQTT broker did not grant QoS 1 for commands and receipts", m.id)
 	}
+	m.session.Store(client)
 	return nil
 }
 
 func (f *fleet) disconnect() {
+	// Stop admitting results before waiting. Receipts are still accepted until
+	// all in-flight publications have completed.
+	f.results.mu.Lock()
+	for _, m := range f.meters {
+		if m != nil {
+			m.stopping = true
+		}
+	}
+	f.results.mu.Unlock()
+	f.results.active.Wait()
 	var group errgroup.Group
 	group.SetLimit(64)
 	for _, m := range f.meters {
-		if m != nil && m.client.IsConnectionOpen() {
-			group.Go(func() error { m.client.Disconnect(100); return nil })
+		if m != nil && m.client().IsConnectionOpen() {
+			group.Go(func() error { m.client().Disconnect(100); return nil })
 		}
 	}
 	_ = group.Wait()
@@ -140,6 +167,9 @@ func (f *fleet) disconnect() {
 
 func (f *fleet) reconnect(ctx context.Context, parallel int) error {
 	f.disconnect()
+	if err := f.deliveryError(); err != nil {
+		return err
+	}
 	fmt.Println("reconnect")
 	start := time.Now()
 	clear(f.meters)
@@ -158,6 +188,14 @@ func (f *fleet) reconnect(ctx context.Context, parallel int) error {
 	return f.checkConnections(start, len(f.meters), parallel)
 }
 
+func (f *fleet) deliveryError() error {
+	lost, failed := f.lost.Load(), f.failures.Load()
+	if lost != 0 || failed != 0 {
+		return fmt.Errorf("device disconnected or ack failed: connection_losses=%d ack_errors=%d ack_retries=%d", lost, failed, f.results.retries.Load())
+	}
+	return nil
+}
+
 func (f *fleet) attach(ctx context.Context, target, parallel int) error {
 	start := time.Now()
 	prev := len(f.meters)
@@ -172,7 +210,7 @@ func (f *fleet) connectMissing(ctx context.Context, from, parallel int) error {
 	group, run := errgroup.WithContext(ctx)
 	group.SetLimit(parallel)
 	for i := from; i < len(f.meters) && run.Err() == nil; i++ {
-		if m := f.meters[i]; m != nil && m.client.IsConnectionOpen() {
+		if m := f.meters[i]; m != nil && m.client().IsConnectionOpen() {
 			continue
 		}
 		group.Go(func() error {
@@ -193,7 +231,7 @@ func (f *fleet) checkConnections(start time.Time, added, parallel int) error {
 	fmt.Printf("connections target=%d online=%d added=%d parallel=%d seconds=%.2f\n", target, live, added, parallel, time.Since(start).Seconds())
 	if live != target {
 		for _, m := range f.meters {
-			if m != nil && !m.client.IsConnectionOpen() {
+			if m != nil && !m.client().IsConnectionOpen() {
 				return fmt.Errorf("incomplete connection ramp: first offline device=%s lost=%d", m.id, f.lost.Load())
 			}
 		}
@@ -205,7 +243,7 @@ func (f *fleet) checkConnections(start time.Time, added, parallel int) error {
 func (f *fleet) live() int {
 	n := 0
 	for _, m := range f.meters {
-		if m != nil && m.client.IsConnectionOpen() {
+		if m != nil && m.client().IsConnectionOpen() {
 			n++
 		}
 	}
@@ -217,5 +255,5 @@ func (m *meter) sample(id string) error {
 	if err != nil {
 		return err
 	}
-	return wait(m.client.Publish(m.telemetry, 1, false, b))
+	return wait(m.client().Publish(m.telemetry, 1, false, b))
 }

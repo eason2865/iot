@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"sort"
@@ -12,20 +13,15 @@ import (
 	"iot/internal/contracts"
 )
 
+func workerMQTTOptions(cfg WorkerConfig, suffix string) *mqtt.ClientOptions {
+	return mqtt.NewClientOptions().AddBroker(cfg.MQTTBrokerURL).SetWriteTimeout(mqttPublishTimeout).
+		SetClientID(cmp.Or(cfg.MQTTClientID, "iot-device-worker") + suffix).
+		SetUsername(cfg.MQTTUsername).SetPassword(cfg.MQTTPassword)
+}
+
 func (w *Worker) configureMQTT(cfg WorkerConfig) error {
 	if cfg.MQTTBrokerURL != "" {
-		opts := mqtt.NewClientOptions().AddBroker(cfg.MQTTBrokerURL).SetWriteTimeout(mqttPublishTimeout)
-		if cfg.MQTTClientID != "" {
-			opts.SetClientID(cfg.MQTTClientID)
-		} else {
-			opts.SetClientID("iot-device-worker")
-		}
-		if cfg.MQTTUsername != "" {
-			opts.SetUsername(cfg.MQTTUsername)
-		}
-		if cfg.MQTTPassword != "" {
-			opts.SetPassword(cfg.MQTTPassword)
-		}
+		opts := workerMQTTOptions(cfg, "")
 		opts.SetAutoReconnect(true)
 		// ACK persistence can take several seconds during database retries.
 		// Run callbacks independently so queued ACKs cannot block the MQTT
@@ -53,6 +49,11 @@ func (w *Worker) configureMQTT(cfg WorkerConfig) error {
 			w.subscribeDeviceTopics(client, ackTopics)
 		}
 		w.mqtt = mqtt.NewClient(opts)
+		if len(cfg.KafkaBrokers) > 0 {
+			w.downlink = &commandDownlink{options: workerMQTTOptions(cfg, "-downlink").
+				SetCleanSession(true).SetAutoReconnect(false).SetConnectRetry(false).
+				SetProtocolVersion(4).SetConnectTimeout(mqttPublishTimeout)}
+		}
 	}
 	return nil
 }
@@ -124,8 +125,12 @@ func (w *Worker) connectMQTT(ctx context.Context) error {
 	}
 }
 
-func (w *Worker) downlinkReady() bool {
+func (w *Worker) subscriptionsReady() bool {
 	return w != nil && w.mqtt != nil && w.mqtt.IsConnectionOpen() && w.readiness.ready()
+}
+
+func (w *Worker) downlinkReady() bool {
+	return w.subscriptionsReady() && (w.downlink == nil || w.downlink.current.Load().open())
 }
 
 func (w *Worker) CheckReady(context.Context) error {
@@ -134,7 +139,7 @@ func (w *Worker) CheckReady(context.Context) error {
 		w.metrics.SetWorkerComponent("mqtt", ready)
 	}
 	if !ready {
-		return errors.New("MQTT device subscriptions are not ready")
+		return errors.New("MQTT device subscriptions or command publisher not ready")
 	}
 	return nil
 }

@@ -51,7 +51,8 @@ func TestCommandTraceAcrossDispatchDeliveryAckAndTimeout(t *testing.T) {
 	dispatcher := commandapp.NewDispatcher(store, publisher, time.Minute)
 	reader := kafka.NewReader(kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 2 << 20})
 	defer reader.Close()
-	worker := &Worker{store: store, commandReader: reader, mqtt: commandTraceMQTT{}, acks: newWorkerAckState(), ackTimeout: time.Minute}
+	worker := &Worker{store: store, commandReader: reader, mqtt: commandTraceMQTT{}, downlink: testDownlink(commandTraceMQTT{}), acks: newWorkerAckState(), ackTimeout: time.Minute}
+	worker.readiness.confirm(worker.readiness.reset())
 	defer worker.acks.cancel()
 
 	for _, terminal := range []string{"ack", "timeout"} {

@@ -391,7 +391,7 @@ func TestOTAResumePublishesNewKafkaOffset(t *testing.T) {
 	cfg := kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 2 << 20}
 	reader := kafka.NewReader(cfg)
 	defer reader.Close()
-	worker := &Worker{store: s, commandReader: reader, mqtt: commandTraceMQTT{}, ackTimeout: time.Minute, metrics: instrument.NewMetrics()}
+	worker := &Worker{store: s, commandReader: reader, mqtt: commandTraceMQTT{}, downlink: testDownlink(commandTraceMQTT{}), ackTimeout: time.Minute, metrics: instrument.NewMetrics()}
 	worker.readiness.confirm(worker.readiness.reset())
 	consume := func() int64 {
 		t.Helper()

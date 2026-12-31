@@ -222,7 +222,7 @@ func TestShortDeliveryLeaseDefersToRecovery(t *testing.T) {
 	reader := new(commitCount)
 	client := &reconnectClient{}
 	client.connected.Store(true)
-	w := Worker{store: s, mqtt: client, commandReader: reader, ackTimeout: time.Minute}
+	w := Worker{store: s, mqtt: client, downlink: testDownlink(client), commandReader: reader, ackTimeout: time.Minute}
 	w.readiness.confirm(w.readiness.reset())
 	msg := kafka.Message{Offset: 7}
 	msg.Value, _ = json.Marshal(cmd.Notice())

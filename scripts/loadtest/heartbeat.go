@@ -23,6 +23,14 @@ func successfulChecks(data []byte) uint64 {
 	return count
 }
 
+// The timestamp delivered by the ticker is the scheduled wakeup. Measure
+// before reading the sampler file so this read cannot inflate the lag.
+func logWakeupLag(logger *log.Logger, scheduled, now time.Time) {
+	if lag := now.Sub(scheduled); lag > time.Second {
+		logger.Printf("generator_wakeup_lag epoch_ms=%d lag_ms=%.2f", now.UnixMilli(), float64(lag)/float64(time.Millisecond))
+	}
+}
+
 // Use a local monotonic timer. The generator and the resource sampler can
 // have different wall clocks. Only a successful resource check advances it.
 func guardHeartbeat(ctx context.Context, path string, period, limit time.Duration, stop func()) {
@@ -34,7 +42,8 @@ func guardHeartbeat(ctx context.Context, path string, period, limit time.Duratio
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case scheduled := <-tick.C:
+			logWakeupLag(log.Default(), scheduled, time.Now())
 			data, err := os.ReadFile(path)
 			if count := successfulChecks(data); err == nil && count > previous {
 				previous = count

@@ -38,6 +38,7 @@ func TestRepeatedDeliveryAcrossMQTTWindows(t *testing.T) {
 	defer c.Disconnect(100)
 	down, _ := contracts.BuildCommandTopic("bench-0", "meter-0")
 	ack, _ := contracts.BuildAckTopic("bench-0", "meter-0")
+	receipt, _ := contracts.BuildDeviceTopic("bench-0", "meter-0", contracts.TopicSuffixAckReceipt)
 	received := make(chan struct{}, 3)
 	if err := wait(c.Subscribe(ack, 1, func(mqtt.Client, mqtt.Message) { received <- struct{}{} })); err != nil {
 		t.Fatal(err)
@@ -49,6 +50,13 @@ func TestRepeatedDeliveryAcrossMQTTWindows(t *testing.T) {
 		}
 		select {
 		case <-received:
+			if err := wait(c.Publish(receipt, 1, false, `{"commandId":"16d34513-c988-4ab1-b750-09440b9ac001"}`)); err != nil {
+				t.Fatal(err)
+			}
+			f.results.active.Wait()
+			if err := f.deliveryError(); err != nil {
+				t.Fatal(err)
+			}
 		case <-time.After(5 * time.Second):
 			t.Fatal("missing device ACK")
 		}

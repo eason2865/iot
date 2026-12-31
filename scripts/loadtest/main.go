@@ -96,7 +96,12 @@ func run() error {
 		return err
 	}
 	defer f.deliveries.conn.Close()
-	defer f.disconnect()
+	// Include recovered results even when a later ramp or verification fails.
+	finishMQTT := sync.OnceFunc(func() {
+		f.disconnect()
+		fmt.Printf("mqtt_results connection_losses=%d ack_errors=%d ack_retries=%d\n", f.lost.Load(), f.failures.Load(), f.results.retries.Load())
+	})
+	defer finishMQTT()
 	if err = f.seed(ctx, *n); err != nil {
 		return err
 	}
@@ -176,9 +181,12 @@ func run() error {
 		}
 	}
 	online := f.live()
-	f.disconnect()
-	if online != *n || f.failures.Load() != 0 {
-		return fmt.Errorf("unexpected device loss or ack error")
+	finishMQTT()
+	if err := f.deliveryError(); err != nil {
+		return err
+	}
+	if online != *n {
+		return fmt.Errorf("unexpected device loss: online=%d/%d", online, *n)
 	}
 	if err := f.checkDeliveries(ctx); err != nil {
 		return err

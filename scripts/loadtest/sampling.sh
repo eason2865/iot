@@ -129,25 +129,51 @@ collect_metrics() {
   done < "$dir/metrics"
 }
 
+# A timed-out HTTP auth request can also produce an authentication_failure.
+# Count the two log events separately, without printing client identities.
+summarize_emqx() {
+  awk '
+    /check_oom_shutdown.*mailbox_overflow/ {overflow++}
+    /dropped_msg_due_to_mqueue_is_full/ {drops++}
+    /msg: http_connector_do_request_failed/ && /authn:http/ && /reason: timeout/ {timeouts++}
+    /msg: authentication_failure/ {failures++}
+    END {
+      printf "emqx mailbox_shutdown_logs=%d queue_full_logs=%d auth_http_timeout_logs=%d authentication_failure_logs=%d\n", overflow, drops, timeouts, failures
+      if (overflow || drops) exit 1
+    }'
+}
+
 # Docker's guest can have plenty of cache while the host pages out the VM.
-# Read cumulative host counters so diagnostics do not depend on sample spacing.
+# Keep the last good sample in the run directory so cleanup can continue
+# the diagnostic subprocess's series even after a failed PostgreSQL probe.
 parse_swap() {
-  awk -v size="$1" '
+  awk -v size="$1" -v epoch="$2" -v state="$dir/host_swap" '
     $1=="Swapins:"  || $1=="pswpin"  {ins=$2}
     $1=="Swapouts:" || $1=="pswpout" {outs=$2}
     END {
-      if (size+0<=0 || ins !~ /^[0-9]+[.]?$/ || outs !~ /^[0-9]+[.]?$/) exit 1
-      printf "host_swap in_bytes=%.0f out_bytes=%.0f\n", ins*size, outs*size
+      if (size+0<=0 || epoch+0<=0 || ins !~ /^[0-9]+[.]?$/ || outs !~ /^[0-9]+[.]?$/) exit 1
+      now=int(epoch*1000)
+      ins*=size
+      outs*=size
+      printf "host_swap in_bytes=%.0f out_bytes=%.0f epoch_ms=%.0f", ins, outs, now
+      if ((getline < state)==1 && NF==3 && now>$1 && ins>=$2 && outs>=$3)
+        printf " interval_ms=%.0f delta_in_bytes=%.0f delta_out_bytes=%.0f", now-$1, ins-$2, outs-$3
+      printf "\n"
+      close(state)
+      printf "%.0f %.0f %.0f\n", now, ins, outs > state
     }'
 }
 
 collect_host_swap() {
-  local size
-  size=$(getconf PAGESIZE) || return 1
+  local epoch
+  if [[ -z ${swap_page_size:-} ]]; then
+    swap_page_size=$(getconf PAGESIZE) || return 1
+  fi
+  epoch=$(date +%s.%N) || return 1
   if [[ -r /proc/vmstat ]]; then
-    parse_swap "$size" < /proc/vmstat
+    parse_swap "$swap_page_size" "$epoch" < /proc/vmstat
   elif command -v vm_stat >/dev/null; then
-    vm_stat | parse_swap "$size"
+    vm_stat | parse_swap "$swap_page_size" "$epoch"
   else
     return 1
   fi

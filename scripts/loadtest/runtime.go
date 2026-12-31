@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime/metrics"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -17,10 +19,18 @@ func generatorCounters(end int) {
 		{Name: "/gc/heap/live:bytes"},
 		{Name: "/memory/classes/heap/stacks:bytes"},
 		{Name: "/gc/limiter/last-enabled:gc-cycle"},
+		{Name: "/memory/classes/total:bytes"},
+		{Name: "/memory/classes/heap/released:bytes"},
+		{Name: "/sched/goroutines:goroutines"},
+		{Name: "/gc/cycles/total:gc-cycles"},
+		{Name: "/cpu/classes/gc/total:cpu-seconds"},
 	}
 	metrics.Read(samples)
-	fmt.Printf("generator_sample active_s=%d epoch_ms=%d live_bytes=%d stack_bytes=%d gc_limiter_cycle=%d\n",
-		end, time.Now().UnixMilli(), samples[2].Value.Uint64(), samples[3].Value.Uint64(), samples[4].Value.Uint64())
+	// This is the memory tracked by GOMEMLIMIT, including stacks and runtime metadata.
+	goBytes := samples[5].Value.Uint64() - samples[6].Value.Uint64()
+	fmt.Printf("generator_sample active_s=%d epoch_ms=%d live_bytes=%d stack_bytes=%d gc_limiter_cycle=%d go_bytes=%d goroutines=%d gc_cycles=%d gc_cpu_s=%.6f%s\n",
+		end, time.Now().UnixMilli(), samples[2].Value.Uint64(), samples[3].Value.Uint64(), samples[4].Value.Uint64(),
+		goBytes, samples[7].Value.Uint64(), samples[8].Value.Uint64(), samples[9].Value.Float64(), generatorPressure("/sys/fs/cgroup"))
 	for _, sample := range samples {
 		if sample.Value.Kind() != metrics.KindFloat64Histogram {
 			continue
@@ -45,6 +55,41 @@ func generatorCounters(end int) {
 			}
 		}
 	}
+}
+
+// These cgroup v2 files are optional. Missing counters must not look like zero
+// pressure, and the PSI "full" line must not be added to the "some" total.
+func generatorPressure(dir string) string {
+	read := func(file string) string {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil {
+			return ""
+		}
+		return string(data)
+	}
+	var fields strings.Builder
+	add := func(key, raw string) {
+		if n, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64); err == nil {
+			fmt.Fprintf(&fields, " %s=%d", key, n)
+		}
+	}
+	add("swap_bytes", read("memory.swap.current"))
+	for line := range strings.Lines(read("memory.stat")) {
+		if raw, ok := strings.CutPrefix(line, "pgmajfault "); ok {
+			add("pgmajfault", raw)
+			break
+		}
+	}
+	for _, resource := range []string{"cpu", "io", "memory"} {
+		for line := range strings.Lines(read(resource + ".pressure")) {
+			if strings.HasPrefix(line, "some ") {
+				_, raw, _ := strings.Cut(line, " total=")
+				add(resource+"_some_us", raw)
+				break
+			}
+		}
+	}
+	return fields.String()
 }
 
 // Disjoint buckets measured from planned send time, including delayed

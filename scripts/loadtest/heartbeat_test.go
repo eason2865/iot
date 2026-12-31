@@ -1,12 +1,28 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestGeneratorWakeupLagThreshold(t *testing.T) {
+	var output bytes.Buffer
+	logger := log.New(&output, "", 0)
+	scheduled := time.Unix(100, 0)
+	logWakeupLag(logger, scheduled, scheduled.Add(time.Second))
+	if output.Len() != 0 {
+		t.Fatalf("logged a wakeup at the threshold: %s", output.String())
+	}
+	logWakeupLag(logger, scheduled, scheduled.Add(1250*time.Millisecond))
+	if output.String() != "generator_wakeup_lag epoch_ms=101250 lag_ms=1250.00\n" {
+		t.Fatalf("unexpected wakeup report: %s", output.String())
+	}
+}
 
 func TestResourceGuardCountsOnlySuccessfulChecks(t *testing.T) {
 	for sample, want := range map[string]uint64{

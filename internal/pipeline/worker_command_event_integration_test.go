@@ -80,7 +80,7 @@ func TestReconnectBeforeCommandAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			client := &reconnectClient{checked: make(chan struct{}, 1)}
-			w := &Worker{store: s, mqtt: client, commandReader: reader, ackTimeout: time.Minute}
+			w := &Worker{store: s, mqtt: client, downlink: testDownlink(client), commandReader: reader, ackTimeout: time.Minute}
 			w.readiness.confirm(w.readiness.reset())
 			run, stop := context.WithCancel(ctx)
 			defer stop()
@@ -181,7 +181,7 @@ func TestInvalidEventRejectedAndMQTTFailureKeepsAdmission(t *testing.T) {
 			dlqWriter := newDeadLetterWriter(brokers, dlq)
 			defer dlqWriter.Close()
 			mqttClient := &rejectedPublishClient{}
-			worker := &Worker{store: s, mqtt: mqttClient, commandReader: reader, dlqWriter: dlqWriter}
+			worker := &Worker{store: s, mqtt: mqttClient, downlink: testDownlink(mqttClient), commandReader: reader, dlqWriter: dlqWriter}
 			worker.readiness.confirm(worker.readiness.reset())
 			done := make(chan error, 1)
 			go func() {
@@ -271,7 +271,7 @@ func TestCommandRejoinsAfterCoordinatorLoss(t *testing.T) {
 	cfg := kafka.ReaderConfig{Brokers: brokers, Topic: topic, GroupID: topic, StartOffset: kafka.FirstOffset, MaxWait: time.Second}
 	client := &reconnectClient{checked: make(chan struct{}, 1)}
 	client.connected.Store(true)
-	w := &Worker{store: s, mqtt: client, commandReader: lostCoordinator{kafka.NewReader(cfg)}, ackTimeout: time.Minute}
+	w := &Worker{store: s, mqtt: client, downlink: testDownlink(client), commandReader: lostCoordinator{kafka.NewReader(cfg)}, ackTimeout: time.Minute}
 	w.readiness.confirm(w.readiness.reset())
 	done := make(chan error, 1)
 	go func() { done <- w.consumeCommands(ctx) }()

@@ -46,7 +46,7 @@ func (w *Worker) consume(ctx context.Context, slot *consumerReader, kind string,
 			err := handle(run, batch)
 			// A sibling can lose the coordinator while this lane is still
 			// publishing. Preserve a fatal error even if errgroup saw it second.
-			if err != nil && !rejoinConsumer(err) && (run.Err() == nil || !errors.Is(err, run.Err()) || errors.Is(err, errCommandPublishUnconfirmed)) {
+			if err != nil && !rejoinConsumer(err) && (run.Err() == nil || !errors.Is(err, run.Err())) {
 				once.Do(func() { fatal = err })
 			}
 			return err
@@ -75,7 +75,7 @@ func (w *Worker) consume(ctx context.Context, slot *consumerReader, kind string,
 }
 
 func rejoinConsumer(err error) bool {
-	if err == nil || errors.Is(err, errCommandPublishUnconfirmed) {
+	if err == nil {
 		return false
 	}
 	if cause := errors.Unwrap(err); cause != nil {

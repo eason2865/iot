@@ -99,7 +99,7 @@ func (w *Worker) awaitAdmission(ctx context.Context, event command.Record) (comm
 }
 
 func (w *Worker) waitForDownlink(ctx context.Context) error {
-	if w.mqtt == nil {
+	if w.mqtt == nil || w.downlink == nil {
 		return errors.New("MQTT downlink not configured")
 	}
 	if w.downlinkReady() {
@@ -163,24 +163,11 @@ func (w *Worker) deliverCommand(ctx context.Context, msg kafka.Message, cmd comm
 	w.metrics.ObserveStage("command_mqtt", start)
 	if err != nil {
 		span.SetStatus(codes.Error, "mqtt publish failed")
-		log.Printf("mqtt publish error: %v", err)
+		log.Printf("mqtt publish error: command=%s err=%v", cmd.ID, err)
 		w.metrics.IncDeviceWorker("command", "error")
-		if errors.Is(err, errCommandPublishUnconfirmed) {
-			// Stop retries in the local client before another worker is eligible
-			// to acquire the lease, even if dead-letter persistence is slow.
-			w.mqtt.Disconnect(250)
-		}
 		// The broker may have accepted the packet even when its PUBACK never
 		// arrived. Recovery waits for this admission lease to expire.
-		if dlqErr := w.rejectCommand(ctx, msg, contracts.StageCommandMQTT, err); dlqErr != nil {
-			return errors.Join(err, dlqErr)
-		}
-		if errors.Is(err, errCommandPublishUnconfirmed) {
-			// Restart the client so a queued publish cannot resume on reconnect
-			// after another worker recovers the lease.
-			return err
-		}
-		return nil
+		return w.rejectCommand(ctx, msg, contracts.StageCommandMQTT, err)
 	}
 	// Repeating the completion update is fenced by the admission attempt.
 	// Never retry the MQTT publish here.
@@ -203,17 +190,27 @@ func (w *Worker) publishMQTTCommand(ctx context.Context, id, topic string, paylo
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !w.mqtt.IsConnectionOpen() {
+	// Admission can block on the database while the ACK client reconnects.
+	if !w.subscriptionsReady() || w.downlink == nil {
+		return errors.New("mqtt command delivery is not ready")
+	}
+	session := w.downlink.current.Load()
+	if !session.open() {
 		return errors.New("mqtt command connection is not open")
 	}
-	token := w.mqtt.Publish(topic, 1, false, payload)
+	token := session.client.Publish(topic, 1, false, payload)
 	if !token.WaitTimeout(mqttPublishTimeout) {
+		session.retire()
 		return errCommandPublishUnconfirmed
 	}
-	if err := token.Error(); err != nil && !errors.Is(err, mqtt.ErrNotConnected) {
-		return errors.Join(errCommandPublishUnconfirmed, err)
+	if err := token.Error(); err != nil {
+		session.retire()
+		if !errors.Is(err, mqtt.ErrNotConnected) {
+			return errors.Join(errCommandPublishUnconfirmed, err)
+		}
+		return err
 	}
-	return token.Error()
+	return nil
 }
 
 func (w *Worker) commandForDelivery(ctx context.Context, event command.Record) (command.Record, bool, error) {

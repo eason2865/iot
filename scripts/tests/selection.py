@@ -30,7 +30,7 @@ REQUIRED = {
     "internal/pipeline": """TestOTAPublishDeadlineBoundedByTarget TestOutageDefersEntireDurableBatch
         TestConsumerSurvivesRepeatedCoordinatorOutage TestColdSinkDefersOnlyVerifiedBatchesThenRecovers TestCompensationRestartAcrossPages
         TestQueuedReceiptsShareOneSinkRequest TestProcessingCoordinatorLossReplaysOnlyUncommittedOffsets
-        TestMQTTResultRecoveryAfterWorkerReplacement TestConsumerLagTracksGroupCommit
+        TestMQTTResultRecoveryAfterWorkerReplacement TestWorkerRecoversAfterMissingCommandPUBACK TestConsumerLagTracksGroupCommit
         TestPartitionStallTracksIndependentCommits TestArchiveLeaseFencesLateWriters TestArchiveFlowAndMinuteBudget TestArchiveWhileTelemetryArrives
         TestArchiveIsolatesTenantFailures TestArchiveRetentionAcrossDST""",
     "internal/acceptance": "TestOTARolloutConsoleLimits",

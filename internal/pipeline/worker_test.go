@@ -397,6 +397,7 @@ func TestAdmissionTimeoutRechecksSubscriptionAndSequence(t *testing.T) {
 			cmd := mustSeedCommand(t, s.memoryStore, "tenant-a", "device-1")
 			w := NewWorker(WorkerConfig{}, s, nil, nil)
 			w.mqtt = commandTraceMQTT{}
+			w.downlink = testDownlink(w.mqtt)
 			w.readiness.confirm(w.readiness.reset())
 			s.beforeReturn = func() {
 				g := w.readiness.reset()

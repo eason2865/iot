@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +17,7 @@ func TestReconnectRestoresOnlyLostSession(t *testing.T) {
 		name string
 		qos  byte
 	}{
-		{"restored", 1}, {"subscription downgraded", 0},
+		{"restored", 1}, {"receipt subscription downgraded", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -47,7 +48,11 @@ func TestReconnectRestoresOnlyLostSession(t *testing.T) {
 			select {
 			case err := <-result:
 				defer f.disconnect()
-				if (err == nil) != (tc.qos == 1) || f.live() != 2 || f.lost.Load() != 1 {
+				want := 2
+				if tc.qos == 0 {
+					want = 1
+				}
+				if (err == nil) != (tc.qos == 1) || f.live() != want || f.lost.Load() != 1 {
 					t.Fatalf("online=%d lost=%d err=%v", f.live(), f.lost.Load(), err)
 				}
 			case <-ctx.Done():
@@ -92,7 +97,13 @@ func grantSubscription(t *testing.T, conn net.Conn, qos byte) {
 	}
 	ack := packets.NewControlPacket(packets.Suback).(*packets.SubackPacket)
 	ack.MessageID = packet.(*packets.SubscribePacket).MessageID
-	ack.ReturnCodes = []byte{qos}
+	for _, topic := range packet.(*packets.SubscribePacket).Topics {
+		granted := byte(1)
+		if strings.HasSuffix(topic, "/ack-receipt") {
+			granted = qos
+		}
+		ack.ReturnCodes = append(ack.ReturnCodes, granted)
+	}
 	if err := ack.Write(conn); err != nil {
 		t.Fatal(err)
 	}
